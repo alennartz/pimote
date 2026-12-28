@@ -88,31 +88,19 @@ describe('voice FSM — interpreter model success owns applied state', () => {
   });
 });
 
-describe('voice FSM — turn_end/agent_end routed through the buffer (M2)', () => {
-  it('sdk:turn_end while active passes a floor_released send_frame', () => {
-    const state = activate('s');
-    const { actions } = step(state, { type: 'sdk:turn_end', lastSpeakToolCallId: 'spk1' });
-    expect(actions).toContainEqual({ kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } });
-  });
-
-  it('sdk:turn_end while activating is buffered, then flushed on ws:opened', () => {
+describe('voice FSM — speech settlement', () => {
+  it('buffers the greeting and its release in order until the connection opens', () => {
     let state = initialState();
     state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', sessionId: 's', speechmuxWsUrl: 'ws://x' } }).next;
-    expect(state.lifecycle.kind).toBe('activating');
-
-    const turnEnd = step(state, { type: 'sdk:turn_end', lastSpeakToolCallId: 'spk1' });
-    // Buffered, not sent: no send_frame action yet.
-    expect(turnEnd.actions.some((a) => a.kind === 'send_frame')).toBe(false);
-    state = turnEnd.next;
-
-    const opened = step(state, { type: 'ws:opened' });
-    expect(opened.actions).toContainEqual({ kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } });
-  });
-
-  it('sdk:agent_end with no error produces no frame', () => {
-    const state = activate('s');
-    const { actions } = step(state, { type: 'sdk:agent_end', error: null });
-    expect(actions.some((a) => a.kind === 'send_frame')).toBe(false);
+    state = step(state, { type: 'sdk:toolcall_end', contentIndex: 0, toolCall: { id: 'spk1', name: 'speak', arguments: { text: 'Hello' } } }).next;
+    const settled = step(state, { type: 'sdk:agent_settled' });
+    expect(settled.actions).toEqual([]);
+    const opened = step(settled.next, { type: 'ws:opened' });
+    expect(opened.actions).toEqual([
+      { kind: 'send_frame', frame: { type: 'token', text: 'Hello', speak_id: 'spk1' } },
+      { kind: 'send_frame', frame: { type: 'end', speak_id: 'spk1' } },
+      { kind: 'send_frame', frame: { type: 'floor_released', speak_id: 'spk1' } },
+    ]);
   });
 });
 
@@ -126,7 +114,7 @@ describe('voice FSM — in-flight speak targeting (gap 2)', () => {
     state = step(state, { type: 'sdk:toolcall_start', contentIndex: 1, partial: { content: [{}, { name: 'speak', id: 'inflight' }] } }).next;
 
     // Abort with no echoed speak_id should target the in-flight speak.
-    const { next } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    const { next } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
     expect(next.walkback).toMatchObject({ kind: 'pending', targetSpeakToolCallId: 'inflight' });
   });
 });
@@ -135,22 +123,22 @@ describe('voice FSM — walkback gated on lifecycle (H3)', () => {
   it('an abort frame while dormant does NOT abort the agent', () => {
     const state = initialState();
     expect(state.lifecycle.kind).toBe('dormant');
-    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
     expect(actions).toEqual([]);
   });
 
-  it('an active barge-in only records the interruption', () => {
+  it('acknowledges a barge-in before recording the interruption', () => {
     const state = activate('sess-1');
-    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
-    expect(actions).toEqual([expect.objectContaining({ kind: 'append_custom_entry' })]);
+    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
+    expect(actions).toEqual([{ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: 7, ok: true } }, expect.objectContaining({ kind: 'append_custom_entry' })]);
   });
 });
 
 describe('voice FSM — session_closed is not a barge-in', () => {
   it('session_closed while active does NOT abort the agent, record an interrupt, or arm walkback', () => {
     const state = activate('sess-1');
-    const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'session_closed' } });
-    expect(actions).toEqual([]);
+    const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'session_closed' } });
+    expect(actions).toEqual([{ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: 7, ok: true } }]);
     expect(next.walkback.kind).toBe('idle');
   });
 });

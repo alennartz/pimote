@@ -1,3 +1,5 @@
+import { once } from 'node:events';
+import { WebSocketServer } from 'ws';
 import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionEvent, ExtensionAPI, ExtensionContext, ExtensionToolContext, PromptOptions } from '@earendil-works/pi-coding-agent';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +10,7 @@ import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { createVoiceExtension } from './index.js';
 import { callPrompt } from './call-prompt.js';
 import { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
+import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { IncomingFrame, SpeechmuxClient } from './speechmux-client.js';
 import { VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 
@@ -216,7 +219,6 @@ function harness(options: HarnessOptions = {}) {
       }
     },
     deactivate: () => pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'session' }),
-    listeners: (name: string) => handlers.get(name)?.size ?? 0,
     async ready(connect: () => Promise<void> = activate) {
       await connect();
       await calls[0].start();
@@ -231,6 +233,16 @@ function harness(options: HarnessOptions = {}) {
 function interpreterHarness(options: HarnessOptions = {}) {
   const interpreter = { start: vi.fn(() => 'current queue'), stop: vi.fn() };
   return { ...harness({ ...options, interpreter }), interpreter };
+}
+
+async function assistantTurn(h: ReturnType<typeof harness>, ...tools: Array<{ id: string; name: string; text?: string }>) {
+  await h.emit('message_start', { message: { role: 'assistant' } });
+  for (const [contentIndex, { id, name, text }] of tools.entries()) {
+    await h.emit('message_update', {
+      assistantMessageEvent: { type: 'toolcall_end', contentIndex, toolCall: { id, name, arguments: { text } } },
+    });
+  }
+  await h.emit('turn_end', { toolResults: tools.map(({ id, name }) => ({ toolCallId: id, toolName: name })) });
 }
 
 function registeredSpeak(h: ReturnType<typeof harness>) {
@@ -669,23 +681,151 @@ describe('interpreter model lifecycle', () => {
   });
 });
 
+describe('SpeechMux floor', () => {
+  it('holds the floor across tool continuations and releases once after the final spoken block', async () => {
+    const h = interpreterHarness();
+    await h.activate();
+    await h.calls[0].start();
+    const frames = () => vi.mocked(h.client.send).mock.calls.map(([frame]) => frame);
+
+    await assistantTurn(h, { id: 'ack', name: 'speak', text: 'Let me check' }, { id: 'read', name: 'read_session' });
+    await assistantTurn(h, { id: 'answer', name: 'speak', text: 'It passed.' }, { id: 'followup', name: 'speak', text: 'What next?' });
+    await assistantTurn(h);
+    await h.emit('agent_end', { messages: [] });
+    expect(frames()).toEqual([
+      { type: 'token', speak_id: 'ack', text: 'Let me check' },
+      { type: 'end', speak_id: 'ack' },
+      { type: 'token', speak_id: 'answer', text: 'It passed.' },
+      { type: 'end', speak_id: 'answer' },
+      { type: 'token', speak_id: 'followup', text: 'What next?' },
+      { type: 'end', speak_id: 'followup' },
+    ]);
+    vi.mocked(h.client.send).mockClear();
+    await h.settle();
+    expect(frames()).toEqual([{ type: 'floor_released', speak_id: 'followup' }]);
+    h.deactivate();
+  });
+
+  it('does not release interrupted speech after a silent steer resumes the run', async () => {
+    const h = harness();
+    await h.activate();
+    await h.calls[0].start();
+    await assistantTurn(h, { id: 'ack', name: 'speak', text: 'Let me check' });
+    h.frame({ type: 'user', text: 'Never mind' });
+    await flush();
+    await h.calls[1].start();
+    await assistantTurn(h);
+    await h.settle();
+    expect(h.client.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'floor_released' }));
+    h.deactivate();
+  });
+
+  it('discards a pending release when another call replaces the outgoing call', async () => {
+    const h = harness();
+    await h.activate();
+    await h.calls[0].start();
+    await assistantTurn(h, { id: 'old', name: 'speak', text: 'One moment' });
+    h.deactivate();
+    await flush();
+    await h.activate();
+    await h.settle();
+    expect(h.client.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'floor_released' }));
+    h.deactivate();
+  });
+});
+
+describe('SpeechMux abort acknowledgement', () => {
+  it('only acknowledges correlated requests on the LLM socket, including cooperative close', async () => {
+    const server = new WebSocketServer({ host: '127.0.0.1', port: 0 });
+    await once(server, 'listening');
+    const address = server.address();
+    if (!address || typeof address === 'string') {
+      throw new Error('Expected a TCP address');
+    }
+    const connect = createDefaultSpeechmuxClientFactory();
+    const h = harness({ speechmuxClientFactory: () => connect({ wsUrl: `ws://127.0.0.1:${address.port}` }) });
+    try {
+      const connection = once(server, 'connection');
+      await h.activate();
+      const [peer] = await connection;
+      const reply = once(peer, 'message');
+      peer.send(JSON.stringify({ type: 'abort', reason: 'barge_in', speak_id: 'not-an-abort-id' }));
+      peer.send(JSON.stringify({ type: 'abort', reason: 'barge_in', abort_id: '14' }));
+      peer.send(JSON.stringify({ type: 'abort', reason: 'session_closed', abort_id: 15 }));
+      const [message] = await reply;
+      expect(JSON.parse(message.toString())).toEqual({ type: 'abort_ack', abort_id: 15, ok: true });
+      expect(h.pi.appendEntry).not.toHaveBeenCalled();
+    } finally {
+      h.deactivate();
+      for (const client of server.clients) {
+        client.terminate();
+      }
+      server.close();
+    }
+  });
+
+  it('discards buffered speech when the socket delivers an abort during listener attachment', async () => {
+    const connected = deferred();
+    const h = harness({
+      speechmuxClientFactory: async (): Promise<SpeechmuxClient> => {
+        await connected.promise;
+        return h.client;
+      },
+    });
+    vi.spyOn(h.client, 'onFrame').mockImplementation((listener) => {
+      listener({ type: 'abort', abort_id: 81, reason: 'user_speaking' });
+      listener({ type: 'user', text: 'Is anyone there?' });
+      return () => {};
+    });
+    await h.activate();
+    await h.calls[0].start();
+    await assistantTurn(h, { id: 'greeting', name: 'speak', text: 'Hello' });
+    await h.settle();
+    connected.resolve();
+    await flush();
+    expect(vi.mocked(h.client.send).mock.calls).toEqual([[{ type: 'abort_ack', abort_id: 81, ok: true }]]);
+    expect(h.calls[1].text).toBe('Is anyone there?');
+    h.deactivate();
+  });
+
+  it('stops a send in progress and prevents an older queued utterance from reopening speech', async () => {
+    const h = harness();
+    await h.ready();
+    h.status.idle = false;
+    const send = vi.mocked(h.client.send);
+    send.mockImplementationOnce(() => h.frame({ type: 'abort', abort_id: 42, reason: 'barge_in' }));
+    await assistantTurn(h, { id: 'greeting', name: 'speak', text: 'Hello' });
+    h.frame({ type: 'user', text: 'first' });
+    await flush();
+    h.frame({ type: 'abort', abort_id: 43, reason: 'user_speaking' });
+    await h.calls[0].start();
+    await assistantTurn(h, { id: 'old', name: 'speak', text: 'Stale' });
+    await h.settle();
+    expect(send.mock.calls.map(([frame]) => frame)).toEqual([
+      { type: 'token', speak_id: 'greeting', text: 'Hello' },
+      { type: 'abort_ack', abort_id: 42, ok: true },
+      { type: 'abort_ack', abort_id: 43, ok: true },
+    ]);
+    h.deactivate();
+  });
+});
+
 describe('voice-owned utterance submission', () => {
   it.each([
-    { type: 'abort', reason: 'barge_in' },
+    { type: 'abort', abort_id: 7, reason: 'barge_in' },
     { type: 'rollback', heard_text: 'Hello' },
   ] as const)('silences old replies on $type until the session takes the new steer, without aborting work', async (frame) => {
     const h = harness();
     await h.ready();
     h.status.idle = false;
-    const speak = async (text: string) => {
-      await h.emit('message_start', { message: { role: 'assistant' } });
-      await h.emit('message_update', {
-        assistantMessageEvent: { type: 'toolcall_end', contentIndex: 0, toolCall: { id: text, name: 'speak', arguments: { text } } },
-      });
-    };
+    const speak = (text: string) => assistantTurn(h, { id: text, name: 'speak', text });
     await speak('Hello world');
     vi.mocked(h.client.send).mockClear();
     h.frame(frame);
+    if (frame.type === 'abort') {
+      expect(vi.mocked(h.client.send).mock.calls).toEqual([[{ type: 'abort_ack', abort_id: 7, ok: true }]]);
+      vi.mocked(h.client.send).mockClear();
+    }
     await speak('before transcription');
     h.frame({ type: 'user', text: 'new request' });
     await flush();
@@ -694,8 +834,53 @@ describe('voice-owned utterance submission', () => {
     expect(h.client.send).not.toHaveBeenCalled();
     await h.calls[0].start();
     await speak('new reply');
-    expect(h.client.send).toHaveBeenCalledWith({ type: 'token', text: 'new reply', speak_id: 'new reply' });
+    await h.settle();
+    expect(vi.mocked(h.client.send).mock.calls.map(([sent]) => sent)).toEqual([
+      { type: 'token', text: 'new reply', speak_id: 'new reply' },
+      { type: 'end', speak_id: 'new reply' },
+      { type: 'floor_released', speak_id: 'new reply' },
+    ]);
     expect(h.session.abort).not.toHaveBeenCalled();
+    h.deactivate();
+  });
+
+  it('lets a fresh queue update speak after noise stopped the previous producer without a transcript', async () => {
+    const h = harness();
+    await h.ready();
+    await assistantTurn(h, { id: 'old', name: 'speak', text: 'Old update' });
+    vi.mocked(h.client.send).mockClear();
+    h.frame({ type: 'abort', reason: 'user_speaking', abort_id: 13 });
+    await assistantTurn(h, { id: 'more', name: 'speak', text: 'Obsolete continuation' });
+    await h.settle();
+    await h.emit('before_agent_start', { messageType: 'custom', systemPromptOptions: { sections: {} } });
+    await assistantTurn(h, { id: 'fresh', name: 'speak', text: 'New question' });
+    await h.settle();
+    expect(vi.mocked(h.client.send).mock.calls.map(([frame]) => frame)).toEqual([
+      { type: 'abort_ack', abort_id: 13, ok: true },
+      { type: 'token', text: 'New question', speak_id: 'fresh' },
+      { type: 'end', speak_id: 'fresh' },
+      { type: 'floor_released', speak_id: 'fresh' },
+    ]);
+    h.deactivate();
+  });
+
+  it('preserves a fully heard question when the caller answers during the closing cue', async () => {
+    const h = harness();
+    await h.ready();
+    const speech = { id: 'decision', name: 'speak', text: 'Keep the backup?' };
+    await assistantTurn(h, speech);
+    await h.settle();
+    h.frame({ type: 'abort', reason: 'barge_in', abort_id: 12 });
+    h.frame({ type: 'user', text: 'Yes' });
+    await flush();
+    await h.calls[0].start();
+    const messages = [
+      { role: 'assistant', content: [{ type: 'toolCall', name: speech.name, id: speech.id, arguments: { text: speech.text } }] },
+      { role: 'toolResult', toolCallId: speech.id, content: [{ type: 'text', text: 'ok' }] },
+      { role: 'user', content: 'Yes' },
+    ];
+    const context = await h.emit('context', { messages });
+    expect(context ?? { messages }).toEqual({ messages });
     h.deactivate();
   });
 
@@ -744,7 +929,7 @@ describe('voice-owned utterance submission', () => {
     h.frame({ type: 'user', text: 'old call' });
     h.deactivate();
     await flush();
-    expect(h.listeners('agent_settled')).toBe(0);
+    expect(h.client.close).toHaveBeenCalledTimes(1);
     expect(vi.getTimerCount()).toBe(0);
     await h.settle();
     expect(h.calls).toEqual([]);
@@ -960,7 +1145,7 @@ describe('voice performance guards', () => {
     await h.emit('message_start', { message: { role: 'assistant' } });
     await h.emit('turn_end', { toolResults: [{ toolName: 'speak', toolCallId: 's1' }] });
     await h.emit('agent_end', { messages });
-    await flush();
+    await h.settle();
     expect(logSpy).not.toHaveBeenCalled();
 
     // Still strips trailing aborted-empty assistants even when dormant.

@@ -53,6 +53,8 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_list_users',
   'pimote_get_rotation',
   'pimote_subscribe_work_queue',
+  'pimote_peek_session',
+  'pimote_switch_session',
   'pimote_read_session',
   'pimote_unsubscribe_work_queue',
   'pimote_answer_question',
@@ -89,7 +91,7 @@ const MANAGER_TOOL_NAMES = [...MANAGER_DIRECT_TOOL_NAMES, 'pimote_set_theme', 'p
 function spyPorts() {
   return {
     queue: {
-      subscriptions: { subscribe: vi.fn(), refreshInterpreter: vi.fn(), unsubscribe: vi.fn(), readSession: vi.fn(), answer: vi.fn() },
+      subscriptions: { subscribe: vi.fn(), view: vi.fn(), unsubscribe: vi.fn(), readSession: vi.fn(), answer: vi.fn() },
       listUsers: vi.fn(() => []),
       close: vi.fn(),
       rotation: { workRows: vi.fn(), snapshot: vi.fn(), action: vi.fn(), scheduleFollowUp: vi.fn(), archiveOpenSession: vi.fn() },
@@ -193,7 +195,9 @@ describe('Voice Interpreter', () => {
     await createInterpreterExtension(context, 'Alice')(api);
     const names = toolDefs.map((tool) => tool.name);
     expect(new Set(names)).toEqual(new Set(interpreterToolNames));
-    expect(names).toEqual(expect.arrayContaining(['pimote_search_tasks', 'pimote_task_transcript', 'pimote_create_task', 'pimote_subscribe_work_queue', 'pimote_answer_question']));
+    expect(names).toEqual(
+      expect.arrayContaining(['pimote_search_tasks', 'pimote_task_transcript', 'pimote_create_task', 'pimote_peek_session', 'pimote_switch_session', 'pimote_answer_question']),
+    );
     for (const name of [
       'pimote_create_workspace',
       'pimote_touch_workspace',
@@ -201,6 +205,7 @@ describe('Voice Interpreter', () => {
       'pimote_unarchive_session',
       'pimote_set_theme',
       'pimote_list_users',
+      'pimote_subscribe_work_queue',
       'pimote_unsubscribe_work_queue',
     ]) {
       expect(names).not.toContain(name);
@@ -284,7 +289,15 @@ describe('createManagerChildExtension()', () => {
   it('inherits the Manager toolset except for live queue subscription and theme preview', async () => {
     const { api, toolDefs } = makeFakePi();
     await createManagerChildExtension(makeContext(spyPorts()))(api);
-    const rootOnly = new Set(['pimote_subscribe_work_queue', 'pimote_unsubscribe_work_queue', 'pimote_read_session', 'pimote_answer_question', 'pimote_theme_demo']);
+    const rootOnly = new Set([
+      'pimote_subscribe_work_queue',
+      'pimote_unsubscribe_work_queue',
+      'pimote_peek_session',
+      'pimote_switch_session',
+      'pimote_read_session',
+      'pimote_answer_question',
+      'pimote_theme_demo',
+    ]);
     expect(new Set(toolDefs.map((tool) => tool.name))).toEqual(new Set(MANAGER_TOOL_NAMES.filter((name) => !rootOnly.has(name))));
   });
 });

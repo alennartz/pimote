@@ -5,32 +5,17 @@ import type { WebSocket as WsWebSocket } from 'ws';
 // The voice extension uses this as the seam between itself and speechmux so
 // tests can substitute an in-memory fake without running a real WebSocket.
 
-/**
- * Frames sent FROM the extension TO speechmux.
- *
- * `speak_id` (when present) identifies the harness-side `speak()` tool
- * call this frame belongs to. Speechmux stamps every synthesized chunk
- * with the speak_id of the current utterance and round-trips it back to
- * the harness on `abort` / `rollback` so the harness can target the
- * correct speak block in its conversation history. Optional for
- * back-compat with non-speak_id-aware speechmux builds.
- */
+/** `speak_id` attributes a speech block for rollback; `abort_id` identifies a producer stop. */
 export type OutgoingFrame =
   | { type: 'token'; text: string; speak_id?: string }
   | { type: 'end'; speak_id?: string }
   | { type: 'floor_released'; speak_id?: string }
-  | { type: 'error'; message: string; speak_id?: string };
+  | { type: 'error'; message: string; speak_id?: string }
+  | { type: 'abort_ack'; abort_id: number; ok: true };
 
-/**
- * Frames sent FROM speechmux TO the extension.
- *
- * `speak_id` on `abort` / `rollback` (when present) is the speak_id of
- * the utterance that was actively playing at the moment of the
- * interrupt. The harness uses it as the walkback target.
- */
 export type IncomingFrame =
   | { type: 'user'; text: string }
-  | { type: 'abort'; reason?: 'user_speaking' | 'barge_in' | 'session_closed'; speak_id?: string }
+  | { type: 'abort'; abort_id: number; reason: 'user_speaking' | 'barge_in' | 'session_closed' }
   | { type: 'rollback'; heard_text: string; speak_id?: string };
 
 export interface SpeechmuxClient {
@@ -65,7 +50,7 @@ export type SpeechmuxClientFactory = (opts: SpeechmuxClientFactoryOptions) => Pr
  * WebSocket to `wsUrl` and routes incoming JSON text frames to registered
  * listeners. The LLM-WS protocol has no hello frame — the harness simply
  * connects and exchanges `user` / `token` / `end` / `floor_released` /
- * `error` / `abort` / `rollback` frames (see
+ * `error` / `abort` / `abort_ack` / `rollback` frames (see
  * speechmux/docs/llm-ws-protocol.md).
  *
  * Resolves once the socket is open. Rejects if the socket errors or closes
@@ -239,8 +224,10 @@ function isIncomingFrame(value: unknown): value is IncomingFrame {
     case 'user':
       return 'text' in value && typeof value.text === 'string';
     case 'abort': {
-      const reason: unknown = 'reason' in value ? value.reason : undefined;
-      return reason === undefined || reason === 'user_speaking' || reason === 'barge_in' || reason === 'session_closed';
+      if (!('abort_id' in value) || typeof value.abort_id !== 'number' || !Number.isSafeInteger(value.abort_id) || value.abort_id < 0) {
+        return false;
+      }
+      return 'reason' in value && (value.reason === 'user_speaking' || value.reason === 'barge_in' || value.reason === 'session_closed');
     }
     case 'rollback':
       return 'heard_text' in value && typeof value.heard_text === 'string';

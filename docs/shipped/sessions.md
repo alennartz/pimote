@@ -108,9 +108,14 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. On Android, use **Calls**, **Drive**, or the first row in Android Auto.
 
-The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with a fresh view of your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Replies and questions from unparked sessions come through automatically. The interpreter can read recent messages when it needs context, without waking the other agent or following its live transcript. Try:
+The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with the first ready session in your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Only that session’s updates come through. If nothing is ready, the interpreter waits. When you move on, you get the next session’s current state rather than every update you missed.
+
+With auto-advance on, sending work or answering a question moves you on after your usual delay. Lock the session to stay with it. The interpreter can change focus without moving your browser. Messages, answers, locks, parking and archives affect the same queue you see there. Try:
 
 - “What needs my attention?”
+- “Lock onto this one and ask it to run the tests.”
+- “How’s the Android build doing?” Check another session without switching.
+- “Switch to the Android build.” Or just say “Next.”
 - “Read me the last exchange on the deployment task.”
 - “Choose the second option and tell them to keep the backup.”
 - “Start a new session in the website project and ask it to check the mobile layout.”
@@ -310,12 +315,12 @@ Ask the Manager “What’s waiting for me?” or “Park my review until the mi
 
 Try “Watch Alice’s work queue and bring me replies and questions here.” Only Alice can have this Manager conversation open.
 
-`pimote_subscribe_work_queue { username }` returns a snapshot of the other open root sessions on this server, excluding other subscribers. Live sessions can include the latest settled reply and pending questions. The Manager doesn’t reopen reaped sessions to read their history. Subscribe again to refresh the snapshot, including the full text of a shortened update.
+`pimote_subscribe_work_queue { username }` follows one local session at a time, excluding other subscribers. It returns the total session count and the first ready session in rotation order, or no row if nothing is ready. Subscribing again returns the current focus. Only focused updates wake or steer the Manager, which can use model credits even while you’re away.
 
-While subscribed, use `pimote_read_session { username, sessionId, limit }` to read recent user and assistant text from another session in the queue without waking it. The default is 10 messages, up to 30 and 16 KiB of text.
-
-When an unparked session settles or raises a [voting question](#shared-questions), the Manager receives its ID, phase and reply or question. An idle Manager starts a turn; a busy one gets a steer. This can use model credits even when you’re away. Working status, queue settings and other people’s votes don’t start turns. Parked sessions stay quiet until they return to rotation.
-
+- `pimote_peek_session { username }` checks the current session’s status, latest live reply and pending questions. Include `sessionId` to check another session without changing focus.
+- `pimote_switch_session { username }` moves to the next ready session. Include `sessionId` to focus a specific unparked session, even one still working. Neither action changes the session selected in your browser.
+- `pimote_read_session { username, sessionId, limit }` reads recent user and assistant text without waking the session. The default is 10 messages, up to 30 and 16 KiB of text.
+- With auto-advance on, dispatching work advances the subscription unless the session is locked. Parking or removing the focused session also moves you on. With auto-advance off, switch manually.
 - Say “Choose the second option for the migration, with a note to keep the backup.” `pimote_answer_question { username, sessionId, requestId, vote }` accepts `vote: { optionIndex: 1, annotation: "Keep the backup" }` (zero-based) or `vote: { customAnswer: "…" }`. Notes and custom answers require `allowCustomAnswer`. The question must still be pending in that user’s queue. Normal voting and unparking apply, including a shared countdown when another user is connected to the target. Ordinary dialogs aren’t supported.
 - For [interactive Markdown](markdown.md#interactive-blocks), the Manager sees the text but cannot operate the controls. Ask it to reply in words with `pimote_send_message`.
 

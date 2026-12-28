@@ -15,6 +15,7 @@ import { RotationFacts } from './rotation-facts.js';
 import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { PimoteSessionManager } from './session-manager.js';
 import type { ManagedSlot } from './session-manager.js';
+import { SessionDelivery } from './session-message.js';
 import { SessionRecords } from './session-records.js';
 import { respondToSlotUi } from './session-slot.js';
 import { UserProfiles } from './user-profiles.js';
@@ -37,15 +38,22 @@ async function openQueue() {
     tasks: () => [],
     participants: () => [],
     emit: (user, event) => {
-      if (event.type === 'rotation_changed') {
-        subscriptions.refresh(user);
-      }
+      subscriptions.onRotation(user, event);
     },
     cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
   });
   const push = { notify: async () => {} } as unknown as PushNotificationService;
+  const delivery: SessionDelivery = new SessionDelivery(
+    'local',
+    () => sessions,
+    undefined,
+    undefined,
+    (root, target) => subscriptions.sent(root, target),
+  );
   const sessions = await PimoteSessionManager.create(config, push, {
+    delivery,
     rotationFacts: facts,
+    rotationDispatch: (id, users) => void rotation.dispatch(id, users),
     managerExtensionFactory: (pi) =>
       registerSubscriptionTools(pi, {
         subscriptions,
@@ -72,7 +80,7 @@ async function openQueue() {
   const source = await open(cwd);
   source.session.setSessionName('Subject');
   const sessionId = `local~${source.session.sessionId}`;
-  const call = (name: string, params: { username?: string; sessionId?: string; requestId?: string; vote?: QuestionVote; limit?: number }, slot = manager) =>
+  const call = (name: string, params: { username?: string; sessionId?: string; requestId?: string; vote?: QuestionVote; limit?: number; message?: string }, slot = manager) =>
     slot.session.state.tools.find((tool) => tool.name === `pimote_${name}`)!.execute('call', params);
   const subscribe = (username = 'Alice', slot = manager) => call('subscribe_work_queue', { username }, slot);
   const answer = (requestId: string, vote: QuestionVote, params: { username?: string; sessionId?: string } = {}) =>
@@ -88,6 +96,168 @@ function ask(slot: ManagedSlot, title = 'Where next?', allowCustomAnswer = true)
   return { requestId, response };
 }
 
+it('keeps independent focus, peeks without switching and brings back only the latest pending question', async () => {
+  const { source, manager, sessionId, profiles, cwd, call, open, subscribe, notices, sessions, rotation } = await openQueue();
+  const second = await open(cwd);
+  const other = 'local~' + second.session.sessionId;
+  await profiles.select('Alice', second.session.sessionId);
+  const first = ask(source, 'First question');
+  const args = { username: 'Alice' };
+  expect((await subscribe()).structuredContent).toMatchObject({ total: 2, focusedSessionId: sessionId, rows: [{ sessionId }] });
+  const stale = ask(second, 'Old choice');
+  expect((await call('peek_session', { ...args, sessionId: other })).structuredContent).toMatchObject({
+    focusedSessionId: sessionId,
+    rows: [{ sessionId: other, questions: [{ requestId: stale.requestId }] }],
+  });
+  await call('answer_question', { ...args, sessionId: other, requestId: stale.requestId, vote: { optionIndex: 0 } });
+  const latest = ask(second, 'Updated choice');
+  await sessions.withSessionOperation(manager.session.sessionId, async () => {});
+  expect(notices()).toEqual([]);
+  expect((await call('switch_session', args)).structuredContent).toMatchObject({
+    focusedSessionId: other,
+    rows: [{ sessionId: other, questions: [{ requestId: latest.requestId }] }],
+  });
+  expect((await subscribe()).structuredContent).toMatchObject({ focusedSessionId: other });
+  expect((await call('switch_session', { ...args, sessionId })).structuredContent).toMatchObject({
+    focusedSessionId: sessionId,
+    rows: [{ questions: [{ requestId: first.requestId }] }],
+  });
+  expect(profiles.selection('Alice')).toBe(second.session.sessionId);
+  await rotation.action('Alice', { op: 'park', sessionId: second.session.sessionId, park: { kind: 'manual' } });
+  expect((await call('switch_session', { ...args, sessionId: other })).isError).toBe(true);
+  expect((await call('switch_session', args)).structuredContent).toMatchObject({ focusedSessionId: sessionId, rows: [] });
+  expect((await call('peek_session', args)).structuredContent).toMatchObject({ rows: [{ sessionId }] });
+  expect(notices()).toEqual([]);
+});
+
+it.each(['auto', 'locked', 'manual'])('rotates after a subscribed Manager dispatch according to the shared setting: %s', async (mode) => {
+  const { profiles, rotation, manager, source, faux, sessionId, call, subscribe, notices, open, cwd, sessions } = await openQueue();
+  const second = await open(cwd);
+  const id = source.session.sessionId;
+  if (mode === 'locked') {
+    await rotation.action('Alice', { op: 'lock', sessionId: id, locked: true });
+  } else if (mode === 'manual') {
+    await rotation.action('Alice', { op: 'auto', enabled: false });
+  }
+  faux.setResponses([fauxAssistantMessage('Ready for review.')]);
+  await source.session.prompt('First task');
+  await source.session.waitForIdle();
+  await subscribe();
+  const question = ask(second, 'Next decision');
+  const release = Promise.withResolvers<void>();
+  faux.setResponses([
+    async () => {
+      await release.promise;
+      return fauxAssistantMessage('Work finished.');
+    },
+    fauxAssistantMessage('Noted.'),
+  ]);
+  try {
+    expect((await call('send_message', { sessionId: id, message: 'Please continue.' })).structuredContent).toMatchObject({ outcome: 'started' });
+    await sessions.withSessionOperation(manager.session.sessionId, async () => {});
+    expect(rotation.workRows('Alice').find((row) => row.sessionId === id)?.phase).toBe('working');
+    if (mode !== 'auto') {
+      expect(notices()).toEqual([]);
+      expect((await call('peek_session', { username: 'Alice' })).structuredContent).toMatchObject({ focusedSessionId: sessionId });
+    }
+    if (mode === 'locked') {
+      expect(profiles.schedule('Alice')).toContainEqual(expect.objectContaining({ sessionId: id, locked: true, dispatched: true }));
+      await rotation.action('Alice', { op: 'lock', sessionId: id, locked: false });
+    }
+    if (mode === 'manual') {
+      expect((await call('switch_session', { username: 'Alice' })).structuredContent).toMatchObject({ rows: [{ questions: [{ requestId: question.requestId }] }] });
+    } else {
+      await vi.waitFor(() => expect(notices()).toEqual([expect.stringContaining(question.requestId)]));
+    }
+    await manager.session.waitForIdle();
+  } finally {
+    release.resolve();
+    await source.session.waitForIdle();
+  }
+  await sessions.withSessionOperation(manager.session.sessionId, async () => {});
+  expect(notices().join('')).not.toContain('Work finished.');
+  expect((await call('peek_session', { username: 'Alice', sessionId })).structuredContent).toMatchObject({ rows: [{ message: 'Work finished.' }] });
+});
+
+it('waits for manual navigation when a focused session is parked or removed with auto-advance disabled', async () => {
+  const { source, subscribe, rotation, cwd, open, sessionId, call, profiles, notices, manager, sessions } = await openQueue();
+  await rotation.action('Alice', { op: 'auto', enabled: false });
+  const next = await open(cwd);
+  ask(source);
+  await subscribe();
+  const pending = ask(next);
+  await rotation.action('Alice', { op: 'park', sessionId: source.session.sessionId, park: { kind: 'manual' } });
+  const args = { username: 'Alice' };
+  expect((await call('peek_session', args)).structuredContent).toMatchObject({ focusedSessionId: sessionId, rows: [{ parked: true }] });
+  await profiles.unlink('Alice', source.session.sessionId);
+  expect((await call('peek_session', args)).structuredContent).toMatchObject({ rows: [] });
+  await sessions.withSessionOperation(manager.session.sessionId, async () => {});
+  expect(notices()).toEqual([]);
+  expect((await call('switch_session', args)).structuredContent).toMatchObject({ rows: [{ questions: [{ requestId: pending.requestId }] }] });
+});
+
+it('does not follow another view’s dispatch or resume a countdown cancelled by locking', async () => {
+  const { subscriptions, rotation, cwd, open, source, faux, sessionId, call, manager, subscribe } = await openQueue();
+  await rotation.action('Alice', { op: 'auto', enabled: true, delaySeconds: 5 });
+  const id = source.session.sessionId;
+  await subscribe();
+  ask(await open(cwd));
+  const release = Promise.withResolvers<void>();
+  faux.setResponses([
+    async () => {
+      await release.promise;
+      return fauxAssistantMessage('Finished.');
+    },
+  ]);
+  const running = source.session.prompt('From another view.');
+  try {
+    await vi.waitFor(() => expect(source.session.isStreaming).toBe(true));
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    await rotation.dispatch(id, ['Alice']);
+    vi.advanceTimersByTime(6000);
+    expect((await call('peek_session', { username: 'Alice' })).structuredContent).toMatchObject({ focusedSessionId: sessionId });
+    await subscriptions.sent(manager.session.sessionManager, sessionId);
+    await rotation.action('Alice', { op: 'lock', sessionId: id, locked: true });
+    await rotation.action('Alice', { op: 'lock', sessionId: id, locked: false });
+    vi.advanceTimersByTime(6000);
+    expect((await call('peek_session', { username: 'Alice' })).structuredContent).toMatchObject({ focusedSessionId: sessionId });
+  } finally {
+    vi.useRealTimers();
+    await call('unsubscribe_work_queue', {});
+    release.resolve();
+    await running;
+  }
+});
+
+it('advances after an answer reaches the running agent and withdraws the old focus on a manual switch', async () => {
+  const { manager, source, sessionId, faux, answer, open, cwd, subscribe, call, notices } = await openQueue();
+  const second = await open(cwd);
+  const release = Promise.withResolvers<void>();
+  const blocked = async () => {
+    await release.promise;
+    return fauxAssistantMessage('Finished.');
+  };
+  faux.setResponses([blocked, blocked]);
+  const running = [source.session.prompt('Start work.'), manager.session.prompt('Stay busy.')];
+  try {
+    await vi.waitFor(() => expect(source.session.isStreaming && manager.session.isStreaming).toBe(true));
+    const first = ask(source);
+    await subscribe();
+    const next = ask(second, 'Decision on another project');
+    await answer(first.requestId, { optionIndex: 0 });
+    await expect(first.response).resolves.toBe('A');
+    await vi.waitFor(() => expect(manager.session.agent.hasQueuedMessages()).toBe(true));
+    expect((await call('peek_session', { username: 'Alice' })).structuredContent).toMatchObject({ rows: [{ questions: [{ requestId: next.requestId }] }] });
+    await call('switch_session', { username: 'Alice', sessionId });
+    expect(manager.session.agent.hasQueuedMessages()).toBe(false);
+    await call('unsubscribe_work_queue', {});
+  } finally {
+    release.resolve();
+    await Promise.all(running);
+  }
+  expect(notices()).toEqual([]);
+});
+
 it('reads only subscribed queue text, without waking live or reaped sessions', async () => {
   const { source, faux, sessionId, sessions, call, subscribe, open, cwd, profiles } = await openQueue();
   const elsewhere = await open(cwd, 'Bob');
@@ -101,6 +271,11 @@ it('reads only subscribed queue text, without waking live or reaped sessions', a
   ]);
   await source.session.prompt('Early context');
   await source.session.waitForIdle();
+  const snapshot = await subscribe();
+  expect(contentText(snapshot.content)).toContain(sessionId);
+  expect(contentText(snapshot.content)).toContain('📚');
+  expect(contentText(snapshot.content)).not.toContain(long);
+  await call('unsubscribe_work_queue', {});
   await source.session.prompt('Finish.');
   await source.session.waitForIdle();
   expect((await read()).isError).toBe(true);
@@ -137,14 +312,14 @@ it('delivers to a private interpreter only during its call, including after a qu
   await subscribe();
   expect(() => subscriptions.subscribe(root, 'Alice')).toThrow();
   const snapshot = await subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage });
-  expect(snapshot).toMatchObject([{ sessionId, questions: [{ requestId: first.requestId }] }]);
+  expect(snapshot).toMatchObject({ rows: [{ sessionId, questions: [{ requestId: first.requestId }] }] });
   expect(() => subscriptions.subscribe(root, 'Bob')).toThrow();
-  expect(() => subscriptions.refreshInterpreter(root, 'Bob')).toThrow();
+  expect(() => subscriptions.view(root, 'Bob')).toThrow();
   await expect(subscriptions.answer(root, 'Bob', elsewhere.session.sessionId, other.requestId, { optionIndex: 0 })).rejects.toThrow();
   await expect(subscriptions.answer(root, 'Alice', elsewhere.session.sessionId, other.requestId, { optionIndex: 0 })).rejects.toThrow();
   await subscriptions.answer(root, 'Alice', sessionId, first.requestId, { optionIndex: 0 });
   await expect(first.response).resolves.toBe('A');
-  expect(await subscriptions.refreshInterpreter(root, 'Alice')).toMatchObject([{ sessionId, questions: [] }]);
+  expect(subscriptions.view(root, 'Alice')).toMatchObject({ rows: [{ sessionId, questions: [] }] });
 
   const next = ask(source, 'A new question');
   await sessions.withSessionOperation(root.getSessionId(), async () => {});
@@ -154,7 +329,7 @@ it('delivers to a private interpreter only during its call, including after a qu
   expect(signal.aborted).toBe(false);
   expect(subscriptions.unsubscribe(root)).toBe(true);
   expect(signal.aborted).toBe(true);
-  expect(() => subscriptions.refreshInterpreter(root, 'Alice')).toThrow();
+  expect(() => subscriptions.view(root, 'Alice')).toThrow();
   await expect(subscriptions.answer(root, 'Alice', sessionId, next.requestId, { optionIndex: 1 })).rejects.toThrow();
   ask(source, 'After hanging up');
   await sessions.withSessionOperation(root.getSessionId(), async () => {});

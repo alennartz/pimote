@@ -25,10 +25,7 @@ export type Action =
   | { kind: 'emit_deactivate_request'; sessionId: string; reason?: 'user_hangup' }
 
   // Outbound to speechmux
-  // Only emitted when the lifecycle is `active` (or as a flush-on-open
-  // action emitted during the `activating → active` transition). The
-  // shell unconditionally forwards these to the WS client and crashes
-  // loudly if the client is missing — by construction it should never be.
+  // Application frames wait for ws:opened; abort acknowledgements never queue.
   | { kind: 'send_frame'; frame: OutgoingFrame }
 
   // Agent control

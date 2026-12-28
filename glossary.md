@@ -47,6 +47,9 @@ _Avoid_: session owner
 **Session rotation**:
 A user's open root sessions, with three queues for action: **Done**, then **Waiting**, then **Drafts**, oldest first in each. A session awaiting a human decision or idle after work is Waiting unless it has declared completion. Drafts are sessions where work has not started. Working and parked sessions stay outside those queues.
 
+**Queue focus**:
+The one session a Manager subscription or Voice Interpreter call follows in a user’s rotation. Each subscription has its own focus, independent of browser selection; locks and parking belong to the user.
+
 **Done**:
 The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.
 

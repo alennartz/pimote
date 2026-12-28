@@ -1,10 +1,7 @@
 // Concern C: Walkback / context rewrite reducer.
 //
-// When speechmux signals barge-in (abort or rollback), we mark walkback
-// `pending` with the speak's `targetSpeakToolCallId`. The toolCallId
-// comes from the wire frame's `speak_id` (echoed by speechmux from the
-// chunk that was actively playing) when present; otherwise we fall back
-// to the runtime-tracked `lastEmittedSpeakId`.
+// Only rollback identifies what played. An abort can also arrive over a
+// closing cue, after the caller has already heard the entire reply.
 //
 // On every `sdk:context` event we run `walkBack(...)`:
 //   - idle → just strip trailing aborted-empty assistants.
@@ -32,7 +29,7 @@ export interface WalkbackResult {
 
 /** Context the walkback reducer needs beyond its own state. */
 export interface WalkbackContext {
-  /** Speak whose `end` frame was most recently emitted (back-compat fallback). */
+  /** Speak whose `end` frame was most recently emitted. */
   lastEmittedSpeakId: string | null;
   /** Speak currently mid-stream, if any — the likeliest interrupt target when
    *  the frame omits a speak_id, since it hasn't ended (so isn't lastEmitted). */
@@ -77,15 +74,12 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
         heard_text: heardText,
         kind: f.type === 'rollback' ? 'rollback' : 'abort',
       };
-      const target = resolveTarget((f as { speak_id?: string }).speak_id, ctx);
+      const target = f.type === 'rollback' ? resolveTarget(f.speak_id, ctx) : ctx.currentStreamingSpeakId;
 
       const actions: Array<Action> = [{ kind: 'append_custom_entry', customType: VOICE_INTERRUPT_CUSTOM_TYPE, data }];
 
       if (target === null) {
-        // No target available → can't rewrite. Just record the
-        // interrupt entry; the next sdk:context will only strip
-        // aborted-empty assistants.
-        return { next: { kind: 'idle' }, actions };
+        return { next: prev, actions };
       }
 
       return {

@@ -272,6 +272,7 @@ export function waitForSlotUiResponse(
           questionOptions.choices,
           () => connectedSlotUsers(slot),
           (question) => {
+            slot.sessionState.rotationInputChanged?.();
             for (const observer of slot.observers.values()) {
               sendObserverEvent(slot, observer, { ...requestEvent, question: question.snapshot(observer.username) });
             }

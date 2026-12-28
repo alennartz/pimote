@@ -17,7 +17,7 @@
 // `assistantMessageEvent` that never fires inside `message_update`). The
 // FSM split + correct reset-on-message_start eliminates that bug class.
 
-import type { ExtensionAPI, ExtensionFactory, BeforeAgentStartEvent, ContextEvent, TurnEndEvent } from '@earendil-works/pi-coding-agent';
+import type { ExtensionAPI, ExtensionFactory, BeforeAgentStartEvent, ContextEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import { str } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
@@ -241,18 +241,23 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     };
 
     const dispatch = async (event: FsmEvent): Promise<void> => {
+      if (event.type === 'ws:incoming' && event.frame.type !== 'user') {
+        // A queued steer from before the stop must not unmute this producer.
+        utterances.interruptPlayback();
+      }
       const actions = reduceAndApply(event);
       const generation = callGeneration;
       for (const action of actions) {
         if (generation !== callGeneration) {
           return;
         }
-        if (action.kind === 'open_ws') {
-          // Run speechmux WS connect concurrently with interpreter model setup
-          // and greeting submission so call start doesn't serialize network
-          // connect behind model switching. `open_ws` guards staleness via
-          // `clientGeneration` and routes completion back through `ws:opened`
-          // / `ws:open_failed`.
+        if (action.kind === 'send_frame' && state.message.interrupted && action.frame.type !== 'abort_ack') {
+          // An interrupt can invalidate the rest of a token/end batch or opening flush.
+          return;
+        }
+        if (action.kind === 'open_ws' || action.kind === 'send_frame') {
+          // Open concurrently with model setup. Socket sends are synchronous:
+          // don't yield between frames or between an ack and its history entry.
           void execute(action).catch((error: unknown) => {
             console.warn('[voice] action failed', action.kind, error);
           });
@@ -415,7 +420,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
         }
 
         case 'append_custom_entry': {
-          utterances.interruptPlayback();
           pi.appendEntry(action.customType, action.data);
           return;
         }
@@ -528,6 +532,9 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       // explicit end state because prompt mutations are append-only for cache
       // preservation.
       const { lifecycle } = state;
+      if (lifecycle.kind !== 'dormant' && event.messageType === 'custom') {
+        void dispatch({ type: 'sdk:custom_run' });
+      }
       const prompt = callPrompt({ car: lifecycle.kind !== 'dormant' && !!lifecycle.car, cwd: ctx.cwd, interpreter: !!opts.interpreter });
       applyVoicePromptSection(event.systemPromptOptions.sections, lifecycle.kind, prompt);
     });
@@ -602,34 +609,18 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       }
     });
 
-    pi.on('turn_end', (event: TurnEndEvent) => {
-      if (state.lifecycle.kind === 'dormant') {
-        return;
+    // A tool round ends at turn_end, and even agent_end can be followed by
+    // retries or queued continuations. Only settlement closes the reply.
+    pi.on('agent_settled', () => {
+      if (state.lifecycle.kind !== 'dormant') {
+        void dispatch({ type: 'sdk:agent_settled' });
       }
-      // Route through the FSM so the floor_released frame is buffered when the
-      // greeting turn ends before the WS handshake completes, instead of being
-      // dropped. Only dispatch when the turn actually spoke.
-      let lastSpeakResult: TurnEndEvent['toolResults'][number] | undefined;
-      for (let i = event.toolResults.length - 1; i >= 0; i--) {
-        if (event.toolResults[i].toolName === 'speak') {
-          lastSpeakResult = event.toolResults[i];
-          break;
-        }
-      }
-      if (!lastSpeakResult) {
-        return;
-      }
-      void dispatch({
-        type: 'sdk:turn_end',
-        lastSpeakToolCallId: typeof lastSpeakResult.toolCallId === 'string' ? lastSpeakResult.toolCallId : null,
-      });
     });
 
     pi.on('agent_end', () => {
       if (state.lifecycle.kind === 'dormant') {
         return;
       }
-      // Route through the FSM (same buffering rationale as turn_end).
       // The extension agent_end event carries only { messages } — no error
       // field — so there is never error text to forward here (a failed turn's
       // error surfaces via the assistant message instead).

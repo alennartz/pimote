@@ -110,6 +110,7 @@ export class VoiceCallStore {
   state: VoiceCallState = $state(idleState());
 
   private binding: Promise<PimoteResponse<unknown>> | null = null;
+  private bindId?: string;
   private peer: VoicePeerConnection | null = null;
   private signaling: VoiceSignalingSocket | null = null;
   /** Monotonic per-call token. Bumped on every startCall, and on endCall /
@@ -147,7 +148,8 @@ export class VoiceCallStore {
       }
       this.state.sessionId = sessionId;
 
-      this.binding = this.seams.sendCommand({ type: 'call_bind', id: crypto.randomUUID(), sessionId });
+      this.bindId = crypto.randomUUID();
+      this.binding = this.seams.sendCommand({ type: 'call_bind', id: this.bindId, sessionId });
       const response = await this.binding;
       if (gen !== this.callGen) {
         return;
@@ -207,13 +209,12 @@ export class VoiceCallStore {
     this.teardown();
 
     try {
-      // An unqualified call_end could hang up someone else's call. Wait for
-      // admission and block redial until the old binding is released.
+      // A media failure can race a transfer. Release only our own admitted call.
       if (this.binding && !(await this.binding).success) {
         return;
       }
-      if (sessionId && gen === this.callGen) {
-        await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId });
+      if (sessionId && this.bindId && gen === this.callGen) {
+        await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId, bindId: this.bindId });
       }
     } catch {
       // Disconnect also releases the server-side holder.
@@ -237,6 +238,7 @@ export class VoiceCallStore {
   private finish(error: string | null): void {
     this.callGen++;
     this.binding = null;
+    this.bindId = undefined;
     this.teardown();
     this.state = idleState(error);
   }

@@ -6829,15 +6829,15 @@ describe('call_bind — dormant session reopen', () => {
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });
 
-  it('releases only the matching car bind of this holder, without a delayed call_ended', async () => {
+  it.each([true, false])('releases only the matching bind of this holder, without a delayed call_ended (car: %s)', async (car) => {
     const sessionId = 'session-1';
     const sessions = new Map([[sessionId, createMockSlot({ id: sessionId })]]);
     const { handler, sent, orchestrator } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
-    const bind = (id: string, car: boolean) => handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId, id, car, force: true }));
+    const bind = (id: string) => handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId, id, car, force: true }));
     const release = (bindId: string) => handler.handleMessage(JSON.stringify({ type: 'call_end', sessionId, id: 'end-' + bindId, bindId }));
 
-    await bind('first', true);
-    await bind('second', true);
+    await bind('first');
+    await bind('second');
     await release('first');
     expect(findResponse(sent, 'end-first')?.success).toBe(true);
     expect(orchestrator.isCallActive(sessionId)).toBe(true);
@@ -6846,11 +6846,11 @@ describe('call_bind — dormant session reopen', () => {
     expect(findResponse(sent, 'end-second')?.success).toBe(true);
     expect(orchestrator.isCallActive(sessionId)).toBe(false);
 
-    await bind('web', false);
-    await release('web');
-    expect(orchestrator.isCallActive(sessionId)).toBe(true);
-
-    await orchestrator.bindCall({ sessionId, clientId: 'another-client', force: true, car: true, bindId: 'third' });
+    expect(findEvents(sent, 'call_ended')).toHaveLength(0);
+    await bind('handset');
+    await orchestrator.bindCall({ sessionId, clientId: 'another-client', force: true, car, bindId: 'third' });
+    sent.length = 0;
+    await release('handset');
     await release('third');
     expect(orchestrator.callHolder.get(sessionId)).toBe('another-client');
     expect(findEvents(sent, 'call_ended')).toHaveLength(0);

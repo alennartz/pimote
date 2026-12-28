@@ -203,7 +203,7 @@ export interface ManagerToolContext {
   completion?: CompletionPort;
   queue?: {
     peers?: QueuePeers;
-    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'refreshInterpreter' | 'unsubscribe' | 'readSession' | 'answer'>;
+    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'view' | 'unsubscribe' | 'readSession' | 'answer'>;
     listUsers(): Array<{ username: string; connected: boolean }>;
     close(username: string, sessionId: string): Promise<boolean>;
     rotation: Pick<Rotation, 'workRows' | 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;

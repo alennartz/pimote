@@ -1,7 +1,8 @@
+import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import { Value } from 'typebox/value';
 import { isPimoteCommandEnvelope } from '../../../shared/dist/index.js';
-import type { QuestionVote, SessionMessageDetails } from '../../../shared/dist/index.js';
+import type { QuestionVote } from '../../../shared/dist/index.js';
 import { serveQueueAction } from '../manager/queue-actions.js';
 import type { ManagerToolContext } from '../manager/types.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
@@ -16,7 +17,7 @@ const vote = T.Union([
   T.Object({ customAnswer: text }, { additionalProperties: false }),
 ]);
 const commandSchema = T.Union([
-  T.Object({ type: T.Literal('snapshot') }),
+  T.Object({ type: T.Literal('snapshot'), focused: T.Optional(T.Boolean()) }),
   T.Object({ type: T.Literal('start'), workspacePath: text, firstMessage: T.Optional(text) }),
   T.Object({ type: T.Literal('member'), sessionId: text }),
   T.Object({ type: T.Literal('read'), sessionId: text, limit: T.Integer({ minimum: 1, maximum: 30 }) }),
@@ -33,11 +34,15 @@ const rows = T.Array(
     phase,
     since: T.Number(),
     parked: T.Boolean(),
+    locked: T.Optional(T.Boolean()),
     message: T.Optional(T.String()),
     questions: T.Array(question),
   }),
 );
+type Entry = T.Static<typeof rows>[number];
 const change = T.Union([
+  T.Object({ type: T.Literal('delta'), rows, removed: T.Array(text) }),
+  T.Object({ type: T.Literal('unlock'), sessionId: text }),
   T.Object({ type: T.Literal('withdraw'), key: text }),
   T.Object({ type: T.Literal('update'), key: text, phase, body: T.String(), sender: T.Object({ sessionId: text, sessionName: T.Optional(T.String()), workspacePath: text }) }),
 ]);
@@ -60,18 +65,46 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
       const path = subscriptions.openPath(user, id);
       return !!path && shared(path);
     }
-    const feed = subscriptions.follow(user, shared, (key, sender, phase, body, cancellation) => {
-      notify({ type: 'update', key, sender, phase, body });
-      cancellation.addEventListener(
-        'abort',
-        () => {
-          if (!signal.aborted) {
-            notify({ type: 'withdraw', key });
-          }
-        },
-        { once: true },
-      );
+    let previous = new Map<string, Entry>();
+    let focused = false;
+    function snapshot() {
+      const current = feed.snapshot();
+      previous = new Map(current.map((row) => [row.sessionId, row]));
+      return current;
+    }
+    function refresh() {
+      const before = previous;
+      const current = snapshot();
+      const changed = current.filter((row) => !isDeepStrictEqual(before.get(row.sessionId), row));
+      const removed = [...before.keys()].filter((id) => !previous.has(id));
+      if (focused) {
+        if (changed.length || removed.length) {
+          notify({ type: 'delta', rows: changed, removed });
+        }
+        return;
+      }
+      // Older callers understand only individual actionable notices.
+      for (const key of removed) {
+        notify({ type: 'withdraw', key });
+      }
+      for (const row of changed) {
+        const key = row.sessionId;
+        const question = row.questions.find((item) => !item.ownVote);
+        const body = question ? `ask_user: ${JSON.stringify(question)}` : row.message;
+        if (row.parked || !body) {
+          notify({ type: 'withdraw', key });
+        } else if (before.get(key)?.parked || before.get(key)?.message !== row.message || before.get(key)?.questions[0]?.requestId !== question?.requestId) {
+          const sender = { sessionId: key, sessionName: row.name, workspacePath: row.workspacePath };
+          notify({ type: 'update', key, sender, phase: row.phase, body });
+        }
+      }
+    }
+    const feed = subscriptions.follow(user, shared, refresh, (sessionId) => {
+      if (focused) {
+        notify({ type: 'unlock', sessionId });
+      }
     });
+    snapshot();
     function requireProject(path: string) {
       const primary = (workspace: string) => context.taskWorkspaces?.primaryFor(workspace) ?? workspace;
       const project = primary(path);
@@ -94,7 +127,8 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
         return serveQueueAction(context, user, command, visible);
       }
       if (command.type === 'snapshot') {
-        return feed.snapshot();
+        focused = !!command.focused;
+        return snapshot();
       }
       if (command.type === 'start') {
         requireProject(command.workspacePath);
@@ -119,6 +153,7 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
           if (!reply.success) {
             throw new Error(reply.error ?? 'Message not delivered.');
           }
+          await feed.sent(id).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
           return reply.data;
         }
       }
@@ -139,51 +174,77 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
   };
 }
 
-/** One call's peer watches. Only actionable notices travel unsolicited; history is always pulled. */
+/** Keep each origin's latest visible rows; the caller selects across the combined rotation. */
 export class RemoteQueue {
   readonly peers: QueuePeers;
-  private readonly notices = new Map<string, Map<string, AbortController>>();
+  readonly ready: Promise<Array<void>>;
+  private readonly entries = new Map<string, Map<string, Entry>>();
+  private readonly loading = new Map<string, symbol>();
 
   constructor(
     private readonly link: QueueLink,
     username: string,
     id: string,
-    deliver: (sender: SessionMessageDetails, phase: string, body: string, signal: AbortSignal) => Promise<void>,
+    private readonly changed: () => void,
+    unlocked: (sessionId: string) => void,
   ) {
     this.peers = link.follow(username, id, (origin, event) => {
       if (event === undefined) {
-        this.withdraw(origin);
+        this.entries.delete(origin);
+        this.loading.delete(origin);
+        if (this.peers.origins().includes(origin)) {
+          void this.load(origin);
+        }
+        changed();
         return;
       }
       if (!Value.Check(change, event)) {
         return;
       }
-      const notices = this.notices.get(origin) ?? new Map<string, AbortController>();
-      notices.get(event.key)?.abort();
-      notices.delete(event.key);
-      if (event.type === 'withdraw' || originOf(event.sender.sessionId) !== origin) {
+      if (event.type === 'unlock') {
+        if (originOf(event.sessionId) === origin) {
+          unlocked(event.sessionId);
+        }
         return;
       }
-      const cancellation = new AbortController();
-      notices.set(event.key, cancellation);
-      this.notices.set(origin, notices);
-      const sender = { ...event.sender, workspacePath: qualifyPath(origin, event.sender.workspacePath) };
-      void deliver(sender, event.phase, `Server: ${JSON.stringify(link.displayName(origin))}\n${event.body}`, cancellation.signal);
+      if (event.type !== 'delta') {
+        // Legacy watches send only notice/withdraw, not the updated queue row.
+        void this.load(origin);
+        return;
+      }
+      const entries = this.entries.get(origin);
+      if (!entries) {
+        void this.load(origin);
+        return;
+      }
+      for (const key of event.removed) {
+        entries.delete(key);
+      }
+      for (const row of event.rows) {
+        if (originOf(row.sessionId) === origin) {
+          entries.set(row.sessionId, row);
+        }
+      }
+      changed();
     });
+    this.ready = Promise.all(this.peers.origins().map((origin) => this.load(origin)));
   }
 
-  private withdraw(origin: string) {
-    for (const notice of this.notices.get(origin)?.values() ?? []) {
-      notice.abort();
-    }
-    this.notices.delete(origin);
+  rows() {
+    return [...this.entries].flatMap(([origin, entries]) =>
+      [...entries.values()].map((row) => ({
+        ...row,
+        locked: !!row.locked,
+        serverName: this.link.displayName(origin),
+        workspacePath: qualifyPath(origin, row.workspacePath),
+      })),
+    );
   }
 
   close() {
+    this.loading.clear();
+    this.entries.clear();
     this.peers.close();
-    for (const origin of this.notices.keys()) {
-      this.withdraw(origin);
-    }
   }
 
   private async request(origin: string, command: unknown) {
@@ -194,24 +255,25 @@ export class RemoteQueue {
     return reply.data;
   }
 
-  async snapshot() {
-    const contributions = await Promise.all(
-      this.peers.origins().map(async (origin) => {
-        try {
-          const data = await this.request(origin, { type: 'snapshot' });
-          if (!Value.Check(rows, data)) {
-            throw new Error('Invalid queue snapshot.');
-          }
-          return data
-            .filter((row) => originOf(row.sessionId) === origin)
-            .map((row) => ({ ...row, serverName: this.link.displayName(origin), workspacePath: qualifyPath(origin, row.workspacePath) }));
-        } catch (error) {
-          console.warn('[voice] Queue unavailable:', origin, error);
-          return [];
-        }
-      }),
-    );
-    return contributions.flat();
+  private async load(origin: string) {
+    const request = Symbol();
+    this.loading.set(origin, request);
+    try {
+      const data = await this.request(origin, { type: 'snapshot', focused: true });
+      if (!Value.Check(rows, data)) {
+        throw new Error('Invalid queue snapshot.');
+      }
+      if (this.loading.get(origin) === request) {
+        this.entries.set(origin, new Map(data.filter((row) => originOf(row.sessionId) === origin).map((row) => [row.sessionId, row])));
+        this.changed();
+      }
+    } catch (error) {
+      if (this.loading.get(origin) === request) {
+        this.entries.delete(origin);
+        this.changed();
+        console.warn('[voice] Queue unavailable:', origin, error);
+      }
+    }
   }
 
   async read(origin: string, sessionId: string, limit: number) {

@@ -138,7 +138,7 @@ class CallDialerTest {
             runCurrent()
             val end = calls.ws.sent.last() as CallEndCommand
             assertEquals("private", end.sessionId)
-            if (car) assertEquals(binding.id, end.bindId)
+            assertEquals(binding.id, end.bindId)
         }
     }
 

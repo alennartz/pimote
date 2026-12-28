@@ -1539,10 +1539,10 @@ export class WsHandler {
               clientId: this.clientId,
               username: this.user,
               force: command.force ?? false,
+              bindId: command.id,
             };
             if (command.car === true) {
               bind.car = true;
-              bind.bindId = command.id;
             }
             const data = reopenResult?.slot
               ? await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, reopenResult.slot.workspacePath, () => voiceOrchestrator.bindCall(bind))

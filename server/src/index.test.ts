@@ -801,6 +801,8 @@ describe('main — manager toolset port wiring', () => {
         'pimote_list_users',
         'pimote_get_rotation',
         'pimote_subscribe_work_queue',
+        'pimote_peek_session',
+        'pimote_switch_session',
         'pimote_unsubscribe_work_queue',
         'pimote_answer_question',
         'pimote_read_session',

@@ -50,6 +50,7 @@ export type Event =
 
   // SDK message lifecycle
   | { type: 'sdk:voice_input_delivered' }
+  | { type: 'sdk:custom_run' }
   // We only need `message_start` to reset per-message streaming state.
   // The previous design also captured every `message_update` for use as
   // a walkback substrate — that's gone; walkback now operates directly
@@ -61,13 +62,8 @@ export type Event =
   | { type: 'sdk:toolcall_delta'; contentIndex: number; delta: string; partial: PartialAssistantMessage }
   | { type: 'sdk:toolcall_end'; contentIndex: number; toolCall: ToolCallEnded }
 
-  // SDK turn / agent lifecycle
-  // Routed through the FSM (rather than sent directly from the shell) so the
-  // floor-release / error frames go through the same activating-phase buffer
-  // as token/end frames. `lastSpeakToolCallId` is null when the turn spoke but
-  // the speak result carried no id; the shell only dispatches turn_end when a
-  // speak result existed.
-  | { type: 'sdk:turn_end'; lastSpeakToolCallId: string | null }
+  // SDK agent lifecycle
+  | { type: 'sdk:agent_settled' }
   | { type: 'sdk:agent_end'; error: string | null }
 
   // SDK context rewrite hook

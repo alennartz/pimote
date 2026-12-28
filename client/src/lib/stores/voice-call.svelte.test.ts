@@ -159,7 +159,7 @@ describe('Voice Interpreter calls', () => {
       { type: 'open_voice_interpreter', id: expect.any(String) },
       { type: 'call_bind', id: expect.any(String), sessionId: 's-1' },
       { type: 'call_abort', id: expect.any(String), sessionId: 's-1' },
-      { type: 'call_end', id: expect.any(String), sessionId: 's-1' },
+      { type: 'call_end', id: expect.any(String), sessionId: 's-1', bindId: send.mock.calls[1][0].id },
     ]);
   });
 

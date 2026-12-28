@@ -331,6 +331,7 @@ export async function main(options: StartOptions = {}) {
       },
     },
     (message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message),
+    (root, sessionId) => subscriptions.sent(root, sessionId),
   );
   const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
     delivery,
@@ -446,12 +447,10 @@ export async function main(options: StartOptions = {}) {
       return !!slot && sessionManager.requiresAbort(slot);
     },
     participants: (ids) => WsHandler.rotationParticipants(clientRegistryRef.current, ids),
-    hasPeer: (user) => WsHandler.hasPeer(clientRegistryRef.current, user),
+    hasPeer: (user): boolean => WsHandler.hasPeer(clientRegistryRef.current, user) || subscriptions.hasPeer(user),
     emit: (user, event) => {
       WsHandler.sendToUser(clientRegistryRef.current, user, event);
-      if (event.type === 'rotation_changed') {
-        subscriptions.refresh(user);
-      }
+      subscriptions.onRotation(user, event);
     },
     cleanup: new RotationCleanup({
       tasks: taskWorkspaces,
