@@ -71,7 +71,7 @@ export interface VoiceOrchestratorOptions {
 export class VoiceOrchestrator {
   /** Active call holder per session. */
   readonly callHolder = new Map<string, string>();
-  /** Active sessions, with the originating bind id for guarded car call release. */
+  /** Active sessions, with the originating bind id for guarded call release. */
   private readonly activeCalls = new Map<string, string | undefined>();
   /** Per-session unsubscribe fns for extension-initiated deactivations. */
   private readonly deactivateUnsubs = new Map<string, () => void>();
@@ -170,7 +170,7 @@ export class VoiceOrchestrator {
         this.handleExtensionDeactivated(args.sessionId, hangup ? 'user_hangup' : 'error');
       }),
     );
-    this.activeCalls.set(args.sessionId, car ? args.bindId : undefined);
+    this.activeCalls.set(args.sessionId, args.bindId);
     this.callHolder.set(args.sessionId, args.clientId);
 
     const activate: VoiceActivateMessage = {

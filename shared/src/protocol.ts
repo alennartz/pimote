@@ -1452,7 +1452,7 @@ export interface CallEndCommand extends CommandBase {
   type: 'call_end';
   id: string;
   sessionId: string;
-  /** Release only this client's matching car call_bind id. Always acknowledged without a call_ended event. */
+  /** Release only this client's matching call_bind id. Always acknowledged without a call_ended event. */
   bindId?: string;
 }
 

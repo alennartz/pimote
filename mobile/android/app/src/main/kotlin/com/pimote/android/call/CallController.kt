@@ -233,7 +233,7 @@ class CallControllerImpl(
             if (result.success && result.data != null) {
                 synchronized(this) {
                     if (current !== call) {
-                        if (call.car || current?.sessionId != id) release(command)
+                        release(command)
                         return null
                     }
                     call.binding = command
@@ -255,16 +255,14 @@ class CallControllerImpl(
     private fun release(binding: CallBindCommand) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatching {
-                val guard = binding.id.takeIf { binding.car == true }
-                // The WebRTC leg can outlive a cellular handoff. Only guarded releases
-                // are safe to defer past a reconnect or another call on this session.
-                if (guard != null && wsClient.state.value != WsState.Connected) {
+                // The WebRTC leg can outlive a cellular handoff or a transfer.
+                if (wsClient.state.value != WsState.Connected) {
                     val ready = withTimeoutOrNull(30_000) {
                         wsClient.state.first { it == WsState.Connected || it == WsState.Disconnected }
                     }
                     if (ready != WsState.Connected) return@launch
                 }
-                wsClient.send(CallEndCommand(newId(), binding.sessionId, bindId = guard))
+                wsClient.send(CallEndCommand(newId(), binding.sessionId, bindId = binding.id))
             }.onFailure { L.w("Call", "Could not release voice call", it) }
         }
     }
