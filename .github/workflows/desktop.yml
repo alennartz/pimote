@@ -38,7 +38,10 @@ jobs:
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
       - name: Install Inno Setup
         if: runner.os == 'Windows'
-        run: choco install innosetup --version=6.4.3 --yes --no-progress
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --version=6.4.3 --yes --no-progress
+          }
       - run: npm --prefix desktop run build
         id: bundle
         if: ${{ !cancelled() && steps.check.outcome == 'success' }}
