@@ -51,10 +51,15 @@ import kotlinx.coroutines.launch
 
 private sealed interface WebLaunch {
     data class Opening(val target: PhoneTarget?, val external: Boolean) : WebLaunch
-    data object Launched : WebLaunch
+    class Launched : WebLaunch {
+        var integrated = false
+    }
 }
 
-class MainActivity : ComponentActivity() {
+// A distinct component lets CLEAR_TOP return to the launcher below the old browser.
+class PhoneMenuActivity : MainActivity()
+
+open class MainActivity : ComponentActivity() {
     private val app get() = pimoteContainer
     private val signIn by viewModels<PhoneSignIn> { viewModelFactory { initializer { PhoneSignIn(app) } } }
     private val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
@@ -104,9 +109,15 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        // Keep the menu out of the browser's entrance transition. Only returning reveals it.
-        if (web == WebLaunch.Launched) web = null
-        app.nativePush.refresh()
+        app.nativePush.resume()
+        val returning = web as? WebLaunch.Launched
+        if (returning != null) {
+            if (returning.integrated && intent.action == Intent.ACTION_MAIN) {
+                finish()
+                return
+            }
+            web = null
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -160,8 +171,10 @@ class MainActivity : ComponentActivity() {
             contacts = false
             web = WebLaunch.Opening(target, external)
             signIn.beforeOpen(server, restored, ::supportsSignIn)
-            val launched = (!external && openTrustedWebActivity(target.url)) || lifecycle.withResumed { browser(target.url) }
-            web = if (launched) WebLaunch.Launched else null
+            val launch = WebLaunch.Launched()
+            val launched = (!external && openTrustedWebActivity(target.url, server = server) { launch.integrated = true }) ||
+                lifecycle.withResumed { browser(target.url) }
+            web = if (launched) launch else null
         }
     }
 
@@ -202,16 +215,24 @@ class MainActivity : ComponentActivity() {
                     BackHandler(onBack = ::cancelOpening)
                     var slow by remember { mutableStateOf(false) }
                     LaunchedEffect(Unit) { delay(700); slow = true }
-                    if (slow && launch != WebLaunch.Launched) CircularProgressIndicator(Modifier.align(Alignment.Center))
+                    if (slow && launch !is WebLaunch.Launched) CircularProgressIndicator(Modifier.align(Alignment.Center))
                     return@Box
                 }
                 if (loaded) {
                     PhoneMenu(
                         app = app,
+                        entry = if (this@MainActivity is PhoneMenuActivity) intent.phoneMenuEntry() else null,
                         callsOpen = contacts && current?.hasRequiredGrant(grants) == true,
                         closeCalls = { contacts = false },
                         signIn = signIn,
-                        onOpen = { server -> openWeb(server.home()) },
+                        onOpen = { server ->
+                            if (this@MainActivity is PhoneMenuActivity && intent.phoneMenuEntry()?.destination == PhoneMenuDestination.Servers) {
+                                // Replace the old server's tab, not another tab above its switcher.
+                                startActivity(Intent(this@MainActivity, MainActivity::class.java)
+                                    .setAction(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                                    .addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+                            } else openWeb(server.home())
+                        },
                         onDrive = { drive = true; requestCallPermissions() },
                         onCalls = { contacts = true; requestCallPermissions() },
                         onBrowser = { server -> openWeb(server.home(), external = true) },

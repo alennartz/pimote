@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { fromStore, writable } from 'svelte/store';
 import type { GlobalSettingsFile } from '@pimote/shared';
 import { defaultAdvanceDelay } from '@pimote/shared';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
@@ -13,6 +14,8 @@ import { connection } from '../stores/connection.svelte.js';
 import { sessionRegistry } from '../stores/session-registry.svelte.js';
 import { handleError } from '../../hooks.client.js';
 import { clearBrowserError } from '../browser-error-report.js';
+import { phone } from '../phone.svelte.js';
+import type { PhoneSettings } from '../phone-settings.js';
 
 import { goto } from '$app/navigation';
 import { page } from '$app/state';
@@ -150,6 +153,78 @@ async function choose(label: string, value: string) {
   item.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse' }));
   await tick();
 }
+
+describe('Android settings', () => {
+  const device: PhoneSettings = {
+    user: 'default',
+    current: true,
+    access: 'network',
+    notifications: false,
+    permission: false,
+    notificationStatus: 'Off',
+    watch: 'Watch connected',
+  };
+
+  const snapshot = fromStore(writable<PhoneSettings | null>(null));
+  beforeEach(() => {
+    const settings = vi.spyOn(phone, 'settings', 'get').mockImplementation(() => snapshot.current);
+    const open = vi.spyOn(phone, 'open').mockReturnValue(true);
+    return () => {
+      settings.mockRestore();
+      open.mockRestore();
+      snapshot.current = null;
+    };
+  });
+
+  it('only offers phone settings in a connected app and follows Android’s notification state without saving a web draft', async () => {
+    const store = await render('mobile');
+    await store.loadManifest();
+    expect(document.querySelector('[aria-label="This phone"]')).toBeNull();
+    snapshot.current = device;
+    await fill('Search settings', 'watch');
+    await choosePane('This phone');
+    expect(document.querySelector('header')?.textContent).not.toContain('Save');
+    expect(button('Android notification settings').textContent).toContain('Not allowed');
+    button('Session alerts').click();
+    expect(phone.open).toHaveBeenCalledWith('settings.notifications', { enabled: true });
+    await tick();
+    expect(button('Session alerts').getAttribute('aria-checked')).toBe('false');
+    snapshot.current = { ...device, notifications: true, permission: true, notificationStatus: 'Subscribed' };
+    await tick();
+    expect(button('Session alerts').getAttribute('aria-checked')).toBe('true');
+    expect(document.body.textContent).toContain('Subscribed');
+    expect(button('Watch').textContent).toContain(device.watch);
+    button('Android notification settings').click();
+    button('Watch').click();
+    button('Drive').click();
+    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.permission', 'settings.watch', 'settings.drive']));
+    expect(store.hasDirtyDrafts()).toBe(false);
+    snapshot.current = null;
+    await vi.waitFor(() => expect(button('User')).toBeTruthy());
+    expect(document.querySelector('[aria-label="This phone"]')).toBeNull();
+  });
+
+  it('keeps server and sign-in actions available when profiles differ or access expires', async () => {
+    snapshot.current = { ...device, user: 'other' };
+    const store = await render('mobile');
+    await store.loadManifest();
+    await choosePane('This phone');
+    expect(document.body.textContent).toContain('other');
+    expect(button('Session alerts').disabled).toBe(true);
+    expect(document.querySelector('[aria-label="Drive"]')).toBeNull();
+    button('Servers and profiles').click();
+    snapshot.current = { ...device, access: 'signedOut', notifications: true };
+    await tick();
+    button('Session alerts').click();
+    expect(phone.open).toHaveBeenCalledWith('settings.notifications', { enabled: false });
+    snapshot.current = { ...device, access: 'signedOut' };
+    await tick();
+    expect(button('Session alerts').disabled).toBe(true);
+    expect(document.querySelector('[aria-label="Watch"]')).toBeNull();
+    button('Calls and alerts').click();
+    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.servers', 'settings.profile']));
+  });
+});
 
 describe('Settings dialog rendering', () => {
   it('saves only edited Pimote fields and keeps other values intact when switching views', async () => {

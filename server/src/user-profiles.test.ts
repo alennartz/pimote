@@ -65,7 +65,9 @@ describe('UserProfiles — notifications', () => {
     const clock = vi.spyOn(Date, 'now').mockReturnValue(Date.now());
     onTestFinished(() => clock.mockRestore());
     const changes: Array<NotificationStateEvent> = [];
+    const removals: Array<NotificationStateEvent> = [];
     profiles.onNotificationChange = (state) => changes.push(state);
+    profiles.onNotificationRemoval = (state) => removals.push(state);
 
     const stale = profiles.notificationState('alice');
     const first = record(profiles, 's1', 'idle');
@@ -73,10 +75,14 @@ describe('UserProfiles — notifications', () => {
     expect(changes.map((state) => state.user).sort()).toEqual(['alice', 'bob']);
     expect(changes[0].version).toBeGreaterThan(first.notificationId);
     expect(changes[1].version).toBeGreaterThan(changes[0].version);
+    expect(removals).toEqual([]);
     const latest = record(profiles, 's1', 'idle');
     expect(latest.notificationId).toBeGreaterThan(changes[1].version);
     expect(changes[0].pending).toEqual([first]);
+    expect(removals).toEqual(changes.slice(2));
+    expect(removals[0].pending).toEqual([latest]);
     changes.length = 0;
+    removals.length = 0;
 
     profiles.acknowledgeNotification('alice', 's1', first.notificationId);
     profiles.acknowledgeNotification('alice', 's2', latest.notificationId);
@@ -84,8 +90,38 @@ describe('UserProfiles — notifications', () => {
     profiles.acknowledgeNotification('alice', 's1', latest.notificationId);
     expect(changes).toMatchObject([{ type: 'notification_state', user: 'alice', pending: [] }]);
     expect(profiles.notificationState('bob').pending).toEqual([latest]);
-    await profiles.unlinkAll('s1');
+    await profiles.unlinkAll('s1', 'archive');
     expect(changes[1]).toMatchObject({ user: 'bob', pending: [] });
+    expect(removals).toEqual(changes);
+  });
+
+  it('retires only the resumed session’s completion for all holders, including across restart', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('alice', S2);
+    await profiles.link('bob', S1);
+    const other = record(profiles, 's2', 'idle');
+    const idle = record(profiles, 's1', 'idle');
+    const question = record(profiles, 's1', 'interaction', 'q');
+    const download = record(profiles, 's1', 'download', 'd');
+    const restarted = new UserProfiles(storePath());
+    await vi.waitFor(async () => {
+      await restarted.load();
+      expect(restarted.notificationState('bob').pending).toEqual([idle]);
+    });
+
+    const removals: Array<NotificationStateEvent> = [];
+    profiles.onNotificationRemoval = (state) => removals.push(state);
+    profiles.invalidateIdle('s1');
+    profiles.invalidateIdle('s1');
+    expect(removals).toHaveLength(2);
+    expect(removals.find(({ user }) => user === 'alice')?.pending).toEqual([other, question, download]);
+    expect(removals.find(({ user }) => user === 'bob')?.pending).toEqual([question, download]);
+    await vi.waitFor(async () => {
+      await restarted.load();
+      expect(restarted.notificationState('alice').pending).toEqual([other]);
+      expect(restarted.notificationState('bob').pending).toEqual([]);
+    });
   });
 
   it('resolves live items by session, reason and item for all holders, not by idle acknowledgement', async () => {
@@ -99,7 +135,9 @@ describe('UserProfiles — notifications', () => {
     record(profiles, 's1', 'download', 'two');
     const other = record(profiles, 's2', 'interaction', 'one');
     const changed = vi.fn();
+    const removed = vi.fn();
     profiles.onNotificationChange = changed;
+    profiles.onNotificationRemoval = removed;
     profiles.acknowledgeNotification('alice', 's1', question.notificationId);
     expect(changed).not.toHaveBeenCalled();
     profiles.retainDownloads('s1', new Set(['one']));
@@ -113,6 +151,7 @@ describe('UserProfiles — notifications', () => {
     await profiles.gc(new Set(['s1']));
     expect(profiles.notificationState('alice').pending).toEqual([]);
     expect(profiles.notificationState('bob').pending).toEqual([download]);
+    expect(removed.mock.calls).toEqual(changed.mock.calls);
   });
 
   it('persists only idle notifications and their acknowledgement across restarts', async () => {

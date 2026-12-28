@@ -36,7 +36,8 @@ class AndroidShortcutManagerFacade(
 
     override fun getMaxShortcutCountPerActivity(): Int {
         val v = ShortcutManagerCompat.getMaxShortcutCountPerActivity(context)
-        return if (v < 2) FALLBACK_MAX else v
+        // The phone settings shortcut shares the launcher's budget with App Actions.
+        return (if (v < 2) FALLBACK_MAX else v) - 1
     }
 
     override fun setDynamicShortcuts(shortcuts: List<DesiredShortcut>) {

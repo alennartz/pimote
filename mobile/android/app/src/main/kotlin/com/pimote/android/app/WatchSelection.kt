@@ -70,11 +70,12 @@ internal fun watchPreviews(config: Settings.Config, cards: List<AlertCard>): Str
     var remaining = 80_000
     for (card in cards.sortedByDescending { it.latest.key.id }) {
         val item = card.latest
-        if (card.serverId != config.id || item.key.reason == "download") continue
+        if (card.serverId != config.id || item.key.reason == "download" || card.expiresAt <= System.currentTimeMillis()) continue
         val preview = JSONObject()
             .put("token", item.token).put("uri", watchIntent(config, item.key).dataString)
             .put("title", card.title.take(100)).put("body", card.body.take(300))
-            .put("summary", card.summary)
+            .put("summary", card.summary).put("sentAt", item.sentAt).put("expiresAt", card.expiresAt)
+        if (card.summary) preview.put("members", JSONArray(card.members.map { it.token }))
         remaining -= preview.toString().toByteArray().size + 1
         if (remaining < 0) break
         payload.put(preview)
@@ -89,7 +90,10 @@ internal class WatchSync(
     private val ready = MutableStateFlow(prefs.getString("ready", null))
     private data class Snapshot(val connection: WatchSelection, val revision: Long, val alerts: Boolean, val previews: String)
     private val refresh = MutableStateFlow(0L)
-    private val report = MutableStateFlow<String?>(null)
+    data class Report(private val serverId: String, private val message: String) {
+        fun forServer(id: String) = message.takeIf { serverId == id }
+    }
+    private val report = MutableStateFlow<Report?>(null)
     val status = report.asStateFlow()
     @Volatile private var selected: WatchSelection? = null
 
@@ -124,7 +128,7 @@ internal class WatchSync(
                 }
                 try {
                     if (GoogleApiAvailability.getInstance().isGooglePlayServicesAvailable(context) != ConnectionResult.SUCCESS) {
-                        report.value = "Watch sync requires Google Play services"
+                        report.value = Report(selection.id, "Watch sync requires Google Play services")
                         return@collect
                     }
                     val sent = Wearable.getDataClient(context).putDataItem(data.asPutDataRequest().setUrgent())
@@ -132,7 +136,7 @@ internal class WatchSync(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    report.value = "Watch sync unavailable"
+                    report.value = Report(selection.id, "Watch sync unavailable")
                 }
             }
         }
@@ -152,12 +156,13 @@ internal class WatchSync(
             prefs.edit().putString("ready", id).apply()
             ready.value = id
         }
-        report.value = when (status) {
+        val message = when (status) {
             "ready" -> "Watch connected"
             "sign-in" -> "Check sign-in on this phone"
-            "received" -> report.value?.takeUnless { it == "Watch sync unavailable" } ?: "Watch synced"
+            "received" -> report.value?.forServer(selection.id)?.takeUnless { it == "Watch sync unavailable" } ?: "Watch synced"
             else -> return
         }
+        report.value = Report(selection.id, message)
     }
 }
 

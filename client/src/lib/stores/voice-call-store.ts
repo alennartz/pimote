@@ -1,12 +1,9 @@
-// Global `VoiceCallStore` instance + event routing.
-//
-// Instantiates a single VoiceCallStore backed by real browser seams and
-// subscribes it to pimote WS voice events (call_ready / call_ended /
-// call_status).
+// Only the browser call owns the page's WebRTC peer and WebSocket events.
 
 import type { PimoteEvent } from '@pimote/shared';
 import type { VoiceCallSeams } from './voice-call.svelte.js';
 import { VoiceCallStore } from './voice-call.svelte.js';
+import { VoiceCallControls } from './voice-call-controls.svelte.js';
 import { connection } from './connection.svelte.js';
 import { abortSession } from './session-registry.svelte.js';
 
@@ -25,12 +22,12 @@ function ensureSeams(): Promise<MediaSeams> {
     .then((module) => {
       const seams = module.createBrowserVoiceCallSeams({
         onPeerReady() {
-          const { sessionId } = voiceCallStore.state;
+          const { sessionId } = browserCall.state;
           if (sessionId) {
-            voiceCallStore.handleServerEvent({ type: 'call_ready', sessionId });
+            browserCall.handleServerEvent({ type: 'call_ready', sessionId });
           }
         },
-        onPeerFailure: () => void voiceCallStore.mediaFailed(),
+        onPeerFailure: () => void browserCall.mediaFailed(),
       });
       realSeams = seams;
       return seams;
@@ -69,8 +66,9 @@ const voiceSeams: VoiceCallSeams = {
   now: () => realSeams?.now?.() ?? Date.now(),
 };
 
-export const voiceCallStore = new VoiceCallStore({ ...voiceSeams, abortSession });
-connection.onDisconnect(() => voiceCallStore.disconnect());
+const browserCall = new VoiceCallStore({ ...voiceSeams, abortSession });
+export const voiceCallStore = new VoiceCallControls(browserCall, abortSession);
+connection.onDisconnect(() => browserCall.disconnect());
 
 /** Inbound peer audio level (0..1) for the calling-mode pulse animation.
  *  Returns 0 when no analyser is attached. */
@@ -82,7 +80,7 @@ export function getRemoteAudioLevel(): number {
 // for the lifetime of the app.
 connection.onEvent((event: PimoteEvent) => {
   if (event.type === 'call_ready' || event.type === 'call_ended' || event.type === 'call_status') {
-    voiceCallStore.handleServerEvent(event);
+    browserCall.handleServerEvent(event);
     return;
   }
 });

@@ -1,7 +1,8 @@
 /// <reference lib="webworker" />
 
 import { clientsClaim } from 'workbox-core';
-import { isNotificationState, NotificationTray } from './lib/notification-tray.js';
+import { isNotificationSnapshot, isNotificationState, NotificationTray } from './lib/notification-tray.js';
+import type { NotificationSnapshot } from './lib/notification-tray.js';
 import { planDownloadPushDelivery } from './lib/download-push.js';
 import type { DownloadPushPayload } from './lib/download-push.js';
 
@@ -22,9 +23,10 @@ const tray = new NotificationTray(self.registration);
 // SW has an accurate picture. Default to false (show notification) if the SW
 // restarts and loses state — that's the safe fallback.
 const isWindows = /Windows/.test(self.navigator.userAgent);
-let clientHasFocus = false;
 
 interface ClientFocusState {
+  user: string;
+  viewedSessionId: string | null;
   hasFocus: boolean;
   connectionReady: boolean;
   subscribedSessionIds: Array<string>;
@@ -34,7 +36,16 @@ interface ClientFocusState {
 // tab is subscribed and healthy, and a download push must only be suppressed
 // when the focused client can actually receive that session's live event.
 const clientFocusStates = new Map<string, ClientFocusState>();
-let lastFocusState: ClientFocusState | null = null;
+
+function pruneExpired(event: ExtendableEvent) {
+  const task = tray.pruneIfDue();
+  if (task) {
+    event.waitUntil(task);
+  }
+}
+
+self.addEventListener('activate', pruneExpired);
+self.addEventListener('notificationclose', pruneExpired);
 
 self.addEventListener('message', (event) => {
   const data: unknown = event.data;
@@ -42,21 +53,24 @@ self.addEventListener('message', (event) => {
     event.waitUntil(tray.reconcile(data));
     return;
   }
+  pruneExpired(event);
   if (isFocusStateMessageCandidate(data) && 'type' in data && data.type === 'focus_state') {
-    const state: ClientFocusState = {
+    const source = event.source;
+    if (!source || !('id' in source) || typeof source.id !== 'string') {
+      return;
+    }
+    if (typeof data.user !== 'string') {
+      clientFocusStates.delete(source.id);
+      return;
+    }
+    clientFocusStates.set(source.id, {
+      user: data.user,
+      viewedSessionId: typeof data.viewedSessionId === 'string' ? data.viewedSessionId : null,
       hasFocus: data.hasFocus === true,
       connectionReady: data.connectionReady === true,
       subscribedSessionIds:
         'subscribedSessionIds' in data && Array.isArray(data.subscribedSessionIds) ? data.subscribedSessionIds.filter((id): id is string => typeof id === 'string') : [],
-    };
-    clientHasFocus = state.hasFocus;
-    lastFocusState = state;
-
-    const source = event.source;
-    const sourceId = source && 'id' in source && typeof source.id === 'string' ? source.id : undefined;
-    if (sourceId) {
-      clientFocusStates.set(sourceId, state);
-    }
+    });
   }
 });
 
@@ -69,6 +83,9 @@ const SHARE_CACHE = 'pimote-share-target';
 interface PushPayloadCandidate {
   user?: unknown;
   notificationId?: unknown;
+  sentAt?: unknown;
+  expiresAt?: unknown;
+  state?: unknown;
   workspaceName?: unknown;
   workspacePath?: unknown;
   sessionId?: unknown;
@@ -87,6 +104,8 @@ interface PushPayloadCandidate {
 
 interface FocusStateMessageCandidate {
   type?: unknown;
+  user?: unknown;
+  viewedSessionId?: unknown;
   hasFocus?: unknown;
   connectionReady?: unknown;
   subscribedSessionIds?: unknown;
@@ -117,6 +136,9 @@ function isDownloadCandidate(value: unknown): value is DownloadCandidate {
 interface PushNotificationData {
   user?: string;
   notificationId?: number;
+  sentAt?: number;
+  expiresAt?: number;
+  state?: NotificationSnapshot;
   workspaceName?: string;
   workspacePath?: string;
   sessionId?: string;
@@ -145,8 +167,14 @@ function parsePushNotificationData(value: unknown): PushNotificationData {
     return { workspaceName: 'Pimote', sessionId: '' };
   }
   const data: PushNotificationData = {};
-  if (typeof value.notificationId === 'number' && Number.isSafeInteger(value.notificationId)) {
-    data.notificationId = value.notificationId;
+  for (const key of ['notificationId', 'sentAt', 'expiresAt'] as const) {
+    const field = value[key];
+    if (typeof field === 'number' && Number.isSafeInteger(field)) {
+      data[key] = field;
+    }
+  }
+  if (isNotificationSnapshot(value.state)) {
+    data.state = value.state;
   }
   for (const key of ['user', 'workspaceName', 'workspacePath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
     const field = stringField(value, key);
@@ -182,6 +210,7 @@ function isFileEntry(value: FormDataEntryValue): value is File {
 }
 
 self.addEventListener('fetch', (event) => {
+  pruneExpired(event);
   const url = new URL(event.request.url);
   if (url.pathname === '/_share' && event.request.method === 'POST') {
     event.respondWith(handleShareTarget(event.request));
@@ -255,45 +284,43 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     tray.deliver(data, async () => {
       const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
-      // On Windows, use the client-reported focus state (client.focused is
-      // broken in push handlers on desktop Chrome). On other platforms,
-      // use the native client.focused which works correctly.
-      const appInFocus = isWindows ? clientHasFocus : clients.some((c) => c.focused);
+      const target = clients.find((client) => {
+        const state = clientFocusStates.get(client.id);
+        return (
+          state?.hasFocus &&
+          (isWindows || client.focused) &&
+          client.visibilityState === 'visible' &&
+          state.connectionReady &&
+          state.user === data.user &&
+          data.sessionId &&
+          state.viewedSessionId === data.sessionId &&
+          state.subscribedSessionIds.includes(data.sessionId)
+        );
+      });
 
       if (isDownloadPushPayload(data)) {
-        // Suppress only when a focused window has a ready WebSocket and this
-        // session is subscribed on that socket. A focused-but-reconnecting tab
-        // otherwise loses the only actionable offer notification.
-        const downloadSessionId = data.sessionId;
-        const focusedReadyForDownload = clients.some((client) => {
-          const state = clientFocusStates.get(client.id) ?? (clients.length === 1 ? lastFocusState : null);
-          const focused = isWindows ? state?.hasFocus === true : client.focused;
-          return focused && state?.connectionReady === true && state.subscribedSessionIds.includes(downloadSessionId);
-        });
-
         // A live download_update owns the focused-client toast only when the
         // above readiness check succeeds. Background delivery opens the
         // session-local inbox; it never carries or follows the one-shot URL.
         const delivery = planDownloadPushDelivery({
           payload: data,
-          appInFocus: focusedReadyForDownload,
+          appInFocus: !!target,
         });
         return delivery.kind === 'system' ? delivery : undefined;
       }
 
-      if (appInFocus && clients.length > 0) {
-        // In-app: post message to client for in-app handling
-        const target = clients.find((c) => c.focused) ?? clients[0];
-        target.postMessage({
-          type: 'push_notification',
-          title,
-          body,
-          sessionId: data.sessionId,
-          workspacePath: data.workspacePath,
-          reason: data.reason,
-          interaction: data.interaction,
-        });
-        return undefined;
+      if (target) {
+        return () =>
+          target.postMessage({
+            type: 'push_notification',
+            user: data.user,
+            title,
+            body,
+            sessionId: data.sessionId,
+            workspacePath: data.workspacePath,
+            reason: data.reason,
+            interaction: data.interaction,
+          });
       }
       return { title, body, data: { sessionId: data.sessionId, workspacePath: data.workspacePath } };
     }),
@@ -304,55 +331,69 @@ self.addEventListener('push', (event) => {
  *  narrows it at runtime, so this type is the owner contract. */
 interface NotificationClickMessage {
   type: 'notification_click';
+  user?: string;
   sessionId: string;
   workspacePath?: string;
   openDownloads?: boolean;
 }
 
 self.addEventListener('notificationclick', (event) => {
-  event.waitUntil(tray.removeClicked(event.notification));
-  const notificationData: unknown = event.notification.data;
+  event.waitUntil(handleNotificationClick(event.notification));
+});
+
+async function handleNotificationClick(notification: Notification) {
+  if (!(await tray.consumeClick(notification))) {
+    return;
+  }
+  const notificationData: unknown = notification.data;
   const data: PushPayloadCandidate = isPushPayloadCandidate(notificationData) ? notificationData : {};
+  const user = stringField(data, 'user');
   const sessionId = stringField(data, 'sessionId');
   const workspacePath = stringField(data, 'workspacePath');
   const openDownloads = data.openDownloads === true;
 
-  event.waitUntil(
-    // includeUncontrolled matches windows this worker isn't controlling yet
-    // (first load before activation, or pages left on a previous worker after
-    // a skipWaiting update) — without it an already-open app is invisible here
-    // and a duplicate window gets opened instead of routing the existing one.
-    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clients) => {
-      if (clients.length > 0) {
-        const client = clients.find((c) => c.focused) ?? clients[0];
-        void client.focus().catch((error: unknown) => {
-          console.warn('[ServiceWorker] Failed to focus notification target:', error);
-        });
-        if (sessionId) {
-          const clickMessage: NotificationClickMessage = { type: 'notification_click', sessionId };
-          if (workspacePath !== undefined) {
-            clickMessage.workspacePath = workspacePath;
-          }
-          if (openDownloads) {
-            clickMessage.openDownloads = true;
-          }
-          client.postMessage(clickMessage);
-        }
-        return;
-      }
-
-      const params = new URLSearchParams();
-      if (sessionId) {
-        params.set('sessionId', sessionId);
-      }
-      if (workspacePath) {
-        params.set('workspacePath', workspacePath);
+  // includeUncontrolled matches windows this worker isn't controlling yet
+  // (first load before activation, or pages left on a previous worker after
+  // a skipWaiting update) — without it an already-open app is invisible here
+  // and a duplicate window gets opened instead of routing the existing one.
+  const clients = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+  const matches = clients.filter((client) => user === undefined || clientFocusStates.get(client.id)?.user === user);
+  const targets = matches.length ? matches : clients.filter((client) => !clientFocusStates.has(client.id));
+  const client = targets.find((target) => target.focused) ?? targets[0];
+  if (client) {
+    void client.focus().catch((error: unknown) => {
+      console.warn('[ServiceWorker] Failed to focus notification target:', error);
+    });
+    if (sessionId) {
+      const clickMessage: NotificationClickMessage = { type: 'notification_click', user, sessionId };
+      if (workspacePath !== undefined) {
+        clickMessage.workspacePath = workspacePath;
       }
       if (openDownloads) {
-        params.set('openDownloads', 'true');
+        clickMessage.openDownloads = true;
       }
-      const query = params.toString();
-      return self.clients.openWindow(query ? `/?${query}` : '/');
-    }),
-  );
-});
+      client.postMessage(clickMessage);
+    }
+    return;
+  }
+
+  const params = new URLSearchParams();
+  if (user !== undefined) {
+    params.set('notificationUser', user);
+  }
+  if (clients.length) {
+    // Every open window explicitly belongs to another profile.
+    return self.clients.openWindow(`/?${params}`);
+  }
+  if (sessionId) {
+    params.set('sessionId', sessionId);
+  }
+  if (workspacePath) {
+    params.set('workspacePath', workspacePath);
+  }
+  if (openDownloads) {
+    params.set('openDownloads', 'true');
+  }
+  const query = params.toString();
+  return self.clients.openWindow(query ? `/?${query}` : '/');
+}

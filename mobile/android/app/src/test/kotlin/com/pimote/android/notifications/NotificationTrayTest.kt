@@ -7,6 +7,7 @@ import android.app.NotificationManager
 import android.content.Intent
 import android.net.Uri
 import com.pimote.android.app.MainActivity
+import com.pimote.android.app.watchPreviews
 import com.pimote.android.client.BuildConfig.HANDOFF_SCHEME
 import com.pimote.android.settings.Settings
 import org.json.JSONArray
@@ -49,20 +50,83 @@ class NotificationTrayTest {
         .put("type", "notification_state").put("user", "alice").put("version", version)
         .put("pending", JSONArray(pending.toList()))
 
-    @Test fun `while the trusted browser is visible no native push posts or replays later`() {
-        var browserVisible = false
-        tray = NotificationTray(app) { browserVisible }
-        tray.receive(one, push(1, "Existing"))
-        browserVisible = true
-        tray.receive(one, push(2, "Completion"))
-        tray.receive(two, push(3, "Question", "interaction"))
-        tray.receive(two, push(4, "File", "download"))
-        assertEquals(listOf("Existing"), shown.map { it.title })
+    private fun compact(version: Int, vararg ids: Int) = JSONObject()
+        .put("version", version).put("ids", JSONArray(ids.toList()))
 
-        browserVisible = false
-        tray.receive(two, push(3, "Question", "interaction"))
-        tray.receive(two, push(5, "New"))
-        assertEquals(listOf("Existing", "New"), shown.map { it.title }.sorted())
+    @Test fun `only the viewed session is suppressed and its previous completion disappears`() {
+        var viewed: String? = null
+        tray = NotificationTray(app) { server, session -> server == one.id && session == viewed }
+        tray.receive(one, push(1, "A"))
+        viewed = "A"
+        tray.receive(one, push(2, "A"))
+        tray.receive(one, push(3, "A", "interaction"))
+        tray.receive(one, push(4, "A", "download"))
+        tray.receive(two, push(2, "A"))
+        tray.receive(one, push(5, "B"))
+        assertEquals(listOf("A", "B"), shown.map { it.title }.sorted())
+
+        viewed = null
+        tray.receive(one, push(1, "A"))
+        tray.receive(one, push(3, "A", "interaction"))
+        assertEquals(listOf("A", "B"), shown.map { it.title }.sorted())
+        assertEquals("two", tray.consume(shown.single { it.title == "A" }.phone, servers)?.serverId)
+    }
+
+    @Test fun `silent snapshots and piggybacked state only remove through their version across restart`() {
+        tray.receive(one, push(2, "A"))
+        tray.receive(one, push(4, "B").put("state", compact(5, 4)))
+        tray.receive(one, push(2, "A").put("state", compact(3, 2)))
+        assertEquals("B", shown.single().title)
+        tray.receive(one, push(10, "C"))
+        tray.receive(one, JSONObject().put("type", "notification_sync").put("user", one.user)
+            .put("state", compact(8, 6)))
+        tray = NotificationTray(app)
+        tray.reconcile(one, state(7, push(4, "B")))
+        tray.receive(one, push(4, "B"))
+        tray.receive(one, push(6, "D"))
+        assertEquals(listOf("C", "D"), shown.map { it.title }.sorted())
+        tray.reconcile(one, compact(11).put("user", "bob"))
+        tray.reconcile(one, compact(11, 12).put("user", one.user))
+        assertEquals(2, shown.size)
+        tray.reconcile(one, compact(11).put("user", one.user))
+        assertTrue(shown.isEmpty())
+    }
+
+    @Test fun `late and expired pushes still invalidate stale cards without extending display deadlines`() {
+        val now = System.currentTimeMillis()
+        tray.receive(one, push(1, "A"))
+        tray.receive(one, push(2, "B").put("sentAt", now - 601_000).put("state", compact(3, 2)))
+        tray.receive(one, push(4, "C", "download").put("sentAt", now - 601_000))
+        tray.receive(one, push(5, "D", "interaction").put("sentAt", now - 1_801_000))
+        tray.receive(one, push(6, "E").put("expiresAt", now))
+        assertTrue(shown.isEmpty())
+
+        tray.receive(one, push(7, "F", "interaction").put("sentAt", now - 1_200_000))
+        tray.receive(one, push(8, "G").put("sentAt", now).put("expiresAt", now + 60_000))
+        tray.receive(one, push(9, "H", "download").put("sentAt", now).put("expiresAt", now + 86_400_000))
+        tray = NotificationTray(app)
+        tray.routeToWatch(one.id)
+        assertTrue(shown.single { it.title == "F" }.timeoutAfter in 41_000_000..42_000_000)
+        assertTrue(shown.single { it.title == "G" }.timeoutAfter in 1..60_000)
+        assertTrue(shown.single { it.title == "H" }.timeoutAfter in 7_000_000..7_200_000)
+        val previews = JSONArray(watchPreviews(one, tray.watchCards.value))
+        assertEquals(2, previews.length())
+        assertEquals(now + 60_000, previews.getJSONObject(0).getLong("expiresAt"))
+        assertEquals(now - 1_200_000, previews.getJSONObject(1).getLong("sentAt"))
+    }
+
+    @Test fun `a system timeout or swipe without a callback cannot be undone by routing or regrouping`() {
+        tray.receive(one, push(1, "A"))
+        val old = shown.single().phone
+        manager.cancelAll()
+        tray.routeToWatch(one.id)
+        assertTrue(tray.watchCards.value.isEmpty())
+        assertNull(tray.consume(old, servers))
+        tray.receive(one, push(2, "B"))
+        tray.receive(one, push(3, "C"))
+        tray.reconcile(one, compact(4, 1, 2, 3).put("user", one.user))
+        tray.receive(one, push(1, "A"))
+        assertEquals(listOf("B", "C"), shown.map { it.title }.sorted())
     }
 
     @Test fun `a summary spans one server and workspace and opens only its newest completion after restart`() {
@@ -80,6 +144,7 @@ class NotificationTrayTest {
         val route = requireNotNull(tray.consume(summary.phone, servers))
         assertEquals("one", route.serverId)
         assertEquals("one.example", route.url.host)
+        assertEquals(one.user, route.url.getQueryParameter("notificationUser"))
         assertEquals("A", route.url.getQueryParameter("sessionId"))
         assertEquals("/repo", route.url.getQueryParameter("workspacePath"))
         assertNull(tray.consume(summary.phone, servers))
@@ -88,12 +153,36 @@ class NotificationTrayTest {
         assertEquals("two", tray.consume(shown.single().phone, servers)?.serverId)
     }
 
+    @Test fun `an older completion cannot cause fresh workspace alerts to disappear early`() {
+        val now = System.currentTimeMillis()
+        tray.receive(one, push(1, "A").put("expiresAt", now + 60_000))
+        tray.receive(one, push(2, "B"))
+        tray.receive(one, push(3, "C"))
+        assertEquals(3, shown.size)
+        tray.receive(one, push(4, "D"))
+        assertEquals(2, shown.size)
+        assertTrue(shown.single { it.title == "A" }.timeoutAfter <= 60_000)
+        assertTrue(shown.single { "3 sessions updated" in it.title }.timeoutAfter > 7_000_000)
+    }
+
+    @Test fun `a known replacement stays silent but a fresh completion after more work can alert`() {
+        tray.receive(one, push(1, "A"))
+        val fresh = shown.single().groupAlertBehavior
+        tray.reconcile(one, state(4, push(3, "A")))
+        tray = NotificationTray(app)
+        tray.receive(one, push(3, "A"))
+        assertNotEquals(fresh, shown.single().groupAlertBehavior)
+        tray.reconcile(one, state(5))
+        tray.receive(one, push(6, "A"))
+        assertEquals(fresh, shown.single().groupAlertBehavior)
+    }
+
     @Test fun `a snapshot can precede its replacement push but never clears a later push or recreates a swipe`() {
         val pending = push(7, "A")
         tray.receive(one, push(3, "A"))
         val old = shown.single()
         tray.reconcile(one, state(8, pending))
-        assertEquals(old.contentIntent, shown.single().contentIntent)
+        assertTrue(shown.isEmpty())
         tray = NotificationTray(app)
         tray.receive(one, pending)
         tray.dismiss(shadowOf(old.deleteIntent).savedIntent)

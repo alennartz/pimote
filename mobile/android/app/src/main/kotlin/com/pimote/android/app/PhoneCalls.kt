@@ -1,0 +1,167 @@
+package com.pimote.android.app
+
+import android.Manifest
+import android.app.AlertDialog
+import android.os.Build
+import androidx.activity.ComponentActivity
+import androidx.lifecycle.Lifecycle
+import com.pimote.android.call.AudioRoute
+import com.pimote.android.call.CallEndReason
+import com.pimote.android.call.CallState
+import com.pimote.android.call.SessionTarget
+import com.pimote.android.net.WsState
+import com.pimote.android.session.CallDirectory
+import com.pimote.android.settings.Settings
+import com.pimote.android.telephony.PhoneAccountRules
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChangedBy
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.coroutines.resume
+import org.json.JSONArray
+import org.json.JSONObject
+
+internal suspend fun ComponentActivity.awaitCallPermissions(): Boolean =
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+        awaitPermissions(Manifest.permission.RECORD_AUDIO, Manifest.permission.BLUETOOTH_CONNECT)
+    } else {
+        awaitPermissions(Manifest.permission.RECORD_AUDIO)
+    }
+
+internal class PhoneCalls(private val app: AppContainer, private val config: Settings.Config) {
+    private val signals = app.callController
+    private val dialer = app.dialer
+
+    // A fresh tab should reattach to a live call, not replay the last failed attempt.
+    private class Attempt(val before: CallState, val error: String? = null)
+    private val attempt = MutableStateFlow(Attempt(signals.state.value))
+
+    val state: Flow<JSONObject> = combine(
+        signals.state, signals.isMicMuted, signals.isHeld, signals.audioRoute, signals.abortFailed, attempt,
+    ) { snapshot() }.filterNotNull().distinctUntilChangedBy { it.toString() }
+
+    private fun snapshot(): JSONObject? {
+        val call = dialer.currentCall?.takeIf { it.serverId == config.id && it.fromWeb }
+        val phase = signals.state.value
+        val live = call != null && phase !is CallState.Ended && phase != CallState.Idle
+        val sessionId = when (phase) {
+            is CallState.Dialing -> (phase.target as? SessionTarget.ExistingSession)?.sessionId
+            is CallState.Binding -> phase.sessionId
+            is CallState.Negotiating -> phase.sessionId
+            is CallState.Active -> phase.sessionId
+            else -> null
+        }
+        val error = when {
+            live -> "call_abort_failed".takeIf { signals.abortFailed.value }
+            phase === attempt.value.before -> attempt.value.error
+            phase is CallState.Ended && phase.serverId == config.id -> when (phase.reason) {
+                CallEndReason.USER_HANGUP, CallEndReason.REMOTE_HANGUP, CallEndReason.SERVER_ENDED -> null
+                else -> phase.reason.name.lowercase()
+            }
+            else -> null
+        }
+        val audio = signals.audioRoute.value.takeIf { live }
+        val result = JSONObject()
+            .put("phase", when {
+                !live -> "idle"
+                phase is CallState.Active -> "connected"
+                phase is CallState.Negotiating -> "connecting"
+                else -> "binding"
+            })
+            .put("id", call?.id?.takeIf { live } ?: JSONObject.NULL)
+            .put("sessionId", sessionId?.takeIf { live } ?: JSONObject.NULL)
+            .put("interpreter", live && call.interpreter)
+            .put("startedAt", (phase as? CallState.Active)?.startedAt?.takeIf { live } ?: JSONObject.NULL)
+            .put("micMuted", live && signals.isMicMuted.value)
+            .put("systemMuted", audio?.isMuted == true)
+            .put("held", live && signals.isHeld.value)
+            .put("route", audio?.route?.name?.lowercase() ?: JSONObject.NULL)
+            .put("routes", JSONArray(audio?.supportedRoutes.orEmpty().map { it.name.lowercase() }))
+            .put("lastError", error ?: JSONObject.NULL)
+        // Signals are process-wide. Never pair the next admission's state with the previous call's ID.
+        return result.takeUnless { live && dialer.currentCall !== call }
+    }
+
+    suspend fun send(action: String, data: JSONObject) {
+        val id = data.opt("id") as? String ?: return
+        if (dialer.currentCall?.let { it.id == id && it.fromWeb } != true) return
+        dialer.control(config.id, id) {
+            when (action) {
+                "call.end" -> endCurrentCall()
+                "call.abort" -> abortInterpreter()
+                "call.mute" -> (data.opt("muted") as? Boolean)?.let(::setMicMuted)
+                "call.route" -> AudioRoute.entries.find { it.name.lowercase() == data.opt("route") }?.let(::setAudioRoute)
+            }
+        }
+    }
+
+    suspend fun open(activity: ComponentActivity, action: String, data: JSONObject) {
+        if (action != "call.start" || !data.has("sessionId")) return
+        val id = if (data.isNull("sessionId")) null else data.opt("sessionId") as? String ?: return
+        attempt.value = Attempt(signals.state.value)
+        val error = try {
+            val saved = app.settings.servers.value.find { it.id == config.id }
+            when {
+                dialer.serverId != null -> "in_use"
+                saved == null || !saved.hasRequiredGrant(app.access.signedIn.value) -> "signed_out"
+                !saved.siteCalls && !confirmCalls(activity) -> null
+                !activity.awaitCallPermissions() -> "permission_denied"
+                else -> {
+                    if (!saved.siteCalls) app.settings.setSiteCalls(config.id, true)
+                    start(activity, id)
+                }
+            }
+        } catch (e: CancellationException) {
+            if (!activity.isFinishing) attempt.value = Attempt(signals.state.value, "start_failed")
+            throw e
+        } catch (_: Exception) {
+            "start_failed"
+        }
+        if (error != null) attempt.value = Attempt(signals.state.value, error)
+    }
+
+    // Chrome may allow an intent back to the calling app without a tap. Android's
+    // microphone permission belongs to the APK, not to every site it can open.
+    private suspend fun confirmCalls(activity: ComponentActivity) = suspendCancellableCoroutine { result ->
+        val dialog = AlertDialog.Builder(activity)
+            .setTitle("Allow Android calls?")
+            .setMessage("${config.pimoteOrigin} can start calls using your microphone for ${config.user}. Calls continue when you leave Pimote or lock your phone.")
+            .setPositiveButton("Allow") { _, _ -> result.resume(true) }
+            .setNegativeButton("Cancel") { _, _ -> result.resume(false) }
+            .setOnCancelListener { result.resume(false) }
+            .show()
+        result.invokeOnCancellation { dialog.dismiss() }
+    }
+
+    private suspend fun start(activity: ComponentActivity, sessionId: String?): String? {
+        val server = app.settings.servers.value.find {
+            it.id == config.id && it.siteCalls && it.user == config.user && it.pimoteOrigin == config.pimoteOrigin
+        } ?: return "start_failed"
+        fun authorized() = server in app.settings.servers.value && server.hasRequiredGrant(app.access.signedIn.value)
+        if (!authorized()) return "signed_out"
+        val uri = if (sessionId == null) PhoneAccountRules.INTERPRETER_URI else {
+            val uri = "pimote:${PhoneAccountRules.sessionHandleId(sessionId)}"
+            if (PhoneAccountRules.parseDialUri(uri) != PhoneAccountRules.ParsedDial.Session(sessionId)) return "session_gone"
+            uri
+        }
+        fun CallDirectory.hasTarget() = sessionId == null || (profileLoaded && openSessions.any { it.sessionId == sessionId })
+        app.account(server).use { source ->
+            val directory = source.calls.directory
+            val ready = withTimeoutOrNull(12_000) {
+                directory.first { it.voiceSupported == false || (it.voiceSupported == true && it.hasTarget()) }
+            } ?: return if (directory.value.profileLoaded && !directory.value.hasTarget()) "session_gone" else "start_failed"
+            if (ready.voiceSupported != true) return "start_failed"
+            val placed = dialer.placeCall(source.calls, uri, fromWeb = true) {
+                val latest = directory.value
+                !activity.isFinishing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
+                    authorized() && source.ws.state.value == WsState.Connected && latest.voiceSupported == true && latest.hasTarget()
+            }
+            return if (placed) null else "start_failed"
+        }
+    }
+}

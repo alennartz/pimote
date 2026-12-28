@@ -16,6 +16,7 @@
     type RotationAction,
   } from '@pimote/shared';
   import type { ListUsersResponseData, UserSummary } from '@pimote/shared';
+  import { phone } from '#lib/phone.svelte.js';
   import { connection } from '../stores/connection.svelte.js';
   import { getUser } from '../stores/persistence.js';
   import { userIdentity } from '../stores/user-identity.svelte.js';
@@ -206,6 +207,11 @@
           </p>
         {:else}
           <p class="mt-2 text-xs text-(--settings-quiet)">Devices using the same name share open sessions and preferences. No password is required.</p>
+        {/if}
+        {#if phone.settings && phone.settings.user !== (switchingProfile ? trimmedName : currentUser)}
+          <p class="mt-2 text-xs break-words text-(--settings-quiet)">
+            Android uses <b>{phone.settings.user}</b>. To make calls, choose the same profile in Settings → This phone.
+          </p>
         {/if}
         {#if profiles.length}
           <div class="text-muted-foreground mt-4 mb-2 text-xs font-medium">Profiles on this server</div>

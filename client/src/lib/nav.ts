@@ -1,6 +1,7 @@
 import { goto } from '$app/navigation';
 import { resolve } from '$app/paths';
 import { navigating, page } from '$app/state';
+import { phone } from './phone.svelte.js';
 import { sessionRegistry } from './stores/session-registry.svelte.js';
 
 /**
@@ -24,10 +25,23 @@ sessionRegistry.setViewNavigator({
     return !document.querySelector(`[data-rotation-protected], :is([role="dialog"], [role="alertdialog"], dialog[open]):not([hidden], [data-state="closed"])${prompt}`);
   },
   toIdle() {
-    void goto(resolve('/sessions'), { replace: true, reset: false });
+    const state = phone.connected && page.state.phoneWorkspaces ? { phoneWorkspaces: true } : undefined;
+    void goto(resolve('/sessions'), { replace: true, reset: false, state });
   },
   toViewed(sessionId, { replace }: { replace: boolean }) {
     const url = sessionId ? resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(sessionId) }) : resolve('/');
+    if (phone.connected) {
+      const home = page.route.id === '/';
+      const peer = page.route.id === '/sessions/[sessionId]' || page.route.id === '/sessions';
+      // Only traverse entries we pushed ourselves, never a sign-in redirect or deep link.
+      if (!sessionId && peer && page.state.phoneWorkspaces) {
+        window.history.go(-1 - (page.state.mobileSessionHistory?.backToChat ?? 0));
+        return;
+      }
+      const phoneWorkspaces = !!sessionId && ((home && !replace) || (peer && page.state.phoneWorkspaces));
+      void goto(url, { replace: replace || peer || !sessionId, reset: false, state: { phoneWorkspaces } });
+      return;
+    }
     void goto(url, { replace, reset: false });
   },
 });

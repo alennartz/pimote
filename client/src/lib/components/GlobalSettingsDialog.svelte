@@ -3,6 +3,8 @@
   import { settingsNavigation } from '#lib/settings/mobile-navigation.svelte.js';
   import { isConfigurationFile, type GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
   import UserSettings from '#lib/settings/UserSettings.svelte';
+  import PhoneSettings from '#lib/settings/PhoneSettings.svelte';
+  import { phone } from '#lib/phone.svelte.js';
   import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
   import { appsStore } from '../stores/apps-store.svelte.js';
   import { AlertDialog } from 'bits-ui';
@@ -18,6 +20,7 @@
   import Plug from '@lucide/svelte/icons/plug';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Settings2 from '@lucide/svelte/icons/settings-2';
+  import Smartphone from '@lucide/svelte/icons/smartphone';
   import UserRound from '@lucide/svelte/icons/user-round';
   import SettingsNavigation, { type Pane, type PaneGroup } from '#lib/settings/SettingsNavigation.svelte';
   import FederationSettings from '#lib/settings/FederationSettings.svelte';
@@ -73,8 +76,16 @@
         theme: themeStore?.activeTheme,
         dirty: userDirty || themeStore?.isPreviewing,
       },
-      { key: 'browser-diagnostics', label: 'Browser diagnostics', subtitle: 'Latest web app error', keywords: '500 crash report troubleshoot', icon: Bug },
     ];
+    if (phone.settings)
+      personal.push({
+        key: 'phone',
+        label: 'This phone',
+        subtitle: 'Servers, calls and notifications',
+        keywords: 'Android profiles sign in access alerts permission watch Wear OS Drive car Auto',
+        icon: Smartphone,
+      });
+    personal.push({ key: 'browser-diagnostics', label: 'Browser diagnostics', subtitle: 'Latest web app error', keywords: '500 crash report troubleshoot', icon: Bug });
     const server: Pane[] = [];
     const extra: Pane[] = [];
     if (store.configurationFiles.length)
@@ -116,7 +127,7 @@
 
   const active = $derived(store.files.find((file) => file.path === store.activePath));
   const key = $derived(index ? null : active && isConfigurationFile(active) ? 'configuration' : (store.activePath ?? store.activeBuiltInTab));
-  const readOnly = $derived(key === 'apps' || key === 'integrations' || key === 'federation' || key === 'browser-diagnostics');
+  const readOnly = $derived(store.activeBuiltInTab !== null && key !== 'user');
   const current = $derived(groups.flatMap((group) => group.panes).find((pane) => pane.key === key));
   const files = $derived(key === 'configuration' ? store.configurationFiles : !index && active ? [active] : []);
   const documents = $derived(key === 'configuration' ? configurationDocuments(store.configurationFiles) : []);
@@ -135,7 +146,8 @@
     saved = false;
     const next = pane.key;
     if (next === 'configuration') void store.select(store.configurationFiles[0].path);
-    else if (next === 'user' || next === 'integrations' || next === 'apps' || next === 'federation' || next === 'browser-diagnostics') store.selectBuiltInTab(next);
+    else if (next === 'user' || next === 'phone' || next === 'integrations' || next === 'apps' || next === 'federation' || next === 'browser-diagnostics')
+      store.selectBuiltInTab(next);
     else void store.select(next);
   }
 
@@ -159,7 +171,7 @@
   });
   $effect(() => {
     if (key === 'apps' && current) void untrack(() => appsStore.ensureLoaded());
-    if (key === 'apps' && !current) {
+    if ((key === 'apps' || key === 'phone') && !current) {
       if (mobile) back();
       else void untrack(() => store.select(null));
     }
@@ -268,6 +280,8 @@
         />
         {#if index}
           <SettingsNavigation {groups} {mobile} bind:query {select} disabled={saving} />
+        {:else if key === 'phone' && phone.settings}
+          <PhoneSettings settings={phone.settings} />
         {:else if key === 'integrations'}
           <IntegrationsSettings dirty={store.hasDirtyDrafts() || userDirty} onopen={() => store.close()} />
         {:else if key === 'federation'}

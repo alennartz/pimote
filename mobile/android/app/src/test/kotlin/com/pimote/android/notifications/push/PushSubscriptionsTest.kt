@@ -1,7 +1,12 @@
 package com.pimote.android.notifications.push
 
 import android.app.Application
+import com.pimote.android.net.WsTransport
+import com.pimote.android.settings.Settings
 import java.io.IOException
+import kotlinx.coroutines.flow.flow
+import okhttp3.OkHttpClient
+import org.json.JSONObject
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -22,6 +27,39 @@ class PushSubscriptionsTest {
     private fun restart() = PushSubscriptions(records, distributor)
 
     @Test
+    fun registrationOptsIntoSyncAndRecoveryOnlyReadsTheMatchingProfile() = runTest {
+        val sent = mutableListOf<JSONObject>()
+        val states = mutableListOf<String>()
+        val transport = object : WsTransport {
+            override fun open(url: String) = object : WsTransport.Connection {
+                private var command: JSONObject? = null
+                override val events = flow {
+                    emit(WsTransport.Event.Open)
+                    for (user in listOf("other", "me")) {
+                        val frame = JSONObject().put("type", "notification_state").put("user", user)
+                        emit(WsTransport.Event.TextMessage(frame.toString()))
+                    }
+                    val reply = JSONObject().put("id", command!!.getString("id")).put("success", true)
+                    emit(WsTransport.Event.TextMessage(reply.toString()))
+                }
+                override fun send(text: String): Boolean {
+                    command = JSONObject(text).also { sent.add(it) }
+                    return true
+                }
+                override fun close(code: Int, reason: String?) = Unit
+            }
+        }
+        val config = Settings.Config("https://example.org", user = "me")
+        val server = PimotePushServer(config, OkHttpClient(), transport) { states.add(it.getString("user")) }
+        server.register(distributor.subscription("instance"))
+        server.recover()
+        assertEquals(listOf("me", "me"), states)
+        val registration = sent.single()
+        assertEquals("register_push", registration.getString("type"))
+        assertTrue(registration.getJSONObject("subscription").getBoolean("nativeSync"))
+    }
+
+    @Test
     fun twoServersSurviveRestartAndInterruptedKeyRotationIndependently() = runTest {
         val first = Server("key-A")
         val second = Server("key-B")
@@ -30,6 +68,7 @@ class PushSubscriptionsTest {
         restart().enable("B", second) { true }
         val other = (distributor.instances.keys - old).single()
         assertEquals("A", records.owner(old))
+        assertTrue(records.read("A").nativeSync)
         assertEquals("B", records.owner(other))
 
         first.key = "new-key-A"

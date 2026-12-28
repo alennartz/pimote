@@ -62,18 +62,19 @@ describe('WebPushSender', () => {
 
   it('returns the delivery status', async () => {
     vi.mocked(sendNotification).mockResolvedValue({ statusCode: 201, headers: {}, body: '' });
-    await expect(sender().sendNotification(subscription, 'message')).resolves.toMatchObject({ statusCode: 201 });
+    await expect(sender().sendNotification(subscription, 'message', { TTL: 600 })).resolves.toMatchObject({ statusCode: 201 });
+    expect(sendNotification).toHaveBeenCalledWith(subscription, 'message', { TTL: 600 });
   });
 
   it('returns an expired subscription status for pruning', async () => {
     vi.mocked(sendNotification).mockRejectedValue(new WebPushError('Gone', 410, {}, '', subscription.endpoint));
-    await expect(sender().sendNotification(subscription, 'message')).resolves.toMatchObject({ statusCode: 410 });
+    await expect(sender().sendNotification(subscription, 'message', { TTL: 600 })).resolves.toMatchObject({ statusCode: 410 });
   });
 
   it('preserves transport failures', async () => {
     const error = new Error('Connection failed');
     vi.mocked(sendNotification).mockRejectedValue(error);
-    await expect(sender().sendNotification(subscription, 'message')).rejects.toBe(error);
+    await expect(sender().sendNotification(subscription, 'message', { TTL: 600 })).rejects.toBe(error);
   });
 });
 

@@ -11,6 +11,8 @@ class ShareFetchEvent extends Event {
     super('fetch');
   }
 
+  waitUntil(_task: Promise<unknown>): void {}
+
   respondWith(response: Promise<Response>): void {
     this.response = response;
   }
@@ -26,6 +28,7 @@ async function startWorker(clients: Array<unknown>) {
   const worker = Object.assign(new EventTarget(), {
     navigator: { userAgent: 'Chrome' },
     skipWaiting: async () => undefined,
+    registration: { getNotifications: async () => [] },
     clients: { matchAll: async () => clients },
   });
   vi.stubGlobal('self', worker);

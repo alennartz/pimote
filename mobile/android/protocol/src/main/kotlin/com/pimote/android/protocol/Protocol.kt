@@ -151,6 +151,14 @@ data class CallBindCommand(
 ) : PimoteCommand
 
 @Serializable
+@SerialName("call_abort")
+data class CallAbortCommand(
+    override val id: String,
+    val sessionId: String,
+    override val type: String = "call_abort",
+) : PimoteCommand
+
+@Serializable
 @SerialName("call_end")
 data class CallEndCommand(
     override val id: String,

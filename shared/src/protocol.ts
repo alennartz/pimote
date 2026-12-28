@@ -1397,6 +1397,8 @@ export interface RegisterPushCommand extends CommandBase {
   subscription: {
     endpoint: string;
     keys: { p256dh: string; auth: string };
+    /** Native clients can receive silent invalidations; browser Web Push requires visible alerts. */
+    nativeSync?: boolean;
   };
 }
 

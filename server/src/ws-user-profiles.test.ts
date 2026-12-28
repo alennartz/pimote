@@ -413,6 +413,65 @@ describe('private session recaps', () => {
 });
 
 describe('session push delivery', () => {
+  it('piggybacks the complete profile and coalesces removals only for opted-in native subscribers', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('bob', S1);
+    const store = new FilePushSubscriptionStore(join(tempDir, 'push-subscriptions.json'));
+    const deliveries: Array<{ endpoint: string; payload: string }> = [];
+    const makeService = () =>
+      new PushNotificationService(
+        {
+          async sendNotification({ endpoint }, payload) {
+            deliveries.push({ endpoint, payload });
+            return { statusCode: 201 };
+          },
+        },
+        store,
+        profiles,
+      );
+    const registration = makeService();
+    for (const [user, endpoint, nativeSync] of [
+      ['alice', 'chrome', false],
+      ['alice', 'phone', true],
+      ['bob', 'otherPhone', true],
+    ] as const) {
+      await registration.addSubscription(user, { endpoint, keys: { p256dh: 'public', auth: 'secret' }, nativeSync });
+    }
+    const push = makeService();
+    await push.initialize();
+    profiles.onNotificationRemoval = ({ user }) => push.scheduleSync(user);
+    const ask = (requestId: string) => push.notify({ ...S1, workspaceName: 'project', reason: 'interaction', requestId, interaction: { method: 'input', title: 'Next?' } });
+    await ask('one');
+    await ask('two');
+    const [one, two] = profiles.notificationState('alice').pending;
+    expect(deliveries.flatMap(({ endpoint, payload }) => (endpoint === 'chrome' ? [JSON.parse(payload)] : []))).toMatchObject([
+      { user: 'alice', state: { ids: [one.notificationId] } },
+      { user: 'alice', state: { ids: [one.notificationId, two.notificationId] } },
+    ]);
+    deliveries.length = 0;
+    vi.useFakeTimers();
+    try {
+      push.resolveInteraction(S1.sessionId, 'one');
+      push.resolveInteraction(S1.sessionId, 'two');
+      await ask('three');
+      const third = profiles.notificationState('alice').pending[0];
+      expect(deliveries).toHaveLength(3);
+      deliveries.length = 0;
+      await vi.runAllTimersAsync();
+      expect(deliveries.map(({ endpoint }) => endpoint).sort()).toEqual(['otherPhone', 'phone']);
+      for (const { endpoint, payload } of deliveries) {
+        expect(JSON.parse(payload)).toEqual({
+          type: 'notification_sync',
+          user: endpoint === 'phone' ? 'alice' : 'bob',
+          state: { version: expect.any(Number), ids: [third.notificationId] },
+        });
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('clears a phone read on the same user’s desktop without consuming another user’s alert', async () => {
     const userProfiles = new UserProfiles(storePath());
     await userProfiles.load();

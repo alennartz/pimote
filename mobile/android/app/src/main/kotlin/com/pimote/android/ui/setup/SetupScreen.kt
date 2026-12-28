@@ -18,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,7 +36,10 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import com.pimote.android.R
 import com.pimote.android.app.AppContainer
+import com.pimote.android.app.PhoneMenuDestination
+import com.pimote.android.app.PhoneMenuEntry
 import com.pimote.android.app.PhoneSignIn
+import com.pimote.android.app.notificationStatus
 import com.pimote.android.settings.Settings
 import com.pimote.android.settings.SettingsError
 import com.pimote.android.ui.components.PimoteSnackbarHost
@@ -67,6 +71,7 @@ internal fun PhoneMenu(
     onBrowser: (Settings.Config) -> Unit,
     onRequestNotifications: () -> Unit,
     onExit: () -> Unit,
+    entry: PhoneMenuEntry? = null,
 ) {
     val settings = app.settings
     val failed by settings.loadFailed.collectAsState()
@@ -74,10 +79,23 @@ internal fun PhoneMenu(
     val current by settings.current.collectAsState()
     val grants by app.access.signedIn.collectAsState()
     val signingIn by signIn.active.collectAsState()
-    var page by rememberSaveable { mutableStateOf(Page.Menu) }
-    var otherId by rememberSaveable { mutableStateOf<String?>(null) }
+    val root = when (entry?.destination) {
+        PhoneMenuDestination.Servers -> Page.Switch
+        PhoneMenuDestination.Profile -> Page.Profile
+        PhoneMenuDestination.Watch -> Page.Watch
+        null -> Page.Menu
+    }
+    var page by rememberSaveable(entry) { mutableStateOf(root) }
+    var otherId by rememberSaveable(entry) { mutableStateOf<String?>(null) }
     val selected = current
-    val managed = if (otherId == null) selected else servers.find { it.id == otherId }
+    val managedId = if (root == Page.Profile) entry?.serverId else otherId
+    val managed = if (managedId == null) selected else servers.find { it.id == managedId }
+    if ((root == Page.Profile && managed == null) ||
+        (root == Page.Watch && (selected?.id != entry?.serverId || selected?.hasRequiredGrant(grants) != true))
+    ) {
+        LaunchedEffect(Unit) { onExit() }
+        return
+    }
     val firstSetup = servers.isEmpty() && !failed
     val screen = when {
         firstSetup -> Page.Add
@@ -110,11 +128,11 @@ internal fun PhoneMenu(
         if (saving) return
         when {
             screen == Page.Menu && callsOpen -> closeCalls()
-            firstSetup || screen == Page.Menu -> onExit()
+            firstSetup || screen == root || screen == Page.Menu -> onExit()
             screen == Page.Switch -> page = Page.Menu
             screen != Page.Settings -> page = Page.Settings
             otherId != null -> otherId = null
-            else -> page = Page.Menu
+            else -> page = root
         }
     }
 
@@ -177,13 +195,18 @@ internal fun PhoneMenu(
                                     enabled = !busy && server.secure, selected = server.id == selected?.id) {
                                     change {
                                         if (!settings.select(server.id)) throw SettingsError("Server not available.")
-                                        if (callsOpen && !server.hasRequiredGrant(grants)) {
+                                        if (root == Page.Switch) {
+                                            onOpen(server)
+                                        } else if (callsOpen && !server.hasRequiredGrant(grants)) {
                                             closeCalls()
                                             page = Page.Settings
                                         } else page = Page.Menu
                                     }
                                 }
                             }
+                        }
+                        if (root == Page.Switch) MenuGroup {
+                            MenuRow("Manage servers", R.drawable.lu_settings, enabled = !busy) { page = Page.Settings }
                         }
                     }
                     screen == Page.Watch && selected != null -> {
@@ -192,7 +215,7 @@ internal fun PhoneMenu(
                             SettingRow("Watch", R.drawable.lu_watch, "${selected.label} · ${selected.profileLabel}",
                                 Modifier.clickable(role = Role.Button, onClick = app.watchSync::publish)) { Hint("Sync again") }
                         }
-                        Hint(watch ?: "Open Pimote on your watch to connect.")
+                        Hint(watch?.forServer(selected.id) ?: "Open Pimote on your watch to connect.")
                     }
                     screen == Page.Settings || screen == Page.Profile -> {
                         if (managed != null) {
@@ -220,6 +243,7 @@ internal fun PhoneMenu(
                                         app.access.signOut(managed)
                                     }
                                 },
+                                revokeCalls = { change { settings.setSiteCalls(managed.id, false) } },
                                 setAlerts = { enabled ->
                                     change {
                                         settings.setNotifications(managed.id, enabled)
@@ -300,6 +324,7 @@ private fun ServerSettings(
     browser: () -> Unit,
     signIn: () -> Unit,
     signOut: () -> Unit,
+    revokeCalls: () -> Unit,
     setAlerts: (Boolean) -> Unit,
 ) {
     val nativeReady = !server.oauth || signedIn
@@ -318,6 +343,11 @@ private fun ServerSettings(
                 enabled = !authBusy, onClick = signOut)
             else MenuRow("Sign in", R.drawable.lu_log_in, if (server.oauth) "Use your browser" else "Currently using network access",
                 enabled = !authBusy, onClick = signIn)
+            if (server.siteCalls) {
+                Rule()
+                MenuRow("Reset call permission", R.drawable.lu_phone, "Ask before this site can start Android calls again",
+                    enabled = !authBusy, onClick = revokeCalls)
+            }
         }
         return
     }
@@ -342,11 +372,7 @@ private fun ServerSettings(
         } else {
             SettingRow(
                 "Notifications", R.drawable.lu_bell,
-                detail = if (server.notifications) when (val subscription = status[server.id]) {
-                    "On" -> "Subscribed"
-                    null, "Off" -> "Checking subscription…"
-                    else -> subscription
-                } else null,
+                detail = if (server.notifications) server.notificationStatus(status) else null,
                 modifier = Modifier.toggleable(server.notifications, !busy, Role.Switch, onValueChange = setAlerts),
                 enabled = !busy,
             ) { Hint(if (server.notifications) "On" else "Off") }
@@ -356,7 +382,7 @@ private fun ServerSettings(
         MenuGroup("On this device") {
             val report by app.watchSync.status.collectAsState()
             SettingRow("Watch", R.drawable.lu_watch, modifier = Modifier.clickable(role = Role.Button, onClick = watch)) {
-                Hint(when (report) {
+                Hint(when (report?.forServer(server.id)) {
                     "Watch connected", "Watch synced" -> "Synced"
                     null -> "Connect"
                     else -> "Check watch"

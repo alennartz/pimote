@@ -39,6 +39,7 @@ private class Keys(id: String) {
     val oauth = booleanPreferencesKey("$id.oauth")
     val signedOut = booleanPreferencesKey("$id.signed_out")
     val signaling = stringPreferencesKey("$id.signaling")
+    val siteCalls = booleanPreferencesKey("$id.site_calls")
     val notifications = booleanPreferencesKey("$id.notifications")
 
     fun erase(prefs: MutablePreferences) {
@@ -48,6 +49,7 @@ private class Keys(id: String) {
         prefs.remove(oauth)
         prefs.remove(signedOut)
         prefs.remove(signaling)
+        prefs.remove(siteCalls)
         prefs.remove(notifications)
     }
 }
@@ -134,6 +136,7 @@ class SettingsImpl internal constructor(
             pimoteOrigin = origin,
             user = normalizeUserName(prefs[keys.user]),
             label = prefs[keys.label] ?: origin.substringAfter("://"),
+            siteCalls = prefs[keys.siteCalls] == true,
             notifications = prefs[keys.notifications] == true,
             oauth = prefs[keys.oauth] == true,
             signedOut = prefs[keys.signedOut] == true,
@@ -211,7 +214,10 @@ class SettingsImpl internal constructor(
             prefs[keys.label] = account.label
             prefs[keys.oauth] = account.oauth
             prefs[keys.signedOut] = account.oauth && account.signedOut
-            if (account.oauth && account.signedOut) prefs[keys.notifications] = false
+            if (account.oauth && account.signedOut) {
+                prefs[keys.notifications] = false
+                prefs.remove(keys.siteCalls)
+            }
             prefs.remove(keys.signaling)
         }
         return requireServer(id)
@@ -222,8 +228,15 @@ class SettingsImpl internal constructor(
         return current.value?.id == id
     }
 
+    override suspend fun setSiteCalls(id: String, enabled: Boolean) = write(editing = id) { prefs ->
+        val server = requireServer(id)
+        if (enabled && server.signedOut) throw SettingsError("Sign in to enable calls.")
+        prefs[Keys(id).siteCalls] = enabled
+    }
+
     override suspend fun setNotifications(id: String, enabled: Boolean) = write { prefs ->
         val server = requireServer(id)
+        if (enabled && server.signedOut) throw SettingsError("Sign in to enable notifications.")
         if (enabled) canonicalOrigin(server.pimoteOrigin)
         prefs[Keys(id).notifications] = enabled
     }

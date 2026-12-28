@@ -43,7 +43,8 @@
     if (!run) return;
     if (onAction) {
       onAction();
-      await tick();
+      // Android needs the original click to launch the call activity.
+      if (!voiceCallStore.phoneCall) await tick();
     }
     try {
       await run();

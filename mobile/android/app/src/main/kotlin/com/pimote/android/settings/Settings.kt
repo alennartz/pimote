@@ -15,6 +15,7 @@ interface Settings {
         val notifications: Boolean = false,
         val oauth: Boolean = false,
         val signedOut: Boolean = false,
+        val siteCalls: Boolean = false,
     ) {
         fun hasRequiredGrant(signedIn: Map<String, Boolean>) = !oauth || (!signedOut && signedIn[id] == true)
 
@@ -28,6 +29,7 @@ interface Settings {
 
     /** An empty ID adds a connection with notifications off. Editing never changes its identity. */
     suspend fun save(config: Config): Config
+    suspend fun setSiteCalls(id: String, enabled: Boolean)
     suspend fun setNotifications(id: String, enabled: Boolean)
     suspend fun select(id: String): Boolean
     suspend fun remove(id: String)

@@ -52,6 +52,23 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
+        <activity android:name=".app.PhoneMenuActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true" />
+
+        <activity
+            android:name=".app.PhoneActionActivity"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="@string/handoff_scheme" android:host="bridge" />
+            </intent-filter>
+        </activity>
+
         <activity
             android:name=".app.ShareActivity"
             android:exported="true"

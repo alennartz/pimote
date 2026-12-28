@@ -24,4 +24,4 @@ When native clients need credentials, handle authorization per saved connection 
 
 - Native OAuth support requires a deployment that authorizes the client and accepts its tokens on the required requests, including WebSocket upgrades. A proxy offering browser login alone does not qualify, whether the user signs in with a passkey or a password.
 - Android takes on credential lifecycle and reauthorization. A browser-only deployment can still serve the PWA; issuing credentials inside Pimote would not get native requests past an upstream proxy.
-- The phone opens the web client in a Trusted Web Activity, which reuses the browser’s sign-in and storage without a native bridge or a handshake with the web bundle. Native grants do not sign the browser in. Keeping the two paths separate lets the APK and server upgrade independently.
+- The phone opens the web client in a Trusted Web Activity, which reuses the browser’s sign-in and storage without requiring a handshake with the web bundle. Native grants do not sign the browser in. The optional phone bridge (DR-101) exposes controls, not credentials.

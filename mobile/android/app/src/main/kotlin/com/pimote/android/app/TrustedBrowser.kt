@@ -15,6 +15,7 @@ import androidx.browser.customtabs.CustomTabsServiceConnection
 import androidx.browser.customtabs.CustomTabsSession
 import androidx.browser.trusted.TrustedWebActivityIntentBuilder
 import androidx.lifecycle.withResumed
+import com.pimote.android.settings.Settings
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -22,11 +23,12 @@ internal data class PhoneTarget(val serverId: String, val url: Uri)
 
 @MainThread
 internal class TrustedBrowserVisibility {
-    private val visibleTabs = mutableSetOf<Any>()
-    val visible: Boolean get() = visibleTabs.isNotEmpty()
+    private val sessions = mutableMapOf<String, Pair<String, String>>()
 
-    fun setVisible(tab: Any, visible: Boolean) {
-        if (visible) visibleTabs.add(tab) else visibleTabs.remove(tab)
+    fun viewing(server: String, session: String) = sessions.containsValue(server to session)
+
+    fun update(channel: String, server: String, session: String?) {
+        if (session == null) sessions.remove(channel) else sessions[channel] = server to session
     }
 }
 
@@ -39,20 +41,24 @@ internal fun ComponentActivity.trustedBrowser(): String? {
 
 internal fun Uri.isWebDestination() = scheme == "https" && !host.isNullOrEmpty() && userInfo == null
 
-internal suspend fun ComponentActivity.openTrustedWebActivity(url: Uri, files: List<Uri> = emptyList()): Boolean {
+internal suspend fun ComponentActivity.openTrustedWebActivity(
+    url: Uri, files: List<Uri> = emptyList(), server: Settings.Config? = null, onIntegrated: () -> Unit = {},
+): Boolean {
     if (!url.isWebDestination()) return false
     val provider = trustedBrowser() ?: return false
     // The browser verifies navigation itself. Only file grants must wait for a trusted recipient.
-    val shareOrigin = if (files.isEmpty()) null else url.buildUpon().path(null).clearQuery().fragment(null).build()
-    val connection = BrowserConnection(applicationContext, provider, shareOrigin, pimoteContainer.trustedBrowserVisibility)
+    val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
+    val bridge = server?.takeIf { it.pimoteOrigin == origin.toString() }?.let { PhoneBridge(pimoteContainer, it, onIntegrated) }
+    val connection = BrowserConnection(applicationContext, provider, origin.takeIf { files.isNotEmpty() }, bridge)
     try {
         if (!connection.bind()) return false
         val session = withTimeoutOrNull(10_000) { connection.ready.await() } ?: return false
         lifecycle.withResumed {
             val builder = TrustedWebActivityIntentBuilder(url)
-            if (shareOrigin != null) builder.shareFiles(shareOrigin, files)
+            if (files.isNotEmpty()) builder.shareFiles(origin, files)
             builder.build(session).launchTrustedWebActivity(this)
             connection.launched = true
+            bridge?.start(session)
         }
         return true
     } catch (_: ActivityNotFoundException) {
@@ -68,7 +74,7 @@ private class BrowserConnection(
     private val context: Context,
     private val provider: String,
     private val shareOrigin: Uri?,
-    private val visibility: TrustedBrowserVisibility,
+    private val bridge: PhoneBridge?,
 ) : CustomTabsServiceConnection() {
     val ready = CompletableDeferred<CustomTabsSession?>()
     var launched = false
@@ -97,15 +103,21 @@ private class BrowserConnection(
                         // Watch for browser death only while the tab is visible. The tab's
                         // session can still call back after we unbind on TAB_HIDDEN.
                         val monitoring = try { bind() } catch (_: SecurityException) { false }
-                        visibility.setVisible(this@BrowserConnection, monitoring)
+                        bridge?.visible(monitoring)
                     }
                     TAB_HIDDEN -> hidden()
+                    NAVIGATION_FINISHED -> bridge?.loaded()
                 }
             }
+
+            override fun onMessageChannelReady(extras: Bundle?) { bridge?.channelReady() }
+
+            override fun onPostMessage(message: String, extras: Bundle?) { bridge?.receive(message, extras) }
 
             override fun onRelationshipValidationResult(
                 relation: Int, requestedOrigin: Uri, result: Boolean, extras: Bundle?
             ) {
+                bridge?.validation(relation, requestedOrigin, result)
                 if (relation == CustomTabsService.RELATION_HANDLE_ALL_URLS && requestedOrigin == shareOrigin) {
                     ready.complete(if (result) session else null)
                 }
@@ -120,7 +132,7 @@ private class BrowserConnection(
     }
 
     private fun hidden() {
-        visibility.setVisible(this, false)
+        bridge?.visible(false)
         unbind()
     }
 

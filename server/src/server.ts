@@ -403,6 +403,7 @@ export async function createServer(
   const clientRegistry: ClientRegistry = new Map();
   if (userProfiles) {
     userProfiles.onNotificationChange = (state) => WsHandler.sendToUser(clientRegistry, state.user, state);
+    userProfiles.onNotificationRemoval = (state) => pushNotificationService.scheduleSync(state.user);
   }
   const effectiveThemeCatalog = themeCatalog ?? globalSettings?.themeCatalog;
   const effectiveAppService = appService ?? globalSettings?.appService;
@@ -797,6 +798,7 @@ export async function createServer(
       return new Promise((resolve, reject) => {
         if (userProfiles) {
           userProfiles.onNotificationChange = undefined;
+          userProfiles.onNotificationRemoval = undefined;
         }
         stopThemeCatalogSubscription?.();
         stopAppsSubscription?.();

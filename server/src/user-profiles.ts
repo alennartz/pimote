@@ -513,6 +513,15 @@ export class UserProfiles {
   }
 
   onNotificationChange?: (state: NotificationStateEvent) => void;
+  onNotificationRemoval?: (state: NotificationStateEvent) => void;
+
+  private publishNotificationChange(user: string, removed: boolean): void {
+    const state = this.notificationState(user);
+    this.onNotificationChange?.(state);
+    if (removed) {
+      this.onNotificationRemoval?.(state);
+    }
+  }
 
   /** A snapshot may supersede older pushes, never a push allocated after it. */
   private nextNotificationId(): number {
@@ -532,9 +541,11 @@ export class UserProfiles {
       if (!this.hasOpenSession(user, sessionId)) {
         continue;
       }
-      profile.pending = profile.pending.filter((item) => item.sessionId !== sessionId || item.reason !== reason || item.itemId !== itemId);
-      profile.pending.push(notification);
-      this.onNotificationChange?.(this.notificationState(user));
+      const kept = profile.pending.filter((item) => item.sessionId !== sessionId || item.reason !== reason || item.itemId !== itemId);
+      const replaced = kept.length !== profile.pending.length;
+      kept.push(notification);
+      profile.pending = kept;
+      this.publishNotificationChange(user, replaced);
     }
     if (reason === 'idle') {
       void this.persistOrLog();
@@ -548,16 +559,28 @@ export class UserProfiles {
     }
   }
 
-  resolveInteraction(sessionId: string, requestId: string): void {
-    for (const user of Object.keys(this.document.users)) {
-      this.removeNotifications(user, (item) => item.reason === 'interaction' && item.sessionId === sessionId && item.itemId === requestId);
+  invalidateIdle(sessionId: string): void {
+    if (this.removeNotificationsForAll((item) => item.reason === 'idle' && item.sessionId === sessionId)) {
+      void this.persistOrLog();
     }
   }
 
+  resolveInteraction(sessionId: string, requestId: string): void {
+    this.removeNotificationsForAll((item) => item.reason === 'interaction' && item.sessionId === sessionId && item.itemId === requestId);
+  }
+
   retainDownloads(sessionId: string, ids: ReadonlySet<string>): void {
+    this.removeNotificationsForAll((item) => item.reason === 'download' && item.sessionId === sessionId && (item.itemId === undefined || !ids.has(item.itemId)));
+  }
+
+  private removeNotificationsForAll(remove: (item: PendingNotification) => boolean): boolean {
+    let changed = false;
     for (const user of Object.keys(this.document.users)) {
-      this.removeNotifications(user, (item) => item.reason === 'download' && item.sessionId === sessionId && (item.itemId === undefined || !ids.has(item.itemId)));
+      if (this.removeNotifications(user, remove)) {
+        changed = true;
+      }
     }
+    return changed;
   }
 
   private removeNotifications(user: string, remove: (item: PendingNotification) => boolean): boolean {
@@ -566,7 +589,7 @@ export class UserProfiles {
       return false;
     }
     profile.pending = profile.pending.filter((item) => !remove(item));
-    this.onNotificationChange?.(this.notificationState(user));
+    this.publishNotificationChange(user, true);
     return true;
   }
 
