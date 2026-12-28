@@ -3,5 +3,5 @@
     <string name="app_name">Pimote</string>
     <string name="shortcut_package" translatable="false">com.pimote.android</string>
     <string name="drive_launcher">Pimote Drive</string>
-    <string name="phone_settings">Phone settings</string>
+    <string name="phone_settings">Servers</string>
 </resources>

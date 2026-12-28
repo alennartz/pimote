@@ -117,12 +117,12 @@ class TrustedBrowserTest {
         val tap = Intent(Intent.ACTION_VIEW, Uri.parse("$HANDOFF_SCHEME://bridge/$id"))
         val actions = app.pimoteContainer.phoneActions
         val waiting = activity.lifecycleScope.async { actions.take(tap) }
-        send("settings.profile", id, "stale")
+        send("settings.browser", id, "stale")
         assertTrue(waiting.isActive)
-        send("settings.profile", id)
+        send("settings.browser", id)
         assertTrue(waiting.isCompleted)
         runBlocking { checkNotNull(waiting.await()).invoke(activity) }
-        assertEquals(config.id, shadowOf(app).nextStartedActivity.phoneMenuEntry()?.serverId)
+        assertEquals(config.pimoteOrigin, shadowOf(app).nextStartedActivity.dataString)
         val replay = activity.lifecycleScope.async { actions.take(tap) }
         main.idle()
         assertTrue(replay.isActive)

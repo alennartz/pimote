@@ -2,6 +2,15 @@ package com.pimote.android.app
 
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
+import android.widget.Toast
+import androidx.activity.viewModels
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.lifecycle.withResumed
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.ComponentActivity
 import androidx.browser.auth.AuthTabIntent
@@ -27,7 +36,6 @@ internal class PhoneSignIn(private val app: AppContainer) : ViewModel() {
     private val pending = MutableStateFlow<String?>(null)
     private val problem = MutableStateFlow<String?>(null)
     val error = problem.asStateFlow()
-    fun dismissError() { problem.value = null }
     val active = pending.asStateFlow()
     val requests = Channel<Uri>(Channel.RENDEZVOUS)
     val notices = Channel<String>(Channel.CONFLATED)
@@ -101,4 +109,49 @@ internal fun ComponentActivity.launchSignIn(url: Uri, launcher: ActivityResultLa
     val tab = AuthTabIntent.Builder().build()
     tab.intent.setPackage(provider)
     tab.launch(launcher, url, PHONE_CALLBACK.substringBefore(':'))
+}
+
+internal fun ComponentActivity.bindPhoneSignIn(): PhoneSignIn {
+    val signIn by viewModels<PhoneSignIn> { viewModelFactory { initializer { PhoneSignIn(pimoteContainer) } } }
+    val authTab = AuthTabIntent.registerActivityResultLauncher(this) { result ->
+        signIn.receive(result.resultUri.takeIf { result.resultCode == AuthTabIntent.RESULT_OK })
+    }
+    lifecycleScope.launch {
+        repeatOnLifecycle(Lifecycle.State.RESUMED) {
+            launch {
+                for (url in signIn.requests) {
+                    try {
+                        launchSignIn(url, authTab)
+                    } catch (_: Exception) {
+                        signIn.receive(null)
+                        Toast.makeText(this@bindPhoneSignIn, "Use a browser that supports Android Auth Tabs.", Toast.LENGTH_LONG).show()
+                    }
+                }
+            }
+            launch {
+                for (message in signIn.notices) Toast.makeText(this@bindPhoneSignIn, message, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    return signIn
+}
+
+class SignInActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        val signIn = bindPhoneSignIn()
+        lifecycleScope.launch {
+            if (savedInstanceState == null) {
+                val settings = pimoteContainer.settings
+                settings.loaded.first { it }
+                val id = intent.getStringExtra("serverId")
+                settings.servers.value.find { it.id == id }?.let { signIn.start(it) }
+            }
+            signIn.active.first { it == null }
+            lifecycle.withResumed {
+                signIn.error.value?.let { Toast.makeText(this@SignInActivity, it, Toast.LENGTH_LONG).show() }
+                finish()
+            }
+        }
+    }
 }

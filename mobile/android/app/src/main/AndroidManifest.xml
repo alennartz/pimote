@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- API 34+: required to run the ongoing-call foreground service of type phoneCall. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
-    <!-- API 33+: runtime-prompted in MainActivity so the call notification can post. -->
+    <!-- API 33+: runtime-prompted through the phone bridge so the call notification can post. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Enables the call notification's fullScreenIntent fallback so the in-call screen
          pops even when the OS blocks our direct startActivity (background activity launch). -->
@@ -31,7 +31,7 @@
         android:supportsRtl="true"
         android:theme="@android:style/Theme.Material.Light.NoActionBar">
 
-        <!-- A launcher tap must resume the browser above the native menu, not pop it. -->
+        <!-- A launcher tap must resume the browser above the launcher, not pop it. -->
         <activity
             android:name=".app.MainActivity"
             android:exported="true"
@@ -52,7 +52,8 @@
                 android:resource="@xml/shortcuts" />
         </activity>
 
-        <activity android:name=".app.PhoneMenuActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
+        <activity android:name=".app.SignInActivity" android:exported="false" />
+        <activity android:name=".app.ServerPickerActivity" android:exported="false" android:windowSoftInputMode="adjustResize" />
         <service android:name="androidx.browser.customtabs.PostMessageService" android:exported="true" />
 
         <activity

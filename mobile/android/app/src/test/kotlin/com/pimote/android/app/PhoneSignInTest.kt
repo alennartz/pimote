@@ -22,6 +22,7 @@ import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -99,6 +100,26 @@ class PhoneSignInTest {
             assertEquals(home.id, settings.current.value?.id)
             activity.pause().resume()
             main.idle()
+            assertTrue(activity.get().isFinishing)
+            assertNull(shadowOf(app).nextStartedActivityForResult)
+        } finally {
+            activity.pause().stop().destroy()
+        }
+    }
+
+    @Test fun `manual sign-in returns to the calling page after rotation and cancellation`() {
+        val server = runBlocking { settings.save(Settings.Config("https://work.example", oauth = true, signedOut = true)) }
+        val intent = Intent(app, SignInActivity::class.java).putExtra("serverId", server.id)
+        val activity = Robolectric.buildActivity(SignInActivity::class.java, intent).setup()
+        try {
+            main.idle()
+            val auth = shadowOf(app).nextStartedActivityForResult
+            assertEquals("${server.pimoteOrigin}/authorize", auth.intent.dataString)
+            activity.recreate()
+            main.idle()
+            activity.get().activityResultRegistry.dispatchResult(auth.requestCode, Activity.RESULT_CANCELED, null)
+            main.idle()
+            assertTrue(activity.get().isFinishing)
             assertNull(shadowOf(app).nextStartedActivityForResult)
         } finally {
             activity.pause().stop().destroy()
