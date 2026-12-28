@@ -63,7 +63,7 @@ import com.pimote.android.session.driveInterpreter
 import com.pimote.android.session.driveWorkspaces
 import com.pimote.android.session.driveSessions
 import com.pimote.android.app.AppContainer
-import com.pimote.android.ui.contacts.rememberDirectory
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pimote.android.ui.theme.PimoteTheme
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
@@ -78,7 +78,9 @@ internal fun DriveSheet(container: AppContainer, onClose: () -> Unit) {
     val context = LocalContext.current
     val selected = container.settings.current.collectAsState().value
     val grants by container.access.signedIn.collectAsState()
-    val account = rememberDirectory(container, container.settings.current)?.takeIf {
+    val directory by remember(container) { container.directory(container.settings.current) }
+        .collectAsStateWithLifecycle(initialValue = null)
+    val account = directory?.takeIf {
         it.config == selected && it.config.hasRequiredGrant(grants)
     }
     val book = key(account) { account?.repository?.directory?.collectAsState()?.value ?: CallDirectory() }

@@ -17,7 +17,7 @@ import java.util.UUID
 /** One verified origin and one saved identity for the lifetime of this browser session. */
 @MainThread
 internal class PhoneBridge(
-    private val app: AppContainer, private val config: Settings.Config, private val onIntegrated: () -> Unit,
+    private val app: AppContainer, private val config: Settings.Config,
 ) {
     private val origin = Uri.parse(config.pimoteOrigin)
     private val settings = PhoneSettings(app, config)
@@ -118,7 +118,6 @@ internal class PhoneBridge(
         if (raw.length > 4096) return
         if (action == "ready") {
             ready = true
-            onIntegrated()
             observe()
             return
         }
@@ -127,7 +126,7 @@ internal class PhoneBridge(
         val request = message.optString("request")
         fun acknowledge() = post(envelope("ack").put("request", request))
         when {
-            action == "call.start" || action.startsWith("settings.") -> {
+            action == "call.start" || action in PhoneSettings.actions -> {
                 app.phoneActions.offer(request) { activity ->
                     if (channel == key) {
                         acknowledge()

@@ -159,6 +159,7 @@ describe('Android settings', () => {
     user: 'default',
     current: true,
     access: 'network',
+    siteCalls: false,
     notifications: false,
     permission: false,
     notificationStatus: 'Off',
@@ -193,9 +194,12 @@ describe('Android settings', () => {
     await tick();
     expect(button('Session alerts').getAttribute('aria-checked')).toBe('true');
     expect(document.body.textContent).toContain('Subscribed');
-    expect(button('Watch').textContent).toContain(device.watch);
+    expect(button('Sync watch').textContent).toContain(device.watch);
     button('Android notification settings').click();
-    button('Watch').click();
+    button('Sync watch').click();
+    snapshot.current = { ...device, watch: 'Syncing…' };
+    await tick();
+    expect(button('Sync watch').textContent).toContain('Syncing…');
     button('Drive').click();
     expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.permission', 'settings.watch', 'settings.drive']));
     expect(store.hasDirtyDrafts()).toBe(false);
@@ -220,9 +224,34 @@ describe('Android settings', () => {
     snapshot.current = { ...device, access: 'signedOut' };
     await tick();
     expect(button('Session alerts').disabled).toBe(true);
-    expect(document.querySelector('[aria-label="Watch"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Sync watch"]')).toBeNull();
+    button('Sign in').click();
+    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.servers', 'settings.signIn']));
+  });
+
+  it('updates access and call controls from the phone without opening a profile page', async () => {
+    snapshot.current = device;
+    const store = await render('mobile');
+    await store.loadManifest();
+    await choosePane('This phone');
+    expect(button('Sign in').textContent).toContain('network access');
+    expect(document.querySelector('[aria-label="Reset call permission"]')).toBeNull();
+    button('Open in browser').click();
+    snapshot.current = { ...device, access: 'signedIn', siteCalls: true };
+    await tick();
+    button('Reset call permission').click();
+    button('Sign out').click();
+    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(['settings.browser', 'settings.resetCalls', 'settings.signOut']);
+  });
+
+  it('uses native profile and watch pages on older phones', async () => {
+    snapshot.current = { ...device, siteCalls: undefined };
+    const store = await render('mobile');
+    await store.loadManifest();
+    await choosePane('This phone');
     button('Calls and alerts').click();
-    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.servers', 'settings.profile']));
+    button('Watch').click();
+    expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(['settings.profile', 'settings.watch']);
   });
 });
 

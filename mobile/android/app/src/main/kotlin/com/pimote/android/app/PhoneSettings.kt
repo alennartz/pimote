@@ -1,7 +1,9 @@
 package com.pimote.android.app
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
 import android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS
 import android.provider.Settings.EXTRA_APP_PACKAGE
@@ -13,18 +15,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.suspendCancellableCoroutine
 import org.json.JSONObject
-
-internal enum class PhoneMenuDestination { Servers, Profile, Watch }
-internal data class PhoneMenuEntry(val destination: PhoneMenuDestination, val serverId: String)
-
-private const val MENU_ACTION = "com.pimote.android.OPEN_SETTINGS"
-
-internal fun Intent.phoneMenuEntry(): PhoneMenuEntry? {
-    if (action != MENU_ACTION) return null
-    val destination = PhoneMenuDestination.entries.find { it.name == getStringExtra("destination") } ?: return null
-    return PhoneMenuEntry(destination, getStringExtra("serverId") ?: return null)
-}
+import kotlin.coroutines.resume
 
 internal fun Settings.Config.notificationStatus(status: Map<String, String>) =
     if (!notifications) "Off" else when (val value = status[id]) {
@@ -34,6 +27,14 @@ internal fun Settings.Config.notificationStatus(status: Map<String, String>) =
     }
 
 internal class PhoneSettings(private val app: AppContainer, private val config: Settings.Config) {
+    companion object {
+        private val accessActions = setOf("settings.signIn", "settings.signOut", "settings.resetCalls")
+        val actions = accessActions + setOf(
+            "settings.servers",
+            "settings.browser", "settings.watch", "settings.drive", "settings.permission", "settings.notifications",
+        )
+    }
+
     private val settings = app.settings
     private val push = app.nativePush
     private val error = MutableStateFlow<String?>(null)
@@ -59,6 +60,7 @@ internal class PhoneSettings(private val app: AppContainer, private val config: 
             .put("user", server.user)
             .put("current", current)
             .put("access", access)
+            .put("siteCalls", server.siteCalls)
             .put("notifications", server.notifications)
             .put("notificationStatus", server.notificationStatus(push.status.value))
             .put("permission", push.permission.value)
@@ -69,18 +71,27 @@ internal class PhoneSettings(private val app: AppContainer, private val config: 
     suspend fun open(activity: ComponentActivity, action: String, data: JSONObject) {
         val server = saved() ?: return
         error.value = null
-        fun menu(destination: PhoneMenuDestination) {
-            activity.startActivity(Intent(activity, PhoneMenuActivity::class.java).setAction(MENU_ACTION)
-                .putExtra("destination", destination.name).putExtra("serverId", server.id))
+        if (action in accessActions && app.callServerId == server.id) {
+            error.value = "End the call before changing phone access."
+            return
         }
         fun deviceReady() = settings.current.value?.let {
             it.id == server.id && it.hasRequiredGrant(app.access.signedIn.value)
         } == true
         try {
             when (action) {
-                "settings.servers" -> menu(PhoneMenuDestination.Servers)
-                "settings.profile" -> menu(PhoneMenuDestination.Profile)
-                "settings.watch" -> if (deviceReady()) menu(PhoneMenuDestination.Watch)
+                "settings.servers" -> activity.startActivity(Intent(activity, ServerPickerActivity::class.java))
+                "settings.signIn" -> activity.startActivity(
+                    Intent(activity, SignInActivity::class.java).putExtra("serverId", server.id),
+                )
+                "settings.signOut" -> if (server.oauth && confirmSignOut(activity, server)) {
+                    saved()?.let { app.access.signOut(it) }
+                }
+                "settings.resetCalls" -> settings.setSiteCalls(server.id, false)
+                "settings.browser" -> activity.startActivity(
+                    Intent(Intent.ACTION_VIEW, Uri.parse(server.pimoteOrigin)).addCategory(Intent.CATEGORY_BROWSABLE),
+                )
+                "settings.watch" -> if (deviceReady()) app.watchSync.publish()
                 "settings.drive" -> if (deviceReady()) {
                     activity.awaitCallPermissions()
                     if (deviceReady()) activity.startActivity(Intent(activity, DriveActivity::class.java))
@@ -108,4 +119,16 @@ internal class PhoneSettings(private val app: AppContainer, private val config: 
             error.value = "Couldn’t update phone settings. Try again."
         }
     }
+
+    private suspend fun confirmSignOut(activity: ComponentActivity, server: Settings.Config) =
+        suspendCancellableCoroutine { result ->
+            val dialog = AlertDialog.Builder(activity)
+                .setTitle("Sign out on this phone?")
+                .setMessage("This turns off calls, alerts and watch access for ${server.user} on ${server.pimoteOrigin}.")
+                .setPositiveButton("Sign out") { _, _ -> result.resume(true) }
+                .setNegativeButton("Cancel") { _, _ -> result.resume(false) }
+                .setOnCancelListener { result.resume(false) }
+                .show()
+            result.invokeOnCancellation { dialog.dismiss() }
+        }
 }

@@ -42,13 +42,13 @@ internal fun ComponentActivity.trustedBrowser(): String? {
 internal fun Uri.isWebDestination() = scheme == "https" && !host.isNullOrEmpty() && userInfo == null
 
 internal suspend fun ComponentActivity.openTrustedWebActivity(
-    url: Uri, files: List<Uri> = emptyList(), server: Settings.Config? = null, onIntegrated: () -> Unit = {},
+    url: Uri, files: List<Uri> = emptyList(), server: Settings.Config? = null,
 ): Boolean {
     if (!url.isWebDestination()) return false
     val provider = trustedBrowser() ?: return false
     // The browser verifies navigation itself. Only file grants must wait for a trusted recipient.
     val origin = url.buildUpon().path(null).clearQuery().fragment(null).build()
-    val bridge = server?.takeIf { it.pimoteOrigin == origin.toString() }?.let { PhoneBridge(pimoteContainer, it, onIntegrated) }
+    val bridge = server?.takeIf { it.pimoteOrigin == origin.toString() }?.let { PhoneBridge(pimoteContainer, it) }
     val connection = BrowserConnection(applicationContext, provider, origin.takeIf { files.isNotEmpty() }, bridge)
     try {
         if (!connection.bind()) return false

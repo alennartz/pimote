@@ -1,6 +1,6 @@
 import type { NotificationStateEvent } from '@pimote/shared';
 import type { PhoneCall } from './phone-call.js';
-import type { PhoneSettings } from './phone-settings.js';
+import type { PhoneSettings, PhoneSettingsAction } from './phone-settings.js';
 import { isObject } from './wire-guards.js';
 import { userIdentity } from './stores/user-identity.svelte.js';
 
@@ -28,6 +28,7 @@ function isSnapshot(value: unknown): value is Snapshot {
     (settings.access === 'network' || settings.access === 'signedIn' || settings.access === 'signedOut') &&
     'current' in settings &&
     typeof settings.current === 'boolean' &&
+    (!('siteCalls' in settings) || typeof settings.siteCalls === 'boolean') &&
     'permission' in settings &&
     typeof settings.permission === 'boolean' &&
     'notifications' in settings &&
@@ -167,7 +168,7 @@ export class Phone {
     return true;
   }
 
-  open(action: string, data: { sessionId?: string | null; enabled?: boolean } = {}) {
+  open(action: PhoneSettingsAction | 'call.start', data: { sessionId?: string | null; enabled?: boolean } = {}) {
     if (!this.connected || !this.port || (action === 'call.start' && this.settings?.user !== userIdentity.connectionName)) {
       return false;
     }

@@ -162,7 +162,7 @@ it('opens and interrupts the private interpreter through the native holder, not 
 
 it.each([
   { user: 'other', access: 'network', hint: 'Settings → This phone' },
-  { user: 'default', access: 'signedOut', hint: 'Calls and alerts' },
+  { user: 'default', access: 'signedOut', hint: 'Sign in under Settings → This phone' },
 ] as const)('offers recovery without placing a call or falling back to WebRTC ($user / $access)', async ({ user, access, hint }) => {
   userIdentity.name = user;
   phone.settings!.access = access;
