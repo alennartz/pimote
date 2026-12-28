@@ -85,9 +85,9 @@ export interface MessageStreamState {
    * Set when speechmux interrupts playback or delivers a new utterance.
    * While set, the streaming reducer suppresses further outbound `token`/`end`
    * frames — speechmux has stopped playback for this utterance and isn't
-   * expecting more tokens. Reset when the session takes the caller's input.
+   * expecting more tokens. A user_speaking stop may have no transcript.
    */
-  interrupted: boolean;
+  interrupted: false | 'until_input' | 'until_fresh_run';
 }
 
 // Concern C: Walkback
@@ -127,8 +127,7 @@ export interface RuntimeState {
   /**
    * Toolcall id of the most recent `speak()` for which we emitted an
    * `end` frame to speechmux. Used as the walkback fallback target
-   * when speechmux's rollback/abort frame doesn't carry a `speak_id`
-   * (back-compat with older speechmux builds). Cleared on deactivate.
+   * when the audible block isn't known. Cleared on deactivate.
    */
   lastEmittedSpeakId: string | null;
 }

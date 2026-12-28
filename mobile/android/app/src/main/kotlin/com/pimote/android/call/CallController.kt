@@ -211,7 +211,9 @@ class CallControllerImpl(
             _state.value = CallState.Active(id)
         }
         when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
-            PeerState.Closed -> finish(call, CallEndReason.SERVER_ENDED, remote = true)
+            // A SpeechMux bye closes only the media leg. Only Pimote's call_ended
+            // confirms that the binding has already been released.
+            PeerState.Closed -> finish(call, CallEndReason.SERVER_ENDED)
             else -> finish(call, CallEndReason.PEER_FAILED)
         }
     }

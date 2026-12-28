@@ -63,6 +63,16 @@ class CarCallTest {
     }
 
     @Test
+    fun `a SpeechMux bye releases the Pimote binding even while the server connection is healthy`() = runTest {
+        val controller = dial()
+        bind()
+        peer.disconnect()
+        runCurrent()
+        assertEquals(CallState.Ended("home", CallEndReason.SERVER_ENDED), controller.state.value)
+        assertEquals(ws.sent.first().id, ws.sent.filterIsInstance<CallEndCommand>().single().bindId)
+    }
+
+    @Test
     fun `hangup during a network handoff stops media now and releases the binding after reconnect`() = runTest {
         val controller = dial()
         bind()

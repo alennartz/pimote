@@ -114,7 +114,7 @@ describe('voice FSM — in-flight speak targeting (gap 2)', () => {
     state = step(state, { type: 'sdk:toolcall_start', contentIndex: 1, partial: { content: [{}, { name: 'speak', id: 'inflight' }] } }).next;
 
     // Abort with no echoed speak_id should target the in-flight speak.
-    const { next } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    const { next } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
     expect(next.walkback).toMatchObject({ kind: 'pending', targetSpeakToolCallId: 'inflight' });
   });
 });
@@ -123,22 +123,22 @@ describe('voice FSM — walkback gated on lifecycle (H3)', () => {
   it('an abort frame while dormant does NOT abort the agent', () => {
     const state = initialState();
     expect(state.lifecycle.kind).toBe('dormant');
-    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
     expect(actions).toEqual([]);
   });
 
-  it('an active barge-in only records the interruption', () => {
+  it('acknowledges a barge-in before recording the interruption', () => {
     const state = activate('sess-1');
-    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
-    expect(actions).toEqual([expect.objectContaining({ kind: 'append_custom_entry' })]);
+    const { actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
+    expect(actions).toEqual([{ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: 7, ok: true } }, expect.objectContaining({ kind: 'append_custom_entry' })]);
   });
 });
 
 describe('voice FSM — session_closed is not a barge-in', () => {
   it('session_closed while active does NOT abort the agent, record an interrupt, or arm walkback', () => {
     const state = activate('sess-1');
-    const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', reason: 'session_closed' } });
-    expect(actions).toEqual([]);
+    const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'session_closed' } });
+    expect(actions).toEqual([{ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: 7, ok: true } }]);
     expect(next.walkback.kind).toBe('idle');
   });
 });

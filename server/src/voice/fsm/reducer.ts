@@ -36,9 +36,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
       state = { ...state, lifecycle: routed.next };
       actions.push(...routed.actions);
     }
-    // Fold the latest ended speak id into runtime so walkback has a
-    // fallback target if speechmux's rollback/abort doesn't echo a
-    // speak_id (e.g. older speechmux build).
+    // Keep a walkback target until rollback identifies the audible block.
     if (stream.endedSpeakIds.length > 0) {
       state = {
         ...state,
@@ -59,7 +57,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
     lastEmittedSpeakId: state.lastEmittedSpeakId,
     currentStreamingSpeakId: currentStreamingSpeakId(state.message),
     lifecycleKind: state.lifecycle.kind,
-    awaitingVoiceInput: state.message.interrupted,
+    awaitingVoiceInput: !!state.message.interrupted,
   });
   state = applyWalkbackResult(state, wb);
   actions.push(...wb.actions);
@@ -71,17 +69,12 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   }
 
   // Cross-cutting: incoming `user` frame → prompt or steer
-  if (event.type === 'ws:incoming' && event.frame.type === 'user') {
-    if (state.lifecycle.kind === 'active') {
-      if (state.lifecycle.car && isHangup(event.frame.text)) {
-        actions.push({ kind: 'emit_deactivate_request', sessionId: state.lifecycle.sessionId, reason: 'user_hangup' });
-      } else {
-        actions.push({ kind: 'send_user_message', text: event.frame.text });
-      }
+  if (event.type === 'ws:incoming' && event.frame.type === 'user' && state.lifecycle.kind !== 'dormant') {
+    if (state.lifecycle.car && isHangup(event.frame.text)) {
+      actions.push({ kind: 'emit_deactivate_request', sessionId: state.lifecycle.sessionId, reason: 'user_hangup' });
+    } else {
+      actions.push({ kind: 'send_user_message', text: event.frame.text });
     }
-    // If lifecycle isn't active, drop. The shell will log this — it
-    // means a user frame arrived after we tore down (or before we
-    // wired the WS), both of which are bugs upstream.
   }
 
   return { next: state, actions };

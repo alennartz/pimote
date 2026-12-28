@@ -241,18 +241,23 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
     };
 
     const dispatch = async (event: FsmEvent): Promise<void> => {
+      if (event.type === 'ws:incoming' && event.frame.type !== 'user') {
+        // A queued steer from before the stop must not unmute this producer.
+        utterances.interruptPlayback();
+      }
       const actions = reduceAndApply(event);
       const generation = callGeneration;
       for (const action of actions) {
         if (generation !== callGeneration) {
           return;
         }
-        if (action.kind === 'open_ws') {
-          // Run speechmux WS connect concurrently with interpreter model setup
-          // and greeting submission so call start doesn't serialize network
-          // connect behind model switching. `open_ws` guards staleness via
-          // `clientGeneration` and routes completion back through `ws:opened`
-          // / `ws:open_failed`.
+        if (action.kind === 'send_frame' && state.message.interrupted && action.frame.type !== 'abort_ack') {
+          // An interrupt can invalidate the rest of a token/end batch or opening flush.
+          return;
+        }
+        if (action.kind === 'open_ws' || action.kind === 'send_frame') {
+          // Open concurrently with model setup. Socket sends are synchronous:
+          // don't yield between frames or between an ack and its history entry.
           void execute(action).catch((error: unknown) => {
             console.warn('[voice] action failed', action.kind, error);
           });
@@ -415,7 +420,6 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
         }
 
         case 'append_custom_entry': {
-          utterances.interruptPlayback();
           pi.appendEntry(action.customType, action.data);
           return;
         }
@@ -528,6 +532,9 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       // explicit end state because prompt mutations are append-only for cache
       // preservation.
       const { lifecycle } = state;
+      if (lifecycle.kind !== 'dormant' && event.messageType === 'custom') {
+        void dispatch({ type: 'sdk:custom_run' });
+      }
       const prompt = callPrompt({ car: lifecycle.kind !== 'dormant' && !!lifecycle.car, cwd: ctx.cwd, interpreter: !!opts.interpreter });
       applyVoicePromptSection(event.systemPromptOptions.sections, lifecycle.kind, prompt);
     });

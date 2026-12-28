@@ -107,6 +107,17 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       };
     }
 
+    case 'ws:incoming': {
+      // onFrame drains already-received frames before ws:opened can flush the greeting.
+      // An abort must discard that backlog and bypass it on the connected socket.
+      const next = prev.kind === 'activating' ? { ...prev, pendingFrames: [] } : prev;
+      const actions: Array<Action> = [];
+      if (prev.kind !== 'dormant' && event.frame.type === 'abort') {
+        actions.push({ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: event.frame.abort_id, ok: true } });
+      }
+      return { next, interpreterAppliedNow: false, actions };
+    }
+
     case 'ws:opened': {
       if (prev.kind !== 'activating') {
         // Stray opened event (e.g. after a deactivate-then-open race).

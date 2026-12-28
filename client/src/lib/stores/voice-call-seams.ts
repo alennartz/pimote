@@ -15,7 +15,7 @@
 //   ice(candidate)   ←→ ice(candidate)   (trickle, both directions)
 //   bye / error       close
 //
-// All wire messages are wrapped in a versioned envelope:
+// Signaling messages are wrapped in a versioned envelope:
 //
 //     { "v": 1, "type": "...", "payload": { ... } }
 //
@@ -38,8 +38,8 @@ export interface BrowserVoicePeerConnection extends VoicePeerConnection {
   readonly raw: RTCPeerConnection;
 }
 
-/** Current wire-protocol version accepted by speechmux. */
 const SIGNAL_PROTOCOL_VERSION = 1;
+const CONTROL_PROTOCOL_VERSION = 1;
 
 interface SignalPayload {
   iceServers?: unknown;
@@ -51,9 +51,13 @@ interface SignalPayload {
   error?: unknown;
 }
 
-interface SignalControlFields {
-  request_id?: number;
-  played_samples_48k?: number;
+type ControlFrame =
+  | { type: 'playhead'; played_samples_48k: number }
+  | { type: 'turn_ready'; request_id: number; played_samples_48k: number }
+  | { type: 'output_flushed'; abort_id: number; barrier_id: number };
+
+function isControlId(value: unknown): value is number {
+  return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0;
 }
 
 interface SignalEnvelope {
@@ -295,6 +299,23 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       // PCM to nothing — the user hears silence even though audio is flowing.
       let remoteAudioEl: HTMLAudioElement | null = null;
       let remoteStream: MediaStream | null = null;
+      let unmuteTimer: ReturnType<typeof setTimeout> | undefined;
+
+      // WebRTC feeds the element directly. There is no app playback queue to
+      // clear, and muting cannot discard the browser's jitter or device buffers.
+      const muteReceiveTail = (): void => {
+        const el = remoteAudioEl;
+        if (!el || (el.muted && unmuteTimer === undefined)) {
+          return;
+        }
+        el.muted = true;
+        clearTimeout(unmuteTimer);
+        unmuteTimer = setTimeout(() => {
+          unmuteTimer = undefined;
+          el.muted = false;
+        }, 120);
+      };
+
       const ensureRemoteAudio = () => {
         if (remoteAudioEl && remoteStream) {
           return { el: remoteAudioEl, stream: remoteStream };
@@ -315,7 +336,6 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
       let playheadInterval: ReturnType<typeof setInterval> | null = null;
       let latestPlayedSamples48k = 0;
       let lastReportedPlayhead = -1;
-      let interruptMuteRestoreToken = 0;
 
       const stopPlayheadReporter = (): void => {
         if (playheadInterval) {
@@ -324,14 +344,14 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         }
       };
 
-      const sendControlFrame = (type: string, fields: SignalControlFields = {}): void => {
+      const sendControlFrame = (frame: ControlFrame): void => {
         if (!controlChannel || controlChannel.readyState !== 'open') {
           return;
         }
         try {
-          controlChannel.send(JSON.stringify({ v: SIGNAL_PROTOCOL_VERSION, type, ...fields }));
+          controlChannel.send(JSON.stringify({ v: CONTROL_PROTOCOL_VERSION, ...frame }));
         } catch (error) {
-          voiceTrace('webrtc', 'control_send_failed', { level: 'warn', data: { type, err: String(error) } });
+          voiceTrace('webrtc', 'control_send_failed', { level: 'warn', data: { type: frame.type, err: String(error) } });
         }
       };
 
@@ -375,7 +395,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
               return;
             }
             lastReportedPlayhead = emitted;
-            sendControlFrame('playhead', { played_samples_48k: emitted });
+            sendControlFrame({ type: 'playhead', played_samples_48k: emitted });
           })();
         }, 50);
       };
@@ -416,20 +436,19 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           return;
         }
         const obj = parsed;
-        if (!('v' in obj) || obj.v !== SIGNAL_PROTOCOL_VERSION || !('type' in obj) || typeof obj.type !== 'string') {
+        if (!('v' in obj) || obj.v !== CONTROL_PROTOCOL_VERSION || !('type' in obj) || typeof obj.type !== 'string') {
           return;
         }
         if (obj.type === 'interrupt') {
-          if (!remoteAudioEl) {
+          muteReceiveTail();
+          return;
+        }
+        if (obj.type === 'flush_output') {
+          if (!('abort_id' in obj && isControlId(obj.abort_id) && 'barrier_id' in obj && isControlId(obj.barrier_id))) {
             return;
           }
-          const token = ++interruptMuteRestoreToken;
-          remoteAudioEl.muted = true;
-          setTimeout(() => {
-            if (remoteAudioEl && interruptMuteRestoreToken === token) {
-              remoteAudioEl.muted = false;
-            }
-          }, 120);
+          muteReceiveTail();
+          sendControlFrame({ type: 'output_flushed', abort_id: obj.abort_id, barrier_id: obj.barrier_id });
           return;
         }
         if (obj.type === 'prepare_turn') {
@@ -439,7 +458,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           }
           void (async () => {
             const playedSamples = await waitForStablePlayhead();
-            sendControlFrame('turn_ready', { request_id: requestId, played_samples_48k: playedSamples });
+            sendControlFrame({ type: 'turn_ready', request_id: requestId, played_samples_48k: playedSamples });
           })();
         }
       };
@@ -572,6 +591,7 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
           // Stop the periodic stats poll deterministically; it otherwise only
           // self-cancels by polling pc.connectionState.
           clearInterval(statsInterval);
+          clearTimeout(unmuteTimer);
           stopPlayheadReporter();
           try {
             controlChannel?.close();

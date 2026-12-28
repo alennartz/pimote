@@ -45,7 +45,6 @@ import org.webrtc.MediaConstraints
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RTCStatsReport
-import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import java.math.BigInteger
@@ -69,7 +68,7 @@ import kotlin.coroutines.resumeWithException
  *
  * Wire protocol mirrors the PWA's `voice-call-seams.ts`:
  *
- *   - All frames are wrapped in `{v: 1, type, payload}` envelopes.
+ *   - Signaling frames are wrapped in `{v: 1, type, payload}` envelopes.
  *   - On WS open, send `hello` (speechmux runs fail-open behind Cloudflare
  *     Access; no token field needed).
  *   - Speechmux replies with `session` carrying `payload.iceServers`. We
@@ -110,22 +109,20 @@ class SpeechmuxPeerImpl(
     private var audioTrack: AudioTrack? = null
     private var audioSender: org.webrtc.RtpSender? = null
 
-    // Control DataChannel (`speechmux-control`)
-    // Created locally before `createOffer` so the m=application section is
-    // in the SDP. Carries client→server `playhead` (~20 Hz, jitter-buffer
-    // emitted-sample count at 48 kHz) plus `turn_ready`, and server→client
-    // `interrupt` plus `prepare_turn` frames. Protocol reference:
-    // speechmux/docs/webrtc-protocol.md.
+    private val control = SpeechmuxControl(
+        scope = scope,
+        json = json,
+        setSpeakerMute = adm::setSpeakerMute,
+        send = ::sendControlText,
+        stablePlayhead = ::waitForStablePlayhead,
+    )
     private var controlChannel: DataChannel? = null
     private var playheadJob: Job? = null
     private var audioStatsJob: Job? = null
-    @Volatile private var inboundAudioReceiver: RtpReceiver? = null
     @Volatile private var lastReportedPlayhead: Long = -1L
     private val playheadProbeCount = AtomicInteger(0)
     private val playheadStatsMutex = Mutex()
     @Volatile private var micMuted = false
-    @Volatile private var playbackPaused = false
-    private var interruptTail: Job? = null
 
     private val pendingLocalCandidates = mutableListOf<IceCandidate>()
     // Inbound ICE candidates received before `setRemoteDescription(answer)`
@@ -262,14 +259,7 @@ class SpeechmuxPeerImpl(
                 }
                 override fun onRenegotiationNeeded() {}
                 override fun onAddTrack(receiver: org.webrtc.RtpReceiver?, streams: Array<out org.webrtc.MediaStream>?) {
-                    // Capture the remote audio receiver so `interrupt`
-                    // frames can briefly disable inbound playback to mute
-                    // the in-flight jitter-buffer tail.
-                    if (receiver != null && receiver.track()?.kind() == "audio") {
-                        inboundAudioReceiver = receiver
-                        if (playbackPaused) receiver.track()?.setEnabled(false)
-                        L.d("Peer", "captured inbound audio receiver")
-                    }
+                    if (receiver?.track()?.kind() == "audio") control.hasAudioTrack = true
                 }
             }
             val pc = factory.createPeerConnection(rtcConfig, observer)
@@ -343,7 +333,7 @@ class SpeechmuxPeerImpl(
                         }
                         val bytes = ByteArray(data.remaining()).also { data.get(it) }
                         val text = String(bytes, StandardCharsets.UTF_8)
-                        handleControlFrame(text)
+                        control.receive(text)
                     }
                 })
             }
@@ -662,7 +652,6 @@ class SpeechmuxPeerImpl(
         audioSource = null
         audioSender = null
         controlChannel = null
-        inboundAudioReceiver = null
         playheadJob?.cancel()
         playheadJob = null
         audioStatsJob?.cancel()
@@ -730,11 +719,7 @@ class SpeechmuxPeerImpl(
         audioTrack?.setEnabled(!muted)
     }
 
-    @Synchronized
-    override fun pausePlayback(paused: Boolean) {
-        playbackPaused = paused
-        inboundAudioReceiver?.track()?.setEnabled(!paused && interruptTail == null)
-    }
+    override fun pausePlayback(paused: Boolean) = control.pausePlayback(paused)
 
     // speechmux-control DataChannel — protocol details in
     // speechmux/docs/webrtc-protocol.md.
@@ -765,7 +750,7 @@ class SpeechmuxPeerImpl(
                     if (emitted != null && emitted != lastReportedPlayhead) {
                         lastReportedPlayhead = emitted
                         sendControlText(
-                            """{"v":$SIGNAL_PROTOCOL_VERSION,"type":"playhead","played_samples_48k":$emitted}""",
+                            """{"v":$CONTROL_PROTOCOL_VERSION,"type":"playhead","played_samples_48k":$emitted}""",
                         )
                     }
                 }
@@ -824,7 +809,7 @@ class SpeechmuxPeerImpl(
                 val stats = readOutboundAudioStats(pcRef)
                 if (stats != null) {
                     val frame = buildJsonObject {
-                        put("v", SIGNAL_PROTOCOL_VERSION)
+                        put("v", CONTROL_PROTOCOL_VERSION)
                         put("type", "client_audio")
                         put("audio_level", stats.audioLevel)
                         put("total_energy", stats.totalEnergy)
@@ -891,6 +876,7 @@ class SpeechmuxPeerImpl(
         else -> null
     }
 
+    @Synchronized
     private fun sendControlText(json: String) {
         val ch = controlChannel ?: return
         if (ch.state() != DataChannel.State.OPEN) return
@@ -900,12 +886,6 @@ class SpeechmuxPeerImpl(
         } catch (t: Throwable) {
             L.w("Peer", "control DC send failed: ${t.message}", t)
         }
-    }
-
-    private fun sendTurnReady(requestId: Int, playedSamples48k: Long) {
-        sendControlText(
-            """{"v":$SIGNAL_PROTOCOL_VERSION,"type":"turn_ready","request_id":$requestId,"played_samples_48k":$playedSamples48k}""",
-        )
     }
 
     private suspend fun waitForStablePlayhead(): Long {
@@ -935,59 +915,6 @@ class SpeechmuxPeerImpl(
         if (pcRef == null) return if (lastReportedPlayhead >= 0L) lastReportedPlayhead else null
         return playheadStatsMutex.withLock { readJitterBufferEmittedCount(pcRef) }
             ?: if (lastReportedPlayhead >= 0L) lastReportedPlayhead else null
-    }
-
-    private fun handleControlFrame(text: String) {
-        val obj = try {
-            json.parseToJsonElement(text).jsonObject
-        } catch (_: Throwable) {
-            L.w("Peer", "control DC: unparseable frame (len=${text.length})")
-            return
-        }
-        val v = obj["v"]?.jsonPrimitive?.intOrNull
-        if (v != SIGNAL_PROTOCOL_VERSION) {
-            L.d("Peer", "control DC: ignoring v=$v frame")
-            return
-        }
-        val type = obj["type"]?.jsonPrimitive?.content
-        when (type) {
-            "interrupt" -> scope.launch { handleInterrupt() }
-            "prepare_turn" -> {
-                val requestId = obj["request_id"]?.jsonPrimitive?.intOrNull
-                if (requestId == null) {
-                    L.w("Peer", "control DC: prepare_turn missing request_id")
-                    return
-                }
-                scope.launch {
-                    val playedSamples = waitForStablePlayhead()
-                    sendTurnReady(requestId, playedSamples)
-                }
-            }
-            null -> L.w("Peer", "control DC: missing type")
-            else -> L.d("Peer", "control DC: ignoring unknown type=$type")
-        }
-    }
-
-    /**
-     * Silence the inbound jitter-buffer tail for ~120 ms. Speechmux has
-     * already stopped sending new audio; this just drops the ~100–200 ms
-     * already in flight in our jitter buffer / OS audio pipeline so the
-     * user doesn't hear the assistant talking over them.
-     */
-    @Synchronized
-    private fun handleInterrupt() {
-        val track = inboundAudioReceiver?.track() ?: return
-        interruptTail?.cancel()
-        track.setEnabled(false)
-        interruptTail = scope.launch {
-            delay(120)
-            synchronized(this@SpeechmuxPeerImpl) {
-                if (interruptTail === coroutineContext[Job]) {
-                    interruptTail = null
-                    if (!playbackPaused) inboundAudioReceiver?.track()?.setEnabled(true)
-                }
-            }
-        }
     }
 
     private companion object {

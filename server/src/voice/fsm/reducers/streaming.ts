@@ -50,8 +50,7 @@ export interface StreamingResult {
    * Speak toolCallIds whose `end` frame was emitted in this step (in
    * order). The dispatcher folds the *latest* into
    * `RuntimeState.lastEmittedSpeakId` so the walkback reducer has a
-   * fallback target if speechmux's rollback / abort doesn't echo a
-   * `speak_id` (older speechmux build).
+   * fallback target until rollback identifies the audible block.
    */
   endedSpeakIds: Array<string>;
 }
@@ -74,9 +73,15 @@ export function reduceStreaming(prev: MessageStreamState, event: Event): Streami
     case 'sdk:voice_input_delivered':
       return noFrames({ ...prev, interrupted: false });
 
-    case 'ws:incoming':
-      // Speechmux can deliver a transcript without a preceding rollback.
-      return noFrames({ ...prev, interrupted: true, pendingFloorRelease: undefined });
+    case 'sdk:custom_run':
+      return noFrames(prev.interrupted === 'until_fresh_run' ? { ...prev, interrupted: false } : prev);
+
+    case 'ws:incoming': {
+      // Noise can fence unsolicited speech without producing a new utterance.
+      // Only a new run, not another tool round of the old run, may resume it.
+      const interrupted = event.frame.type === 'abort' && event.frame.reason === 'user_speaking' ? 'until_fresh_run' : 'until_input';
+      return noFrames({ ...prev, interrupted, pendingFloorRelease: undefined });
+    }
 
     case 'sdk:toolcall_start':
       if (prev.interrupted) {
@@ -178,7 +183,7 @@ function reduceEnd(prev: MessageStreamState, idx: number, tc: ToolCallEnded): St
     frames.push(tokenFrame(finalText.slice(emitted), resolvedId));
   }
   frames.push(endFrame(resolvedId));
-  // SpeechMux accepts more tokens after end, but not after floor_released.
+  // An intermediate end closes the block, not the whole reply.
   return {
     next: { ...next, pendingFloorRelease: resolvedId === null ? { type: 'floor_released' } : { type: 'floor_released', speak_id: resolvedId } },
     frames,

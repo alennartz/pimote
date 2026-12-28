@@ -13,17 +13,17 @@ describe('streaming reducer — post-interrupt suppression (gap 1)', () => {
   });
 
   it('once interrupted, the same speak end emits nothing', () => {
-    const { frames } = reduceStreaming({ blocks: new Map(), interrupted: true }, speakEnd);
+    const { frames } = reduceStreaming({ blocks: new Map(), interrupted: 'until_input' }, speakEnd);
     expect(frames).toEqual([]);
   });
 
   it('ws:incoming abort latches interrupted', () => {
-    const { next } = reduceStreaming(fresh(), { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
-    expect(next.interrupted).toBe(true);
+    const { next } = reduceStreaming(fresh(), { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
+    expect(reduceStreaming(next, speakEnd).frames).toEqual([]);
   });
 
   it('a new assistant message stays silent until the voice steer reaches the agent', () => {
-    const { next } = reduceStreaming({ blocks: new Map(), interrupted: true }, { type: 'sdk:message_start', message: { role: 'assistant', content: [] } as never });
+    const { next } = reduceStreaming({ blocks: new Map(), interrupted: 'until_input' }, { type: 'sdk:message_start', message: { role: 'assistant', content: [] } as never });
     expect(reduceStreaming(next, speakEnd).frames).toEqual([]);
     const delivered = reduceStreaming(next, { type: 'sdk:voice_input_delivered' });
     expect(reduceStreaming(delivered.next, speakEnd).frames.map((frame) => frame.type)).toEqual(['token', 'end']);
@@ -38,12 +38,12 @@ describe('streaming reducer — post-interrupt suppression (gap 1)', () => {
 
   it('discards a pending floor release on interruption', () => {
     const spoken = reduceStreaming(fresh(), speakEnd);
-    const interrupted = reduceStreaming(spoken.next, { type: 'ws:incoming', frame: { type: 'abort', reason: 'barge_in' } });
+    const interrupted = reduceStreaming(spoken.next, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'barge_in' } });
     expect(reduceStreaming(interrupted.next, { type: 'sdk:agent_settled' }).frames).toEqual([]);
   });
 
   it('once interrupted, agent_end suppresses the error frame', () => {
-    const { frames } = reduceStreaming({ blocks: new Map(), interrupted: true }, { type: 'sdk:agent_end', error: 'boom' });
+    const { frames } = reduceStreaming({ blocks: new Map(), interrupted: 'until_input' }, { type: 'sdk:agent_end', error: 'boom' });
     expect(frames).toEqual([]);
   });
 });
