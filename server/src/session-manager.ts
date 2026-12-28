@@ -205,6 +205,7 @@ export interface ManagedSlot {
   sessionState: SessionState;
   /** Shared root session surface used by root and child routing. */
   sessionSurface?: SessionSurface;
+  guestActive?: () => boolean;
   sessionSurfaceUnsubscribe?: () => void;
   /** Root-scoped provider host. Children never become managed slots. */
   subagentHost?: SubagentHost;
@@ -395,6 +396,10 @@ export async function runSlotLifecycle<T>(slot: ManagedSlot, kind: SlotLifecycle
   let parent: SlotLifecycleFrame | undefined;
 
   if (!active) {
+    // Aborting Pi cannot stop a guest's independent durable thread.
+    if (slot.guestActive?.()) {
+      throw new Error('Wait for the guest Agent to finish before closing or changing this session.');
+    }
     owner = Symbol('slot-lifecycle');
     state.active = {
       kind,
@@ -1817,6 +1822,7 @@ export class PimoteSessionManager {
         );
 
         const slot: ManagedSlot = {
+          guestActive: () => !this.runtimeTeardown && !!this.guestBusy?.(slot.sessionState.id),
           runtime: guardSlotRuntime(
             () => slot,
             runtime,
@@ -2384,7 +2390,7 @@ export class PimoteSessionManager {
   private hasActiveWork(slot: ManagedSlot, isCallActive: boolean): boolean {
     return (
       isCallActive ||
-      this.guestBusy?.(slot.sessionState.id) === true ||
+      slot.guestActive?.() === true ||
       this.isVoiceModeActive?.(slot) === true ||
       slot.sessionState.pendingUiResponses.size > 0 ||
       slot.session.isIdle === false ||
