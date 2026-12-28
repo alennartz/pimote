@@ -101,6 +101,19 @@ async function select(node: Element) {
   await tick();
   expect(control('Quote')?.closest('.session-composer')).toBeNull();
   await click('Quote');
+  const comment = document.querySelector<HTMLTextAreaElement>('[aria-label="Comment on quote"]')!;
+  expect(comment.closest('.session-composer')).toBeNull();
+  expect(document.activeElement).toBe(comment);
+  return comment;
+}
+
+async function addQuote(node: Element, body = '') {
+  const comment = await select(node);
+  if (body) {
+    await edit('Comment on quote', body);
+  }
+  comment.form!.requestSubmit();
+  await tick();
 }
 
 async function edit(field: string, value: string) {
@@ -117,10 +130,9 @@ it('keeps a half-written comment open through a surface switch, resync and reloa
   attachWorker();
   page = mount(SessionPage, { target: document.body });
   await tick();
-  await select(document.querySelector('.assistant-message strong')!);
-  await edit('Edit comment for First', 'Already finished');
-  await click('Done');
-  await select(document.querySelector('.assistant-message em')!);
+  await addQuote(document.querySelector('.assistant-message strong')!, 'Already finished');
+  await addQuote(document.querySelector('.assistant-message em')!);
+  await click('second');
   const comment = () => document.querySelector<HTMLTextAreaElement>('[aria-label="Edit comment for second"]');
   await edit('Edit comment for second', 'What if we');
   sessionRegistry.selectSubagentView('root', ['worker']);
@@ -183,16 +195,25 @@ it.each([false, true])('collects, revisits and annotates passages and keeps the 
   if (mobile) {
     expect(document.querySelector('[title="Slash commands"]')).not.toBeNull();
   }
-  await select(document.querySelectorAll('.assistant-message strong')[1]);
-  await edit('Edit comment for A & B', 'Why twice?');
+  const passage = document.querySelectorAll('.assistant-message strong')[1];
+  const comment = await select(passage);
+  await edit('Comment on quote', 'Never mind');
+  expect(root.draftText).toBe('My main reply');
+  await click('Cancel');
+  expect(comment.isConnected).toBe(false);
+  expect(root.draftText).toBe('My main reply');
+  await addQuote(passage, 'Why twice?');
+  expect(control('A & B')?.getAttribute('aria-expanded')).toBe('false');
+  expect(document.activeElement).not.toBe(composer());
+  await click('A & B');
   await click('Remove quote');
   expect(control('A & B')).toBeUndefined();
   expect(root.draftText).toBe('My main reply');
   await click('Undo');
   await vi.waitFor(() => expect(document.querySelector<HTMLTextAreaElement>('[aria-label="Edit comment for A & B"]')?.value).toBe('Why twice?'));
-  await select(document.querySelector('.assistant-message em')!);
-  await select(document.querySelectorAll('.assistant-message strong')[2]);
-  await edit('Edit comment for skip', 'Temporary');
+  await addQuote(document.querySelector('.assistant-message em')!);
+  await addQuote(document.querySelectorAll('.assistant-message strong')[2], 'Temporary');
+  await click('skip');
   await click('Clear comment');
   expect(decodeReply(root.draftText).chips.at(-1)).toMatchObject({ title: 'skip', body: '' });
   await click('Remove quote');
@@ -306,6 +327,19 @@ it('pops out only rich text and stages answers in the originating conversation, 
     expect(control('Remove Drinks', 1)).toBeUndefined();
     expect(root.draftText).toContain('Drinks: Tea, Coffee');
 
+    const comment = await select(target.querySelector('h2')!);
+    expect(target.contains(comment)).toBe(true);
+    await edit('Comment on quote', 'Which menu?');
+    expect(decodeReply(root.draftText).chips).toHaveLength(1);
+    comment.form!.requestSubmit();
+    await vi.waitFor(() => expect(comment.isConnected).toBe(false));
+    expect(decodeReply(root.draftText)).toMatchObject({
+      chips: [{ title: 'Drinks' }, { passage: { message: 'entry:orders', excerpt: 'Menu' }, body: 'Which menu?' }],
+      text: 'With milk.',
+    });
+    expect(control('Menu')?.getAttribute('aria-expanded')).toBe('false');
+    expect(submittedMessage()).toBeUndefined();
+
     attachWorker();
     sessionRegistry.selectSubagentView('root', ['worker']);
     await tick();
@@ -313,6 +347,18 @@ it('pops out only rich text and stages answers in the originating conversation, 
     await click('Add to reply', 1);
     await vi.waitFor(() => expect(target.textContent).toContain('Couldn’t add to reply'));
     expect(control('Remove Drinks')).toBeUndefined();
+
+    const retry = await select(target.querySelector('h2')!);
+    await edit('Comment on quote', 'Keep this note');
+    retry.form!.requestSubmit();
+    await vi.waitFor(() => expect(retry.form?.querySelector('[role="alert"]')?.textContent).toContain('Couldn’t add to reply'));
+    expect(retry.value).toBe('Keep this note');
+    expect(composer().value).toBe('');
+    sessionRegistry.selectSubagentView('root', null);
+    await tick();
+    retry.form!.requestSubmit();
+    await vi.waitFor(() => expect(decodeReply(root.draftText).chips.at(-1)?.body).toBe('Keep this note'));
+    expect(decodeReply(root.draftText).chips).toHaveLength(3);
   } finally {
     popup.closed = true;
     await unmount(reader);
