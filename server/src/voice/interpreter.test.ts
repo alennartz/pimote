@@ -486,7 +486,10 @@ it('calls a private, restricted interpreter and resumes only the same caller’s
   await state.restart();
   const second = await call('Alice', 'Welcome back');
   expect(second.sessionId).toBe(first.sessionId);
-  expect(getCurrentSystemPrompt(second.messages)).toContain('My customized switchboard');
+  const resumedPrompt = getCurrentSystemPrompt(second.messages);
+  expect(resumedPrompt).toContain('My customized switchboard');
+  expect(resumedPrompt).toContain('pimote_peek_session');
+  expect(resumedPrompt).toContain('pimote_switch_session');
   expect(JSON.stringify(second.messages)).toContain('First call');
   await state.voice.endCall({ sessionId: second.sessionId, reason: 'user_hangup' });
   const other = await call('Bob', 'Hello');
