@@ -48,7 +48,9 @@
         rotation.openOverview();
       }}
     >
-      <LoaderCircle class="size-[17px]" /><span id="{id}-working">{view.groups.working.length}<span class="sr-only"> working</span></span>
+      <LoaderCircle class="size-[17px] {view.groups.working.length ? 'motion-safe:animate-spin' : ''}" /><span id="{id}-working">
+        {view.groups.working.length}<span class="sr-only"> working</span>
+      </span>
     </button>
     <button
       type="button"

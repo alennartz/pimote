@@ -120,7 +120,7 @@
   {@const entries = highestAtTop ? view.groups[group] : view.groups[group].toReversed()}
   {#if entries.length}
     <h3 class="flex items-center gap-2 px-2.5 pt-3 pb-1 text-[13px] font-semibold {header.color}">
-      <header.icon class="size-4" />{header.title} <span class="font-normal tabular-nums">{entries.length}</span>
+      <header.icon class="size-4 {group === 'working' ? 'motion-safe:animate-spin' : ''}" />{header.title} <span class="font-normal tabular-nums">{entries.length}</span>
       {#if group === 'waiting' && entries.length > 1}<span class="text-muted-foreground ml-auto text-xs font-normal">{highestAtTop ? 'Oldest first' : 'Newest first'}</span>{/if}
     </h3>
     {#each entries as entry (entry.id)}
