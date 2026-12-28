@@ -138,7 +138,7 @@ internal fun ServerEditor(
             }
         }
     }
-    MenuGroup("Calls and alerts") {
+    MenuGroup("Server access") {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
             ChoiceBar("Network", "Browser sign-in", draft.oauth, enabled) {
                 changeCredentials(draft.copy(oauth = it))
@@ -153,8 +153,7 @@ internal fun ServerEditor(
         shape = RoundedCornerShape(12.dp),
         enabled = enabled && draft.pimoteOrigin.isNotBlank(),
     ) {
-        Text(if (draft.oauth && saved?.oauth != true) "Save and sign in" else "Save server",
-            style = PimoteTheme.typography.bodyMedium)
+        Text("Save server", style = PimoteTheme.typography.bodyMedium)
     }
     if (saved != null) {
         TextButton(onClick = { removing = true }, enabled = !busy && !blocked, modifier = Modifier.fillMaxWidth()) {
