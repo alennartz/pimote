@@ -2,10 +2,8 @@
   import Plus from '@lucide/svelte/icons/plus';
   import { connection } from '#lib/stores/connection.svelte.js';
 
-  import MessageSquare from '@lucide/svelte/icons/message-square';
-
-  let { name, onclick, durable = false }: { name: string; onclick: () => void; durable?: boolean } = $props();
-  const label = $derived(durable ? `Open conversation with ${name}` : `New session in ${name}`);
+  let { name, onclick }: { name: string; onclick: () => void } = $props();
+  const label = $derived(`New session in ${name}`);
 </script>
 
 <button
@@ -16,5 +14,5 @@
   disabled={connection.status !== 'connected'}
   {onclick}
 >
-  {#if durable}<MessageSquare class="size-4" />{:else}<Plus class="size-4" />{/if}
+  <Plus class="size-4" />
 </button>

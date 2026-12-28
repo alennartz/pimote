@@ -118,13 +118,12 @@ describe('WorkspaceRegistry history membership — worktree mode', () => {
 });
 
 describe('WorkspaceRegistry — hub layouts', () => {
-  it.each(['hub', 'team'])('shares both code and persona members in a new %s', async (kind) => {
+  it('shares both code and persona members in a new hub', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
     const { path } = await registry.createHub({
       name: 'platform',
       root: rootDir,
       memberPaths: [repoA, persona],
-      personaText: kind === 'team' ? 'Team lead' : undefined,
     });
 
     expect((await findRow(registry, path))?.hub).toEqual({ representation: 'symlink' });
@@ -482,7 +481,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
   });
 
-  it.each(['AGENTS.md', 'memory.md'])('rejects a generated entry with the wrong type: %s', async (name) => {
+  it.each(['AGENTS.md', '.gitignore'])('rejects a generated entry with the wrong type: %s', async (name) => {
     const { hubPath } = await makeWorktreeHub();
     await rm(join(hubPath, name), { force: true, recursive: true });
     await mkdir(join(hubPath, name));
@@ -492,12 +491,12 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
   });
 
-  it('rejects edited untracked persona memory content', async () => {
+  it('does not treat memory.md as a generated hub file', async () => {
     const { hubPath } = await makeWorktreeHub();
     await writeFile(join(hubPath, 'memory.md'), 'edited\n', 'utf8');
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
 
-    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/persona memory was edited/i);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/unrecognized content/i);
     expect(existsSync(hubPath)).toBe(true);
   });
 

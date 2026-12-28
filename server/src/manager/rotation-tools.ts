@@ -263,7 +263,7 @@ export function registerRotationTools(pi: ToolRegistry, { queue, sessions, serve
     promptGuidelines:
       boundUsername === undefined ? ['For personal queue requests, use pimote_get_rotation with the speaker’s username; if unclear, ask rather than guessing.'] : [],
     description:
-      'Returns username, autoAdvance, delaySeconds and rows grouped Done, Waiting, Drafts, Working, then Parked. Rows include sessionId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
+      'Returns username, autoAdvance, delaySeconds and rows grouped Done, Waiting, Drafts, Working, Active (open Team boards not awaiting a reply), then Parked. Rows include sessionId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional mentioned, park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
     annotations: { readOnlyHint: true },
     parameters: actor.input({}),
     outputSchema: obj({ username, autoAdvance: bool(), delaySeconds: opt(int()), rows: arr(rotationRow) }),

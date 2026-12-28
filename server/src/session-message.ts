@@ -2,6 +2,8 @@ import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { QueuePeers } from './federation/queue-link.js';
 import type { Dispatch, Reply } from './federation/wire.js';
+import { isTeamSessionId } from '../../shared/dist/index.js';
+import type { Conversations } from './conversations/router.js';
 import type { SessionMessageDetails } from '../../shared/dist/index.js';
 import { matchesSessionFile } from './session-file.js';
 import { isAgentSessionId } from './agents/id.js';
@@ -34,6 +36,7 @@ type Remote = (origin: string, request: Dispatch) => Promise<Reply>;
 
 export class SessionDelivery {
   private remote?: Remote;
+  conversations?: Conversations;
   private readonly privateRecipients = new Map<
     string,
     {
@@ -90,6 +93,13 @@ export class SessionDelivery {
     }
     const request = { type: 'sendMessage' as const, sessionId, sender, message };
     let data: unknown;
+    if (scope === 'server' && origin === this.serverId && isTeamSessionId(sessionId)) {
+      if (!this.conversations) {
+        throw new Error('Team unavailable');
+      }
+      await this.conversations.postAsAgent(localSessionId(origin, sessionId), localSessionId(this.serverId, sender.sessionId), message);
+      return { sessionId, outcome: 'posted' as const };
+    }
     if (scope === 'server') {
       data = await this.dispatch(origin, request);
     } else {
@@ -217,12 +227,12 @@ export function createSessionMessageExtension(root: SessionIdentity, workspacePa
       description:
         scope === 'queue'
           ? 'Sends text to another open session in the caller’s work queue, including federated sessions where messaging is allowed. Returns sessionId and outcome (started or queued), not the reply.'
-          : 'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued a steering message for the active run. Does not wait for a reply.',
+          : 'Sends text with your identity to another session, reopening it unless archived, or posts to a local Team you belong to. Returns sessionId and outcome: started, queued or posted; only @mentions wake Team members.',
       parameters: toolObject({
         sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s queue.' : 'ID of another root session, local or federated.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
-      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),
+      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued', 'posted']) }),
       execute: async (_id, params, signal, _onUpdate, ctx) => {
         signal?.throwIfAborted();
         if (ctx.sessionManager !== root) {

@@ -1,6 +1,6 @@
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, Validator } from '@earendil-works/pi-schema';
-import { isRotationAction } from '../../../shared/dist/index.js';
+import { isRotationAction, isTeamSessionId, rotationReady } from '../../../shared/dist/index.js';
 import type { RotationRow } from '../../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from '../concurrency.js';
 import { localSessionId, originOf, qualifyId, qualifyPath } from '../federation/identity.js';
@@ -79,7 +79,7 @@ export async function changeQueue(queue: Queue, user: string, command: Static<ty
 
 async function sessionNames(sessions: SessionManagerPort, rows: Array<RotationRow>, signal?: AbortSignal) {
   const names = new Map(sessions.getAllSessions().map((live) => [live.sessionId, live.name]));
-  const paths = new Set(rows.flatMap((item) => (names.has(item.sessionId) ? [] : [item.workspacePath])));
+  const paths = new Set(rows.flatMap((item) => (isTeamSessionId(item.sessionId) || names.has(item.sessionId) ? [] : [item.workspacePath])));
   await mapWithConcurrency([...paths], 4, async (path) => {
     try {
       for (const record of await sessions.listDiskSessions(path, signal)) {
@@ -100,11 +100,12 @@ async function readRotation(queue: Queue, sessions: SessionManagerPort, user: st
   signal?.throwIfAborted();
   const allowed = (row: RotationRow) => !visible || visible(row.sessionId);
   const names = await sessionNames(sessions, snapshot.rows.filter(allowed), signal);
-  const rows = snapshot.rows.filter(allowed).map(({ sessionId, workspacePath, phase, since, park, locked, followUp, task }) => {
+  const rows = snapshot.rows.filter(allowed).map(({ sessionId, workspacePath, teamName, phase, since, mentioned, park, locked, followUp, task }) => {
     const archive = snapshot.archives.find((item) => item.sessionIds.includes(sessionId) && (!visible || item.sessionIds.every(visible)));
     return {
       sessionId,
-      name: names.get(sessionId),
+      name: teamName ?? names.get(sessionId),
+      mentioned,
       workspacePath,
       phase,
       since,
@@ -118,11 +119,12 @@ async function readRotation(queue: Queue, sessions: SessionManagerPort, user: st
   return { rows, autoAdvance: snapshot.autoAdvance, delaySeconds: snapshot.delaySeconds };
 }
 
-export const phase = oneOf(['waiting', 'done', 'draft', 'working']);
+export const phase = oneOf(['waiting', 'done', 'draft', 'working', 'active']);
 function rowSchema(id: typeof nativeId) {
   return obj({
     sessionId: id,
     name: opt(str()),
+    mentioned: opt(bool()),
     workspacePath: str(),
     phase,
     since: int(),
@@ -156,14 +158,14 @@ function projectRow(serverId: string, remote: string, row: Row) {
 }
 
 function group(item: Row) {
-  return item.park ? 2 : item.phase === 'working' ? 1 : 0;
+  return item.park ? 2 : rotationReady(item.phase) ? 0 : 1;
 }
 
 export async function getRotation(queue: Queue, sessions: SessionManagerPort, serverId: string, user: string, peers?: QueuePeers, signal?: AbortSignal) {
   const contributions = (peers?.origins() ?? []).map(async (origin) => {
     try {
       const response = await requestAction(peers, origin, { action: 'rotation' }, rotationResponse);
-      return response.rows.map((row) => projectRow(serverId, origin, row));
+      return response.rows.filter((row) => !isTeamSessionId(row.sessionId)).map((row) => projectRow(serverId, origin, row));
     } catch (error) {
       console.warn('[voice] Rotation unavailable:', origin, error);
       return [];

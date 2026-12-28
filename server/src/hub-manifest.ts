@@ -22,7 +22,7 @@ function absent(error: unknown): undefined {
 }
 
 export function checkHubMemberName(name: string): void {
-  if (!name || name === '.' || name === '..' || /[/\\\r\n\0]/.test(name) || ['.git', '.pimote', 'SOUL.md', 'memory.md', ...GENERATED].includes(name)) {
+  if (!name || name === '.' || name === '..' || /[/\\\r\n\0]/.test(name) || ['.git', '.pimote', 'SOUL.md', ...GENERATED].includes(name)) {
     throw new Error(`Reserved member name: ${name}`);
   }
 }

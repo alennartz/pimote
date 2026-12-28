@@ -228,6 +228,22 @@ async function federate(local: Awaited<ReturnType<typeof setup>>) {
   return remote;
 }
 
+it('keeps Team mentions off the shared interpreter queue and rejects peer actions for them', async () => {
+  const local = await setup();
+  const remote = await federate(local);
+  const id = randomUUID();
+  const board = 'team-' + id;
+  await remote.rotation.mention('Laptop', board, 'team:' + id);
+  const root = SessionManager.inMemory(local.dir);
+  const initial = await local.subscriptions.subscribeInterpreter(root, 'Alice', { receiveSessionMessage: vi.fn() });
+  const peers = local.subscriptions.peers(root)!;
+  expect(initial).toMatchObject({ total: 1, rows: [{ sessionId: local.id + '~' + local.alice.session.sessionId }] });
+  expect(await peers.request(remote.id, { type: 'snapshot', focused: true })).toMatchObject({ success: true, data: [] });
+  expect(await peers.request(remote.id, { type: 'queue_action', action: 'rotation' })).toMatchObject({ success: true, data: { rows: [] } });
+  expect(await peers.request(remote.id, { type: 'queue_action', action: 'unpark', sessionId: board })).toMatchObject({ success: false });
+  expect(remote.rotation.workRows('Laptop')).toMatchObject([{ sessionId: board, phase: 'waiting' }]);
+});
+
 it('uses one focus across servers and advances from a locked remote dispatch only on unlock', async () => {
   const local = await setup();
   const remote = await federate(local);

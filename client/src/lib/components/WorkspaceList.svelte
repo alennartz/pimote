@@ -21,7 +21,6 @@
   import SessionItem from './SessionItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
   import PrimaryWorkspaceHeader from './PrimaryWorkspaceHeader.svelte';
-  import { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Folder from '@lucide/svelte/icons/folder';
   import Layers from '@lucide/svelte/icons/layers';
@@ -58,7 +57,7 @@
     'text-primary hover:bg-accent inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50 max-md:min-h-11';
   const query = $derived(search.trim());
   const searching = $derived(query.length > 0);
-  const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces);
+  const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces.filter((workspace) => !workspace.persona?.durable));
   const tab = $derived(tasks?.tab ?? 'all');
   function expansion(): { choices: SvelteMap<string, boolean>; all?: boolean } {
     return { choices: new SvelteMap<string, boolean>() };
@@ -408,22 +407,19 @@
       { label: workspace.favorite ? 'Unfavorite' : 'Favorite', icon: Star, run: () => void updateWorkspace(workspace, { favorite: !workspace.favorite }) },
       { label: 'Add tag…', icon: Tag, run: () => openTagDialog(workspace) },
       {
-        label: workspace.persona?.durable ? 'Edit SOUL.md…' : 'Edit AGENTS.md…',
+        label: 'Edit AGENTS.md…',
         icon: FilePen,
         disabled: connection.status !== 'connected' || workspace.missing,
-        run: () => {
-          if (workspace.persona?.durable) void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace), true);
-          else void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace));
-        },
+        run: () => void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace)),
       },
     ];
     if (workspace.taskCount !== undefined && !workspace.archived)
       items.unshift({ label: 'New task…', icon: Layers, run: () => launchWorkspace({ view: 'create', primary: workspace.path }) });
-    if (workspace.hub || workspace.members || workspace.shortcutCount > 0) {
+    if (workspace.nature !== 'persona' && (workspace.hub || workspace.members || workspace.shortcutCount > 0)) {
       items.push({ label: 'Manage members…', icon: Network, run: () => (membersHubPath = workspace.path) });
     }
-    if (workspace.hub?.representation === 'worktree') {
-      items.push({ label: 'Disband worktree ' + workspaceIconKind(workspace) + '…', icon: Trash2, destructive: true, separator: true, run: () => openDisband(workspace) });
+    if (workspace.nature !== 'persona' && workspace.hub?.representation === 'worktree') {
+      items.push({ label: 'Disband worktree hub…', icon: Trash2, destructive: true, separator: true, run: () => openDisband(workspace) });
     }
     items.push({
       label: workspace.archived ? 'Restore workspace' : 'Archive workspace',
@@ -727,9 +723,7 @@
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>Disband {disbandHub ? displayName(disbandHub) : ''}?</Dialog.Title>
-      <Dialog.Description>
-        This removes the nested worktrees and the {disbandHub ? workspaceIconKind(disbandHub) : 'hub'} directory. It does not merge or delete branches.
-      </Dialog.Description>
+      <Dialog.Description>This removes the nested worktrees and the hub directory. It does not merge or delete branches.</Dialog.Description>
     </Dialog.Header>
     <div class="border-warning/30 bg-warning/10 text-foreground rounded-md border-l-4 px-3 py-2 text-sm">
       Every worktree must have no staged, unstaged, or untracked changes. A detached <code class="bg-muted rounded px-1 py-0.5 text-xs">HEAD</code> must be reachable from a local or

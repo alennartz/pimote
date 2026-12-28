@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted for file references. [DR-103](DR-103-share-agent-memory-not-conversation-context.md) adds participant mentions alongside references; an `@handle` can address someone without expanding a file.
 
 ## Context
 

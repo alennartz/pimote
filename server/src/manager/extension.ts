@@ -29,7 +29,7 @@ const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
  *  model's leaf rule decides between a retry and a different shape. */
 const NESTING_HINT =
   'Included workspaces (code or Agent) are leaves — nested directories inside them stay undiscovered. ' +
-  'Hub members join by canonical path (kind "hub"/"team") as symlinks, never nested inline.';
+  'Hub members join by canonical path (kind "hub") as symlinks, never nested inline.';
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
@@ -78,7 +78,7 @@ const RepoInfoSchema = obj({
  *  nameless marker parses to `{}` (see parsePersonaFrontMatter), matching the
  *  `WorkspaceInfo['persona']` wire shape. */
 const PersonaInfoSchema = obj({
-  durable: opt(bool({ description: 'True for persistent Agents with a single pinned conversation.' })),
+  durable: opt(bool({ description: 'True for persistent Agents with a shared direct chat.' })),
   name: opt(str()),
   description: opt(str()),
 });
@@ -614,14 +614,14 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Create a primary repository, Agent, hub, or team.',
-      promptGuidelines: ['Before creating a hub or team with pimote_create_workspace, find its members with pimote_find_workspaces.'],
+      promptSnippet: 'Create a primary repository, Agent, or hub.',
+      promptGuidelines: ['Before creating a hub with pimote_create_workspace, find its members with pimote_find_workspaces.'],
       description:
         'Creates the selected workspace kind, returning canonical workspacePath, invalidating discovery, and broadcasting the change. ' +
-        'It initializes Git and seeds SOUL.md for Agents and teams or AGENTS.md for code. ' +
-        'Hubs and teams link to their members with symlinks, so edits change the original workspaces.',
+        'It initializes Git and seeds SOUL.md for Agents or AGENTS.md for code. ' +
+        'Hubs link to their members with symlinks, so edits change the original workspaces.',
       parameters: toolObject({
-        kind: oneOf(['repository', 'agent', 'hub', 'team'], { description: 'Workspace shape to create.' }),
+        kind: oneOf(['repository', 'agent', 'hub'], { description: 'Workspace shape to create.' }),
         name: str({ minLength: 1, description: 'New workspace basename: one nonempty segment other than "." or "..", with no existing destination.' }),
         parentPath: str({
           minLength: 1,
@@ -629,13 +629,13 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
         }),
         memberPaths: opt(
           arr(str(), {
-            description: 'Canonical paths of known members for hubs or teams, required and nonempty, with unique basenames and no containment with the hub.',
+            description: 'Canonical paths of known members for hubs only, required and nonempty, with unique basenames and no containment with the hub.',
           }),
         ),
-        description: opt(str({ description: 'Nonblank display description required for Agents and teams.' })),
+        description: opt(str({ description: 'Nonblank display description required for Agents.' })),
         prompt: opt(
           str({
-            description: 'Agent or team instructions written verbatim to SOUL.md, empty by default.',
+            description: 'Agent instructions written verbatim to SOUL.md, empty by default.',
           }),
         ),
         body: opt(str({ description: 'Code-only AGENTS.md text, default empty, with a stub written even when omitted or blank.' })),
@@ -647,14 +647,17 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
         if (!isValidWorkspaceName(params.name)) {
           return errorToolResult(`invalid name ${JSON.stringify(params.name)} — use one nonempty basename segment (not "." or "..")`);
         }
-        const isAgentKind = kind === 'agent' || kind === 'team';
-        const description = params.description;
-        if (isAgentKind && !description?.trim()) {
-          return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
+        const { description = '', memberPaths = [] } = params;
+        if (kind === 'agent' && !description.trim()) {
+          return errorToolResult('description is required for kind "agent"');
         }
-        const isHubKind = kind === 'hub' || kind === 'team';
-        const memberPaths = params.memberPaths;
-        if (isHubKind && (!memberPaths || memberPaths.length === 0)) {
+        if (kind !== 'hub' && memberPaths.length) {
+          return errorToolResult('Only hubs accept memberPaths');
+        }
+        if (kind === 'hub' && (description.trim() || params.prompt?.trim())) {
+          return errorToolResult('Only Agents accept description and prompt');
+        }
+        if (kind === 'hub' && !memberPaths.length) {
           return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member workspaces`);
         }
         const parent = await resolveParentInRoot(params.parentPath, context.config.roots);
@@ -682,9 +685,6 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
         if (kind === 'agent') {
           let workspacePath: string;
           try {
-            if (description === undefined) {
-              return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
-            }
             workspacePath = await seedAgentWorkspace(parent.parentPath, params.name, description, params.prompt ?? '');
           } catch (error) {
             return errorToolResult(`failed to create Agent: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`);
@@ -697,23 +697,19 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
           return jsonToolResult({ workspacePath });
         }
 
-        // Hub kinds: the registry materializes the hub, broadcasts its own
+        // The registry materializes the hub, broadcasts its own
         // delta, and rolls back partial builds. Listing invalidation mirrors
         // the ws-handler create_hub command twin.
-        if (kind !== 'hub' && kind !== 'team') {
-          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "repository", "agent", "hub", or "team"`);
+        if (kind !== 'hub') {
+          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "repository", "agent", or "hub"`);
         }
         try {
           const createRequest: Parameters<typeof context.workspaces.createHub>[0] = {
             name: params.name,
             root: parent.parentPath,
-            memberPaths: memberPaths ?? [],
+            memberPaths,
           };
-          if (kind === 'team') {
-            createRequest.description = description ?? '';
-            createRequest.personaText = params.prompt ?? '';
-          }
-          if (kind === 'hub' && params.body !== undefined) {
+          if (params.body !== undefined) {
             createRequest.body = params.body;
           }
           const created = await context.workspaces.createHub(createRequest);

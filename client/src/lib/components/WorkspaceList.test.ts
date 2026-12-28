@@ -168,7 +168,7 @@ afterEach(async () => {
 });
 
 describe('workspace row icons', () => {
-  it('distinguishes repositories, hubs, personas and teams', async () => {
+  it('distinguishes repositories, hubs and legacy personas even with shortcuts', async () => {
     workspaceStore.workspaces = [alpha, hub, persona, team];
     destroy = render();
     await tick();
@@ -176,7 +176,7 @@ describe('workspace row icons', () => {
     expect(iconKind(alpha.path)).toBe('repository');
     expect(iconKind(hub.path)).toBe('hub');
     expect(iconKind(persona.path)).toBe('persona');
-    expect(iconKind(team.path)).toBe('team');
+    expect(iconKind(team.path)).toBe('persona');
   });
 
   it('a shortcut-bearing workspace shows the hub icon even without registry membership', async () => {
@@ -216,11 +216,11 @@ describe('workspace row identity', () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
       success: true,
-      data: command.type === 'list_workspaces' ? listWorkspacesData(command.query === team.path ? [team] : [alpha]) : {},
+      data: command.type === 'list_workspaces' ? listWorkspacesData(command.query === hub.path ? [hub] : [alpha]) : {},
     }));
-    destroy = render({ target: { kind: 'primary', path: team.path, action: 'manage' }, onHandled: handled });
+    destroy = render({ target: { kind: 'primary', path: hub.path, action: 'manage' }, onHandled: handled });
     await vi.waitFor(() => expect(handled).toHaveBeenCalledTimes(1));
-    expect(nameButton(team.path).getAttribute('aria-expanded')).toBe('true');
+    expect(nameButton(hub.path).getAttribute('aria-expanded')).toBe('true');
     expect(menuItem('Manage members…')).not.toBeNull();
     expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
   });
@@ -596,21 +596,12 @@ describe('hub menu eligibility', () => {
 });
 
 describe('workspace instructions entry', () => {
-  it('offers the Agent conversation and edits SOUL.md rather than legacy instructions', async () => {
-    workspaceStore.workspaces = [{ ...persona, persona: { name: 'Ada', durable: true } }];
-    vi.mocked(connection.send).mockImplementation(async (command) => ({
-      id: '1',
-      success: true,
-      data: command.type === 'file_get' ? { path: command.path, exists: true, content: 'Ada' } : {},
-    }));
+  it('keeps durable agents out of the workspace tree', async () => {
+    workspaceStore.workspaces = [alpha, { ...persona, persona: { name: 'Ada', durable: true } }];
     destroy = render();
     await tick();
-    expect(document.querySelector('[aria-label="Open conversation with Ada"]')).not.toBeNull();
-    expect(document.querySelector('[aria-label="New session in Ada"]')).toBeNull();
-    openMenu(persona.path);
-    await tick();
-    menuItem('Edit SOUL.md…')!.click();
-    await vi.waitFor(() => expect(fileEditorStore.path).toBe('/w/personas/ada-dir/SOUL.md'));
+    expect(shows('alpha')).toBe(true);
+    expect(shows('Ada')).toBe(false);
   });
 
   it('opens the selected persona AGENTS.md', async () => {

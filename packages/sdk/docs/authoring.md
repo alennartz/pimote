@@ -90,7 +90,7 @@ Use the factory context to register contributions and event handlers or query se
 
 Both `on` calls accept a handler that returns nothing or a promise. Each call returns a function that removes the registration.
 
-Extensions contribute to discovery. Pimote itself handles workspace creation for repositories, hubs, personas and teams.
+Extensions contribute to discovery. Pimote creates repositories, hubs and Agent homes. Teams are groups of participants, not workspace entries.
 
 ## Session archives
 

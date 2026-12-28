@@ -1,5 +1,6 @@
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { rotationReady } from '../../shared/dist/index.js';
 import type { QuestionVote, RotationEvent, SessionMessageDetails } from '../../shared/dist/index.js';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import { RemoteQueue } from './federation/queue.js';
@@ -250,7 +251,7 @@ export class RotationSubscriptions {
       if (current?.locked || (reason === 'dispatch' && current?.phase !== 'working')) {
         return;
       }
-      const next = rows.find((row) => row.sessionId !== id && !row.parked && row.phase !== 'working');
+      const next = rows.find((row) => row.sessionId !== id && !row.parked && rotationReady(row.phase));
       this.select(subscription, next ?? (current?.phase === 'working' ? undefined : current), true);
     };
     if (reason === 'unlock') {
@@ -292,7 +293,7 @@ export class RotationSubscriptions {
         .filter((pref) => pref.locked)
         .map((pref) => pref.sessionId),
     );
-    return this.rotation.workRows(username).flatMap(({ sessionId: id, workspacePath, phase, since, parked }) => {
+    return this.rotation.workRows(username).flatMap(({ sessionId: id, workspacePath, teamName, phase, since, parked }) => {
       if (this.subscriptions.has(id) || (visible && !visible(workspacePath))) {
         return [];
       }
@@ -301,7 +302,7 @@ export class RotationSubscriptions {
       return [
         {
           sessionId: qualifyId(this.serverId, id),
-          name: slot?.session.sessionName,
+          name: teamName ?? slot?.session.sessionName,
           workspacePath,
           phase,
           since,
@@ -322,7 +323,7 @@ export class RotationSubscriptions {
     const subscription = this.current(root, username);
     const rows = this.combined(subscription);
     const id = target && !target.includes('~') ? qualifyId(this.serverId, target) : target;
-    const ready = rows.filter((row) => !row.parked && row.phase !== 'working');
+    const ready = rows.filter((row) => !row.parked && rotationReady(row.phase));
     let row = rows.find((item) => item.sessionId === (id ?? subscription.focus));
     if (id && !row) {
       throw new Error('Expected another open root in this user’s work queue.');
@@ -357,7 +358,7 @@ export class RotationSubscriptions {
     if (!auto || current?.locked || current?.phase !== 'working') {
       clearTimeout(subscription.advance);
     }
-    const next = current ?? (auto ? rows.find((row) => !row.parked && row.phase !== 'working') : undefined);
+    const next = current ?? (auto ? rows.find((row) => !row.parked && rotationReady(row.phase)) : undefined);
     this.select(subscription, next, true);
     if (subscription.pendingAnswer && current?.phase === 'working') {
       subscription.pendingAnswer = undefined;
@@ -373,7 +374,7 @@ export class RotationSubscriptions {
       subscription.pendingAnswer = undefined;
     }
     const question = row?.questions.find((item) => !item.ownVote);
-    const key = row && !row.parked && row.phase !== 'working' ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
+    const key = row && !row.parked && rotationReady(row.phase) ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
     if (!changed && subscription.notice?.key === key) {
       return;
     }

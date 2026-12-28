@@ -1,0 +1,121 @@
+import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo } from '@pimote/shared';
+import { connection } from './connection.svelte.js';
+
+function isMember(value: unknown): value is ConversationMember {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'kind' in value &&
+    (value.kind === 'agent' || value.kind === 'human' || value.kind === 'coding') &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'handle' in value &&
+    typeof value.handle === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string'
+  );
+}
+function isTeam(value: unknown): value is TeamInfo {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'id' in value &&
+    typeof value.id === 'string' &&
+    'name' in value &&
+    typeof value.name === 'string' &&
+    'workspacePath' in value &&
+    typeof value.workspacePath === 'string' &&
+    'members' in value &&
+    Array.isArray(value.members) &&
+    value.members.every(isMember) &&
+    'workspaces' in value &&
+    Array.isArray(value.workspaces)
+  );
+}
+function isDirectory(value: unknown): value is ConversationDirectory {
+  return (
+    !!value &&
+    typeof value === 'object' &&
+    'agents' in value &&
+    Array.isArray(value.agents) &&
+    value.agents.every(isMember) &&
+    'humans' in value &&
+    Array.isArray(value.humans) &&
+    value.humans.every(isMember) &&
+    'teams' in value &&
+    Array.isArray(value.teams) &&
+    value.teams.every(isTeam) &&
+    'members' in value &&
+    Array.isArray(value.members) &&
+    value.members.every(isMember) &&
+    'affinity' in value &&
+    Array.isArray(value.affinity)
+  );
+}
+class ConversationStore {
+  agents = $state.raw<Array<ConversationMember>>([]);
+  humans = $state.raw<Array<ConversationMember>>([]);
+  teams = $state.raw<Array<TeamInfo>>([]);
+  members = $state.raw<Array<ConversationMember>>([]);
+  affinity = $state.raw<Array<string>>([]);
+  conversationId = $state<string>();
+  loaded = $state(false);
+  loading = $state(false);
+  error = $state('');
+  private sequence = 0;
+
+  async load(conversationId = this.conversationId): Promise<void> {
+    const generation = ++this.sequence;
+    const local = !conversationId?.includes('~') || conversationId.startsWith(connection.serverId + '~');
+    const id = local && !conversationId?.startsWith('pending-') ? conversationId : undefined;
+    if (id !== this.conversationId) {
+      this.members = [];
+      this.affinity = [];
+      this.conversationId = id;
+    }
+    this.loading = true;
+    this.error = '';
+    try {
+      const response = await connection.send({ type: 'conversation_directory', conversationId: id?.split('~').at(-1) });
+      if (generation !== this.sequence) {
+        return;
+      }
+      if (!response.success || !isDirectory(response.data)) {
+        throw new Error(response.error ?? 'Could not load agents');
+      }
+      const data = response.data;
+      this.agents = data.agents;
+      this.humans = data.humans;
+      this.teams = data.teams;
+      this.members = data.members;
+      this.affinity = data.affinity;
+      this.loaded = true;
+    } catch (error) {
+      if (generation === this.sequence) {
+        this.error = error instanceof Error ? error.message : String(error);
+      }
+    } finally {
+      if (generation === this.sequence) {
+        this.loading = false;
+      }
+    }
+  }
+
+  async saveTeam(input: SaveTeamInput): Promise<TeamInfo> {
+    const result = await connection.send({ type: 'save_team', ...input });
+    if (!result.success || !isTeam(result.data)) {
+      throw new Error(result.error ?? 'Could not save team');
+    }
+    await this.load();
+    return result.data;
+  }
+
+  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+    const result = await connection.send({ type: 'save_agent_affinity', agentId, workspaces });
+    if (!result.success) {
+      throw new Error(result.error ?? 'Could not save workspace affinity');
+    }
+    await this.load();
+  }
+}
+export const conversations = new ConversationStore();

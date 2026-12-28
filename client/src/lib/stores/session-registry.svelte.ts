@@ -28,6 +28,7 @@ import type {
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
+  TeamInfo,
   GitScope,
   OpenSessionResponseData,
   SessionOpenedEvent,
@@ -55,7 +56,7 @@ import type {
   ToolResultUsageIndex,
 } from '@pimote/shared';
 
-import { attachmentPreview, isPimoteCommandEnvelope, summarizeAssistantRowUsage } from '@pimote/shared';
+import { attachmentPreview, isPimoteCommandEnvelope, isTeamSessionId, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
@@ -842,6 +843,7 @@ export interface BashExecutionState {
 
 export interface PerSessionState {
   durable?: true;
+  team?: true;
   hasOlder?: boolean;
   loadingOlder?: boolean;
   historyError?: string;
@@ -1525,14 +1527,17 @@ export class SessionRegistry {
   }
 
   private createSessionState(sessionId: string, workspacePath: string, workspaceName: string): PerSessionState {
+    const team = isTeamSessionId(sessionId);
     return {
       sessionId,
+      durable: team || undefined,
+      team: team || undefined,
       sessionFile: undefined,
       restorable: true,
       cwd: null,
       cwdRevision: 0,
       workspacePath,
-      workspaceName,
+      workspaceName: team ? 'Team' : workspaceName,
       workspace: null,
       firstMessage: undefined,
       messages: [],
@@ -2325,7 +2330,9 @@ export class SessionRegistry {
         const message: PimoteAgentMessage = end.message;
         const partialUsage = session.lastPositiveStreamingUsage ?? session.pendingAssistantUsage?.usage;
         let insertedKey: string | null = null;
-        const independentUserRow = message.role === 'user' && (message.submissionId !== undefined || (Boolean(session.chat) && session.streamingMessage?.role !== 'user'));
+        const independentRow =
+          session.team ||
+          (message.role === 'user' && (message.author !== undefined || message.submissionId !== undefined || (Boolean(session.chat) && session.streamingMessage?.role !== 'user')));
         if (message.submissionId !== undefined) {
           const submissionIndex = session.messages.findIndex((row) => row.submissionId === message.submissionId);
           if (submissionIndex !== -1) {
@@ -2368,9 +2375,9 @@ export class SessionRegistry {
           // poison this session — every subsequent optimistic-user reconcile
           // would resolve to the wrong index, clobbering the previous
           // assistant message and duplicating the user message in the UI.
-          const key = (independentUserRow ? null : session.streamingKey) ?? 'msg-' + this._nextMessageKey++;
+          const key = (independentRow ? null : session.streamingKey) ?? 'msg-' + this._nextMessageKey++;
           insertedKey = key;
-          if (!independentUserRow && !session.streamingKey) {
+          if (!independentRow && !session.streamingKey) {
             console.error('[session-desync] message_end without streamingKey', {
               sessionId,
               cursor: end.cursor,
@@ -2380,7 +2387,7 @@ export class SessionRegistry {
             });
           }
           session.messageKeys = [...session.messageKeys.slice(0, insertIdx), key, ...session.messageKeys.slice(insertIdx)];
-          if (!independentUserRow) {
+          if (!independentRow) {
             session.streamingMessage = null;
             session.streamingKey = null;
           }
@@ -2537,6 +2544,7 @@ export class SessionRegistry {
         rebuilt.isRestoring = session.isRestoring;
         rebuilt.workspace = session.workspace;
         rebuilt.durable = session.durable;
+        rebuilt.team = session.team;
         rebuilt.contextUsage = session.contextUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
         rebuilt.backgroundCostUsd = session.backgroundCostUsd;
@@ -2737,7 +2745,7 @@ export class SessionRegistry {
       return;
     }
     session.workspacePath = workspacePath;
-    session.workspaceName = workspacePath.split('/').pop() || 'Unknown';
+    session.workspaceName = session.team ? 'Team' : workspacePath.split('/').pop() || 'Unknown';
   }
 
   /** Point a session at its workspace object — the workspace model's canonical
@@ -2952,10 +2960,13 @@ export class SessionRegistry {
     if (meta.durable) {
       session.durable = true;
     }
+    if (meta.team) {
+      session.team = true;
+    }
     session.gitBranch = meta.gitBranch;
     session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
-    session.lifetimeCostUsd = meta.lifetimeCostUsd;
+    session.lifetimeCostUsd = session.team ? null : meta.lifetimeCostUsd;
     session.backgroundCostUsd = meta.backgroundCostUsd;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
@@ -3702,6 +3713,17 @@ function removeSessionLocally(sessionId: string, passive = false): void {
  *  (`session_not_found`) so no orphan lingers. */
 function dropSession(sessionId: string, passive = false): void {
   removeSessionLocally(sessionId, passive);
+}
+
+export async function openTeam(team: TeamInfo): Promise<void> {
+  const sessionId = connection.publicSessionId(team.id);
+  if (sessionRegistry.isActiveSession(sessionId)) {
+    switchToSession(sessionId);
+    return;
+  }
+  if (!(await openExistingSession(sessionId, team.workspacePath))) {
+    throw new Error('Could not open the Team board.');
+  }
 }
 
 /** Open a session by id. `workspacePath` may be unknown for a deep link — the

@@ -20,6 +20,8 @@
   import '#lib/stores/login-store.js';
   import '#lib/stores/apps-store.svelte.js';
   import BranchExplorer from '#lib/components/BranchExplorer.svelte';
+  import ConversationDialogs from '#lib/agents/ConversationDialogs.svelte';
+  import { conversations } from '#lib/stores/conversations.svelte.js';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
@@ -160,6 +162,24 @@
 
   $effect(syncThemeConnection);
   $effect(sendFocusState);
+
+  $effect(() => {
+    if (!connection.ready || browserRoute) return;
+    const id = sessionRegistry.viewedSessionId;
+    const reload = () => untrack(() => void conversations.load(id ?? ''));
+    reload();
+    return connection.onEvent((event) => {
+      if (event.type === 'conversations_changed' || (event.type === 'workspaces_changed' && (event.removedPaths.length || event.changed.some((row) => row.persona?.durable))))
+        reload();
+    });
+  });
+
+  $effect(() => {
+    for (const team of conversations.teams) {
+      const session = sessionRegistry.sessions[connection.publicSessionId(team.id)];
+      if (session && session.sessionName !== team.name) session.sessionName = team.name;
+    }
+  });
 
   // Banners sit above the mobile header in normal flow. Keep the fixed
   // session surface below their current combined height.
@@ -495,6 +515,7 @@
 
       <!-- Global launcher (Mod+K) -->
       <GlobalLauncher />
+      <ConversationDialogs />
       <GlobalSettings />
 
       <RotationArchiveDialog />

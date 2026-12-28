@@ -20,22 +20,13 @@ interface Options {
   manager: ManagerToolContext;
   delivery: SessionDelivery;
   topology?: Topology;
+  awareness?: () => Promise<string>;
   staticHost?: { registry: StaticHostRegistry; store: StaticHostStore };
 }
 
 /** Both paths are canonical: the server resolves the Manager at boot, and AgentService resolves its owner before registration. */
-export function createAgentMessagingExtension({ folder, sessionId, manager, delivery, topology, staticHost }: Options): Extension {
+export function createAgentMessagingExtension({ folder, sessionId, manager, delivery, topology, staticHost, awareness }: Options): Extension {
   const privileged = folder === manager.config.managerRoot;
-  async function teamMembers() {
-    const workspaces = manager.workspaces;
-    const rows = await (workspaces.listLazy?.() ?? workspaces.list());
-    const members = rows.find((row) => row.path === folder)?.members;
-    if (!members?.length) {
-      return;
-    }
-    return JSON.stringify(members.map(({ name, path, nature }) => ({ name, path, kind: nature === 'code' ? 'repository' : 'agent' })));
-  }
-  let team: Promise<string | undefined> | undefined;
   const root = { getSessionId: () => sessionId, getSessionName: () => (privileged ? 'Manager' : undefined) };
   const ctx: ToolContext = { cwd: folder, sessionManager: root };
   const tools: Array<ToolRegistration> = [];
@@ -91,7 +82,7 @@ export function createAgentMessagingExtension({ folder, sessionId, manager, deli
     name: 'pimote',
     tools,
     sections: [
-      ...(!privileged ? [section('team-members', () => (team ??= teamMembers()))] : []),
+      ...(awareness ? [section('participants', awareness)] : []),
       section('pimote-tools', () => [...guidelines].join('\n')),
       ...(privileged ? [section('pimote-docs', () => pimoteDocsSection()), section('manager-discovery', () => DISCOVERY)] : []),
     ],

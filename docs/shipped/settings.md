@@ -97,7 +97,7 @@ A write to a startup-only field succeeds and changes nothing until the server re
 
 ### Agents
 
-Configure `agents` in the server's `config.json` before opening an [Agent](workspaces.md#agents), including Manager. For local embeddings:
+Configure `agents` in the server's `config.json` before opening an [Agent](agents.md), including Manager. For local embeddings:
 
 ```json
 {
@@ -120,7 +120,15 @@ Choose one server-wide `embedding` configuration:
 
 Both external options accept either `baseUrl` or `endpointFile`, plus a key file. Pimote sends a test input on initialization and shares one embedder across Agents. Restart after changing it. The two Granite configurations can reuse the same vectors; rankings may differ. A different embedding model requires re-embedding the database first.
 
-Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. Changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. These changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+
+Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge the `workspaces` array with any existing settings:
+
+```json
+{
+  "workspaces": ["/srv/repos/api", "/srv/repos/web-*"]
+}
+```
 
 Add `extensions` (JavaScript or TypeScript files), `skills` (files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
 

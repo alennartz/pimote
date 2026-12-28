@@ -17,6 +17,9 @@ import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { SessionDelivery } from './session-message.js';
 import { AgentService } from './agents/runtime.js';
+import { Conversations } from './conversations/router.js';
+import { ConversationDirectoryStore } from './conversations/directory.js';
+import { guestInspection } from './conversations/inspect.js';
 import { agentSessionId, isAgentSessionId } from './agents/id.js';
 import { openProviderHost } from './agents/models.js';
 import { createAgentMessagingExtension } from './manager/durable.js';
@@ -279,7 +282,17 @@ export async function main(options: StartOptions = {}) {
     WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], clientRegistryRef.current);
   });
   await userProfiles.load();
+  const directory = new ConversationDirectoryStore({
+    stateDir: PIMOTE_STATE_DIR,
+    managerRoot: config.managerRoot,
+    workspaces: () => workspaceRegistry.listLazy(),
+    users: () => WsHandler.listUsers(userProfiles, clientRegistryRef.current).map(({ username }) => username),
+    primary: (path) => taskWorkspaces.getByPath(path)?.primary ?? path,
+  });
   if (inventory) {
+    for (const team of directory.teams()) {
+      inventory.validSessionIds.add(team.id);
+    }
     await userProfiles.gc(inventory.validSessionIds, inventory.archivedSessionIds);
   }
   await userProfiles.dropAllViews();
@@ -351,11 +364,19 @@ export async function main(options: StartOptions = {}) {
         config: () => configRuntime.snapshot(),
         models: manager.getModelRuntime(),
         openProviders: () => manager.serializeModelRuntimeStartup(() => openProviderHost(manager.getModelRuntime())),
+        guestExtensions: (folder) => [
+          guestInspection(
+            folder,
+            () => manager,
+            () => directory,
+          ),
+        ],
         managerExtensions: (folder, sessionId) => [
           createAgentMessagingExtension({
             folder,
             sessionId,
             manager: managerContextBinding.get(),
+            awareness: () => conversations.agentAwareness(sessionId),
             delivery,
             topology,
             staticHost: { registry: staticHostRegistry, store: staticHostStore },
@@ -435,6 +456,10 @@ export async function main(options: StartOptions = {}) {
   // in right after createServer returns.
   const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   sessionManager.onAgentActivity = (id, folder) => {
+    const chat = sessionManager.getAgent(id);
+    if (chat) {
+      conversations.observeAgent(chat);
+    }
     workspaceListing.invalidateSessionMetadata([folder]);
     WsHandler.broadcastSidebarUpdate(id, folder, sessionManager, clientRegistryRef.current);
   };
@@ -455,6 +480,7 @@ export async function main(options: StartOptions = {}) {
     }
   };
   const rotation = new Rotation({
+    teamName: (id) => directory.team(id)?.name,
     profiles: userProfiles,
     async scheduleFollowUp(user, source, workspacePath, message) {
       if (await sessionManager.agentFolder(workspacePath)) {
@@ -496,6 +522,22 @@ export async function main(options: StartOptions = {}) {
       archived,
     }),
   });
+  const conversations: Conversations = new Conversations(directory, {
+    manager: sessionManager,
+    rotation,
+    holders: (id) => userProfiles.holders(new Set([id])),
+    linked: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user),
+    changed: () => WsHandler.broadcastEvent(clientRegistryRef.current, { type: 'conversations_changed' }),
+    error: (users, message) => {
+      for (const user of users) {
+        WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_error', message });
+      }
+    },
+  });
+  sessionManager.guestBusy = (id) => conversations.busy(id);
+  sessionManager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
+  sessionManager.onCodingReply = (slot, message, id) => conversations.reply(slot.sessionState.id, message, id);
+  delivery.conversations = conversations;
   const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager, sessionRecords);
   userProfiles.onOpenSessionsChange = () => subscriptions.refresh();
   rotationRef.current = rotation;
@@ -861,6 +903,7 @@ export async function main(options: StartOptions = {}) {
   }
   const globalSettings: WsServerDependencies = {
     ...globalSettingsBase,
+    conversations,
     topology,
     workQueue: { serve: serveWorkQueue(subscriptions, interpreterTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
@@ -1073,11 +1116,23 @@ export async function main(options: StartOptions = {}) {
     }
   }
 
+  conversations.recover(async (id) => {
+    if (isAgentSessionId(id)) {
+      const folder = await sessionManager.resolveAgentFolder(id);
+      return !!folder && (await sessionManager.openAgent(folder))?.id === id;
+    }
+    const saved = await findSavedSession(id);
+    if (!saved || sessionMetadataStore.isArchived(saved.sessionFilePath)) {
+      return false;
+    }
+    return (await sessionManager.openSession(saved.workspacePath, saved.sessionFilePath)) === id;
+  });
+
   // Start idle session reaping while no observers or voice call holders remain.
   sessionManager.startIdleCheck(
     () => configRuntime.snapshot().idleTimeout,
     (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
-    (sessionId) => userProfiles.hasFollowUp(sessionId),
+    (sessionId) => userProfiles.hasFollowUp(sessionId) || conversations.busy(sessionId),
   );
 
   const host = options.loopback ? '127.0.0.1' : undefined;
@@ -1099,9 +1154,11 @@ export async function main(options: StartOptions = {}) {
       await voiceOrchestratorRef.current?.shutdown();
       await pimoteExtensionHost.shutdown();
       await themeCatalog.close();
+      conversations.stop();
       rotation.dispose();
       await sessionManager.dispose();
       await server.close();
+      directory.close();
       process.exit(0);
     })().catch((error: unknown) => {
       console.error('[pimote] Shutdown failed:', error);

@@ -943,10 +943,11 @@ export class RepoIndex {
         if (entry.kind === 'hub') {
           if (!seenHubPaths.has(entry.path)) {
             seenHubPaths.add(entry.path);
-            sourceHubs.push(entry);
             const { persona } = await classifyWorkspace(nodeWorkspaceFs, entry.path);
-            if (persona?.durable) {
+            if (persona) {
               personaSources.push({ path: entry.path, persona, tags: entry.tags });
+            } else {
+              sourceHubs.push(entry);
             }
           }
           continue;

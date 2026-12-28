@@ -13,7 +13,7 @@
 
   function searchApps() {
     dialogOpen = false;
-    showWorkspaces({ kind: 'search' });
+    showWorkspaces({ kind: 'search', query: '' });
   }
 </script>
 

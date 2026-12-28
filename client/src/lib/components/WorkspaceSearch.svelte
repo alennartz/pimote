@@ -2,7 +2,7 @@
   import Search from '@lucide/svelte/icons/search';
   import X from '@lucide/svelte/icons/x';
 
-  let { search = $bindable(''), results }: { search?: string; results?: HTMLElement | null } = $props();
+  let { search = $bindable(''), results, agents = false }: { search?: string; results?: HTMLElement | null; agents?: boolean } = $props();
   let input: HTMLInputElement;
   let selected = $state.raw<HTMLElement | null>(null);
 
@@ -57,8 +57,8 @@
   <Search class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
   <input
     bind:this={input}
-    aria-label="Search workspaces"
-    placeholder="Search workspaces…"
+    aria-label={agents ? 'Search agents' : 'Search workspaces'}
+    placeholder={agents ? 'Search agents and teams…' : 'Search workspaces…'}
     bind:value={search}
     class="placeholder:text-muted-foreground min-w-0 flex-1 bg-transparent py-2 text-sm outline-none max-md:min-h-11 max-md:text-base"
     enterkeyhint="search"

@@ -22,7 +22,7 @@
   const sessions = $derived(
     rotation.snapshot.rows.flatMap((row) => {
       const session = sessionRegistry.sessions[row.sessionId];
-      if (!session || row.sessionId === entry.id) return [];
+      if (!session || row.durable || session.durable || row.sessionId === entry.id) return [];
       return [
         {
           id: row.sessionId,

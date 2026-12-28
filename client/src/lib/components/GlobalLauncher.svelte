@@ -10,6 +10,9 @@
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import Terminal from '@lucide/svelte/icons/terminal';
   import X from '@lucide/svelte/icons/x';
+  import Users from '@lucide/svelte/icons/users';
+  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { openConversation } from '#lib/agents/directory.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
@@ -61,7 +64,7 @@
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLDivElement | undefined = $state();
   const apps = $derived(open && serverCapabilities.apps && snapshot.query.category === 'all' ? matchingApps(appsStore.apps, snapshot.query.term) : []);
-  const hits = $derived(launcherResults(snapshot, mode, apps, connection.managers));
+  const hits = $derived(launcherResults(snapshot, mode, apps, connection.managers, [...conversations.agents, ...conversations.teams]));
   // Arrow presses during a search wrap against the incoming list, not the loading state.
   const selected = $derived(hits.length ? ((cursor % hits.length) + hits.length) % hits.length : 0);
   const global = $derived(mode === 'global');
@@ -214,6 +217,9 @@
       case 'task':
         start(hit.task.path);
         break;
+      case 'conversation':
+        void perform(() => openConversation(hit.entry));
+        break;
       case 'session':
         void perform(() => actions.openSession(hit.session));
         break;
@@ -300,7 +306,9 @@
         <X class="size-4" />
       </button>
     </header>
-    <Dialog.Description class="sr-only">{workspace ? 'Choose a workspace action' : global ? 'Search workspaces, sessions, or commands' : 'Choose a workspace'}</Dialog.Description>
+    <Dialog.Description class="sr-only">
+      {workspace ? 'Choose a workspace action' : global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Choose a workspace'}
+    </Dialog.Description>
     {#if error || busy}
       <div role={error ? 'alert' : 'status'} class="shrink-0 border-b px-3 py-2 text-xs {error ? 'text-destructive' : 'text-muted-foreground'}">{error || 'Working…'}</div>
     {/if}
@@ -322,9 +330,9 @@
           value={query}
           oninput={(event) => search(event.currentTarget.value)}
           onkeydown={navigate}
-          placeholder={global ? 'Search workspaces, sessions, or commands…' : 'Choose a workspace…'}
+          placeholder={global ? 'Search workspaces, agents, teams, sessions, or commands…' : 'Choose a workspace…'}
           role="combobox"
-          aria-label={global ? 'Search workspaces, sessions, or commands' : 'Search workspaces'}
+          aria-label={global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Search workspaces'}
           aria-expanded="true"
           aria-controls={id}
           aria-autocomplete="list"
@@ -374,6 +382,10 @@
                 {:else}
                   <WorkspaceNatureIcon kind={hit.session.workspace ? workspaceIconKind(hit.session.workspace) : 'repository'} class={color} />
                 {/if}
+              {:else if hit.kind === 'conversation'}
+                {#if 'members' in hit.entry}<Users class="text-muted-foreground" />
+                {:else if hit.entry.workspacePath === connection.managerRoot}<Sparkles class="text-muted-foreground" />
+                {:else}<WorkspaceNatureIcon kind="persona" class="text-muted-foreground" />{/if}
               {:else if hit.kind === 'manager'}<Sparkles class="text-muted-foreground" />
               {:else if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} class="text-muted-foreground" />
               {:else if hit.kind === 'task'}<Layers class="text-muted-foreground" />

@@ -1,6 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
 import { AgentActivity } from './agents/activity.js';
+import { ConversationDirectoryStore } from './conversations/directory.js';
+import { Conversations } from './conversations/router.js';
 import { agentSessionId } from './agents/id.js';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -588,6 +590,7 @@ function createTestHandler(
     reloadPimoteExtensions?: () => Promise<void>;
     taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
     rotation?: WsServerDependencies['rotation'];
+    conversations?: Conversations;
     userProfiles?: UserProfiles;
     user?: string;
   },
@@ -619,7 +622,7 @@ function createTestHandler(
     opts?.workspaceRegistry,
     opts?.workspaceListing,
     opts?.reloadPimoteExtensions,
-    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation },
+    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation, conversations: opts?.conversations },
     opts?.userProfiles,
     opts?.user,
   );
@@ -777,6 +780,68 @@ describe('task workspace transport', () => {
     expect(findResponse(sent, 'wrong-path')).toMatchObject({ success: false });
     expect(findResponse(sent, 'busy')).toMatchObject({ success: false });
     expect(slot.observers.size).toBe(0);
+  });
+});
+
+describe('persistent Team conversation transport', () => {
+  it('shares authored history and live posts without a session runtime, and only detaches the leaving member', async ({ onTestFinished }) => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'pimote-board-'));
+    const managerRoot = join(stateDir, 'manager');
+    const manager = await PimoteSessionManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const directory = new ConversationDirectoryStore({ stateDir, managerRoot, workspaces: async () => [], users: () => ['bob'], primary: (path) => path });
+    onTestFinished(async () => {
+      await manager.dispose();
+      directory.close();
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+    const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
+    const rotation = { mention: vi.fn(), messageSent: vi.fn() };
+    const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed: vi.fn(), error: vi.fn() });
+    const { humans, agents } = await directory.list('alice');
+    const team = await directory.saveTeam('alice', { name: 'Release', members: [...humans, ...agents], workspaces: [] });
+    const clientRegistry: ClientRegistry = new Map();
+    const connect = (user: string) => {
+      const tab = createTestHandler(user, { clientRegistry, userProfiles, conversations, user });
+      const send = async (id: string, command: Record<string, unknown>) => {
+        await tab.handler.handleMessage(JSON.stringify({ id, sessionId: team.id, ...command }));
+        return findResponse(tab.sent, id);
+      };
+      return { ...tab, send };
+    };
+    const alice = connect('alice');
+    const bob = connect('bob');
+    const stranger = connect('charlie');
+    const open = { type: 'open_session' };
+    expect(await stranger.send('forbidden', open)).toMatchObject({ success: false });
+    expect(await alice.send('open', open)).toMatchObject({ success: true, data: { sessionId: team.id, workspacePath: team.workspacePath, meta: { durable: true, team: true } } });
+    expect(findEvents(alice.sent, 'full_resync')).toMatchObject([{ state: { sessionName: team.name, model: null }, messages: [] }]);
+    expect(await alice.send('submit', { type: 'submit_chat_message', delivery: 'steer', message: 'Release today?' })).toMatchObject({ success: true });
+    expect(rotation.messageSent).toHaveBeenCalledWith('alice', team.id);
+    const first = directory.posts(team.id)[0];
+    const read = { type: 'get_entry_content', entryIds: [first.id] };
+    expect(await bob.send('early', read)).toMatchObject({ success: false });
+    await bob.send('attach', { ...open, transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } });
+    expect(findEvents(bob.sent, 'transcript_sync')).toMatchObject([{ leafId: first.id, window: { entries: [{ message: { username: 'alice', author: first.author } }] } }]);
+    const reply = await conversations.postAsAgent(team.id, agents[0].id, 'Ready.');
+    expect(findEvents(bob.sent, 'message_end')).toMatchObject([{ entry: { parentId: first.id }, message: { entryId: reply.id, role: 'assistant', author: reply.author } }]);
+    expect(await bob.send('before', { type: 'get_transcript_window', query: { anchor: { kind: 'before', entryId: reply.id }, count: 1 } })).toMatchObject({
+      data: { entries: [{ id: first.id, message: { content: [{ text: 'Release today?' }] } }] },
+    });
+    expect(await bob.send('content', read)).toMatchObject({ success: true, data: { entries: [{ id: first.id }] } });
+    expect(await bob.send('archive', { type: 'archive_session', workspacePath: team.workspacePath })).toMatchObject({ success: false });
+    expect(await bob.send('close', { type: 'detach_session' })).toMatchObject({ success: true });
+    expect(await bob.send('detached', read)).toMatchObject({ success: false });
+    await alice.send('again', { type: 'prompt', message: 'Ship it.' });
+    expect(userProfiles.hasOpenSession('alice', team.id)).toBe(true);
+    expect(userProfiles.hasOpenSession('bob', team.id)).toBe(false);
+    expect(findEvents(bob.sent, 'message_end')).toHaveLength(1);
+    expect(findEvents(alice.sent, 'message_end')).toHaveLength(3);
+    expect(findEvents(stranger.sent, 'message_end')).toHaveLength(0);
+    alice.handler.cleanup();
+    const reconnected = connect('alice');
+    await reconnected.send('restore', open);
+    expect(findEvents(reconnected.sent, 'full_resync')[0].messages.map((message) => message.author?.id)).toEqual(['alice', agents[0].id, 'alice']);
+    expect(reconnected.sessions.size).toBe(0);
   });
 });
 

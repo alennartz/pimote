@@ -8,6 +8,7 @@ import type { UserMessage } from '@earendil-works/pi-ai';
 import { createAgentSession, createSyntheticSourceInfo, DefaultResourceLoader, ModelRuntime, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSession, ExtensionFactory, NextTurnUserMessage, PromptTemplate } from '@earendil-works/pi-coding-agent';
 import { encodeReply, withAttachments } from '../../shared/dist/index.js';
+import type { ConversationMember, PimoteAgentMessage } from '../../shared/dist/index.js';
 import { createManagerDiscoveryExtension } from './manager/attachment.js';
 import { quoteContext } from './quote-context.js';
 import { createSessionSurface } from './session-surface.js';
@@ -70,13 +71,119 @@ async function openPi(sessionManager?: SessionManager, extension?: ExtensionFact
 async function openChatSurface(
   session: AgentSession,
   users: ReadonlyArray<string>,
-  rotation: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending'> = {},
+  options: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending' | 'onBeforePrompt' | 'onCodingReply'> = {},
 ): Promise<SessionSurface> {
-  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...rotation });
+  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...options });
   surfaces.add(surface);
   await surface.ensureInitialized();
   return surface;
 }
+
+it('keeps directed exchanges inline across reopen, gives Pi attributed context and routes only its finished reply', async () => {
+  const alice: ConversationMember = { kind: 'human', id: 'Alice', name: 'Alice', handle: 'alice' };
+  const guest: ConversationMember = { kind: 'agent', id: 'agent-design', name: 'Design', handle: 'design' };
+  const { session } = await openPi();
+  const initial = await openChatSurface(session, ['Alice']);
+  const live: Array<PimoteAgentMessage> = [];
+  initial.subscribe((event) => {
+    if (event.type === 'message_end') {
+      live.push(event.message);
+    }
+  });
+  const question = '@design Which color?';
+  await initial.dispatch({ type: 'submit_chat_message', delivery: 'nextTurn', message: question }, { username: 'Alice', chatAuthor: alice, chatRequestId: 'question' });
+  await initial.appendContext('Blue.', guest, 'reply');
+  expect(live.map((message) => message.author)).toEqual([alice, guest]);
+  expect(initial.hasUncommittedChat).toBe(false);
+  expect(initial.snapshot().chat?.kickoff).toBeUndefined();
+  expect(session.messages).toHaveLength(0);
+  const exchange = initial.recentConversation();
+  expect(exchange).toEqual([
+    { id: 'question', author: 'alice', message: question },
+    { id: 'reply', author: 'design', message: 'Blue.' },
+  ]);
+  initial.close();
+
+  const restored = await openPi(SessionManager.open(session.sessionFile!));
+  const reviewer: ConversationMember = { kind: 'agent', id: 'reviewer', name: 'Reviewer', handle: 'review', description: 'Review & assess' };
+  const replies: Array<{ id: string; message: string }> = [];
+  const surface = await openChatSurface(restored.session, ['Bob'], {
+    onBeforePrompt: async () =>
+      surface.setConversationDirectory({
+        members: [guest],
+        affinity: [reviewer.id],
+        teams: [],
+        humans: [],
+        agents: [guest, reviewer, { ...reviewer, id: 'other', handle: 'unrelated' }],
+      }),
+    onCodingReply: (message, id) => {
+      replies.push({ id, message });
+    },
+  });
+  await surface.appendContext('Blue.', guest, 'reply');
+  expect(surface.recentConversation()).toEqual(exchange);
+  expect(surface.hasUncommittedChat).toBe(false);
+  expect(
+    surface.history
+      .window({ anchor: { kind: 'tail' }, count: 5 })
+      .entries.filter((entry) => entry.message)
+      .map((entry) => entry.message?.author),
+  ).toEqual([alice, guest]);
+  let system = '';
+  let users: Array<string> = [];
+  restored.faux.setResponses([
+    (context) => {
+      system = getSystemMessageText(getCurrentSystemMessage(context.messages)!);
+      users = context.messages.filter((message) => message.role === 'user').map((message) => contentText(message.content, ''));
+      return fauxAssistantMessage(fauxToolCall('not_installed', { privateDetail: '@review' }), { stopReason: 'toolUse' });
+    },
+    fauxAssistantMessage('@review Please check.'),
+  ]);
+  await surface.dispatch({ type: 'submit_chat_message', message: 'Apply it.', delivery: 'steer' }, { username: 'Bob' });
+  await restored.session.waitForIdle();
+  expect(users).toEqual(['<author name="Bob"/>\n\nApply it.', `<author name="Alice"/>\n\n${question}`, '<author name="design"/>\n\nBlue.']);
+  expect(system).toContain('@design');
+  expect(system).toContain('@review');
+  expect(system).toContain('Review &amp; assess');
+  expect(system).not.toContain('@unrelated');
+  const conversation = surface.recentConversation();
+  expect(conversation).toEqual([
+    ...exchange,
+    { id: expect.any(String), author: 'Bob', message: 'Apply it.' },
+    { id: expect.any(String), author: 'coding', message: '@review Please check.' },
+  ]);
+  expect(replies).toEqual([{ id: conversation.at(-1)!.id, message: '@review Please check.' }]);
+  expect((await surface.getMessages()).filter((message) => message.author).map((message) => message.author)).toEqual([alice, guest]);
+});
+
+it('posts an explicit guest mention during a run and follows up once with the intervening context', async () => {
+  const { session, faux } = await openPi();
+  const surface = await openChatSurface(session, ['Bob']);
+  const guest: ConversationMember = { kind: 'agent', id: 'design', name: 'Designer', handle: 'design' };
+  const requests: Array<Array<string>> = [];
+  const done = Promise.withResolvers<void>();
+  faux.setResponses([
+    async (context) => {
+      requests.push(context.messages.filter((item) => item.role === 'user').map((item) => contentText(item.content, '')));
+      await surface.appendContext('Consider blue.', guest, 'note');
+      await surface.appendContext('@coding apply now.', guest, 'wake', true);
+      expect(surface.recentConversation().at(-1)?.message).toBe('@coding apply now.');
+      return fauxAssistantMessage('Ready.');
+    },
+    (context) => {
+      requests.push(context.messages.filter((item) => item.role === 'user').map((item) => contentText(item.content, '')));
+      done.resolve();
+      return fauxAssistantMessage('Applied.');
+    },
+  ]);
+  await surface.dispatch({ type: 'submit_chat_message', message: 'Begin.', delivery: 'steer' }, { username: 'Bob' });
+  await done.promise;
+  await session.waitForIdle();
+  await surface.appendContext('@coding apply now.', guest, 'wake', true);
+  expect(requests).toEqual([['Begin.'], ['Begin.', '<author name="design"/>\n\n@coding apply now.', '<author name="design"/>\n\nConsider blue.']]);
+  expect(surface.recentConversation().map(({ message }) => message)).toEqual(['Begin.', 'Consider blue.', '@coding apply now.', 'Ready.', 'Applied.']);
+  expect(surface.hasUncommittedChat).toBe(false);
+});
 
 it('addresses live tool calls and their separate persisted results on the same path as a later window read', async () => {
   const { session, faux } = await openPi();

@@ -4,7 +4,7 @@ On mobile Home or in the desktop left pane, choose **+ → New task** and pick a
 
 For example, if a refactor is underway and you need a separate bug fix, start a new task from the default branch. It won't copy your uncommitted refactor. If you want a second opinion on those uncommitted edits, start a new session in the same checkout instead.
 
-Each task belongs to one primary, never to its members. Agents, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
+Each task belongs to one primary, never to its members. Agent homes, legacy personas and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
 
 ## Start a task
 
@@ -26,7 +26,7 @@ Expand a task in the workspace tree to read its goal. Use **… → Add task goa
 
 ## Shared or isolated members
 
-Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Agent members are always shared. To isolate a repository later, close the task’s sessions, choose **Isolate** for that member in the task’s **…** menu and pick a branch. Only this task switches; edits stay in the shared checkout.
+Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Agent homes and legacy personas are always shared. Sharing a directory does not invite an Agent to a chat. To isolate a repository later, close the task’s sessions, choose **Isolate** for that member in the task’s **…** menu and pick a branch. Only this task switches; edits stay in the shared checkout.
 
 ## Sessions and manager tools
 

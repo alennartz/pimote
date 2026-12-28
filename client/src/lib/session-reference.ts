@@ -1,3 +1,6 @@
+import { conversationMentionSpans } from '@pimote/shared';
+import type { ConversationMember } from '@pimote/shared';
+
 export function sessionReference(name: string, id: string) {
   const label = name
     .replaceAll(/\s+/g, ' ')
@@ -10,27 +13,40 @@ export interface ReferencePart {
   text: string;
   raw: string;
   id?: string;
+  mention?: ConversationMember;
   start: number;
 }
 
 /** The textarea uses visible offsets, while saved drafts and messages use Markdown. */
-export function projectReferences(raw: string) {
+export function projectReferences(raw: string, members: Array<ConversationMember> = []) {
+  const mentions = conversationMentionSpans(raw, members);
   const parts: Array<ReferencePart> = [];
+  let nextMention = 0;
   let text = '';
   let cursor = 0;
-  function append(value: string, source = value, id?: string) {
+  function append(value: string, source = value, id?: string, mention?: ConversationMember) {
     if (!value) {
       return;
     }
-    parts.push({ text: value, raw: source, id, start: text.length });
+    parts.push({ text: value, raw: source, id, mention, start: text.length });
     text += value;
   }
+  function appendProse(end: number) {
+    while (mentions[nextMention]?.start < end) {
+      const mention = mentions[nextMention++];
+      append(raw.slice(cursor, mention.start));
+      const token = raw.slice(mention.start, mention.end);
+      append(token, token, undefined, mention.member);
+      cursor = mention.end;
+    }
+    append(raw.slice(cursor, end));
+  }
   for (const match of raw.matchAll(/\[(#(?:[^[\]\\\r\n]|\\[\\[\]])+)\]\(session:([\w~-]+)\)/g)) {
-    append(raw.slice(cursor, match.index));
+    appendProse(match.index);
     append(match[1].replaceAll(/\\(.)/g, '$1'), match[0], match[2]);
     cursor = match.index + match[0].length;
   }
-  append(raw.slice(cursor));
+  appendProse(raw.length);
 
   function slice(start: number, end = text.length) {
     let result = '';
@@ -61,5 +77,5 @@ export function projectReferences(raw: string) {
     }
     return slice(0, start) + next.slice(start, tail) + slice(end);
   }
-  return { parts, text, slice, edit, hasReferences: text !== raw };
+  return { parts, text, slice, edit, mentions, hasReferences: text !== raw };
 }

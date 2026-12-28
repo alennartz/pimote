@@ -2,7 +2,6 @@ import { mkdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import type { HubSourceEntry } from '@pimote/sdk/workspaces';
 import { checkHubMemberName, commitInitialHub, HUB_MARKER_FILE, memberIgnoreLine } from '../hub-manifest.js';
-import { seedAgentFiles } from '../workspace-seeding.js';
 import { gitInitDir } from './git-init.js';
 
 export { hasWorktreeMarker, HUB_MARKER_FILE, memberIgnoreLine } from '../hub-manifest.js';
@@ -42,11 +41,7 @@ export function worktreeHubIgnore(memberNames: Array<string>): string {
  * function — user sources never replicate it by hand. Callers that own a
  * different AGENTS.md layout (registry `createHub`) pass it as `agentsMd`.
  */
-export async function materializeHubWorkspace(
-  entry: HubSourceEntry,
-  agentsMd: string = agentsMarkdown(entry.name, entry.memberPaths),
-  team?: { description: string; soul: string },
-): Promise<string> {
+export async function materializeHubWorkspace(entry: HubSourceEntry, agentsMd: string = agentsMarkdown(entry.name, entry.memberPaths)): Promise<string> {
   await createHubDirectory(entry.path);
   try {
     for (const memberPath of entry.memberPaths) {
@@ -58,11 +53,7 @@ export async function materializeHubWorkspace(
     await writeFile(join(entry.path, 'AGENTS.md'), agentsMd, { flag: 'wx' });
     await writeFile(join(entry.path, '.gitignore'), memberIgnore(entry.memberPaths), { flag: 'wx' });
     await gitInitDir(entry.path);
-    if (team) {
-      await seedAgentFiles(entry.path, entry.name, team.description, team.soul);
-    } else {
-      await commitInitialHub(entry.path, entry.memberPaths);
-    }
+    await commitInitialHub(entry.path, entry.memberPaths);
     return await realpath(entry.path);
   } catch (error) {
     await rm(entry.path, { recursive: true, force: true }).catch(() => {});

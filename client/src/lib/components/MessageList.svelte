@@ -7,6 +7,8 @@
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
   import { abortSession, forkSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { mentionChoices } from '#lib/conversation-mentions.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -56,7 +58,14 @@
     if (!stage || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
     return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
   });
-  const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
+  const directory = $derived(session && !childSurface && !source && conversations.conversationId === session.sessionId ? conversations : null);
+  const members = $derived(directory ? mentionChoices(directory, Boolean(session?.team)).map(({ member }) => member) : []);
+  const showUsernames = $derived(Boolean(session?.team) || (session?.chat?.participants.length ?? 0) > 1 || (directory?.members.length ?? 0) > 2);
+  const defaultAgent = $derived.by(() => {
+    if (!directory || session?.team || !showUsernames) return;
+    const localId = session?.sessionId.split('~').at(-1);
+    return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
+  });
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
   let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
@@ -230,12 +239,16 @@
     };
   }
 
+  function isHumanMessage(message: PimoteAgentMessage | StreamingMessage) {
+    return message.role === 'user' && (!('author' in message) || !message.author || message.author.kind === 'human');
+  }
+
   // Sticky selection is geometry-driven. Optimistic prompts are appended at the
   // transcript tail, so they cannot qualify for the top preview at creation.
   function transcriptPositions(): UserMessagePosition[] {
     const positions: UserMessagePosition[] = [];
     for (const entry of displayEntries) {
-      if (entry.kind !== 'message' || entry.message.role !== 'user') continue;
+      if (entry.kind !== 'message' || !isHumanMessage(entry.message)) continue;
       const node = rowElements.get(entry.key);
       if (!node) continue;
       positions.push({
@@ -642,7 +655,7 @@
   function previousUserBefore(end: number): string | null {
     for (let index = end - 1; index >= 0; index -= 1) {
       const entry = displayEntries[index];
-      if (entry.kind === 'message' && entry.message.role === 'user') return entry.key;
+      if (entry.kind === 'message' && isHumanMessage(entry.message)) return entry.key;
     }
     return null;
   }
@@ -878,6 +891,8 @@
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
               {showUsernames}
+              {members}
+              {defaultAgent}
               {readOnly}
               {historyBusy}
               {forkBusy}

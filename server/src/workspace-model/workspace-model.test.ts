@@ -18,6 +18,17 @@ function scan(roots: Array<string>, tree: FsDirectoryEntries): Promise<SparseTre
 }
 
 describe('scanWorkspaceModel — classification', () => {
+  it('stops discovery at an Agent even when it contains links to external repositories', async () => {
+    const tree = await scan(['/root'], {
+      '/root': dir({ ada: dir({ 'SOUL.md': file(''), '.git': dir(), 'AGENTS.md': marker('old'), external: link('/elsewhere') }) }),
+      '/elsewhere': repo(),
+    });
+
+    const [ada] = includedWorkspaces(tree.roots);
+    expect(ada.entry).toMatchObject({ nature: 'persona', persona: { durable: true } });
+    expect(ada.children).toEqual([]);
+  });
+
   it('classifies a workspace with agent-definition front matter as a persona', async () => {
     const tree = await scan(['/root1'], {
       '/root1': dir({

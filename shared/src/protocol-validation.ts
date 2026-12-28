@@ -82,6 +82,9 @@ const commandTypeList = [
   'get_theme_catalog',
   'get_ui_theme',
   'set_theme',
+  'conversation_directory',
+  'save_team',
+  'save_agent_affinity',
   'list_apps',
   'register_app',
   'update_app',
@@ -195,6 +198,7 @@ const eventTypeList = [
   'connection_restored',
   'workspaces_changed',
   'theme_catalog_changed',
+  'conversations_changed',
   'apps_changed',
   'change_history_changed',
   'notification_state',
@@ -283,7 +287,7 @@ function isLauncherContext(value: unknown): boolean {
         typeof row.workspacePath === 'string' &&
         typeof row.sessionId === 'string' &&
         typeof row.phase === 'string' &&
-        ['current', 'waiting', 'done', 'draft', 'working', 'parked'].includes(row.phase) &&
+        ['current', 'waiting', 'done', 'draft', 'working', 'active', 'parked'].includes(row.phase) &&
         Number.isFinite(row.since),
     )
   );

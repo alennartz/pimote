@@ -87,11 +87,7 @@
       {#if taskCount !== undefined && !hit.workspace.archived}
         {@render choice('New task…', Layers, () => launchWorkspace({ view: 'create', primary: path }), 'Start in an isolated checkout')}
       {/if}
-      {#if hit.workspace.persona?.durable}
-        {@render choice('Open conversation', MessageSquare, () => onStart(path))}
-      {:else}
-        {@render choice('New session', MessageSquare, () => onStart(path), 'Use the original files')}
-      {/if}
+      {@render choice('New session', MessageSquare, () => onStart(path), 'Use the original files')}
       {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View sessions and details')}
       {@render choice('Manage workspace…', Settings, () => perform(() => showWorkspaces({ kind: 'primary', path, action: 'manage' })))}
     {/if}

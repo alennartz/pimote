@@ -2,11 +2,11 @@
 
 ## Status
 
-Accepted
+Accepted. [DR-103](DR-103-share-agent-memory-not-conversation-context.md) retires filesystem teams.
 
 ## Context
 
-Primary hubs and teams link to member workspaces. Each member gets a link line seeded
+Primary hubs link to member workspaces. Each member gets a link line seeded
 into the hub's `AGENTS.md`, inside a marked block
 (`<!-- pimote:members (managed block) -->` … `<!-- /pimote:members -->`). Users edit
 `AGENTS.md` freely. Member add/remove must update the seeded lines without harming

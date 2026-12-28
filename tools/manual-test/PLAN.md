@@ -212,7 +212,9 @@ environment-bounded in headless Chromium.
 
 **What:** Use the workspace tree on Home or alongside a desktop conversation. Search for a workspace and a saved session beyond the first window. Scroll to load more rows and verify workspace updates do not duplicate or lose rows. Expand a workspace to open its sessions. Favorite a workspace, then use **Archive workspace** and **Restore workspace**; workspace curation does not archive session records.
 
-Choose **+ → Create workspace** and exercise the repository, persona, hub and team flows. Verify **Create in** offers scan roots and navigation folders. Verify hubs and teams link their members without asking for a layout, then use **Manage members…** to add and remove code and persona members. A source entry that is not yet on disk can provision on open. For existing legacy worktree hubs, check that **Disband worktree hub…** rejects dirty checkouts, working or observed sessions, and unreachable detached commits; it must close idle, unobserved sessions before a successful disband and preserve the source branches. See [Hubs](../../docs/shipped/hubs.md).
+Switch to **Agents** and create an Agent. Mention it in a coding session, then check that its reply appears there, not in its direct chat. Create a [Team](../../docs/shipped/agents.md) with that Agent and a second user. Check that a plain post wakes nobody. Mention the other user after they close the board: verify it returns to their queue as Waiting until they reply. Edit the roster and reopen the board to check membership and post history.
+
+Choose **+ → Create workspace** and exercise the repository and hub flows. Verify **Create in** offers scan roots and navigation folders. Verify hubs link their members without asking for a layout, then use **Manage members…** to add and remove repositories and Agent homes. A source entry that is not yet on disk can provision on open. For existing legacy worktree hubs, check that **Disband worktree hub…** rejects dirty checkouts, working or observed sessions, and unreachable detached commits; it must close idle, unobserved sessions before a successful disband and preserve the source branches. See [Hubs](../../docs/shipped/hubs.md).
 
 Open **Ask Manager** on mobile or start from the Manager composer on desktop. Send a prompt, then search for “Manager” to reopen the conversation. Verify that the transcript survives a server restart and that a run survives a disconnected browser. Ask the Manager to find and create a workspace and confirm the workspace tree updates.
 
@@ -220,7 +222,7 @@ Open **Ask Manager** on mobile or start from the Manager composer on desktop. Se
 
 - `tools/manual-test/project-management-smoke/` covers workspace discovery, curation, creation, membership, guarded disband, and the browser Manager flow.
 - `tools/manual-test/manager-tools-smoke/` checks the tools with real workspace operations and no model.
-- `tools/manual-test/manager-lifecycle-smoke/` covers persona seeding, root placement, persisted conversations and replay after disconnect.
+- `tools/manual-test/manager-lifecycle-smoke/` covers Manager seeding, root placement, persisted conversations and replay after disconnect.
 - `tools/manual-test/workspace-paging-smoke/` covers paging, search and reconnect at scale.
 
 ## 13. Global Settings and workspace instructions

@@ -122,7 +122,7 @@ export interface WorkspaceRegistryPort {
   /** Deliver requested git facts later through the workspace delta channel. */
   requestStatusRefresh?(rows: ReadonlyArray<WorkspaceInfo>): Promise<void>;
   update(patch: WorkspaceUpdatePatch): Promise<void>;
-  createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }>;
+  createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string }): Promise<{ path: string }>;
   addMember(hubPath: string, memberPath: string): Promise<void>;
   removeMember(hubPath: string, memberPath: string): Promise<void>;
   /** Disband a worktree hub: remove its nested worktrees and delete the hub
@@ -225,4 +225,4 @@ export interface ManagerToolContext {
 
 /** Workspace kinds `pimote_create_workspace` creates (DR-062): the four wizard
  *  shapes in one parameterized tool. */
-export type CreateWorkspaceKind = 'repository' | 'agent' | 'hub' | 'team';
+export type CreateWorkspaceKind = 'repository' | 'agent' | 'hub';

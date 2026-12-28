@@ -1,4 +1,7 @@
 <script lang="ts">
+  import { homeNavigation } from '#lib/home/navigation.svelte.js';
+  import { conversationEntry } from '#lib/agents/directory.js';
+  import { UserRound, Users } from '@lucide/svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import { getAppName } from '#lib/branding.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
@@ -15,11 +18,23 @@
   let title = $derived(childNode ? childNode.path.join('/') : (getSessionDisplayName(sessionRegistry.viewed) ?? getAppName()));
   let rootTitle = $derived(child ? getSessionDisplayName(sessionRegistry.viewed) : null);
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
+  const entry = $derived(!child && conversationEntry(sessionRegistry.viewedSessionId));
   let directoryName = $derived(connection.managerLabel(sessionRegistry.viewedConversation?.workspacePath) ?? getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
 </script>
 
 <div class="min-w-0 flex-1 leading-tight">
-  {#if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !sessionRegistry.viewed.durable && !child}
+  {#if entry}
+    <button type="button" class="block w-full text-left" aria-label="Manage {entry.name}" onclick={() => (homeNavigation.dialog = { kind: 'manage', id: entry.id })}>
+      <span class="block truncate text-sm leading-4 font-semibold">{entry.name}</span>
+      <span class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-3">
+        {#if 'members' in entry}
+          <Users class="size-3 shrink-0" />{entry.members.length} {entry.members.length === 1 ? 'member' : 'members'}
+        {:else}
+          <UserRound class="size-3 shrink-0" /><span class="truncate">{entry.description || '@' + entry.handle}</span>
+        {/if}
+      </span>
+    </button>
+  {:else if sessionRegistry.viewedSessionId && sessionRegistry.viewed && !sessionRegistry.viewed.durable && !child}
     <SessionRenameDialog
       sessionId={sessionRegistry.viewed.sessionId}
       workspacePath={sessionRegistry.viewed.workspacePath}
@@ -40,7 +55,7 @@
   {:else}
     <div class="text-foreground truncate text-sm leading-4 font-semibold">{title}</div>
   {/if}
-  {#if directoryName}
+  {#if !entry && directoryName}
     <div class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-3" title={cwd}>
       <Folder class="size-3 shrink-0" aria-hidden="true" />
       <span class="min-w-0 truncate">

@@ -69,11 +69,10 @@ const flows = [
   { kind: 'repository', type: 'create_workspace' },
   { kind: 'persona', type: 'create_persona_workspace' },
   { kind: 'hub', type: 'create_hub' },
-  { kind: 'team', type: 'create_hub' },
 ] as const;
 
 function kindButton(kind: string): HTMLButtonElement {
-  const button = document.querySelector(`button[aria-label="New ${kind === 'persona' ? 'agent' : kind}"]`);
+  const button = document.querySelector(`button[aria-label="New ${kind}"]`);
   if (!(button instanceof HTMLButtonElement)) {
     throw new Error(`kind button not found: ${kind}`);
   }
@@ -81,12 +80,14 @@ function kindButton(kind: string): HTMLButtonElement {
 }
 
 async function startCreation(kind: string): Promise<void> {
-  kindButton(kind).click();
+  if (kind !== 'persona') {
+    kindButton(kind).click();
+  }
   await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
 }
 
 function fillName(name: string): void {
-  const input = document.body.querySelector('input[placeholder="Workspace name"]') as HTMLInputElement;
+  const input = document.body.querySelector('input[placeholder$=" name"]') as HTMLInputElement;
   if (!input) {
     throw new Error('name input not found');
   }
@@ -115,10 +116,10 @@ function checkboxRow(name: string): HTMLElement {
   return found;
 }
 
-function render() {
+function render(kind?: string) {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(WorkspaceCreatorWizard, { target, props: {} });
+  const component = mount(WorkspaceCreatorWizard, { target, props: { kind: kind === 'persona' ? kind : undefined } });
   return () => unmount(component);
 }
 
@@ -146,14 +147,6 @@ afterEach(() => {
 });
 
 describe('WorkspaceCreatorWizard — kind icon row', () => {
-  it('offers the four workspace kinds as WorkspaceNatureIcon glyphs', () => {
-    destroy = render();
-
-    for (const { kind } of flows) {
-      expect(kindButton(kind).querySelector('[data-workspace-icon]')?.getAttribute('data-workspace-icon')).toBe(kind);
-    }
-  });
-
   it('starts every flow with the identity step (name and root)', async () => {
     destroy = render();
     await tick();
@@ -167,10 +160,10 @@ describe('WorkspaceCreatorWizard — kind icon row', () => {
 
 describe('WorkspaceCreatorWizard — workspace names', () => {
   it.each(flows)('disables automatic capitalization for $kind workspace names', async ({ kind }) => {
-    destroy = render();
+    destroy = render(kind);
     await startCreation(kind);
 
-    const input = document.querySelector('input[placeholder="Workspace name"]');
+    const input = document.querySelector('input[placeholder$=" name"]');
     expect(input?.getAttribute('autocapitalize')).toBe('none');
   });
 });
@@ -190,7 +183,7 @@ describe('WorkspaceCreatorWizard — steps composed by kind', () => {
   });
 
   it('Agent text step edits SOUL.md', async () => {
-    destroy = render();
+    destroy = render('persona');
     await tick();
 
     await startCreation('persona');
@@ -278,7 +271,7 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
   it.each(flows)('creates $kind under a navigation folder absent from the loaded workspace rows', async ({ kind, type }) => {
     const folder = '/roots/teams/backend';
     vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: true, data: { paths: ['/roots', '/roots/teams', folder] } });
-    destroy = render();
+    destroy = render(kind);
     await startCreation(kind);
     const location = document.querySelector('select')!;
     location.value = folder;
@@ -286,7 +279,7 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
     fillName('beta');
     button('Next').click();
     await tick();
-    if (kind === 'hub' || kind === 'team') {
+    if (kind === 'hub') {
       checkboxRow('alpha').click();
       button('Next').click();
       await tick();
@@ -330,12 +323,12 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
       }
       return { id: '1', success: true, data: { workspacePath: '/roots/beta' } };
     });
-    destroy = render();
+    destroy = render(kind);
     await startCreation(kind);
     fillName('beta');
     button('Next').click();
     await tick();
-    if (kind === 'hub' || kind === 'team') {
+    if (kind === 'hub') {
       checkboxRow('ada').click();
       button('Next').click();
       await tick();
@@ -424,8 +417,8 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' }));
   });
 
-  it('the persona flow sends create_persona_workspace carrying personaText, then opens the session', async () => {
-    destroy = render();
+  it('preserves the exact SOUL.md text and opens the new Agent conversation', async () => {
+    destroy = render('persona');
     await tick();
 
     await startCreation('persona');
@@ -460,36 +453,15 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
   });
 
-  it('the team flow carries personaText on create_hub, then opens the session', async () => {
-    destroy = render();
-    await tick();
-
-    await startCreation('team');
-    fillName('beta');
-    button('Next').click();
-    await tick();
-    checkboxRow('alpha').click();
-    button('Next').click();
-    await tick();
-    fillText('Coordinate the team.');
-    button('Create').click();
-    await vi.waitFor(() =>
-      expect(connection.send).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'create_hub', root: '/roots', name: 'beta', memberPaths: ['/roots/alpha'], personaText: 'Coordinate the team.' }),
-      ),
-    );
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
-  });
-
   it.each(flows)('the $kind text step is skippable and still opens a session', async ({ kind, type }) => {
-    destroy = render();
+    destroy = render(kind);
     await tick();
 
     await startCreation(kind);
     fillName('beta');
     button('Next').click();
     await tick();
-    if (kind === 'hub' || kind === 'team') {
+    if (kind === 'hub') {
       checkboxRow('ada').click();
       button('Next').click();
       await tick();
@@ -497,7 +469,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     button('Create').click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type, name: 'beta' })));
     const command = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === type)![0];
-    expect(command).toMatchObject(kind === 'persona' || kind === 'team' ? { personaText: '' } : { body: '' });
+    expect(command).toMatchObject(kind === 'persona' ? { personaText: '' } : { body: '' });
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
   });
 });

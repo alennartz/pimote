@@ -1,4 +1,4 @@
-import type { PimoteCommand, TranscriptAttachment } from '../../../shared/dist/index.js';
+import type { PimoteCommand, TranscriptAttachment, ConversationMember } from '../../../shared/dist/index.js';
 import { PromptAdmission, promptInputBytes } from '../session-prompt-admission.js';
 import { transcriptEvent } from '../transcript-event.js';
 import type { AgentChat } from './runtime.js';
@@ -30,7 +30,7 @@ export class AgentObserver {
     this.release?.();
   }
 
-  async dispatch(command: PimoteCommand, wireBytes?: number) {
+  async dispatch(command: PimoteCommand, wireBytes?: number, route?: { author: ConversationMember; passive: boolean; requestId: string }) {
     switch (command.type) {
       case 'prompt':
       case 'steer':
@@ -54,7 +54,12 @@ export class AgentObserver {
             if (!this.attached) {
               throw new Error('Agent conversation detached');
             }
-            return this.chat.submit(command.message, 'clientMessageId' in command ? command.clientMessageId : undefined, mode);
+            const requestId = 'clientMessageId' in command ? command.clientMessageId : undefined;
+            if (route?.passive) {
+              await this.chat.appendContext(command.message, route.author, route.requestId);
+              return { outcome: 'handled' } as const;
+            }
+            return this.chat.submit(command.message, requestId, mode, route?.author);
           },
           promptInputBytes(command, wireBytes),
         );

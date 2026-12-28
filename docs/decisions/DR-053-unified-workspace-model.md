@@ -4,7 +4,7 @@
 
 Accepted
 
-[DR-101](DR-101-native-persistent-agents.md) replaces the marker, conversation and memory decisions for persistent Agents. The legacy persona marker remains readable.
+[DR-103](DR-103-share-agent-memory-not-conversation-context.md) replaces the marker, conversation and memory decisions for persistent Agents. Only code workspaces can be hubs. Teams are no longer workspaces. The legacy persona marker remains readable.
 
 ## Context
 

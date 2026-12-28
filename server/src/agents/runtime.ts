@@ -2,11 +2,15 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { contentText } from '@earendil-works/pi-ai';
 import type { AgentRuntime } from '@pimote/p-agents';
 import type { Conversation, Extension } from '@earendil-works/pi-durable';
+import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../session-change-history/git.js';
+import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
+import { appendPost, attributedInput } from './posts.js';
 import { agentSessionId } from './id.js';
 import { AgentStream, watchAgent } from './stream.js';
 
@@ -14,6 +18,7 @@ export { agentSessionId, isAgentSessionId } from './id.js';
 
 export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
   managerExtensions?: (folder: string, sessionId: string) => Array<Extension>;
+  guestExtensions?: (folder: string) => Array<Extension>;
 };
 
 async function privateDirectory(folder: string) {
@@ -52,12 +57,14 @@ async function privateDirectory(folder: string) {
 export class AgentChat {
   readonly id: string;
   private readonly closing = new Set<() => void>();
+  private participating = 0;
 
   constructor(
     readonly folder: string,
     private readonly runtime: AgentRuntime,
     private readonly thread: Conversation,
     private readonly stream: AgentStream,
+    private readonly residentOnly: Array<Extension>,
   ) {
     this.id = agentSessionId(folder);
   }
@@ -96,13 +103,73 @@ export class AgentChat {
     return this.stream.subscribe(listener);
   }
 
-  async submit(text: string, requestId: string = randomUUID(), mode: 'steer' | 'followUp' = 'followUp') {
+  async submit(text: string, requestId: string = randomUUID(), mode: 'steer' | 'followUp' = 'followUp', author?: ConversationMember) {
     if (!text.trim()) {
       throw new Error('An Agent message must contain text.');
     }
-    const submission = await this.runtime.submit(this.thread, { requestId, text, whenBusy: mode, onAbort: 'keep' });
+    const input = author ? attributedInput(text, author) : { text };
+    const submission = await this.runtime.submit(this.thread, { requestId, ...input, whenBusy: mode, onAbort: 'keep' });
     const { status } = await submission.status(ctx);
     return { outcome: status === 'queued' ? 'queued' : 'started' } as const;
+  }
+
+  async participate(conversationId: string, text: string, requestId: string): Promise<string> {
+    if (!conversationId.trim() || !text.trim()) {
+      throw new Error('Expected a conversation and message for the Agent');
+    }
+    this.participating++;
+    try {
+      const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, conversationId);
+      return await this.runtime.send(thread, { requestId, text });
+    } finally {
+      this.participating--;
+    }
+  }
+
+  async appendContext(text: string, author: ConversationMember, requestId: string, wake = false): Promise<void> {
+    if (wake) {
+      await this.submit(text, requestId, 'followUp', author);
+      return;
+    }
+    await appendPost(this.runtime.harness, this.thread, text, author, requestId);
+  }
+
+  async recentConversation() {
+    const lines: Array<{ id: string; author: string; message: string; requestId?: string }> = [];
+    let before: string | undefined;
+    do {
+      const page = await this.historyPage(before);
+      for (const { id, message } of page.entries.reverse()) {
+        if (message.role === 'toolResult' || (message.role === 'assistant' && message.stopReason !== 'stop' && message.stopReason !== 'length')) {
+          continue;
+        }
+        const text = contentText(message.content);
+        if (text.trim()) {
+          const author = message.role === 'user' ? (message.author?.handle ?? 'user') : 'assistant';
+          lines.push({ id, author, message: text, requestId: message.role === 'user' ? message.requestId : undefined });
+          if (lines.length === 50) {
+            return lines.reverse();
+          }
+        }
+      }
+      before = page.before;
+    } while (before);
+    return lines.reverse();
+  }
+
+  onReply(callback: (message: string, id: string) => void) {
+    return this.subscribe((event) => {
+      if (event.type !== 'message_end' || !event.entryId || event.message.role !== 'assistant') {
+        return;
+      }
+      const { content, stopReason } = event.message;
+      if (stopReason === 'stop' || stopReason === 'length') {
+        const text = contentText(content);
+        if (text.trim()) {
+          callback(text, event.entryId);
+        }
+      }
+    });
   }
 
   async cancel() {
@@ -110,11 +177,11 @@ export class AgentChat {
   }
 
   async canUnload(): Promise<boolean> {
-    if (this.isStreaming || (this.runtime.brain && !(await this.runtime.brain.canUnload()))) {
+    if (this.participating || this.isStreaming || (this.runtime.brain && !(await this.runtime.brain.canUnload()))) {
       return false;
     }
     const { tasks, submissions } = await this.runtime.harness.inspect(ctx);
-    return !this.isStreaming && tasks.length === 0 && submissions.length === 0;
+    return !this.participating && !this.isStreaming && tasks.length === 0 && submissions.length === 0;
   }
 
   onClose(callback: () => void) {
@@ -183,17 +250,16 @@ export class AgentService {
     ]);
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
+    const residentOnly = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
+    const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     const runtime = await openAgent({
       directory,
       models,
       env: () => new NodeExecutionEnv({ cwd: folder }),
       settings: { ...settings, cwd: folder, instructions },
-      extensions: [...extras.extensions, ...(this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [])],
+      extensions: [...extras.extensions, ...residentOnly, ...guestOnly],
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: async (harness, configuration) => {
-        const root = await harness.root(ctx, { agent: configuration });
-        await root.configure(configuration, ctx);
-      },
+      beforeResume: (harness, configuration) => configureThreads(harness, configuration, residentOnly, guestOnly),
     });
     resources.defer(() => runtime.close());
     const thread = await runtime.harness.root(ctx);
@@ -209,7 +275,7 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const chat = new AgentChat(folder, runtime, thread, stream);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly);
     resources.defer(() => chat.notifyClosed());
     const live = resources.move();
     return { chat, close: () => live.disposeAsync() };

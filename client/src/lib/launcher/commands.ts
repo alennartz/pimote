@@ -9,7 +9,7 @@ import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
 import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
 import { isSessionOpenCancelledResponse } from '../session-open-response.js';
-import { showWorkspaces } from '../home/navigation.svelte.js';
+import { homeNavigation, showWorkspaces } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
 import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
@@ -95,9 +95,28 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
     {
       id: 'create-workspace',
       label: 'Create workspace…',
-      keywords: ['repository', 'agent', 'persona', 'hub', 'team'],
+      keywords: ['repository', 'hub'],
       group: 'app',
       run: () => showWorkspaces({ kind: 'workspace' }),
+    },
+    { id: 'agents', label: 'Show agents and teams', group: 'navigation', run: () => showWorkspaces({ kind: 'agents' }) },
+    {
+      id: 'new-agent',
+      label: 'New agent',
+      group: 'app',
+      keywords: ['create', 'persona'],
+      run: () => {
+        homeNavigation.dialog = { kind: 'agent' };
+      },
+    },
+    {
+      id: 'new-team',
+      label: 'New team',
+      group: 'app',
+      keywords: ['create', 'roster'],
+      run: () => {
+        homeNavigation.dialog = { kind: 'team' };
+      },
     },
     {
       id: 'ask-manager',

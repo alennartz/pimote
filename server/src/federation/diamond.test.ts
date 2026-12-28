@@ -206,7 +206,7 @@ beforeAll(async () => {
   execFileSync('git', ['init', '-q', workspace]);
   [root, leaf] = await Promise.all([
     launch('root', { peers: [pairing('root', 'left'), pairing('root', 'right')] }),
-    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice' } } }),
+    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice', 'team-member': 'team-member' } } }),
   ]);
   remotePath = qualifyPath(leaf.id, workspace);
   [left, right] = await Promise.all([branch('left'), branch('right')]);
@@ -301,6 +301,25 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   expect(await client.rotation()).toMatchObject([{ sessionId: local.sessionId }]);
   await client.send({ type: 'close_session', sessionId: local.sessionId });
 }, 40_000);
+
+it('restores a Team only on its host while still sharing that user’s coding queue', async () => {
+  const user = 'team-member';
+  const owner = await connect(leaf, user);
+  const team = await owner.send<{ id: string; workspacePath: string }>({ type: 'save_team', name: 'Platform', members: [], workspaces: [] });
+  const board = await owner.send<OpenSessionResponseData>({ type: 'open_session', sessionId: team.id });
+  await owner.send({ type: 'view_session', sessionId: board.sessionId, workspacePath: team.workspacePath });
+  const returning = await connect(leaf, user);
+  expect(returning.profile()).toMatchObject({ order: [board.sessionId], selectedSessionId: board.sessionId });
+  expect(await returning.rotation()).toMatchObject([{ sessionId: board.sessionId, phase: 'active' }]);
+  const client = await connect(root, user);
+  expect(client.profile()).toMatchObject({ sessions: [], order: [], selectedSessionId: null });
+  const coding = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: workspace });
+  await expect.poll(client.profile, eventual).toMatchObject({ sessions: [{ sessionId: coding.sessionId }], order: [coding.sessionId], selectedSessionId: null });
+  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
+  await returning.send({ type: 'rotation_action', action: { op: 'park', sessionId: board.sessionId, park: { kind: 'manual' } } });
+  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
+  expect(client.events).not.toContainEqual(expect.objectContaining({ type: 'rotation_advance', sourceId: board.sessionId }));
+}, 20_000);
 
 it('keeps a private Manager out of search, membership and live events even with a known public ID or path alias', async () => {
   const [client, owner] = await Promise.all([connect(root, 'private'), connect(right, 'private')]);

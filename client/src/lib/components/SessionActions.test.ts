@@ -86,6 +86,14 @@ async function openUsage(pane: HTMLElement) {
 }
 
 describe('Session actions', () => {
+  it('offers Team details without workspace editing or runtime controls', async () => {
+    sessionRegistry.updateMeta('root', { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
+    sessionRegistry.viewed!.sessionFile = undefined;
+    const pane = await renderPane();
+    expect(pane.textContent).toContain('Conversation ID');
+    expect(pane.textContent).not.toMatch(/Runtime|Run settings|Workspace|SOUL\.md|AGENTS\.md|Model|Thinking/);
+  });
+
   it('keeps root outputs and participants in the same view as the selected child’s settings and diagnostics', async () => {
     sessionRegistry.viewed!.sessionName = 'Keyboard shortcuts';
     sessionRegistry.handleEvent({ type: 'session_chat', sessionId: 'root', cursor: 1, chat: { participants: ['Ada', 'Sam'], pending: [] } });

@@ -1053,7 +1053,10 @@ export class PimoteSessionManager {
   readonly agentActivity: AgentActivity;
   private readonly agents?: AgentService;
   private readonly agentFolders?: SessionManagerOptions['agentFolders'];
+  guestBusy?: (sessionId: string) => boolean;
   onAgentActivity?: (sessionId: string, folder: string) => void;
+  onBeforePrompt?: (slot: ManagedSlot) => Promise<void>;
+  onCodingReply?: (slot: ManagedSlot, message: string, id: string) => void;
   private readonly topology?: Topology;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
@@ -1352,6 +1355,8 @@ export class PimoteSessionManager {
         return fact?.phase === 'done' ? fact.revision : undefined;
       },
       connectedUsers: () => connectedSlotUsers(slot),
+      onBeforePrompt: async () => this.onBeforePrompt?.(slot),
+      onCodingReply: (message, id) => this.onCodingReply?.(slot, message, id),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
         resolveAllSlotPendingUi(slot);
@@ -2271,7 +2276,7 @@ export class PimoteSessionManager {
     this.idleCheckHandle = setInterval(() => {
       const effectiveIdleTimeout = readIdleTimeout();
       for (const chat of this.getAgents()) {
-        const idle = () => !this.runtimeTeardown && this.agentActivity.idle(chat, effectiveIdleTimeout);
+        const idle = () => !this.runtimeTeardown && !keepDraft?.(chat.id) && this.agentActivity.idle(chat, effectiveIdleTimeout);
         if (idle()) {
           void this.withSessionOperation(chat.id, async () => {
             if (idle() && (await chat.canUnload()) && idle()) {
@@ -2379,6 +2384,7 @@ export class PimoteSessionManager {
   private hasActiveWork(slot: ManagedSlot, isCallActive: boolean): boolean {
     return (
       isCallActive ||
+      this.guestBusy?.(slot.sessionState.id) === true ||
       this.isVoiceModeActive?.(slot) === true ||
       slot.sessionState.pendingUiResponses.size > 0 ||
       slot.session.isIdle === false ||

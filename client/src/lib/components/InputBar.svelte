@@ -14,6 +14,9 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { compactSession, doneRevision } from './rotation-view.js';
   import SessionReferences from './SessionReferences.svelte';
+  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { fileReferenceToken, mentionChoices, type MentionChoice } from '#lib/conversation-mentions.js';
+  import MentionPicker from './MentionPicker.svelte';
   import { projectReferences } from '#lib/session-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
@@ -42,7 +45,6 @@
   let { draft = false, beforeComposer, showPassage }: { draft?: boolean; beforeComposer?: Snippet; showPassage?: ShowPassage } = $props();
   let replies = $state<ReplyChips>();
   let inputText = $state('');
-  const editor = $derived(projectReferences(inputText));
   let mirror: HTMLDivElement | undefined = $state();
   let sessionQuery = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
@@ -73,6 +75,8 @@
   const isPending = $derived(rootSessionId?.startsWith('pending-') ?? false);
   const canSend = $derived(!noSession && !isPending && connection.ready && conversation !== null);
   const durable = $derived(conversation?.durable);
+  const team = $derived(Boolean(conversation?.team));
+  const textOnly = $derived(team ? 'Team boards only accept text.' : 'Agents only accept text.');
   const chatEnabled = $derived(!activeChild && conversation?.chat !== undefined);
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived([...recalledImages, ...stagedImages]);
@@ -93,13 +97,23 @@
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
   const isBangCommand = $derived(!durable && !chips.length && inputText.trimStart().startsWith('!'));
+  const choices = $derived(!activeChild && conversations.conversationId === activeSurfaceKey ? mentionChoices(conversations, team) : []);
+  const suggestions = $derived(choices.filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName));
+  const members = $derived(suggestions.map(({ member }) => member));
+  const mentionEnabled = $derived(suggestions.length > 0 && !isBangCommand && !inputText.trimStart().startsWith('/'));
+  const editor = $derived(projectReferences(inputText, mentionEnabled ? members : []));
+  const directed = $derived(
+    editor.mentions.length > 0 &&
+      !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicSessionId(member.id) === activeSurfaceKey)),
+  );
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   const textareaEl = $derived(isBangCommand ? bashTextareaEl : messageTextareaEl);
 
   // Autocomplete state
   let autocompleteVisible = $state(false);
-  let autocompleteMode: 'command' | 'args' | 'fileRefs' | 'sessions' = $state('command');
+  let autocompleteMode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions' = $state('command');
+  let suggestMentions = $state(false);
   let selectedCommand: CommandInfo | null = $state(null);
   let fileRefPrefix: string | null = $state(null);
 
@@ -114,6 +128,7 @@
   ]);
   // Enter / tap, Mod+Enter / swipe, then menu-only choices.
   const deliveries = $derived.by((): ChatDelivery[] => {
+    if (team || directed) return ['steer'];
     if (durable) return surfaceStreaming() ? ['steer', 'followUp'] : ['steer'];
     if (!chatEnabled || isBangCommand) return ['steer'];
     const text = inputText.trimStart();
@@ -133,7 +148,9 @@
     const queued = chatEnabled || durable ? [] : (conversation?.pendingSteeringMessages ?? []);
     const transcript: string[] = [];
     for (const message of conversation?.messages ?? []) {
-      if (message.role !== 'user' || (message.username && message.username !== userIdentity.connectionName)) continue;
+      if (message.role !== 'user' || (message.author && message.author.kind !== 'human')) continue;
+      const username = message.author?.id ?? message.username;
+      if (username && username !== userIdentity.connectionName) continue;
       const text = message.content
         .filter((content) => content.type === 'text' && content.text)
         .map((content) => content.text!)
@@ -203,7 +220,7 @@
   const autocompleteQuery = $derived.by(() => {
     if (!autocompleteVisible) return '';
     if (autocompleteMode === 'sessions') return sessionQuery;
-    if (autocompleteMode === 'fileRefs') return fileRefPrefix ?? '';
+    if (autocompleteMode === 'fileRefs' || autocompleteMode === 'mentions') return fileRefPrefix ?? '';
     const text = inputText;
     if (!text.startsWith('/')) return '';
     const afterSlash = text.slice(1);
@@ -355,7 +372,7 @@
 
   function handlePaste(e: ClipboardEvent) {
     if (durable) {
-      if (e.clipboardData?.files.length) chatFailure = { sessionId: activeSurfaceKey, message: 'Agents only accept text.' };
+      if (e.clipboardData?.files.length) chatFailure = { sessionId: activeSurfaceKey, message: textOnly };
       return;
     }
     if (textareaEl) files?.paste(e, textareaEl);
@@ -366,7 +383,7 @@
     dragOver = false;
     if (!canSend) return;
     if (e.dataTransfer?.files.length) {
-      if (durable) chatFailure = { sessionId: activeSurfaceKey, message: 'Agents only accept text.' };
+      if (durable) chatFailure = { sessionId: activeSurfaceKey, message: textOnly };
       else files?.add(e.dataTransfer.files);
     }
   }
@@ -384,18 +401,22 @@
     }
   }
 
+  function mentionPrefix(before: string) {
+    return /(?:^|\s)(@[\p{L}\p{N}_.-]*)$/u.exec(before)?.[1];
+  }
+
   function updateAutocomplete() {
-    if (durable || !textareaEl) {
+    suggestMentions = false;
+    if (!textareaEl) {
       autocompleteVisible = false;
       selectedCommand = null;
       fileRefPrefix = null;
       return;
     }
 
-    // `@`-file-path completion takes priority and works mid-line, so it is
-    // checked before the slash gate and is cursor-relative.
+    // All inline completions are relative to the caret, not the end of the draft.
     const textBeforeCursor = isBangCommand ? inputText.slice(0, textareaEl.selectionStart) : editor.slice(0, textareaEl.selectionStart);
-    const session = !isBangCommand && /(?:^|\s)#([\p{L}\p{N}_~-]*)$/u.exec(textBeforeCursor);
+    const session = !durable && !isBangCommand && /(?:^|\s)#([\p{L}\p{N}_~-]*)$/u.exec(textBeforeCursor);
     if (session) {
       autocompleteVisible = true;
       autocompleteMode = 'sessions';
@@ -404,16 +425,17 @@
       return;
     }
     const at = extractFileRefPrefix(textBeforeCursor);
-    if (at !== null) {
+    suggestMentions = mentionEnabled && !!at && at === mentionPrefix(textBeforeCursor);
+    if (at !== null && (!durable || suggestMentions)) {
       autocompleteVisible = true;
-      autocompleteMode = 'fileRefs';
+      autocompleteMode = durable ? 'mentions' : 'fileRefs';
       fileRefPrefix = at;
       selectedCommand = null;
       return;
     }
     fileRefPrefix = null;
 
-    if (!inputText.startsWith('/')) {
+    if (durable || !inputText.startsWith('/')) {
       autocompleteVisible = false;
       selectedCommand = null;
       return;
@@ -533,7 +555,10 @@
     if (!origin) return;
     const sessionId = origin.sessionId;
     if (origin.durable && (attachmentCount || /^\/(new|recap|compact|tree|login|logout)(?:\s|$)/.test(draftText))) {
-      chatFailure = { sessionId, message: attachmentCount ? 'Agents only accept text.' : 'Session commands are not available in Agent conversations.' };
+      chatFailure = {
+        sessionId,
+        message: attachmentCount ? textOnly : team ? 'Session commands are not available on Team boards.' : 'Session commands are not available in Agent conversations.',
+      };
       return;
     }
     chatFailure = undefined;
@@ -583,6 +608,10 @@
       } finally {
         if (preparingDraft === attached) preparingDraft = undefined;
       }
+    }
+    if ((checkedImages ?? draftImages).length && editor.mentions.some(({ member }) => member.kind === 'agent' && connection.publicSessionId(member.id) !== activeSurfaceKey)) {
+      chatFailure = { sessionId, message: 'Guest Agents cannot receive images. Remove the image or send it to the coding agent.' };
+      return;
     }
     const text = prepared?.message ?? withAttachments(draftText, recalledFiles);
     historyStash = null;
@@ -707,7 +736,7 @@
       return;
     }
 
-    if (chatEnabled && !isBangCommand) {
+    if ((chatEnabled || origin.team) && !isBangCommand) {
       if (!text && (origin.isStreaming || !attachmentCount)) return;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
@@ -787,7 +816,7 @@
     if (conversation) void abortSession(conversation.sessionId);
   }
 
-  function handleAutocompleteSelect(item: { name: string; value?: string; label?: string; description?: string }) {
+  function handleAutocompleteSelect(item: { name: string; value?: string; mention?: MentionChoice }) {
     if (autocompleteMode === 'command') {
       // Replace only the command name portion, preserving any text after it
       const afterSlash = inputText.slice(1);
@@ -811,18 +840,20 @@
           textareaEl.selectionStart = textareaEl.selectionEnd = cursorPos;
         }
       });
-    } else if (autocompleteMode === 'fileRefs' || autocompleteMode === 'sessions') {
+    } else if (autocompleteMode === 'fileRefs' || autocompleteMode === 'sessions' || autocompleteMode === 'mentions') {
       const session = autocompleteMode === 'sessions';
       const cursor = textareaEl?.selectionStart ?? editor.text.length;
       const tokenStart = cursor - (session ? sessionQuery.length + 1 : (fileRefPrefix?.length ?? 0));
-      if (session && editor.text.slice(tokenStart, cursor) !== '#' + sessionQuery) {
+      const displayed = isBangCommand ? inputText : editor.text;
+      if (displayed.slice(tokenStart, cursor) !== (session ? '#' + sessionQuery : fileRefPrefix)) {
         handleAutocompleteDismiss();
         return;
       }
       const value = item.value ?? item.name;
-      const selection = session
-        ? { insertedText: value + (/^[\s.,;:!?]/.test(editor.text.slice(cursor)) ? '' : ' '), isDirectory: false, nextPrefix: null }
-        : resolveFileRefSelection(value);
+      const selection =
+        session || item.mention
+          ? { insertedText: value + (/^[\s.,;:!?]/.test(editor.text.slice(cursor)) ? '' : ' '), isDirectory: false, nextPrefix: null }
+          : resolveFileRefSelection(fileReferenceToken(value, members));
       const slice = isBangCommand ? inputText.slice.bind(inputText) : editor.slice;
       inputText = slice(0, tokenStart) + selection.insertedText + slice(cursor);
       const cursorPos = tokenStart + (session ? projectReferences(selection.insertedText).text.length : selection.insertedText.length);
@@ -932,10 +963,12 @@
     settleComposerText(inputText);
   }
 
-  async function addContext(token: string) {
+  async function addContext(token: string, mention = false) {
     if (!textareaEl) return;
     const command = token.startsWith('/');
-    const start = command ? 0 : textareaEl.selectionStart;
+    if (!command && !mention) token = fileReferenceToken(token, members);
+    const prefix = mention ? mentionPrefix(editor.text.slice(0, textareaEl.selectionStart)) : undefined;
+    const start = command ? 0 : textareaEl.selectionStart - (prefix?.length ?? 0);
     const end = command ? (inputText.match(/^\/\S*/)?.[0].length ?? 0) : textareaEl.selectionEnd;
     const before = editor.slice(0, start);
     const after = editor.slice(end);
@@ -1103,13 +1136,16 @@
   const placeholder = $derived.by(() => {
     if (noSession) return undefined;
     if (isPending) return 'Starting session…';
+    if (team) return conversation?.sessionName ? `Message ${conversation.sessionName}…` : 'Post to the Team…';
     if (!activeChild && doneRevision(conversation)) return 'Type to continue…';
     if (isMobileViewport()) return surfaceStreaming() ? 'Steer the conversation…' : 'Send a message…';
     if (surfaceStreaming()) return 'Steer the agent…';
     return draft ? 'Describe a task…' : 'Message the agent…';
   });
-  const textareaClass =
-    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pr-11 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
+  const textareaClass = $derived(
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55] ' +
+      (mentionEnabled ? 'max-md:pr-[5.25rem]' : 'max-md:pr-11'),
+  );
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -1203,6 +1239,7 @@
         query={autocompleteQuery}
         visible={autocompleteVisible}
         mode={autocompleteMode}
+        mentions={suggestMentions ? suggestions : []}
         sessionId={conversation?.sessionId ?? ''}
         commandName={selectedCommand?.name ?? ''}
         onselect={handleAutocompleteSelect}
@@ -1265,10 +1302,10 @@
       {/if}
 
       <div class:relative={!isBangCommand}>
-        {#if editor.hasReferences && !isBangCommand}
+        {#if (editor.hasReferences || editor.mentions.length) && !isBangCommand}
           <div
             bind:this={mirror}
-            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent!"
+            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent! [&_mark]:text-transparent!"
           >
             <SessionReferences projection={editor} />
           </div>
@@ -1321,6 +1358,11 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
+        {#if mentionEnabled}
+          {#key activeSurfaceKey}
+            <MentionPicker mentions={suggestions} sessionId={activeSurfaceKey} onopen={handleAutocompleteDismiss} oninsert={(token) => addContext(token, true)} />
+          {/key}
+        {/if}
         {#if !isMobileViewport() && !durable}
           {#key activeSurfaceKey}
             <ComposerTools
@@ -1335,7 +1377,7 @@
         {/if}
         <div class="md:ml-auto md:flex md:items-center md:gap-1">
           {#if !isMobileViewport()}
-            <ComposerUsage />
+            {#if !team}<ComposerUsage />{/if}
             {#if !durable && !activeChild && serverCapabilities.voice}
               <CallButton sessionId={conversation?.sessionId} />
             {/if}
@@ -1345,7 +1387,7 @@
               {deliveries}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               {attachmentCount}
-              streaming={surfaceStreaming()}
+              streaming={surfaceStreaming() && !directed && !team}
               disabled={!canSubmit}
               onsubmit={(intent) => void sendMessage(intent)}
             />

@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { conversationEntry } from '#lib/agents/directory.js';
+  import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { ArrowLeft } from '@lucide/svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -18,6 +20,7 @@
   const rootId = $derived(sessionRegistry.viewedSessionId);
   const conversation = $derived(sessionRegistry.viewedConversation);
   const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
+  const entry = $derived(!activeChild && conversationEntry(rootId));
   const selectedChildPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
   const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New session'));
   const workspace = $derived(sessionRegistry.viewed?.workspace);
@@ -57,20 +60,34 @@
       </button>
     {/if}
     <div class="flex max-w-[60%] min-w-0 items-center gap-1 @max-[440px]:max-w-[calc(100%-110px)] @max-[440px]:basis-full">
-      {#if task}
+      {#if entry}
+        <button type="button" class="hover:bg-accent hover:text-foreground shrink-0 rounded-md px-1.5 py-1" onclick={() => showWorkspaces({ kind: 'agents' })}>
+          {'members' in entry ? 'Teams' : 'Agents'}
+        </button>
+        <span class="px-1 opacity-45" aria-hidden="true">/</span>
+      {:else if task}
         {#if primaryName}
           <span class="max-w-[28%] truncate" title={task.primary}><span class="sr-only">Primary workspace: </span>{primaryName}</span>
           <span class="px-1 opacity-45" aria-hidden="true">/</span>
         {/if}
         <span class="max-w-[32%] truncate" title={task.path}><span class="sr-only">Task: </span>{task.name}</span>
         <span class="px-1 opacity-45" aria-hidden="true">/</span>
-      {:else if directoryName}
+      {:else if directoryName && !conversation?.durable}
         <span class="max-w-[40%] shrink-0 truncate" title={conversation?.cwd ?? workspace?.path}>
           <span class="sr-only">{conversation?.cwd ? 'Working directory' : 'Workspace'}: </span>{directoryName}
         </span>
         <span class="px-1 opacity-45" aria-hidden="true">/</span>
       {/if}
-      {#if activeChild || conversation?.durable}
+      {#if entry}
+        <button
+          type="button"
+          class="text-foreground hover:bg-accent truncate rounded-md px-1.5 py-1 font-semibold"
+          aria-label="Manage {entry.name}"
+          onclick={() => (homeNavigation.dialog = { kind: 'manage', id: entry.id })}
+        >
+          {entry.name}
+        </button>
+      {:else if activeChild || conversation?.durable}
         <span class="text-foreground truncate font-semibold" title={sessionDisplayName}>{sessionDisplayName}</span>
       {:else if conversation}
         {#key conversation.sessionId}
@@ -116,7 +133,7 @@
         {/if}
       </span>
     {/if}
-    {#if !selectedChildPath || activeChild}
+    {#if !conversation?.team && (!selectedChildPath || activeChild)}
       {#key conversation?.sessionId}
         <SessionChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
       {/key}

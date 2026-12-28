@@ -4,7 +4,7 @@ import { lstat, mkdir, readFile, readdir, readlink, rename, realpath, rm, stat, 
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { WorkspaceInfo, WorkspaceMemberInfo, HubMemberRepresentation, RepoInfo } from '../../shared/dist/index.js';
-import { includedWorkspaces, walkWorkspaces } from './workspace-model/index.js';
+import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, walkWorkspaces } from './workspace-model/index.js';
 import type { WorkspaceEntry, WorkspaceNature, SparseTree } from './workspace-model/index.js';
 import type { WorkspaceRegistryPort, WorkspaceUpdatePatch, HubActivityPort } from './manager/types.js';
 import type { HubWorktreePort } from './hub-worktrees.js';
@@ -12,7 +12,6 @@ import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeManagedMember, seededMemberLine } from './hub-agents-md.js';
 import type { MemberKind } from './hub-agents-md.js';
-import { MEMORY_STUB } from './workspace-seeding.js';
 import { materializeHubWorkspace, worktreeHubIgnore } from './workspace-sources/materialize.js';
 import {
   addMemberIgnore,
@@ -42,7 +41,7 @@ interface OverrideEntry {
 
 /** The registry's single JSON document at `<storeDir>/registry.json`: the
  *  curation layer only. Hub ownership is not persisted — shape is the
- *  contract (DR-064): a hub is whatever workspace carries member symlinks. */
+ *  contract (DR-064): a hub is a code workspace with members. */
 interface RegistryDocument {
   version: number;
   overrides: Record<string, OverrideEntry>;
@@ -297,13 +296,10 @@ async function knownCanonicalSource(path: string, knownWorkspaces: ReadonlyMap<s
   return canonical;
 }
 
-/** The hub-management gate the row menu shows ("Manage members…") as a
- *  server invariant: a hub is whatever row carries the shape probe's hub
- *  fact — members, a mode marker, or a source promise. Source hubs may
- *  qualify from their promise before materialization; scanned hubs qualify
- *  from their on-disk shape. */
-function isManageableHub(row: WorkspaceInfo): boolean {
-  return row.hub !== undefined;
+/** A marker may have appeared since the listing was cached. Never mutate
+ *  an Agent or legacy persona through a stale code-hub row. */
+async function isManageableHub(row: WorkspaceInfo): Promise<boolean> {
+  return row.nature === 'code' && row.hub !== undefined && (await classifyWorkspace(nodeWorkspaceFs, row.path)).nature === 'code';
 }
 
 /**
@@ -551,7 +547,7 @@ async function probeHubShapes(
   retainEmptyPaths: ReadonlySet<string> = new Set(),
   strict?: StrictHubProbe,
 ): Promise<Map<string, HubShape>> {
-  const pathList = [...paths];
+  const pathList = [...paths].filter((path) => knownWorkspaces.get(path) !== 'persona');
   const results = await mapWithConcurrency(pathList, HUB_WORKSPACE_PROBE_CONCURRENCY, async (path): Promise<[string, HubShape] | null> => {
     const markIncomplete = strict?.paths.has(path) ? strict.markIncomplete : undefined;
     let entries: Array<{ name: string; symlink: boolean; directory: boolean }>;
@@ -731,7 +727,7 @@ interface WorkspaceViewInputs {
  * persona homes — never derived from repos alone. Pure construction:
  * classification and metadata come from explicit inputs.
  *
- * Hub facts follow the shape (DR-064, revised for worktree members): any row
+ * Hub facts follow the shape (DR-064, revised for worktree members): a code row
  * whose combined shape probe carries members — member symlinks plus
  * Git-verified nested worktrees — or a mode marker gets `members` and `repos`
  * (the code members' git facts), whoever created the hub. Source metadata is
@@ -759,12 +755,13 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
   for (const path of new Set([...scanned.keys(), ...byPath.keys(), ...hubs.keys(), ...sourcePersonas.keys()])) {
     const scan = scanned.get(path);
     const repo = byPath.get(path);
-    const hub = hubs.get(path);
+    const nature = natures.get(path) ?? 'code';
+    const hub = nature === 'code' ? hubs.get(path) : undefined;
     const sourcePersona = sourcePersonas.get(path);
     const override = input.doc.overrides[path];
     const userTags = override?.tags;
     // Only probed paths carry `members`; the probe skipped absent paths.
-    const shape = input.hubShapes.get(path);
+    const shape = nature === 'code' ? input.hubShapes.get(path) : undefined;
     // Membership: the on-disk shape when probed (symlinks plus verified
     // nested worktrees), else the source promise for not-yet-materialized
     // source hubs.
@@ -818,7 +815,6 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     });
     // Hub rows implicitly inherit their members' tags.
     const memberTagUnion = memberRepos ? unionTags(...memberRepos.map((member) => member.tags)) : undefined;
-    const nature = natures.get(path) ?? 'code';
     // Own repo facts for plain code rows: copied from the cached index facts
     // (effective tags like every other RepoInfo on a row). Personas and hub
     // rows omit `repo`.
@@ -1178,8 +1174,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
     });
   }
 
-  /** Primary hubs and teams share all members. Only task workspaces isolate checkouts. */
-  async createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }> {
+  /** Primary hubs share all members. Only task workspaces isolate checkouts. */
+  async createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string }): Promise<{ path: string }> {
     return this.serialized(async () => {
       const { name, root } = input;
       if (!isValidWorkspaceName(name)) {
@@ -1212,9 +1208,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         throw new Error(`Directory already exists: ${target}`);
       }
 
-      const team = input.personaText !== undefined ? { description: input.description ?? '', soul: input.personaText } : undefined;
-      const agentsMd = hubAgentsMarkdown({ name, members, body: team ? undefined : input.body });
-      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, team);
+      const agentsMd = hubAgentsMarkdown({ name, members, body: input.body });
+      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd);
       // No registry receipt (DR-064): the shape on disk is the hub's record.
       // Invalidate here so the next walk — not a persisted list — vouches for
       // the new row, then report the freshly materialized facts directly.
@@ -1244,7 +1239,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       // The same hub-row gate addMember and removeMember apply: an arbitrary
       // path — one the registry does not vouch for as a hub — never qualifies.
       const hub = (await this.listLazy()).find((workspace) => workspace.path === hubPath);
-      if (!hub || !isManageableHub(hub) || (await realpath(hubPath)) !== hubPath) {
+      if (!hub || !(await isManageableHub(hub)) || (await realpath(hubPath)) !== hubPath) {
         throw new Error(`Not a worktree hub: ${hubPath}`);
       }
       await assertUntrackedHubMarker(hubPath);
@@ -1286,7 +1281,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       // let the deletion below destroy their uncommitted work exactly when
       // Git is unhealthy (a moved source repo, a broken gitdir pointer, a
       // timed-out probe).
-      const generated = new Set(['AGENTS.md', '.gitignore', '.pimote-hub.json', 'memory.md', '.git']);
+      const generated = new Set(['AGENTS.md', '.gitignore', '.pimote-hub.json', '.git']);
       const memberNames = new Set(shape.members.map((member) => member.name));
       const memberCheckouts = new Set(worktrees.map((worktree) => resolve(worktree.worktreePath)));
       let children: Array<Dirent>;
@@ -1301,12 +1296,6 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
           const expectedDirectory = child.name === '.git';
           if (expectedDirectory ? !child.isDirectory() : !child.isFile()) {
             throw new Error(`Generated hub entry has the wrong type: ${childPath}; restore it before disbanding the hub.`);
-          }
-          if (child.name === 'memory.md') {
-            const memory = await readTextIfPresent(childPath);
-            if (memory !== MEMORY_STUB) {
-              throw new Error(`Generated persona memory was edited: ${childPath}; restore it before disbanding the hub.`);
-            }
           }
           if (child.name === 'AGENTS.md') {
             const agents = await readTextIfPresent(childPath);
@@ -1351,7 +1340,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       let hubDirty: boolean;
       try {
         const generatedHubPaths = new Set([...generated, ...memberNames]);
-        const baselineGeneratedPaths = new Set(['AGENTS.md', '.gitignore', 'memory.md']);
+        const baselineGeneratedPaths = new Set(['AGENTS.md', '.gitignore']);
         hubDirty = await this.worktrees.isDirty(hubPath, generatedHubPaths, baselineGeneratedPaths);
       } catch {
         throw new Error(`Cannot verify the state of the hub repository: ${hubPath}`);
@@ -1450,7 +1439,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       if (!hub || hub.missing) {
         throw new Error(`Unknown hub workspace: ${hubPath}`);
       }
-      if (!isManageableHub(hub)) {
+      if (!(await isManageableHub(hub))) {
         throw new Error(`Not a hub workspace: ${hubPath}`);
       }
       if (memberPath === hubPath) {
@@ -1591,7 +1580,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       if (!hub) {
         throw new Error(`Unknown hub workspace: ${hubPath}`);
       }
-      if (!isManageableHub(hub)) {
+      if (!(await isManageableHub(hub))) {
         throw new Error(`Not a hub workspace: ${hubPath}`);
       }
       // Membership is the same combined shape probe used by views. It

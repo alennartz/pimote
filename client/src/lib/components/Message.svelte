@@ -1,7 +1,16 @@
 <script lang="ts">
   import SessionReferences from './SessionReferences.svelte';
   import { projectReferences } from '#lib/session-reference.js';
-  import type { AgentPath, AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteImageContent, PimoteSubagentPresentation, StreamingMessage } from '@pimote/shared';
+  import type {
+    AgentPath,
+    AssistantRowUsage,
+    ConversationMember,
+    PimoteAgentMessage,
+    PimoteCodemodeCall,
+    PimoteImageContent,
+    PimoteSubagentPresentation,
+    StreamingMessage,
+  } from '@pimote/shared';
   import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import { splitAttachments } from '@pimote/shared';
@@ -64,6 +73,8 @@
     abandonedBranchCount = 0,
     manager = false,
     showUsernames = false,
+    members = [],
+    defaultAgent,
     hideSpeaker = false,
     readOnly = false,
     historyBusy = false,
@@ -88,6 +99,8 @@
     abandonedBranchCount?: number;
     manager?: boolean;
     showUsernames?: boolean;
+    members?: ConversationMember[];
+    defaultAgent?: ConversationMember;
     hideSpeaker?: boolean;
     readOnly?: boolean;
     historyBusy?: boolean;
@@ -194,8 +207,10 @@
   }
 
   const agentSpeakerPath = $derived(!hideSpeaker && agentPath?.length ? agentPath : null);
-  const author = $derived(message.role === 'user' && 'username' in message ? message.username : undefined);
-  const userSpeakerName = $derived(showUsernames ? author : undefined);
+  const speaker = $derived('author' in message ? message.author : undefined);
+  const agentSpeaker = $derived(speaker && speaker.kind !== 'human' ? speaker : undefined);
+  const author = $derived(speaker?.id ?? ('username' in message ? message.username : undefined));
+  const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== userIdentity.connectionName ? author : undefined));
 
   // An assistant turn cancelled by session.abort() (e.g. a voice-mode barge-in
   // produces one per interrupt). `aborted` comes from the wire; the server-side
@@ -218,6 +233,7 @@
       .join('\n\n'),
   );
 
+  const agentLabel = $derived(agentSpeaker ?? (message.role === 'assistant' && textContent ? defaultAgent : undefined));
   const popOutPlacement = $derived.by(() => {
     const text = textContent.trim();
     if (!text || typeof BroadcastChannel === 'undefined') return null;
@@ -245,7 +261,7 @@
   // New navigation callers opt in by supplying a store or transcript-owned
   // redo callback. Standalone Message instances retain their copy/TTS menu.
   let navigationConfigured = $derived(Boolean(entryId && (store || onRedo) && sessionId));
-  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly);
+  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly && !agentSpeaker);
   const hasAssistantMenu = $derived(!hideSpeaker && !streaming && (textContent.length > 0 || showNavigationMenu));
 
   function getUserText(msg: PimoteAgentMessage | StreamingMessage): string {
@@ -329,7 +345,7 @@
 
 {#if message.role === 'toolResult'}
   <!-- Tool results are displayed inline with their tool calls — skip standalone rendering -->
-{:else if message.role === 'user'}
+{:else if message.role === 'user' && !agentSpeaker}
   <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
@@ -371,7 +387,7 @@
       {#if userReply?.chips.length}
         <div class="user-body">
           <ReplyChips chips={userReply.chips} {showPassage} />
-          {#if userText}<div class="user-text"><SessionReferences projection={projectReferences(userText)} /></div>{/if}
+          {#if userText}<div class="user-text"><SessionReferences projection={projectReferences(userText, members)} /></div>{/if}
         </div>
       {:else if skillBlock}
         <!-- Skill-expanded user message: collapsible skill block + optional user text -->
@@ -399,12 +415,12 @@
         </div>
         {#if skillBlock.after}
           <div class="user-body skill-after">
-            <div class="user-text"><SessionReferences projection={projectReferences(skillBlock.after)} /></div>
+            <div class="user-text"><SessionReferences projection={projectReferences(skillBlock.after, members)} /></div>
           </div>
         {/if}
       {:else if browserFeedback}
         <div class="user-body">
-          <div class="user-text"><SessionReferences projection={projectReferences(browserFeedback.message)} /></div>
+          <div class="user-text"><SessionReferences projection={projectReferences(browserFeedback.message, members)} /></div>
           <details class="text-muted-foreground mt-2 text-xs">
             <summary class="cursor-pointer">Browser context</summary>
             <div class="mt-1 font-mono wrap-anywhere whitespace-pre-wrap">{browserFeedback.context}</div>
@@ -412,7 +428,7 @@
         </div>
       {:else if userText}
         <div class="user-body">
-          <div class="user-text"><SessionReferences projection={projectReferences(userText)} /></div>
+          <div class="user-text"><SessionReferences projection={projectReferences(userText, members)} /></div>
         </div>
       {/if}
       {#if attached?.files.length}
@@ -433,8 +449,13 @@
       {/if}
     </div>
   </div>
-{:else if message.role === 'assistant'}
+{:else if message.role === 'assistant' || agentSpeaker}
   <div class="message assistant-message">
+    {#if agentLabel && !hideSpeaker}
+      <div class="mb-1.5 flex min-w-0">
+        <AgentChip leading="bot" appearance="avatar" path={[]} name={agentLabel.name} title="@{agentLabel.handle}" />
+      </div>
+    {/if}
     {#if abortedIsEmpty}
       <div class="text-muted-foreground flex items-center gap-2 text-xs italic">
         <CircleSlash size={12} />

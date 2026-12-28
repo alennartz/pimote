@@ -1,0 +1,222 @@
+// @vitest-environment jsdom
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import type { ConversationMember, TeamInfo } from '@pimote/shared';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { conversations } from '#lib/stores/conversations.svelte.js';
+import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
+import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
+import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
+import { desktopPanes } from '#lib/desktop-panes.svelte.js';
+import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
+import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
+import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
+import RotationRail from '#lib/components/RotationRail.svelte';
+import StatusBar from '#lib/components/StatusBar.svelte';
+import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
+import SessionActions from '#lib/components/SessionActions.svelte';
+import Home from '../../routes/+page.svelte';
+import ConversationDialogs from './ConversationDialogs.svelte';
+
+const mobile = vi.hoisted(() => vi.fn(() => false));
+vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport: mobile }));
+
+const ada: ConversationMember = { kind: 'agent', id: 'agent-ada', name: 'Ada', handle: 'ada', workspacePath: '/agents/ada', description: 'Interaction design' };
+const me: ConversationMember = { kind: 'human', id: userIdentity.connectionName, name: 'Me', handle: 'me' };
+const sam: ConversationMember = { kind: 'human', id: 'Sam', name: 'Sam', handle: 'sam' };
+const team: TeamInfo = {
+  id: 'team-154e9122-3fac-4b0a-97da-3ba94c5525db',
+  name: 'Launch',
+  members: [me, ada],
+  workspaces: ['**/app'],
+  workspacePath: 'team:154e9122-3fac-4b0a-97da-3ba94c5525db',
+};
+const mounted: Array<ReturnType<typeof mount>> = [];
+
+function button(name: string) {
+  const action = [...document.querySelectorAll<HTMLButtonElement>('button')].find(
+    (el) => !el.closest('[aria-hidden=true]') && (el.getAttribute('aria-label') === name || el.textContent?.trim() === name),
+  );
+  if (!action) {
+    throw new Error(`Missing action: ${name}`);
+  }
+  return action;
+}
+async function click(name: string) {
+  button(name).click();
+  await tick();
+}
+async function fill(selector: string, value: string) {
+  const field = document.querySelector<HTMLInputElement | HTMLTextAreaElement>(selector)!;
+  field.value = value;
+  field.dispatchEvent(new Event('input', { bubbles: true }));
+  await tick();
+  return field;
+}
+
+beforeEach(async () => {
+  mobile.mockReturnValue(false);
+  vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }));
+  vi.stubGlobal(
+    'ResizeObserver',
+    class {
+      observe() {}
+      unobserve() {}
+      disconnect() {}
+    },
+  );
+  Element.prototype.scrollIntoView ??= () => {};
+  desktopPanes.showLeft();
+  workspaceStore.roots = ['/agents'];
+  connection.serverId = 'local';
+  vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    const response = { id: 'request', success: true };
+    switch (command.type) {
+      case 'conversation_directory':
+        return { ...response, data: { agents: [ada], teams: [team], humans: [me, sam], members: [], affinity: [] } };
+      case 'list_workspace_parents':
+        return { ...response, data: { paths: ['/agents'] } };
+      case 'save_team':
+        return { ...response, data: { ...team, name: command.name, members: command.members, workspaces: command.workspaces } };
+      case 'open_session':
+        return { ...response, data: { sessionId: command.sessionId ?? 'local~' + ada.id, workspacePath: command.workspacePath } };
+      default:
+        return response;
+    }
+  });
+  await conversations.load();
+  mounted.push(mount(ConversationDialogs, { target: document.body }));
+});
+
+afterEach(async () => {
+  for (const app of mounted.splice(0)) {
+    await unmount(app);
+  }
+  for (const id of Object.keys(sessionRegistry.sessions)) {
+    sessionRegistry.removeSession(id);
+    connection.removeSubscribedSession(id);
+  }
+  connection.serverId = undefined;
+  sessionRegistry.viewedSessionId = null;
+  homeNavigation.agents = false;
+  homeNavigation.dialog = undefined;
+  homeNavigation.target = undefined;
+  vi.restoreAllMocks();
+  vi.unstubAllGlobals();
+  document.body.replaceChildren();
+  await drainBodyScrollLockCleanup();
+});
+
+async function browse(isMobile = false) {
+  mobile.mockReturnValue(isMobile);
+  mounted.push(mount(isMobile ? Home : RotationRail, { target: document.body }));
+  await tick();
+  await click('Agents');
+}
+
+it.each([true, false])('opens a team from a roster search without creating a workspace (mobile: %s)', async (isMobile) => {
+  await browse(isMobile);
+  showWorkspaces({ kind: 'search' });
+  await tick();
+  await tick();
+  const search = await fill('[aria-label="Search agents"]', '@ada');
+  expect(document.activeElement).toBe(search);
+  expect(button('Manage Ada')).toBeDefined();
+  expect(button('Manage Launch')).toBeDefined();
+  await fill('[aria-label="Search agents"]', '@me');
+  expect(document.querySelector('[aria-label="Manage Ada"]')).toBeNull();
+  for (const key of ['ArrowDown', 'Enter']) {
+    search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  }
+  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + team.id));
+  expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', sessionId: 'local~' + team.id, workspacePath: team.workspacePath });
+});
+
+it('finds a direct conversation and the agent’s teams in the launcher by name', async () => {
+  const transport = { search: async () => ({ workspaces: [], sessions: [] }) };
+  mounted.push(mount(GlobalLauncher, { target: document.body, props: { transport, debounceMs: 0, getCommands: () => [] } }));
+  await tick();
+  launchWorkspace({ view: 'global' });
+  await tick();
+  await fill('[role=combobox]', 'Ada');
+  await vi.waitFor(() => expect(document.querySelector('[role=listbox]')?.getAttribute('aria-busy')).toBe('false'));
+  const hits = document.querySelectorAll<HTMLButtonElement>('[role=option]');
+  expect(hits).toHaveLength(2);
+  expect(hits[0].textContent).toContain('Interaction design');
+  expect(hits[1].textContent).toContain('Launch');
+  hits[0].click();
+  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + ada.id));
+  expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: ada.workspacePath });
+});
+
+it('keeps an unavailable team member when changing workspace affinity', async () => {
+  conversations.agents = [];
+  await browse();
+  await click('Manage Launch');
+  await click('Edit workspace affinity');
+  await fill('textarea', '**/releases');
+  await click('Save');
+  await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', teamId: team.id, name: 'Launch', members: team.members, workspaces: ['**/releases'] }));
+});
+
+it('creates a team with humans, agents and workspace affinity, then opens its board', async () => {
+  await browse();
+  await click('New team');
+  await fill('[role=dialog] input[required]', 'Launch');
+  for (const name of ['Sam', 'Ada']) {
+    document.querySelector<HTMLInputElement>(`input[aria-label="${name}"]`)!.click();
+  }
+  await fill('textarea', '**/app\n  ~/src/*  \n');
+  await click('Create team');
+  await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', name: 'Launch', members: [me, sam, ada], workspaces: ['**/app', '~/src/*'] }));
+  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + team.id));
+});
+
+it.each([true, false])('opens agent details from the active title instead of renaming a workspace session (mobile: %s)', async (isMobile) => {
+  const id = 'local~' + ada.id;
+  sessionRegistry.addSession(id, '/agents/ada', 'Ada');
+  sessionRegistry.switchTo(id);
+  sessionRegistry.viewed!.durable = true;
+  mounted.push(mount(isMobile ? MobileSessionHeading : StatusBar, { target: document.body }));
+  await tick();
+  await click('Manage Ada');
+  expect(document.querySelector('[role=dialog]')?.textContent).toContain('Interaction design');
+  expect(button('Edit workspace affinity')).toBeDefined();
+});
+
+it('edits membership in place from session actions', async () => {
+  const id = 'local~' + team.id;
+  sessionRegistry.addSession(id, team.workspacePath, team.name);
+  sessionRegistry.switchTo(id);
+  const onClose = vi.fn();
+  mounted.push(mount(SessionActions, { target: document.body, props: { onClose, desktop: true } }));
+  await tick();
+  expect(document.body.textContent).toContain('@ada');
+  await click('Manage Launch');
+  expect(onClose).toHaveBeenCalledOnce();
+  await click('Edit members');
+  document.querySelector<HTMLInputElement>('input[aria-label="Ada"]')!.click();
+  document.querySelector<HTMLInputElement>('input[aria-label="Sam"]')!.click();
+  await tick();
+  await click('Save');
+  await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', teamId: team.id, name: 'Launch', members: [me, sam], workspaces: ['**/app'] }));
+});
+
+it('opens the dedicated Agent wizard and provides Agent settings without a workspace row', async () => {
+  const edit = vi.spyOn(fileEditorStore, 'openWorkspaceInstructions').mockResolvedValue();
+  await browse();
+  await click('New agent');
+  await vi.waitFor(() => expect(button('Next')).toBeDefined());
+  await click('Close');
+  await click('Manage Ada');
+  await click('Edit workspace affinity');
+  await fill('textarea', '**/docs');
+  await click('Save');
+  expect(connection.send).toHaveBeenCalledWith({ type: 'save_agent_affinity', agentId: ada.id, workspaces: ['**/docs'] });
+  await vi.waitFor(() => expect(homeNavigation.dialog).toBeUndefined());
+  await click('Manage Ada');
+  await click('Edit SOUL.md');
+  await vi.waitFor(() => expect(edit).toHaveBeenCalledWith('/agents/ada', 'Ada', true));
+});

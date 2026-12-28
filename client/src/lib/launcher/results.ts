@@ -1,4 +1,6 @@
 import type { AppInfo, LauncherSessionHit, WorkspaceInfo } from '@pimote/shared';
+import { matches, subtitle } from '../agents/directory.js';
+import type { DirectoryEntry } from '../agents/directory.js';
 import type { LauncherCommand, LauncherSnapshot } from './contracts.js';
 import type { LauncherMode } from './rotation-launcher.js';
 
@@ -22,6 +24,7 @@ export type LauncherHit =
   | WorkspaceHit
   | (Row &
       (
+        | { kind: 'conversation'; entry: DirectoryEntry }
         | { kind: 'session'; session: LauncherSessionHit }
         | { kind: 'command'; command: LauncherCommand }
         | { kind: 'app'; app: AppInfo }
@@ -32,11 +35,14 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
   const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
   const destinations = new Map<string, WorkspaceHit>();
   for (const workspace of snapshot.workspaces) {
+    if (workspace.persona?.durable) {
+      continue;
+    }
     destinations.set(workspace.path, {
       kind: 'primary',
       workspace,
       key: `primary:${workspace.path}`,
-      heading: workspace.persona?.durable ? 'Agents' : heading,
+      heading,
       title: workspace.persona?.name ?? workspace.name,
       detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
@@ -89,17 +95,40 @@ function managerRows(snapshot: LauncherSnapshot, managers: ReadonlyArray<Manager
   return rows;
 }
 
-const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'Draft', working: 'Working', parked: 'Parked' };
+const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'Draft', working: 'Working', active: 'Active', parked: 'Parked' };
 
-export function launcherResults(snapshot: LauncherSnapshot, mode: LauncherMode, apps: Array<AppInfo>, managers: ReadonlyArray<ManagerDestination>): Array<LauncherHit> {
+export function launcherResults(
+  snapshot: LauncherSnapshot,
+  mode: LauncherMode,
+  apps: Array<AppInfo>,
+  managers: ReadonlyArray<ManagerDestination>,
+  directory: ReadonlyArray<DirectoryEntry>,
+): Array<LauncherHit> {
   const suggestions = mode === 'global' && !snapshot.query.raw.trim() && !snapshot.includeArchived;
   const labels = new Map(managers.map(({ managerRoot, label }) => [managerRoot, label]));
   const rows: Array<LauncherHit> = workspaceRows(snapshot, mode).filter((hit) => hit.kind !== 'primary' || !labels.has(hit.workspace.path));
   const commandsOnly = snapshot.query.category === 'commands';
+  const paths = new Set(directory.map((entry) => entry.workspacePath));
   if (!commandsOnly && mode !== 'task' && snapshot.query.category !== 'sessions') {
-    rows.push(...managerRows(snapshot, managers));
+    rows.push(
+      ...managerRows(
+        snapshot,
+        managers.filter((manager) => !paths.has(manager.managerRoot)),
+      ),
+    );
+  }
+  if ((mode === 'global' || mode === 'pick') && (snapshot.query.category === 'all' || snapshot.query.category === 'sessions')) {
+    for (const entry of directory) {
+      if (!matches(entry, snapshot.query.term)) {
+        continue;
+      }
+      rows.push({ kind: 'conversation', entry, key: 'conversation:' + entry.id, title: entry.name, heading: 'Agents & teams', detail: subtitle(entry) });
+    }
   }
   for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
+    if (paths.has(session.workspacePath) || session.workspace?.persona?.durable) {
+      continue;
+    }
     const workspaceName = labels.get(session.workspacePath) ?? session.workspaceName;
     rows.push({
       kind: 'session',

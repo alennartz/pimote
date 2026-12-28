@@ -107,7 +107,7 @@ interface RepoInfo {
 | `missing`                            | Pimote marks absent paths missing. Supplying `true` for an existing repository suppresses its status probe. |
 | `worktreePath`                       | The nested checkout whose Git facts are shown for an isolated member. `path` stays the source repository.   |
 
-A repository entry with a persona marker appears as a persona rather than a repository. Users can see source tags but cannot remove them. Favorites and archive state belong to the user, not the source.
+A regular `SOUL.md` identifies an Agent home even in a listed repository. Without it, `kind: persona` in `AGENTS.md` still identifies a legacy Pi persona. Neither can own hub members. Users can see source tags but cannot remove them. Favorites and archive state belong to the user, not the source.
 
 ## Open hooks
 

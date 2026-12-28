@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { Layers, MessageSquare, Plus } from '@lucide/svelte';
+  import { Layers, MessageSquare, Plus, UserRound, Users } from '@lucide/svelte';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
-  import { showWorkspaces } from '#lib/home/navigation.svelte.js';
+  import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
 </script>
 
@@ -11,6 +11,20 @@
   items={[
     { icon: MessageSquare, label: 'New session…', run: openRotationLauncher },
     { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
+    {
+      icon: UserRound,
+      label: 'New agent',
+      run: () => {
+        homeNavigation.dialog = { kind: 'agent' };
+      },
+    },
+    {
+      icon: Users,
+      label: 'New team',
+      run: () => {
+        homeNavigation.dialog = { kind: 'team' };
+      },
+    },
     { icon: Plus, label: 'Create workspace', run: () => showWorkspaces({ kind: 'workspace' }) },
   ]}
 >

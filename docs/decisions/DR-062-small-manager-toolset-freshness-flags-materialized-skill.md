@@ -12,7 +12,7 @@ The manager could not perform several workspace operations available in the dash
 
 **Capability symmetry on a small surface.** Give manager sessions tool counterparts for dashboard workspace mutations. Provide one search for workspaces and another for sessions. The wire carries client-sync concerns such as windows, pins, and epochs. Mirroring every wire command would add tools without adding manager capabilities.
 
-**One primary workspace creation tool, four kinds.** `pimote_create_workspace` creates repositories, personas, hubs, and teams. It accepts an existing parent inside a scan root. Canonical containment checks reject symlink escapes. The dashboard limits the choices to plain scan roots and scanned folders.
+**One creation tool for directories.** Under [DR-103](DR-103-share-agent-memory-not-conversation-context.md), `pimote_create_workspace` creates repositories, Agent homes and hubs under an existing parent inside a scan root. Teams have no directory. Canonical containment checks reject symlink escapes. The dashboard limits the choices to plain scan roots and scanned folders.
 
 **Batch membership changes.** `pimote_update_hub_members` removes members before adding them and reports each outcome. [DR-061](DR-061-separate-hub-member-add-remove-commands.md) keeps the wire commands separate because the dashboard dialog changes one member at a time. The manager can restructure a hub in one call.
 
@@ -22,5 +22,5 @@ The manager could not perform several workspace operations available in the dash
 
 ## Consequences
 
-- The full workspace-management toolset is for the manager persona. The Voice Interpreter shares a bounded orchestration subset, including workspace and session search, but not workspace creation or hub management. See [DR-101](DR-101-native-persistent-agents.md).
+- The full workspace-management toolset is for the Manager Agent. The Voice Interpreter shares a bounded orchestration subset, including workspace and session search, but not workspace creation or hub management. See [DR-103](DR-103-share-agent-memory-not-conversation-context.md).
 - Manager reads do not expose the discovery walk's structure. If discovery diagnosis becomes a recurring need, add a read rather than infer the structure from rows.

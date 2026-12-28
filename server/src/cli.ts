@@ -275,7 +275,7 @@ async function runInteractiveInit(options: ResolveInitConfigOptions): Promise<{ 
 
   printSetupIntro(configPath, stateDir, Object.keys(existingConfig).length > 0);
   console.log('Tip: scan roots should be parent directories like ~/projects, not individual repositories.');
-  console.log('Pimote discovers workspaces below each scan root sparsely: repositories by .git, personas by AGENTS.md markers.');
+  console.log('Pimote discovers Agents by SOUL.md, legacy personas by AGENTS.md markers, and repositories by .git.');
   console.log('');
 
   const rl = createInterface({ input, output });

@@ -2,9 +2,6 @@ import { constants } from 'node:fs';
 import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
-/** Legacy worktree team disband checks this exact stub before deleting it. */
-export const MEMORY_STUB = '# Memory\n\nDurable notes for this persona. Update this file as you learn.\n';
-
 async function seedFile(path: string, content: string): Promise<void> {
   try {
     await writeFile(path, content, { flag: 'wx' });

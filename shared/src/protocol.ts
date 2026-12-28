@@ -1,3 +1,4 @@
+import type { ConversationMember, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
@@ -295,6 +296,7 @@ export interface SessionMessageDetails {
 }
 
 export interface PimoteAgentMessage {
+  author?: ConversationMember;
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;
   role: string;
@@ -600,6 +602,7 @@ export interface GetSessionMetaCommand extends CommandBase {
 export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
 
 export interface SessionMeta {
+  team?: true;
   durable?: true;
   gitBranch: string | null;
   gitScope?: GitScope;
@@ -1042,7 +1045,7 @@ export interface UpdateWorkspaceCommand extends CommandBase {
   removeTags?: Array<string>;
 }
 
-/** Create a hub or team with member symlinks and generated AGENTS.md. resp: CreateHubResponseData */
+/** Create a hub with member symlinks and generated AGENTS.md. resp: CreateHubResponseData */
 export interface CreateHubCommand extends CommandBase {
   type: 'create_hub';
   name: string;
@@ -1052,10 +1055,6 @@ export interface CreateHubCommand extends CommandBase {
   memberPaths: Array<string>;
   /** Seeded as the AGENTS.md body (hub variant); stub even when empty. */
   body?: string;
-  /** Persona-hub variant fields; the variant is marked by `personaText !== undefined`
-   *  (present-but-empty = persona with skipped text step). */
-  description?: string;
-  personaText?: string;
 }
 
 export interface RemoteManager {
@@ -1814,6 +1813,9 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 >;
 
 export type PimoteCommand =
+  | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
+  | (CommandBase & { type: 'save_team' } & SaveTeamInput)
+  | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; sessionId: string; query: TranscriptQuery })
   | (CommandBase & { type: 'get_entry_content'; sessionId: string; entryIds: Array<string>; leafId?: string })
   | (CommandBase & { type: 'get_session_browsers'; sessionId: string })
@@ -2785,6 +2787,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
+  | { type: 'conversations_changed' }
   | TranscriptSyncEvent
   | RotationEvent
   | PimoteSessionEvent

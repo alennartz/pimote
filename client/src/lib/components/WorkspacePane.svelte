@@ -1,4 +1,8 @@
 <script lang="ts">
+  import { Folder, Users } from '@lucide/svelte';
+  import AgentList from '#lib/agents/AgentList.svelte';
+  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { tick, untrack } from 'svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -20,6 +24,8 @@
   let search = $state('');
   let scrollElement = $state<HTMLDivElement | null>(null);
   let toolbar: WorkspaceSearch;
+  let agentToolbar = $state<AgentList>();
+  const unread = $derived([...conversations.agents, ...conversations.teams].some(({ id }) => sessionRegistry.sessions[connection.publicSessionId(id)]?.needsAttention));
   let creating = $state(false);
   let target = $state.raw<HomeTarget>();
   let managerLoading = $state(false);
@@ -35,7 +41,7 @@
     return managers.flatMap(({ label, managerRoot }) => {
       const rows = workspaceStore.sessions.get(managerRoot) ?? [];
       const sessions = rows.filter(
-        (row) => (workspaceStore.showArchived || !row.archived) && [label, row.name, row.firstMessage].some((text) => text?.toLowerCase().includes(term)),
+        (row) => !row.durable && (workspaceStore.showArchived || !row.archived) && [label, row.name, row.firstMessage].some((text) => text?.toLowerCase().includes(term)),
       );
       return sessions.length ? [{ managerRoot, label, sessions }] : [];
     });
@@ -78,6 +84,12 @@
     if (!next) return;
     homeNavigation.target = undefined;
     if (!isMobileViewport()) desktopPanes.showLeft();
+    if (next.kind === 'agents' || (next.kind === 'search' && next.query === undefined && homeNavigation.agents)) {
+      homeNavigation.agents = true;
+      void tick().then(() => agentToolbar?.focus());
+      return;
+    }
+    homeNavigation.agents = false;
     if (next.kind === 'workspace') creating = true;
     else if (next.kind === 'search') {
       if (next.query !== undefined) search = next.query;
@@ -102,40 +114,59 @@
       {#if !shareTarget.loading}<Button variant="ghost" size="sm" onclick={dismissShare}>{shareTarget.count ? 'Cancel' : 'Dismiss'}</Button>{/if}
     </div>
   {/if}
-  <WorkspaceSearch bind:this={toolbar} bind:search results={scrollElement} />
-  <div
-    class="min-h-0 flex-1 scroll-py-3 [scrollbar-width:thin] overflow-y-auto overscroll-contain"
-    bind:this={scrollElement}
-    onscroll={closeOpenSwipeCard}
-    inert={shareTarget.loading}
-  >
-    <div class="flex w-full min-w-0 flex-col gap-4 px-2 pb-8">
-      <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
-        {#snippet children(tasks)}
-          <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
-        {/snippet}
-      </HomeTasks>
-      {#each managerSessions as { managerRoot, label, sessions } (managerRoot)}
-        <section aria-label="{label} sessions">
-          <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{sessions.length}</span></h2>
-          {#each sessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
-        </section>
-      {/each}
-      {#if apps.length}
-        <section>
-          <h2 class="mx-2 mb-1 text-sm font-semibold">Apps</h2>
-          <AppTiles {search} />
-        </section>
-      {/if}
-      {#if searching && empty && connection.ready}
-        <div class="text-muted-foreground flex flex-col items-center gap-3 py-6 text-center text-sm">
-          {#if waiting}
-            <p role="status">Searching…</p>
-          {:else}
-            <p role="status">No matching tasks, workspaces, sessions or apps.</p>
-          {/if}
-        </div>
-      {/if}
+  <div class="bg-muted mx-2 mb-2 flex shrink-0 gap-1 rounded-lg p-0.5 max-md:mt-2 max-md:mb-0">
+    {#each [{ agents: false, label: 'Workspaces', icon: Folder }, { agents: true, label: 'Agents', icon: Users }] as option (option.label)}
+      <button
+        type="button"
+        aria-pressed={option.agents === homeNavigation.agents}
+        class="text-muted-foreground hover:text-foreground aria-pressed:text-foreground aria-pressed:bg-background flex min-h-8 flex-1 items-center justify-center gap-1.5 rounded-md text-sm font-medium aria-pressed:shadow-sm max-md:min-h-11"
+        onclick={() => (homeNavigation.agents = option.agents)}
+      >
+        <option.icon class="size-4" />
+        {option.label}
+        {#if option.agents && !homeNavigation.agents && unread}<span class="bg-primary size-1.5 rounded-full"><span class="sr-only">Unread</span></span>{/if}
+      </button>
+    {/each}
+  </div>
+  {#if homeNavigation.agents}
+    <AgentList bind:this={agentToolbar} />
+  {/if}
+  <div class={homeNavigation.agents ? 'hidden' : 'contents'}>
+    <WorkspaceSearch bind:this={toolbar} bind:search results={scrollElement} />
+    <div
+      class="min-h-0 flex-1 scroll-py-3 [scrollbar-width:thin] overflow-y-auto overscroll-contain"
+      bind:this={scrollElement}
+      onscroll={closeOpenSwipeCard}
+      inert={shareTarget.loading}
+    >
+      <div class="flex w-full min-w-0 flex-col gap-4 px-2 pb-8">
+        <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
+          {#snippet children(tasks)}
+            <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
+          {/snippet}
+        </HomeTasks>
+        {#each managerSessions as { managerRoot, label, sessions } (managerRoot)}
+          <section aria-label="{label} sessions">
+            <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{sessions.length}</span></h2>
+            {#each sessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
+          </section>
+        {/each}
+        {#if apps.length}
+          <section>
+            <h2 class="mx-2 mb-1 text-sm font-semibold">Apps</h2>
+            <AppTiles {search} />
+          </section>
+        {/if}
+        {#if searching && empty && connection.ready}
+          <div class="text-muted-foreground flex flex-col items-center gap-3 py-6 text-center text-sm">
+            {#if waiting}
+              <p role="status">Searching…</p>
+            {:else}
+              <p role="status">No matching tasks, workspaces, sessions or apps.</p>
+            {/if}
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
 </div>

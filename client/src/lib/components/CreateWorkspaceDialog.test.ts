@@ -62,10 +62,10 @@ const persona = makeWorkspace({
 
 let destroy: (() => void) | null = null;
 
-function render() {
+function render(kind?: 'persona') {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(CreateWorkspaceDialog, { target, props: { onClose: vi.fn() } });
+  const component = mount(CreateWorkspaceDialog, { target, props: { kind, onClose: vi.fn() } });
   return () => unmount(component);
 }
 
@@ -183,13 +183,23 @@ describe('workspace creation', () => {
 });
 
 describe('creation hosting', () => {
-  it('presents the four-kind creation icon row when creating a workspace', async () => {
+  it('offers only repositories and hubs when creating a workspace', async () => {
     destroy = render();
     await tick();
 
-    for (const kind of ['Repository', 'Agent', 'Hub', 'Team']) {
+    expect(document.querySelectorAll('[data-workspace-icon]')).toHaveLength(2);
+    for (const kind of ['Repository', 'Hub']) {
       expect(button(kind).querySelector('[data-workspace-icon]')).not.toBeNull();
     }
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Create workspace');
+  });
+
+  it('opens the Agent identity form directly from New agent', async () => {
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: true, data: { paths: ['/roots'] } });
+    destroy = render('persona');
+    await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
+    expect(shows('New agent')).toBe(true);
+    expect(document.querySelector('input[placeholder="Agent name"]')).toBeTruthy();
+    expect(document.querySelector('[data-workspace-icon]')).toBeNull();
   });
 });

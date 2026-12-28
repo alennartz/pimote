@@ -4,7 +4,7 @@ import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
 import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
-import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
+import { readChatPost, stagedChatPosts } from './session-chat-posts.js';
 
 const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
 
@@ -59,7 +59,8 @@ function branchWork(manager: SessionManager) {
   let last = manager.getLeafEntry();
   while (last) {
     const message = last.type === 'message' && (last.message.role === 'user' || last.message.role === 'assistant');
-    if (message || (last.type === 'custom_message' && last.customType === SESSION_MESSAGE_TYPE) || (last.type === 'custom' && last.customType === CHAT_POST)) {
+    const post = last.type === 'custom' && readChatPost(last);
+    if (message || (last.type === 'custom_message' && last.customType === SESSION_MESSAGE_TYPE) || (post && !post.author)) {
       break;
     }
     last = last.parentId ? manager.getEntry(last.parentId) : undefined;
@@ -224,7 +225,7 @@ export class RotationFacts {
     const branch = branchWork(session.sessionManager);
     const saved = this.saved.get(id);
     const same = !replaced && saved && saved.anchor === branch.anchor && saved.file === session.sessionFile;
-    const pending = stagedChatPosts(session.sessionManager.getBranch()).length > 0;
+    const pending = stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author);
     const work: LiveWork = {
       id,
       session,
@@ -313,7 +314,7 @@ export class RotationFacts {
         }
         const next = branchWork(session.sessionManager);
         work.anchor = next.anchor;
-        work.pending = stagedChatPosts(session.sessionManager.getBranch()).length > 0;
+        work.pending = stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author);
         work.started = next.started;
         work.declaration = undefined;
         this.publish(work, true, next.since);

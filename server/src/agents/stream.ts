@@ -2,10 +2,12 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { Conversation, ConversationView, ConversationWatch, Cursor, EntryId, EntryRecord, InboxState, LiveState, UsageState } from '@earendil-works/pi-durable';
+import type { ConversationMember } from '../../../shared/dist/index.js';
+import { conversationPost, humanInput } from './posts.js';
 
 type ChatEvent = AgentSessionEvent & { clientMessageId?: string; entryId?: string };
 type Listener = (event: ChatEvent) => void;
-type Message = UserMessage | AssistantMessage | ToolResultMessage;
+type Message = (UserMessage & { author?: ConversationMember; requestId?: string }) | AssistantMessage | ToolResultMessage;
 
 const failureKind = 'pimote.runFailure';
 
@@ -63,6 +65,10 @@ export async function watchAgent(thread: Conversation) {
 }
 
 function visibleMessage(entry: EntryRecord): Message | undefined {
+  if (conversationPost.is(entry)) {
+    const { text, timestamp, author, requestId } = entry.data;
+    return { role: 'user', content: text, timestamp, author, requestId };
+  }
   if (entry.kind === failureKind) {
     const data = entry.data;
     if (!data || typeof data !== 'object' || !('reason' in data) || typeof data.reason !== 'string' || !('timestamp' in data) || typeof data.timestamp !== 'number') {
@@ -81,8 +87,9 @@ function visibleMessage(entry: EntryRecord): Message | undefined {
     };
   }
   const message = entry.model?.[0];
-  if (entry.kind === 'human_input' && message?.role === 'user') {
-    return message;
+  if (humanInput.is(entry) && message?.role === 'user') {
+    const { author, text, requestId } = entry.data;
+    return { ...message, author, requestId, content: text ?? message.content };
   }
   if (entry.kind === 'pi.assistant' && message?.role === 'assistant') {
     return message;
@@ -107,7 +114,9 @@ function inbox(view: ConversationView) {
   const queue = { steering: new Array<string>(), followUp: new Array<string>() };
   for (const item of items) {
     if (item.mode !== 'write' && typeof item.content === 'string') {
-      queue[item.mode === 'steer' ? 'steering' : 'followUp'].push(item.content);
+      const data = item.entry?.data;
+      const text = data && typeof data === 'object' && 'text' in data && typeof data.text === 'string' ? data.text : item.content;
+      queue[item.mode === 'steer' ? 'steering' : 'followUp'].push(text);
     }
   }
   return queue;
@@ -244,7 +253,7 @@ export class AgentStream {
     this.view = next;
     const before = live(previous);
     const after = live(next);
-    const started = !before.run && (after.run || entries.some((entry) => entry.kind === 'human_input'));
+    const started = !before.run && (after.run || entries.some((entry) => humanInput.is(entry)));
     if (started) {
       this.emit({ type: 'agent_start' });
       this.emit({ type: 'turn_start' });
@@ -261,8 +270,7 @@ export class AgentStream {
       }
       messages.push(message);
       const entryId = `agent-entry-${entry.id}`;
-      const data = entry.data;
-      const clientMessageId = data && typeof data === 'object' && 'requestId' in data && typeof data.requestId === 'string' ? data.requestId : undefined;
+      const clientMessageId = message.role === 'user' ? message.requestId : undefined;
       if (message.role === 'assistant') {
         this.progress(message, partial, entryId);
         partial = undefined;
@@ -277,7 +285,9 @@ export class AgentStream {
             durationMs: message.durationMs,
           });
         }
-        this.emit({ type: 'message_start', message, clientMessageId, entryId });
+        if (!conversationPost.is(entry)) {
+          this.emit({ type: 'message_start', message, clientMessageId, entryId });
+        }
       }
       this.emit({ type: 'message_end', message, clientMessageId, entryId });
       if (message.role === 'assistant') {

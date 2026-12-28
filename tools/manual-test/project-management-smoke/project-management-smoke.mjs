@@ -8,8 +8,8 @@
 // manager LLM, and drives the real PWA with agent-browser plus a second
 // WebSocket probe client (two-client `workspaces_changed` sync).
 //
-// Workspace-UX flows under test: the four-kind creation wizard (repository, persona,
-// hub, team), hub member add/remove ("Manage members…"), the guarded
+// Workspace-UX flows under test: repository, hub, and Agent creation,
+// hub member add/remove ("Manage members…"), the guarded
 // legacy worktree-hub disband (dirty, observed-session, and
 // detached-HEAD reachability rejections, then a successful disband that
 // closes the idle observerless hub session itself), and workspace
@@ -230,7 +230,7 @@ async function clickDialogWorkspaceRow(path) {
   return Number(count);
 }
 
-/** The wizard text-step title above its textarea ("Vision" | "Persona"). */
+/** The wizard text-step title above its textarea ("Vision" | "SOUL.md"). */
 async function textStepTitle() {
   return await evalBrowser(`document.querySelector('[role="dialog"] textarea')?.labels?.[0]?.textContent?.trim() ?? ''`);
 }
@@ -317,7 +317,6 @@ async function main() {
   const rhoDir = join(rootA, 'rho');
   const novaDir = join(rootA, 'nova');
   const kappaDir = join(rootA, 'kappa');
-  const tauDir = join(rootA, 'tau');
   const vaneDir = join(rootA, 'vane');
   const onyxDir = join(rootA, 'onyx');
   const omegaDir = join(rootA, 'omega');
@@ -360,7 +359,7 @@ async function main() {
     );
     assert(omega?.name === 'omega', 'workspace name is the basename, never the persona name');
     assert(sigma?.nature === 'persona' && sigma?.persona?.name === 'Sigma Persona', 'second persona row carries its marker name');
-    assert(sigma?.shortcutCount === 1, 'shortcut-bearing persona reports shortcutCount 1 (team variant)');
+    assert(sigma?.shortcutCount === 1 && !sigma.hub && !sigma.members, 'a legacy persona can have shortcuts without being a hub');
     assert((byPath.get(join(rootA, 'beta'))?.shortcutCount ?? -1) === 0, 'plain repository reports shortcutCount 0');
     // Shortcut-linked external repo: discovered through sigma's symlink.
     assert(byPath.get(charlieDir)?.nature === 'code', 'external repo reached via shortcut is its own repository row');
@@ -535,37 +534,33 @@ async function main() {
     );
 
     section('W — add_hub_member / remove_hub_member + create_persona_workspace');
-    // Wire probes for the membership and persona commands: success paths,
+    // Wire probes for the membership and Agent creation commands: success paths,
     // duplicate-name rejection, and workspaces_changed deltas carrying members.
     const personaMark = Date.now();
     const personaResp = await probeB.send({
       type: 'create_persona_workspace',
       root: rootA,
       name: 'rho',
-      description: 'Wire-probed persona',
-      personaText: 'You are Rho, a wire-probed persona.',
+      description: 'Wire-probed Agent',
+      personaText: 'You are Rho, a wire-probed Agent.',
     });
     assert(personaResp.success === true && personaResp.data?.workspacePath === rhoDir, 'create_persona_workspace returns the created workspace path');
-    const rhoAgents = await readFile(join(rhoDir, 'AGENTS.md'), 'utf8').catch(() => '');
-    assert(
-      rhoAgents.startsWith('---\nkind: persona\n') && rhoAgents.includes('name: "rho"') && rhoAgents.includes('description: "Wire-probed persona"'),
-      'persona AGENTS.md carries marker front matter (kind, name, description)',
-    );
-    assert(rhoAgents.includes('You are Rho, a wire-probed persona.'), 'persona text lands as the AGENTS.md body');
-    assert((await readFile(join(rhoDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona carries a memory.md stub');
+    const rhoConfig = JSON.parse(await readFile(join(rhoDir, '.pimote', 'agent.json'), 'utf8'));
+    assert(rhoConfig.name === 'rho' && rhoConfig.description === 'Wire-probed Agent', 'Agent configuration carries the name and description');
+    assert((await readFile(join(rhoDir, 'SOUL.md'), 'utf8')) === 'You are Rho, a wire-probed Agent.', 'Agent instructions land in SOUL.md');
     assert(
       await waitUntil(async () =>
-        probeA.eventsSince(personaMark, 'workspaces_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.nature === 'persona')),
+        probeA.eventsSince(personaMark, 'workspaces_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.persona?.durable && !row.hub)),
       ),
-      'workspaces_changed broadcasts the new persona row',
+      'workspaces_changed broadcasts the new Agent row',
     );
 
     const addMark = Date.now();
     const addResp = await probeB.send({ type: 'add_hub_member', hubPath: westDir, memberPath: rhoDir });
-    assert(addResp.success === true, 'add_hub_member accepts a discovered persona');
+    assert(addResp.success === true, 'add_hub_member accepts a discovered Agent');
     assert((await readlink(join(westDir, 'rho')).catch(() => null)) === rhoDir, 'add_hub_member links the member into the hub workspace');
     const westAfterAdd = await readFile(join(westDir, 'AGENTS.md'), 'utf8');
-    assert(westAfterAdd.includes('- rho (persona): always spin a sub-agent in this workspace to interact with it.'), 'hub AGENTS.md gains the exact seeded persona line');
+    assert(westAfterAdd.includes('- rho (Agent)'), 'hub AGENTS.md identifies the linked Agent');
     assert(
       await waitUntil(async () =>
         probeA
@@ -584,9 +579,9 @@ async function main() {
     const removeResp = await probeB.send({ type: 'remove_hub_member', hubPath: westDir, memberPath: rhoDir });
     assert(removeResp.success === true, 'remove_hub_member succeeds');
     assert((await readlink(join(westDir, 'rho')).catch(() => null)) === null, 'remove_hub_member unlinks the hub-side symlink');
-    assert(!(await readFile(join(westDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- rho (persona)'), 'remove_hub_member drops the seeded line');
+    assert(!(await readFile(join(westDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- rho (Agent)'), 'remove_hub_member drops the seeded line');
     assert(
-      (await stat(join(rhoDir, 'AGENTS.md')).then(
+      (await stat(join(rhoDir, 'SOUL.md')).then(
         () => true,
         () => false,
       )) === true,
@@ -725,17 +720,16 @@ async function main() {
       await evalBrowser(`document.querySelectorAll('[role=tree]').length===1 && !!document.querySelector('[role=treeitem][aria-level="2"]')`),
       'Home shows one nested workspace tree',
     );
-    for (const workspace of legacyList.data.workspaces) {
+    for (const workspace of legacyList.data.workspaces.filter((row) => !row.persona?.durable)) {
       const name = workspace.persona?.name ?? workspace.name;
       assert((await rowText(workspace.path)).includes(name), `dashboard lists workspace ${name} after virtualized scrolling`);
     }
     await revealWorkspace(join(rootA, 'gamma', 'lib'));
     assert(await evalBrowser(`!!document.querySelector('[role=treeitem][title="gamma"]')`), 'the navigation folder gamma is visible above its workspace');
-    // Four workspace kinds by nature and hub membership.
     assert((await rowIcon(join(rootA, 'beta'))) === 'repository', 'beta renders the repository icon');
     assert((await rowIcon(westDir)) === 'hub', 'west renders the hub icon');
     assert((await rowIcon(omegaDir)) === 'persona', 'omega renders the persona icon');
-    assert((await rowIcon(sigmaDir)) === 'team', 'sigma renders the team icon');
+    assert((await rowIcon(sigmaDir)) === 'persona', 'a legacy persona with shortcuts still renders the persona icon');
     // Persona rows lead with the persona display name + description subtitle.
     const omegaText = await rowText(omegaDir);
     assert(omegaText.includes('Omega') && omegaText.includes('Fixture persona without shortcuts'), 'persona row shows the persona name and description subtitle');
@@ -910,28 +904,22 @@ async function main() {
     const epsilonAgents = await readFile(join(epsilon, 'AGENTS.md'), 'utf8').catch(() => '');
     assert(epsilonAgents.startsWith('# epsilon\n'), 'epsilon/AGENTS.md exists with its seeded heading stub');
 
-    section('B — create workspace wizard: persona flow (marker + memory.md)');
-    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the persona flow');
-    assert((await clickWizardKind('persona')) === true, 'wizard kind row exposes the persona kind button');
+    section('B — New agent');
+    await browser(['click', 'button[aria-label="New"]']);
+    await browser(['find', 'role', 'menuitem', 'click', '--name', 'New agent']);
+    await browser(['wait', '[role="dialog"] select']);
     await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'nova');
-    assert(
-      (await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded persona')) === true,
-      'persona identity step accepts an optional description',
-    );
-    assert((await clickDialogButton('Next')) === true, 'persona identity step advances with Next');
-    assert((await textStepTitle()) === 'Persona', 'persona kinds title the text step Persona');
+    await fillSelector('[role="dialog"] input[placeholder="Agent name"]', 'nova');
+    await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded Agent');
+    assert((await clickDialogButton('Next')) === true, 'Agent identity advances to SOUL.md');
+    assert((await textStepTitle()) === 'SOUL.md', 'Agent creation edits SOUL.md');
     await fillSelector('[role="dialog"] textarea', 'You are Nova, the wizard-seeded guide.');
-    assert((await clickDialogButton('Create')) === true, 'persona flow creates from the Persona text step');
-    assert((await waitForSessionSurface()) === true, 'persona flow opens the new session');
+    assert((await clickDialogButton('Create')) === true, 'Create saves the Agent');
+    assert((await waitForSessionSurface()) === true, 'Agent creation opens its direct chat');
     await closeViewedSession();
-    const novaAgents = await readFile(join(novaDir, 'AGENTS.md'), 'utf8').catch(() => '');
-    assert(
-      novaAgents.startsWith('---\nkind: persona\n') && novaAgents.includes('name: "nova"') && novaAgents.includes('description: "Wizard-seeded persona"'),
-      'persona AGENTS.md carries marker front matter (kind, name, description)',
-    );
-    assert(novaAgents.includes('You are Nova, the wizard-seeded guide.'), 'persona text lands as the AGENTS.md body');
-    assert((await readFile(join(novaDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'persona flow seeds memory.md');
+    assert((await readFile(join(novaDir, 'SOUL.md'), 'utf8')) === 'You are Nova, the wizard-seeded guide.', 'SOUL.md stores instructions verbatim');
+    const novaConfig = JSON.parse(await readFile(join(novaDir, '.pimote', 'agent.json'), 'utf8'));
+    assert(novaConfig.name === 'nova' && novaConfig.description === 'Wizard-seeded Agent', 'Agent configuration carries the name and description');
 
     section('B — create workspace wizard: hub flow (symlinks + managed block)');
     assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the hub flow');
@@ -956,36 +944,6 @@ async function main() {
       kappaAgents.includes('- alpha (code): read nested AGENTS.md for context.') && kappaAgents.includes('- delta (code): read nested AGENTS.md for context.'),
       'managed block seeds the exact code link lines',
     );
-
-    section('B — create workspace wizard: team flow (marker + symlinks + managed block + memory.md)');
-    assert((await openCreationWizard()) === true, 'Create workspace dialog opens for the team flow');
-    assert((await clickWizardKind('team')) === true, 'wizard kind row exposes the team kind button');
-    await pickWizardRoot(rootA);
-    await fillSelector('[role="dialog"] input[placeholder="Workspace name"]', 'tau');
-    await fillSelector('[role="dialog"] input[placeholder="Description (optional)"]', 'Wizard-seeded team');
-    assert((await clickDialogButton('Next')) === true, 'team identity advances to the member step');
-    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'member picker offers the persona omega');
-    assert((await clickDialogWorkspaceRow(join(rootA, 'alpha'))) === 1, 'member picker offers the repository alpha');
-    assert((await clickDialogButton('Next')) === true, 'team member step advances with the chosen members');
-    await fillSelector('[role="dialog"] textarea', 'You are Tau, the team coordinator.');
-    assert((await textStepTitle()) === 'Persona', 'team text step is titled Persona');
-    assert((await clickDialogButton('Create')) === true, 'team flow creates from the Persona text step');
-    assert((await waitForSessionSurface()) === true, 'team flow opens the new session');
-    await closeViewedSession();
-    assert((await readlink(join(tauDir, 'omega')).catch(() => null)) === omegaDir, 'team symlink points at the persona member');
-    assert((await readlink(join(tauDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'team symlink points at the code member');
-    const tauAgents = await readFile(join(tauDir, 'AGENTS.md'), 'utf8').catch(() => '');
-    assert(
-      tauAgents.startsWith('---\nkind: persona\n') && tauAgents.includes('name: "tau"') && tauAgents.includes('description: "Wizard-seeded team"'),
-      'team AGENTS.md carries persona-marker front matter',
-    );
-    assert(tauAgents.includes('You are Tau, the team coordinator.'), 'persona text lands as the team AGENTS.md body');
-    assert(
-      tauAgents.includes('- omega (persona): always spin a sub-agent in this workspace to interact with it.') &&
-        tauAgents.includes('- alpha (code): read nested AGENTS.md for context.'),
-      'managed block seeds the nature-worded link lines',
-    );
-    assert((await readFile(join(tauDir, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'team seeds memory.md');
 
     section('B — Manage members… (add/remove: symlink + seeded line + member survives)');
     assert((await openRowMenu(kappaDir)) === true, 'row context menu opens on the kappa hub row');
@@ -1064,8 +1022,8 @@ async function main() {
     );
     const { stdout: deltaStatusAfterRemove } = await execFile('git', ['-C', join(rootB, 'delta'), 'status', '--porcelain']);
     assert(deltaStatusAfterRemove.trim() === '', 'the removed worktree member leaves its source checkout clean');
-    assert((await clickDialogWorkspaceRow(rhoDir)) === 1, 'add picker offers the persona rho');
-    assert(await waitUntil(async () => (await readlink(join(onyxDir, 'rho')).catch(() => null)) === rhoDir), 'adding a persona member to a worktree hub still symlinks it');
+    assert((await clickDialogWorkspaceRow(rhoDir)) === 1, 'add picker offers the Agent rho');
+    assert(await waitUntil(async () => (await readlink(join(onyxDir, 'rho')).catch(() => null)) === rhoDir), 'adding an Agent member to a worktree hub still symlinks it');
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
@@ -1293,17 +1251,17 @@ async function main() {
 
     section('B — manager tool use (pimote_find_workspaces nature filter)');
     if (jetsonUsable) {
-      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the word TEAMDONE, nothing else.');
+      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the word LISTDONE, nothing else.');
       let sawListCall = false;
       let listDone = false;
       for (let i = 0; i < 90; i++) {
         await wait(1000);
         const state = await evalBrowser(
           `(() => {
-            // Role-scoped: the user's own prompt names the tool and TEAMDONE.
+            // Role-scoped: the user's own prompt names the tool and LISTDONE.
             const assistant = Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ');
             const toolNames = Array.from(document.querySelectorAll('.tool-block .tool-name')).map((e) => e.textContent.trim());
-            return { toolCall: toolNames.includes('pimote_find_workspaces'), done: /TEAMDONE/.test(assistant), tail: document.body.innerText.slice(-400) };
+            return { toolCall: toolNames.includes('pimote_find_workspaces'), done: /LISTDONE/.test(assistant), tail: document.body.innerText.slice(-400) };
           })()`,
         );
         if (state?.toolCall) {
@@ -1318,8 +1276,8 @@ async function main() {
         }
       }
       soft(sawListCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
-      soft(listDone, 'manager answered from the nature-filtered rows (TEAMDONE)', 'model reply unparseable or missing');
-      await browser(['screenshot', join(shotsDir, '08b-manager-teamview.png')], { allowFailure: true });
+      soft(listDone, 'manager answered from the nature-filtered rows (LISTDONE)', 'model reply unparseable or missing');
+      await browser(['screenshot', join(shotsDir, '08b-manager-agents.png')], { allowFailure: true });
     }
 
     section('B — manager abort');
@@ -1397,13 +1355,13 @@ async function main() {
       await closeViewedSession();
     }
 
-    section('B — manager workspace tools (create_workspace kind persona → workspaces_changed → dashboard row)');
+    section('B — manager workspace tools (create_workspace kind agent → workspaces_changed)');
     if (jetsonUsable) {
       const personaName = 'zeta-guide';
       const personaPathC = join(await realpath(rootA), personaName);
-      assert(await openManagerHistoryRecord(), 'manager history record reopens for the persona tool run');
+      assert(await openManagerHistoryRecord(), 'manager history record reopens for the Agent tool run');
       await sendSessionPrompt(
-        `Call the pimote_create_workspace tool now with kind "persona", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Persona created through the manager chat". ` +
+        `Call the pimote_create_workspace tool now with kind "agent", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Agent created through the manager chat". ` +
           'Then reply with ONLY the word CREATED, nothing else.',
       );
       let sawCreateCall = false;
@@ -1428,19 +1386,14 @@ async function main() {
       }
       soft(sawCreateCall, 'manager rendered a pimote_create_workspace tool call', 'model chose not to call the tool');
       if (sawCreateCall) {
-        const agentsMd = await readFile(join(personaPathC, 'AGENTS.md'), 'utf8').catch(() => '');
-        assert(agentsMd.includes('kind: persona'), 'create_workspace (kind persona) materialized the persona (marker front matter on disk)');
-        assert(agentsMd.includes('memory.md'), 'created persona prompt keeps the maintain-memory.md instruction');
-        assert((await readFile(join(personaPathC, 'memory.md'), 'utf8').catch(() => '')).length > 0, 'created persona carries a memory.md stub');
-        const delta = await probeA.waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === personaPathC), 15_000).catch(() => null);
-        assert(Boolean(delta), 'workspaces_changed delta broadcasts the new persona');
+        assert(await exists(join(personaPathC, 'SOUL.md')), 'Manager created an Agent with SOUL.md');
+        const delta = await probeA
+          .waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === personaPathC && row.persona?.durable), 15_000)
+          .catch(() => null);
+        assert(Boolean(delta), 'workspaces_changed delta broadcasts the new Agent');
         await closeViewedSession();
-        const rowSeen = await rowText(personaPathC);
-        assert(rowSeen.includes(personaName), `dashboard workspace list shows the new persona row without reload (${rowSeen.slice(0, 60).replaceAll('\n', ' ')})`);
-        assert((await rowIcon(personaPathC)) === 'persona', 'new dashboard row renders the persona icon');
-        await browser(['screenshot', join(shotsDir, '09-manager-persona.png')], { allowFailure: true });
 
-        // The team view through the chat: nature-filtered workspace rows.
+        // Find the Agent through the same nature filter.
         assert(await openManagerHistoryRecord(), 'manager history record reopens for the follow-up tool run');
         await sendSessionPrompt(
           `Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the path value of the persona named "${personaName}", nothing else.`,

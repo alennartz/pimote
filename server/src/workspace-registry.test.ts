@@ -338,12 +338,16 @@ describe('hub rows and path collisions', () => {
     return index;
   }
 
-  it('recognizes a source-listed team outside the scan roots even without config', async () => {
-    const path = join(tempDir, 'external-team');
+  it('recognizes an Agent even when a workspace source promises a hub outside the scan roots', async () => {
+    const path = join(tempDir, 'external-agent');
     await initRepo(path);
     await writeFile(join(path, 'SOUL.md'), 'Coordinate.');
-    const registry = makeRegistry(makeIndexWithHubs([{ path, name: 'external-team', memberPaths: [repoA] }]));
-    expect(await findRow(registry, path)).toMatchObject({ nature: 'persona', persona: { durable: true }, hub: { representation: 'symlink' } });
+    const registry = makeRegistry(makeIndexWithHubs([{ path, name: 'external-agent', memberPaths: [repoA], tags: ['external'] }]));
+    const agent = await findRow(registry, path);
+    expect(agent).toMatchObject({ nature: 'persona', persona: { durable: true }, shortcutCount: 0, tags: ['external'] });
+    expect(agent?.hub).toBeUndefined();
+    expect(agent?.members).toBeUndefined();
+    expect(agent?.repos).toBeUndefined();
   });
 
   it('source-listed hubs resolve members to git chips or missing placeholders', async () => {

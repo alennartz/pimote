@@ -1,4 +1,5 @@
 export * from './protocol.js';
+export * from './conversations.js';
 export * from './file-attachments.js';
 export * from './replies.js';
 export * from './inline-visual.js';

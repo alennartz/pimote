@@ -1,4 +1,4 @@
-import { defaultAdvanceDelay } from '@pimote/shared';
+import { defaultAdvanceDelay, rotationReady } from '@pimote/shared';
 import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
@@ -67,10 +67,11 @@ class RotationStore {
     const now = Date.now();
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch index for this rotation pass
     const unused = new Map<string, number>();
-    for (const { sessionId, phase, park, locked, task } of this.snapshot.rows) {
+    for (const { sessionId, phase, park, locked, task, durable } of this.snapshot.rows) {
       const session = sessionRegistry.sessions[sessionId];
       if (
         phase !== 'draft' ||
+        durable ||
         park ||
         locked ||
         task ||
@@ -248,7 +249,7 @@ class RotationStore {
   }
 
   private showQueueOrHome(): void {
-    if (this.snapshot.rows.some((row) => !row.park && sessionRegistry.isActiveSession(row.sessionId))) {
+    if (this.snapshot.rows.some((row) => !row.park && row.phase !== 'active' && sessionRegistry.isActiveSession(row.sessionId))) {
       sessionRegistry.goIdle();
     } else if (this.launching) {
       this.launching = false;
@@ -296,7 +297,7 @@ class RotationStore {
 
   get readyRows() {
     const source = sessionRegistry.viewedSessionId;
-    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && row.phase !== 'working' && sessionRegistry.isActiveSession(row.sessionId));
+    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && rotationReady(row.phase) && sessionRegistry.isActiveSession(row.sessionId));
   }
 
   get idle(): boolean {

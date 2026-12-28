@@ -215,6 +215,7 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
   return (
     validContextUsage &&
     validDurableFlag(value) &&
+    (!('team' in value) || value.team === undefined || (value.team === true && 'durable' in value && value.durable === true)) &&
     (!('backgroundCostUsd' in value) || value.backgroundCostUsd === undefined || typeof value.backgroundCostUsd === 'number') &&
     (value.gitBranch === null || typeof value.gitBranch === 'string') &&
     (!('gitScope' in value) ||

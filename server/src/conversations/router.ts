@@ -1,0 +1,396 @@
+import { randomUUID } from 'node:crypto';
+import { conversationMentions, isTeamSessionId } from '../../../shared/dist/index.js';
+import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
+import { isAgentSessionId } from '../agents/id.js';
+import type { AgentChat } from '../agents/runtime.js';
+import type { ManagedSlot, PimoteSessionManager } from '../session-manager.js';
+import type { Rotation } from '../rotation.js';
+import type { ConversationDirectoryStore } from './directory.js';
+import type { GuestRelay } from './records.js';
+
+type Member = ConversationMember;
+type Turn = { id: string; requestId?: string; author: string; message: string };
+type Options = {
+  manager: PimoteSessionManager;
+  rotation: Pick<Rotation, 'mention' | 'messageSent'>;
+  holders(id: string): Array<string>;
+  linked(user: string): void;
+  changed(): void;
+  error(users: Array<string>, message: string): void;
+};
+
+function isMember(members: Array<Member>, member: Member) {
+  return members.some((other) => other.kind === member.kind && other.id === member.id);
+}
+
+function participants(directory: ConversationDirectory) {
+  return directory.members.map(({ handle, kind, name }) => `@${handle} (${kind}: ${name})`).join(', ');
+}
+
+function guestPrompt(directory: ConversationDirectory, recipient: Member, turns: Array<Turn>, source: Turn, workspacePath?: string) {
+  const others = directory.agents.filter((a) => directory.affinity.includes(a.id) && !isMember(directory.members, a));
+  const lines: Array<string> = [];
+  let remaining = 24_000;
+  for (const turn of turns.slice().reverse()) {
+    if (turn.id === source.id || turn.requestId === source.id) {
+      continue;
+    }
+    const line = JSON.stringify({ author: turn.author, message: turn.message.slice(-remaining) });
+    if (line.length > remaining) {
+      break;
+    }
+    lines.unshift(line);
+    remaining -= line.length;
+  }
+  return [
+    `You are @${recipient.handle} in a shared conversation. Participants: ${participants(directory)}.`,
+    workspacePath ? 'The coding conversation is working in ' + JSON.stringify(workspacePath) + '. Your shell starts in your own Agent directory.' : '',
+    others.length ? `Available by invitation: ${others.map((a) => '@' + a.handle).join(', ')}.` : '',
+    'Reply in normal assistant text. The reply is posted here, not in your direct chat. Mention a participant by @handle only to request their attention. No mention is needed to answer.',
+    'Recent conversation (context only; use pimote_conversation_read for more):',
+    ...lines,
+    `Addressed to you by ${source.author}:\n${source.message}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** Native chats own their transcripts. Only Teams append to a separate log. */
+export class Conversations {
+  private readonly pending = new Map<string, Map<string, Promise<void>>>();
+  private stopping = false;
+  private readonly observing = new WeakSet<AgentChat>();
+  private readonly remaining = new Map<string, number>();
+
+  constructor(
+    readonly directory: ConversationDirectoryStore,
+    private readonly options: Options,
+  ) {}
+
+  changed() {
+    this.options.changed();
+  }
+
+  busy(id: string) {
+    return this.pending.has(id);
+  }
+
+  stop() {
+    this.stopping = true;
+  }
+
+  // The durable runtime may finish a submission without a connected browser or even
+  // a live server. Reattach with its original request ID instead of running it again.
+  recover(restore: (id: string) => Promise<boolean>) {
+    for (const job of this.directory.relays()) {
+      this.schedule(job, restore);
+    }
+  }
+
+  subscribe(listener: (id: string, post: TeamPost) => void) {
+    return this.directory.subscribe(listener);
+  }
+
+  teamFor(id: string, user: string): TeamInfo {
+    const team = this.directory.team(id);
+    if (!team?.members.some((m) => m.kind === 'human' && m.id === user)) {
+      throw new Error('Team unavailable');
+    }
+    return team;
+  }
+
+  async list(user: string, id?: string): Promise<ConversationDirectory> {
+    const { manager } = this.options;
+    const path = id ? (manager.getSession(id)?.workspacePath ?? manager.getAgent(id)?.folder) : undefined;
+    const directory = await this.directory.list(user, path, id);
+    if (id && !isTeamSessionId(id)) {
+      const users = this.options.holders(id);
+      for (const human of directory.humans) {
+        if (users.includes(human.id) && !isMember(directory.members, human)) {
+          directory.members.push(human);
+        }
+      }
+    }
+    return directory;
+  }
+
+  async prepareCoding(slot: ManagedSlot) {
+    const id = slot.sessionState.id;
+    const user = this.options.holders(id)[0] ?? 'default';
+    try {
+      const directory = await this.list(user, id);
+      slot.sessionSurface?.setConversationDirectory(directory);
+    } catch (error) {
+      console.warn('[conversations] Could not refresh participants', error);
+    }
+  }
+
+  async agentAwareness(id: string) {
+    const user = this.options.holders(id)[0] ?? 'default';
+    const directory = await this.directory.list(user, this.path(id), id, id);
+    const teams = directory.teams;
+    const users = this.options.holders(id);
+    directory.members.push(...directory.humans.filter((m) => users.includes(m.id) && !isMember(directory.members, m)));
+    return [
+      `Shared chat: ${participants(directory)}. Use @handle in replies to request attention.`,
+      ...teams.map((team) => `Team ${team.name}: ${team.id} (${team.members.map((m) => '@' + m.handle).join(', ')}).`),
+    ].join('\n');
+  }
+
+  observeAgent(chat: AgentChat) {
+    if (this.observing.has(chat)) {
+      return;
+    }
+    this.observing.add(chat);
+    chat.onReply((message, id) => this.reply(chat.id, message, id));
+  }
+
+  reply(id: string, message: string, entryId: string) {
+    if (!message.includes('@')) {
+      return;
+    }
+    const users = this.options.holders(id);
+    void this.list(users[0] ?? 'default', id)
+      .then(async (directory) => {
+        const author = directory.members.find((m) => m.kind !== 'human' && m.id === id);
+        if (!author) {
+          return;
+        }
+        const mentions = this.targets(directory, author, message);
+        await this.deliver(id, directory, author, mentions, { author: author.handle, message, id: entryId });
+      })
+      .catch((error: unknown) => this.report(users, error));
+  }
+
+  private targets(directory: ConversationDirectory, author: Member, text: string) {
+    const permitted = directory.agents.filter((m) => author.kind === 'human' || directory.affinity.includes(m.id));
+    const recipients = conversationMentions(text, [...permitted, ...(author.kind === 'human' ? directory.humans : []), ...directory.members]);
+    return recipients.filter((m) => m.id !== author.id || m.kind !== author.kind);
+  }
+
+  /** Resolve before dispatch, but never invite, notify or spend credits until native admission succeeds. */
+  async address(id: string, user: string, text: string, clientMessageId?: string) {
+    if (!text.includes('@') && !isAgentSessionId(id)) {
+      this.remaining.delete(id);
+      return;
+    }
+    const directory = await this.list(user, id);
+    const author = directory.members.find((m) => m.kind === 'human' && m.id === user);
+    if (!author) {
+      throw new Error('Unknown conversation author');
+    }
+    const mentions = this.targets(directory, author, text);
+    if (!mentions.length && !isAgentSessionId(id)) {
+      this.remaining.delete(id);
+      return;
+    }
+    const passive = mentions.length > 0 && !mentions.some((m) => m.kind !== 'human' && m.id === id);
+    const requestId = clientMessageId && isAgentSessionId(id) ? clientMessageId : randomUUID();
+    return {
+      author,
+      passive,
+      invitesGuest: mentions.some((m) => m.kind === 'agent' && m.id !== id),
+      requestId,
+      accepted: async () => {
+        this.remaining.delete(id);
+        await this.deliver(id, directory, author, mentions, { author: author.handle, message: text, id: requestId });
+      },
+    };
+  }
+
+  async postTeam(id: string, user: string, message: string) {
+    const team = this.teamFor(id, user);
+    const author = team.members.find((m) => m.kind === 'human' && m.id === user);
+    if (!author) {
+      throw new Error('Unknown Team member');
+    }
+    return this.appendTeam(team, author, message);
+  }
+
+  async postAsAgent(id: string, agentId: string, message: string, entryId?: string) {
+    const team = this.directory.team(id);
+    const author = team?.members.find((m) => m.kind === 'agent' && m.id === agentId);
+    if (!team || !author) {
+      throw new Error('Only Team members may post here');
+    }
+    return this.appendTeam(team, author, message, entryId);
+  }
+
+  private async appendTeam(team: TeamInfo, author: Member, message: string, entryId?: string) {
+    const mentions = conversationMentions(message, team.members).filter((m) => !isMember([author], m));
+    const post = await this.directory.post(team.id, author, message, mentions, entryId);
+    if (author.kind === 'human') {
+      this.remaining.delete(team.id);
+      await this.options.rotation.messageSent(author.id, team.id);
+    }
+    const directory = { members: team.members, agents: [], humans: [], teams: [team], affinity: [] };
+    await this.deliver(team.id, directory, author, mentions, { id: post.id, author: author.handle, message });
+    return post;
+  }
+
+  private path(id: string) {
+    if (isTeamSessionId(id)) {
+      return this.directory.team(id)?.workspacePath;
+    }
+    return this.options.manager.getSession(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
+  }
+
+  private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
+    if (!mentions.length) {
+      return;
+    }
+    const path = this.path(id);
+    if (!path) {
+      throw new Error('Conversation is no longer available');
+    }
+    const invitations = mentions.filter((m) => m.kind === 'agent' && !isMember(directory.members, m));
+    if (invitations.length) {
+      await this.directory.invite(
+        id,
+        invitations.map((m) => m.id),
+      );
+      directory.members.push(...invitations);
+      this.changed();
+    }
+    for (const member of mentions) {
+      if (member.kind === 'human') {
+        if (await this.options.rotation.mention(member.id, id, path)) {
+          this.options.linked(member.id);
+        }
+        continue;
+      }
+      if (member.id === id) {
+        continue;
+      }
+      if (author.kind !== 'human' && !this.allowWake(id)) {
+        continue;
+      }
+      if (member.kind !== 'agent') {
+        continue;
+      }
+      const job: GuestRelay = { id: randomUUID(), conversationId: id, recipient: { ...member, kind: 'agent' }, source, sender: author.kind === 'human' ? author.id : undefined };
+      this.directory.queueRelay(job);
+      this.schedule(job);
+    }
+  }
+
+  private schedule(job: GuestRelay, restore?: (id: string) => Promise<boolean>) {
+    const { conversationId: id, recipient } = job;
+    const turns = this.pending.get(id) ?? new Map<string, Promise<void>>();
+    this.pending.set(id, turns);
+    const run = (turns.get(recipient.id) ?? Promise.resolve())
+      .then(async () => {
+        if (this.stopping) {
+          return;
+        }
+        if (restore && !this.path(id) && !(await restore(id))) {
+          throw new Error('Original conversation unavailable');
+        }
+        await this.wake(job);
+      })
+      .catch((error: unknown) => {
+        if (!this.stopping) {
+          this.report(job.sender ? [job.sender] : this.options.holders(id), error);
+        }
+      })
+      .finally(() => {
+        if (!this.stopping) {
+          this.directory.finishRelay(job.id);
+        }
+        if (turns.get(recipient.id) === run) {
+          turns.delete(recipient.id);
+        }
+        if (!turns.size) {
+          this.pending.delete(id);
+        }
+      });
+    turns.set(recipient.id, run);
+  }
+
+  private report(users: Array<string>, error: unknown) {
+    const message = error instanceof Error ? error.message : String(error);
+    console.warn('[conversations] Mention failed:', message);
+    this.options.error(users, `Could not deliver mention: ${message.slice(0, 180)}`);
+  }
+
+  // Bound autonomous back-and-forth including replies that pass through a native default runtime.
+  private allowWake(id: string) {
+    const left = this.remaining.get(id) ?? 8;
+    if (!left) {
+      return false;
+    }
+    this.remaining.set(id, left - 1);
+    return true;
+  }
+
+  private async history(id: string): Promise<Array<Turn>> {
+    if (isTeamSessionId(id)) {
+      return this.directory.recentPosts(id, 50).map((post) => ({ id: post.id, author: post.author.handle, message: post.message }));
+    }
+    const { manager } = this.options;
+    if (isAgentSessionId(id)) {
+      return manager.getAgent(id)?.recentConversation() ?? [];
+    }
+    return manager.messageRecipient(id)?.recentConversation() ?? [];
+  }
+
+  private async audience(id: string, member: Member): Promise<ConversationDirectory> {
+    if (isTeamSessionId(id)) {
+      const team = this.directory.team(id);
+      if (!team || !isMember(team.members, member)) {
+        throw new Error('No longer on this Team');
+      }
+      return { members: team.members, agents: [], teams: [team], humans: [], affinity: [] };
+    }
+    const directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
+    if (!isMember(directory.members, member)) {
+      throw new Error('Agent no longer in this conversation');
+    }
+    return directory;
+  }
+
+  private async wake({ conversationId: id, recipient: member, source, id: entryId }: GuestRelay) {
+    if (isTeamSessionId(id) && this.directory.posted(id, entryId)) {
+      return;
+    }
+    const { manager } = this.options;
+    const audience = await this.audience(id, member);
+    const folder = await manager.resolveAgentFolder(member.id);
+    const agent = folder && (await manager.openAgent(folder));
+    if (!agent || agent.id !== member.id) {
+      throw new Error(`Could not load @${member.handle}`);
+    }
+    const cursor = this.directory.delivered(id, member.id);
+    const turns = await this.history(id);
+    const start = turns.findIndex((turn) => turn.id === cursor) + 1;
+    const addressed = turns.findIndex((turn) => turn.id === source.id || turn.requestId === source.id);
+    const through = addressed < 0 ? turns.length : addressed + 1;
+    const latest = turns[through - 1]?.id;
+    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, manager.getSession(id)?.workspacePath);
+    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`);
+    if (this.stopping || !reply.trim()) {
+      return;
+    }
+    if (isTeamSessionId(id)) {
+      await this.postAsAgent(id, member.id, reply, entryId);
+      if (latest) {
+        await this.directory.markDelivered(id, member.id, latest);
+      }
+      return;
+    }
+    const refreshed = await this.audience(id, member);
+    const targets = this.targets(refreshed, member, reply);
+    const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
+    await manager.withSessionOperation(id, async () => {
+      const recipient = isAgentSessionId(id) ? manager.getAgent(id) : manager.messageRecipient(id);
+      if (!recipient) {
+        throw new Error('The conversation closed before the Agent replied');
+      }
+      await recipient.appendContext(reply, member, entryId, wake);
+    });
+    if (latest) {
+      await this.directory.markDelivered(id, member.id, latest);
+    }
+    await this.deliver(id, refreshed, member, targets, { id: entryId, author: member.handle, message: reply });
+  }
+}

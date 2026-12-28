@@ -32,12 +32,13 @@ function createMockWs() {
 interface TestContext {
   handler: WsHandler;
   sent: Array<PimoteResponse>;
-  workspaceRegistry: { addMember: ReturnType<typeof vi.fn>; removeMember: ReturnType<typeof vi.fn>; disbandHub: ReturnType<typeof vi.fn> };
+  workspaceRegistry: { createHub: ReturnType<typeof vi.fn>; addMember: ReturnType<typeof vi.fn>; removeMember: ReturnType<typeof vi.fn>; disbandHub: ReturnType<typeof vi.fn> };
 }
 
 function createHandler(roots: Array<string>): TestContext {
   const { ws, sent } = createMockWs();
   const workspaceRegistry = {
+    createHub: vi.fn(),
     addMember: vi.fn(async () => undefined),
     removeMember: vi.fn(async () => undefined),
     disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
@@ -134,6 +135,16 @@ describe('disband_hub routing', () => {
 
     expect(findResponse(ctx.sent, 'r1')).toMatchObject({ success: false, error: message });
   });
+});
+
+it('rejects a filesystem Team request without silently creating a code hub', async () => {
+  const ctx = createHandler([rootDir]);
+  await ctx.handler.handleMessage(
+    JSON.stringify({ id: 'old', type: 'create_hub', root: rootDir, name: 'crew', memberPaths: ['/w/ada'], description: 'Crew lead', personaText: '' }),
+  );
+  expect(findResponse(ctx.sent, 'old')).toMatchObject({ success: false });
+  expect(ctx.workspaceRegistry.createHub).not.toHaveBeenCalled();
+  expect(seedPersonaWorkspaceMock).not.toHaveBeenCalled();
 });
 
 describe('workspace creation locations', () => {

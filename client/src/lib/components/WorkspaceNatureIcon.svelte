@@ -1,15 +1,12 @@
 <script module lang="ts">
   import type { HubInfo } from '@pimote/shared';
 
-  export const workspaceKindLabels = { repository: 'Repository', persona: 'Agent', hub: 'Hub', team: 'Team' } as const;
+  export const workspaceKindLabels = { repository: 'Repository', persona: 'Agent', hub: 'Hub' } as const;
   export type WorkspaceIconKind = keyof typeof workspaceKindLabels;
 
-  /** Icon kind from workspace facts: nature × hub presence. The hub fact
-   *  identifies hubs outright; shortcut presence keeps its signal for rows
-   *  without one — `repos` gates the membership chips, never the icon. */
   export function workspaceIconKind(workspace: { nature: 'code' | 'persona'; shortcutCount: number; hub?: HubInfo }): WorkspaceIconKind {
-    const hub = workspace.hub !== undefined || workspace.shortcutCount > 0;
-    return workspace.nature === 'persona' ? (hub ? 'team' : 'persona') : hub ? 'hub' : 'repository';
+    if (workspace.nature === 'persona') return 'persona';
+    return workspace.hub !== undefined || workspace.shortcutCount > 0 ? 'hub' : 'repository';
   }
 </script>
 
@@ -51,7 +48,7 @@
     <path d="M8.5 12h3.5v-6h3.5" />
     <path d="M12 12v6h3.5" />
   </svg>
-{:else if kind === 'persona'}
+{:else}
   <svg
     class={className}
     data-workspace-icon="persona"
@@ -65,23 +62,5 @@
   >
     <circle cx="12" cy="8" r="3.5" />
     <path d="M5 20a7 7 0 0 1 14 0" />
-  </svg>
-{:else}
-  <svg
-    class={className}
-    data-workspace-icon="team"
-    viewBox="0 0 24 24"
-    fill="none"
-    stroke="currentColor"
-    stroke-width={strokeWidth}
-    stroke-linecap="round"
-    stroke-linejoin="round"
-    aria-hidden="true"
-  >
-    <!-- lucide "users" (ISC) -->
-    <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2" />
-    <path d="M16 3.128a4 4 0 0 1 0 7.744" />
-    <path d="M22 21v-2a4 4 0 0 0-3-3.87" />
-    <circle cx="9" cy="7" r="4" />
   </svg>
 {/if}

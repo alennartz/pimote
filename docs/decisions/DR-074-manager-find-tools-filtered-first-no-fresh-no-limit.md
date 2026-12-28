@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted (the two-tier fold into `pimote_find_workspaces` is revised by DR-075; the rest stands)
+Accepted. DR-075 revises two-tier search; [DR-103](DR-103-share-agent-memory-not-conversation-context.md) retires filesystem teams. The `hub` filter identifies code hubs only.
 
 ## Context
 

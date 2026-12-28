@@ -5,6 +5,7 @@ import {
   routeNotificationIntent,
   sessionRegistry,
   openExistingSession,
+  openTeam,
   openNewSession,
   newSessionInWorkspace,
   closeSession,
@@ -2952,6 +2953,36 @@ describe('parallel new sessions', () => {
     expect(commandStore.getCommands('parallel-initial')).toEqual([{ name: 'reload', description: 'Reload', hasArgCompletions: false }]);
     expect(send.mock.calls[0]?.[0]).toMatchObject({ type: 'open_session' });
     expect(send.mock.calls.some(([command]) => ['get_state', 'get_messages', 'get_session_meta', 'get_commands'].includes(command.type))).toBe(false);
+  });
+
+  it('opens one Team board by id, restores the draft and authored posts, and closes only this user’s view', async () => {
+    const uuid = '12345678-abcd-4321-bcda-432112345678';
+    const team = { id: `team-${uuid}`, workspacePath: `team:${uuid}`, name: 'Release crew', members: [], workspaces: [] };
+    const sessionId = connection.publicSessionId(team.id);
+    const meta = { durable: true as const, team: true as const, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+    const snapshot = { type: 'full_resync' as const, sessionId, state: { ...makeRuntimeState(sessionId), sessionName: team.name }, messages: [] };
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_session') {
+        expect(command).toMatchObject({ sessionId, workspacePath: team.workspacePath });
+        sessionRegistry.handleEvent(snapshot);
+        return { id: 'open', success: true, data: { sessionId, workspacePath: team.workspacePath, meta } };
+      }
+      return { id: 'ok', success: true };
+    });
+    await openTeam(team);
+    expect(sessionRegistry.viewed).toMatchObject({ sessionId, sessionName: team.name, team: true, durable: true, model: null, workspace: null });
+    const post = { ...makeAssistantMessage('Ready!'), entryId: 'post', author: { kind: 'agent' as const, name: 'Ada', id: 'ada', handle: 'ada' } };
+    sessionRegistry.handleEvent({ type: 'message_end', sessionId, cursor: 1, message: post });
+    expect(sessionRegistry.viewed?.messages).toEqual([post]);
+    sessionRegistry.setDraftText(sessionId, 'Ship it');
+    sessionRegistry.handleEvent({ ...snapshot, messages: [post] });
+    connection.onSessionRestored!(sessionId, { sessionId, workspacePath: team.workspacePath, meta });
+    expect(sessionRegistry.viewed).toMatchObject({ draftText: 'Ship it', team: true, messages: [post], isStreaming: false });
+    await replaceSessionWithFresh(sessionId);
+    expect(send.mock.calls.filter(([command]) => command.type === 'open_session')).toHaveLength(1);
+    closeSession(sessionId);
+    expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId });
+    expect(sessionRegistry.isActiveSession(sessionId)).toBe(false);
   });
 
   it('keeps the pinned Agent, history and in-flight answer across a reconnect', async () => {

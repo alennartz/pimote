@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { Download, File, Pencil } from '@lucide/svelte';
+  import ParticipantDetails from '#lib/agents/ParticipantDetails.svelte';
   import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
   import { gitLabel } from '#lib/change-history/git-label.js';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
@@ -38,7 +39,7 @@
       (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
   );
   $effect(() => {
-    if (!connection.ready || !session?.durable) return;
+    if (!connection.ready || !session?.durable || session.team) return;
     const id = session.sessionId;
     untrack(() => void sessionRegistry.sendSurfaceCommand(id, { type: 'get_session_meta' }).catch(() => {}));
   });
@@ -105,7 +106,7 @@
 {/snippet}
 
 <div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:px-4">
-  {#if desktop && session}
+  {#if desktop && session && !session.team}
     <div class="-mx-2.5 py-1.5">{@render editInstructions()}</div>
   {/if}
   {#if panelStore.cards.length || downloads.length}
@@ -147,16 +148,19 @@
     </section>
   {/if}
 
+  {#if session && !selectedPath}
+    <ParticipantDetails {onClose} {desktop} />
+  {/if}
   <section aria-labelledby="{id}-details">
     <h2 id="{id}-details">Session details</h2>
     <dl>
-      {#if participants.length}
+      {#if selectedPath && participants.length}
         <div>
           <dt>In this session</dt>
           <dd>{participants.join(' · ')}</dd>
         </div>
       {/if}
-      {#if !desktop && workspace}
+      {#if !desktop && !session?.team && workspace}
         <div>
           <dt>Workspace</dt>
           <dd title={session?.workspacePath}>{workspace}</dd>
@@ -169,7 +173,7 @@
         </div>
       {/if}
     </dl>
-    {#if !desktop && session}
+    {#if !desktop && session && !session.team}
       <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
         {#if !session.durable && !child && serverCapabilities.voice}
           <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
@@ -183,10 +187,12 @@
         <dd class={connectionColor}>{connection.phaseLabel}</dd>
       </div>
       {#if session}
-        <div>
-          <dt>Runtime</dt>
-          <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
-        </div>
+        {#if !session.team}
+          <div>
+            <dt>Runtime</dt>
+            <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
+          </div>
+        {/if}
         {#if session.durable && session.model}
           <div>
             <dt>Model</dt>

@@ -278,6 +278,7 @@ describe('GlobalLauncher contract', () => {
       { ...makeWorkspace('/w/stack', 'stack'), hub: { representation: 'worktree' } },
       { ...makeWorkspace('/w/ada', 'ada'), nature: 'persona' },
       { ...makeWorkspace('/w/team', 'team'), nature: 'persona', shortcutCount: 1 },
+      { ...makeWorkspace('/agents/kay', 'kay'), nature: 'persona', persona: { name: 'Kay', durable: true } },
     ] satisfies Array<WorkspaceInfo>;
     renderLauncher({ transport: { search: async () => ({ workspaces, sessions: [] }) } });
 
@@ -298,7 +299,8 @@ describe('GlobalLauncher contract', () => {
     expect(iconFor('/w/app')).toBe('repository');
     expect(iconFor('/w/stack')).toBe('hub');
     expect(iconFor('/w/ada')).toBe('persona');
-    expect(iconFor('/w/team')).toBe('team');
+    expect(iconFor('/w/team')).toBe('persona');
+    expect(options.some((option) => option.textContent?.includes('Kay'))).toBe(false);
   });
 
   it('shows workspace icons, open state and other users even when a session search has no workspace results', async () => {
@@ -316,7 +318,7 @@ describe('GlobalLauncher contract', () => {
     await settle();
 
     const [team, task, history] = document.querySelectorAll('[role="option"]');
-    expect(team.querySelector('[data-workspace-icon="team"]')?.classList.contains(groupColor.waiting)).toBe(true);
+    expect(team.querySelector('[data-workspace-icon="persona"]')?.classList.contains(groupColor.waiting)).toBe(true);
     expect(team.textContent).toContain('Lee, Sam');
     expect(task.querySelector('svg')?.classList.contains(groupColor.working)).toBe(true);
     expect(task.textContent).not.toContain('Open by');
