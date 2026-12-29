@@ -59,7 +59,9 @@ class ServerPickerTest {
 
     private fun nextDestination(): String? {
         compose.waitUntil(5_000) { compose.runOnIdle { shadowOf(app).peekNextStartedActivity() != null } }
-        return shadowOf(app).nextStartedActivity?.dataString
+        val destination = checkNotNull(shadowOf(app).nextStartedActivity?.data)
+        assertEquals("1", destination.getQueryParameter("pimoteAndroid"))
+        return destination.buildUpon().clearQuery().build().toString()
     }
 
     @Test fun `first setup opens the saved server immediately`() {

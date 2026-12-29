@@ -41,6 +41,8 @@ internal fun ComponentActivity.trustedBrowser(): String? {
 
 internal fun Uri.isWebDestination() = scheme == "https" && !host.isNullOrEmpty() && userInfo == null
 
+internal fun Uri.forPhoneLaunch(): Uri = buildUpon().appendQueryParameter("pimoteAndroid", "1").build()
+
 internal suspend fun ComponentActivity.openTrustedWebActivity(
     url: Uri, files: List<Uri> = emptyList(), server: Settings.Config? = null,
 ): Boolean {
@@ -54,7 +56,8 @@ internal suspend fun ComponentActivity.openTrustedWebActivity(
         if (!connection.bind()) return false
         val session = withTimeoutOrNull(10_000) { connection.ready.await() } ?: return false
         lifecycle.withResumed {
-            val builder = TrustedWebActivityIntentBuilder(url)
+            val destination = if (bridge == null) url else url.forPhoneLaunch()
+            val builder = TrustedWebActivityIntentBuilder(destination)
             if (files.isNotEmpty()) builder.shareFiles(origin, files)
             builder.build(session).launchTrustedWebActivity(this)
             connection.launched = true

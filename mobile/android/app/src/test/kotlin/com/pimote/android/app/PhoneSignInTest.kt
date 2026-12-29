@@ -133,7 +133,7 @@ class PhoneSignInTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java, launcher).setup()
         try {
             main.idle()
-            assertEquals(direct.pimoteOrigin, shadowOf(app).nextStartedActivity?.dataString)
+            assertEquals("${direct.pimoteOrigin}?pimoteAndroid=1", shadowOf(app).nextStartedActivity?.dataString)
             val signedOut = runBlocking {
                 val server = settings.save(Settings.Config("https://signed-out.example", oauth = true))
                 app.container.access.signOut(server)
@@ -142,7 +142,7 @@ class PhoneSignInTest {
             }
             activity.pause().newIntent(launcher).resume()
             main.idle()
-            assertEquals(signedOut.pimoteOrigin, shadowOf(app).nextStartedActivity?.dataString)
+            assertEquals("${signedOut.pimoteOrigin}?pimoteAndroid=1", shadowOf(app).nextStartedActivity?.dataString)
             assertNull(shadowOf(app).nextStartedActivity)
         } finally {
             activity.pause().stop().destroy()
@@ -158,10 +158,10 @@ class PhoneSignInTest {
         val activity = Robolectric.buildActivity(MainActivity::class.java, launcher).setup()
         try {
             main.idle()
-            assertEquals(server.pimoteOrigin, shadowOf(app).nextStartedActivity?.dataString)
+            assertEquals("${server.pimoteOrigin}?pimoteAndroid=1", shadowOf(app).nextStartedActivity?.dataString)
             activity.pause().newIntent(launcher).resume()
             main.idle()
-            assertEquals(server.pimoteOrigin, shadowOf(app).nextStartedActivity?.dataString)
+            assertEquals("${server.pimoteOrigin}?pimoteAndroid=1", shadowOf(app).nextStartedActivity?.dataString)
             activity.pause().newIntent(launcher).resume()
             main.idle()
             assertEquals("${server.pimoteOrigin}/authorize", shadowOf(app).nextStartedActivity?.dataString)

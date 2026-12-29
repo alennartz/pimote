@@ -63,7 +63,29 @@ function isSnapshot(value: unknown): value is Snapshot {
   );
 }
 
+// This hint can only disable browser calling. It never authorizes a phone action.
+function launchedByAndroid(): boolean {
+  if (typeof window === 'undefined') {
+    return false;
+  }
+  const launched = new URLSearchParams(location.search).get('pimoteAndroid') === '1' || /^android-app:\/\/com\.pimote\.android(?:\.debug)?(?:\/|$)/.test(document.referrer);
+  try {
+    if (launched) {
+      sessionStorage.setItem('pimoteAndroid', '1');
+    }
+    return launched || sessionStorage.getItem('pimoteAndroid') === '1';
+  } catch {
+    return launched;
+  }
+}
+
 export class Phone {
+  private readonly androidLaunch = launchedByAndroid();
+
+  get requiresNativeCall() {
+    return this.androidLaunch || !!this.port;
+  }
+
   private snapshot = $state.raw<Snapshot | null>(null);
   private port?: MessagePort;
   private channel?: string;

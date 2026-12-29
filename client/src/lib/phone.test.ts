@@ -46,6 +46,19 @@ const state = {
   },
 };
 
+it('requires native calling from Android launch through a reload even before the first handshake', () => {
+  vi.stubGlobal('window', {});
+  vi.stubGlobal('document', { referrer: '' });
+  const storage = new Map<string, string>();
+  vi.stubGlobal('sessionStorage', { getItem: storage.get.bind(storage), setItem: storage.set.bind(storage) });
+  vi.stubGlobal('location', { search: '' });
+  expect(new Phone().requiresNativeCall).toBe(false);
+  location.search = '?pimoteAndroid=1';
+  expect(new Phone().requiresNativeCall).toBe(true);
+  location.search = '';
+  expect(new Phone().requiresNativeCall).toBe(true);
+});
+
 it('sends only pending IDs and the viewed session for the matching phone profile', async () => {
   const phone = new Phone();
   const tab = transfer(phone);
@@ -71,6 +84,7 @@ it('negotiates the phone channel before exposing controls and keeps call details
   expect(other.received).toHaveLength(0);
   expect(JSON.parse(tab.received[0])).toEqual({ action: 'ready', channel: 'tab' });
   expect(phone.connected).toBe(false);
+  expect(phone.requiresNativeCall).toBe(true);
   tab.post(state);
   await vi.waitFor(() => expect(phone.connected).toBe(true));
   expect(phone.open('call.start', { sessionId: 'private-session' })).toBe(true);
@@ -95,4 +109,5 @@ it('negotiates the phone channel before exposing controls and keeps call details
   await vi.waitFor(() => expect(phone.settings?.siteCalls).toBe(true));
   tab.post({ ...state, settings: { ...state.settings, siteCalls: 'false' } });
   await vi.waitFor(() => expect(phone.connected).toBe(false));
+  expect(phone.requiresNativeCall).toBe(true);
 });

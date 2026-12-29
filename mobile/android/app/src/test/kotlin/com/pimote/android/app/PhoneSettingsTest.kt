@@ -161,7 +161,7 @@ class PhoneSettingsTest {
             val reopen = Robolectric.buildActivity(MainActivity::class.java, shadowOf(app).nextStartedActivity).setup()
             try {
                 compose.waitUntil(5_000) { compose.runOnIdle { shadowOf(app).peekNextStartedActivity() != null } }
-                assertEquals(work.pimoteOrigin, shadowOf(app).nextStartedActivity?.dataString)
+                assertEquals("${work.pimoteOrigin}?pimoteAndroid=1", shadowOf(app).nextStartedActivity?.dataString)
             } finally {
                 reopen.pause().stop().destroy()
             }

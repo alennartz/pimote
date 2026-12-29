@@ -119,7 +119,7 @@ open class MainActivity : ComponentActivity() {
             web = WebLaunch.Opening(target)
             signIn.beforeOpen(server, restored, ::supportsSignIn)
             val launched = openTrustedWebActivity(target.url, server = server) ||
-                lifecycle.withResumed { browser(target.url) }
+                lifecycle.withResumed { browser(target.url.forPhoneLaunch()) }
             web = if (launched) WebLaunch.Launched else null
         }
     }

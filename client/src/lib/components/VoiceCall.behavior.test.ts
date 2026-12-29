@@ -30,6 +30,7 @@ vi.mock('#lib/phone.svelte.js', async () => {
       get connected() {
         return !!snapshot.current;
       },
+      requiresNativeCall: false,
       settings: { user: 'default', access: 'network' },
       get call() {
         return snapshot.current;
@@ -84,6 +85,7 @@ afterEach(async () => {
   userIdentity.name = null;
   phone.settings!.access = 'network';
   snapshot(null);
+  Object.assign(phone, { requiresNativeCall: false });
   vi.clearAllMocks();
 });
 
@@ -172,6 +174,26 @@ it.each([
   expect(document.querySelector('[role="alert"]')?.textContent).toContain(hint);
   expect(phone.open).not.toHaveBeenCalled();
   expect(web.send).not.toHaveBeenCalled();
+});
+
+it('never binds in the page while the Android bridge is unavailable, then allows a fresh tap', async () => {
+  snapshot(null);
+  Object.assign(phone, { requiresNativeCall: true });
+  mounted.push(mount(CallButton, { target: document.body, props: { sessionId: 'session' } }), mount(CallInterpreterButton, { target: document.body, props: { variant: 'icon' } }));
+  for (const label of ['Start voice call', 'Call']) {
+    button(label).click();
+    await tick();
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Could not reach the phone');
+    button('Dismiss call error').click();
+    await tick();
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+  }
+  expect(web.send).not.toHaveBeenCalled();
+  snapshot(idle);
+  await tick();
+  expect(phone.open).not.toHaveBeenCalled();
+  button('Start voice call').click();
+  expect(phone.open).toHaveBeenCalledWith('call.start', { sessionId: 'session' });
 });
 
 it('keeps a browser call on its original holder when the bridge arrives mid-bind', async () => {

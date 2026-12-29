@@ -34,7 +34,7 @@ internal data class CallPresentation(
     val fromWeb: Boolean,
     val id: String = UUID.randomUUID().toString(),
 ) {
-    val showScreenOnStart get() = !fromCar && !fromWeb
+    val launchScreenFromService get() = !fromCar && !fromWeb
 }
 
 internal class CallDialer(

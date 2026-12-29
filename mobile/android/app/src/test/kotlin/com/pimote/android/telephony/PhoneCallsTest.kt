@@ -12,6 +12,7 @@ import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.session.NativeAccount
 import com.pimote.android.settings.Settings
+import com.pimote.android.ui.call.InCallActivity
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -23,6 +24,7 @@ import kotlinx.coroutines.test.runTest
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -92,7 +94,10 @@ class PhoneCallsTest {
         opening.await()
         runCurrent()
         assertEquals(1, calls.foregroundStarts)
-        assertFalse(calls.dialer.currentCall!!.showScreenOnStart)
+        val screen = shadowOf(activity).nextStartedActivity
+        assertEquals(InCallActivity::class.java.name, screen.component?.className)
+        assertEquals(calls.dialer.currentCall!!.id, screen.getStringExtra("callId"))
+        activity.finish()
         assertEquals(publicId, (calls.ws.sent.single() as CallBindCommand).sessionId)
         assertEquals("binding", tab.state.first().getString("phase"))
         calls.bind()
@@ -127,12 +132,26 @@ class PhoneCallsTest {
     }
 
     @Test
+    fun `projected web calls leave the screen and audio controls to the car`() = runTest {
+        val calls = CallDialerTest.Calls(backgroundScope)
+        calls.projected = true
+        calls.ready.complete(Unit)
+        PhoneCalls(container(calls), config).open(activity, "call.start", JSONObject().put("sessionId", "s1"))
+        runCurrent()
+        assertEquals(1, calls.foregroundStarts)
+        assertTrue(calls.dialer.currentCall!!.handsFree)
+        assertFalse(calls.dialer.currentCall!!.launchScreenFromService)
+        assertNull(shadowOf(activity).nextStartedActivity)
+    }
+
+    @Test
     fun `interpreter abort uses the private holder without ending the call`() = runTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         val app = container(calls)
         calls.ready.complete(Unit)
         PhoneCalls(app, config).open(activity, "call.start", JSONObject().put("sessionId", JSONObject.NULL))
         runCurrent()
+        assertEquals(InCallActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
         val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
         calls.ws.respondNext(TypedResponse(open.id, true, OpenVoiceInterpreterResponseData("private"), null))
         runCurrent()
