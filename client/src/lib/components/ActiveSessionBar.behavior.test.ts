@@ -155,21 +155,21 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('cycles through Done, skips parked sessions and returns to priority work on a center tap', async () => {
+  it('cycles through parked sessions and returns to priority work on a center tap', async () => {
     add('Review', 'waiting', 1);
-    add('First', 'done', 10);
-    add('Later', 'done', 8, { park: { kind: 'manual' } });
-    add('Second', 'done', 5);
-    add('Third', 'done', 2);
+    add('First', 'done', 10, { park: { kind: 'manual' } });
+    add('Ready', 'done', 8);
+    add('Second', 'waiting', 5, { park: { kind: 'manual' } });
+    add('Third', 'draft', 2, { park: { kind: 'manual' } });
     sessionRegistry.switchTo('Review');
     await render();
     for (const name of ['First', 'Second', 'Third', 'First']) {
       rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
-      await click('Next done session');
+      await click('Next parked session');
       expect(rotation.select).toHaveBeenLastCalledWith(name);
     }
-    await click('Next: Second');
-    expect(rotation.select).toHaveBeenLastCalledWith('Second');
+    await click('Next: Ready');
+    expect(rotation.select).toHaveBeenLastCalledWith('Ready');
   });
 
   it('opens a finished review ahead of a draft', async () => {
@@ -187,18 +187,19 @@ describe('session rotation', () => {
     add('Oldest', 'waiting', 12);
     add('Finished', 'done', 1);
     add('Busy', 'working', 4);
-    add('Later', 'waiting', 30, { park: { kind: 'manual' } });
+    add('Later', 'waiting', 30, { park: { kind: 'sessions', sessionIds: ['Busy'] } });
     sessionRegistry.switchTo('Reading');
     await render();
     expect(button('Next: Finished').textContent).toMatch(/1m.*1 done.*Finished/);
     await swipe('Next: Finished', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(/Later.*Recent.*Oldest.*Reading/);
-    expect(sheet.textContent).not.toMatch(/Finished|Busy/);
+    expect(sheet.textContent).toMatch(/Recent.*Oldest.*Reading.*Finished/);
+    expect(sheet.textContent).not.toMatch(/Later|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
-    await swipe('Next done session', 0, -50);
-    expect(document.body.textContent).toContain('Finished');
-    expect(document.body.textContent).not.toContain('Busy');
+    await swipe('Next parked session', 0, -50);
+    expect(sheet.textContent).toContain('Until archived: Busy');
+    expect(sheet.textContent).not.toMatch(/Finished|Reading/);
+    await swipe('Next: Finished', 0, -50);
     expect(rotation.select).not.toHaveBeenCalled();
     rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
     await click('Finished');
@@ -365,9 +366,8 @@ describe('session rotation', () => {
   });
 
   it.each([
-    ['Park for 45m', new Date(2026, 11, 31, 16, 45)],
-    ['Park for 1h', new Date(2026, 11, 31, 17)],
-    ['Until tomorrow at 9:00', new Date(2027, 0, 1, 9)],
+    ['Park for 30m', new Date(2026, 11, 31, 16, 30)],
+    ['Park for 2h', new Date(2026, 11, 31, 18)],
   ] as const)('parks directly from parking options: %s', async (shortcut, expected) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 31, 16));
@@ -399,11 +399,10 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Custom…');
   }
 
   async function fill(label: string, value: string) {
-    const input = [...document.querySelectorAll('label')].find((el) => el.textContent.trim() === label)!.querySelector('input')!;
+    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
@@ -412,27 +411,27 @@ describe('session rotation', () => {
   it('validates shorthand and starts the duration when parking, not when opening the dialog', async () => {
     await openCustomParking('desktop');
     await fill('Duration', '1h nope');
-    expect(button('Park session', document.querySelector('form')!).hasAttribute('disabled')).toBe(true);
+    await click('Park for duration');
+    expect(rotation.act).not.toHaveBeenCalled();
     await fill('Duration', '2h15m');
     vi.setSystemTime(new Date(2026, 11, 15, 16, 5));
     await click('Park for 2h 15m');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 15, 18, 20).getTime() } });
   });
 
-  it('combines mobile duration fields and preserves them across mode changes', async () => {
+  it('keeps the mobile shorthand when returning from the calendar', async () => {
     await openCustomParking('mobile');
-    await fill('Days', '1');
-    await fill('Hours', '0');
-    await fill('Minutes', '45');
-    await click('Until');
-    await click('For');
+    await fill('Duration', '1d 45m');
+    await click('Park until a date and time');
+    expect(document.querySelector('input[aria-label="Duration"]')).toBeNull();
+    await click('Back');
     await click('Park for 1d 45m');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 16, 16, 45).getTime() } });
   });
 
   it('rejects an elapsed local time and parks until the chosen calendar day', async () => {
     await openCustomParking('mobile');
-    await click('Until');
+    await click('Park until a date and time');
     const chooseDay = async (day: string) => {
       const days = document.querySelectorAll<HTMLElement>('[role=grid] [role=button]');
       [...days].find((el) => el.textContent.trim() === day)!.click();
@@ -449,32 +448,61 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 20, 10).getTime() } });
   });
 
-  it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
+  function option(name: string) {
+    return [...document.querySelectorAll<HTMLInputElement>('label input[type=checkbox]')].find((input) => input.closest('label')!.textContent.trim() === name)!;
+  }
+
+  it.each(['mobile', 'desktop'])('keeps task and session choices across search and calendar navigation on %s', async (device) => {
     mobile.mockReturnValue(device === 'mobile');
     add('Review', 'waiting', 1);
     add('Build', 'working', 2);
-    rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
+    add('Write docs', 'working', 3, { task });
+    rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Until archived…');
-    const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
-    checkbox().click();
+    option('Build').click();
+    await fill('Find a task or session', 'write');
+    expect(option('Build')).toBeUndefined();
+    option(task.name).click();
     await tick();
-    await click('Tasks');
-    expect(checkbox().checked).toBe(false);
-    checkbox().click();
+    expect(option('Write docs').checked).toBe(true);
+    await click('Park until a date and time');
+    expect(option(task.name)).toBeUndefined();
+    button('Back').focus();
+    press('Escape');
     await tick();
-    await click('Sessions (1)');
-    expect(checkbox().checked).toBe(true);
-    expect(button('Tasks (1)')).toBeDefined();
-    expect(document.body.textContent).toContain('Unpark after archiving: 1 session and 1 task.');
-    await click('Park until archived');
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a task or session"]')!;
+    expect(search.value).toBe('write');
+    search.focus();
+    press('Escape');
+    await tick();
+    expect(search.value).toBe('');
+    expect(option('Build').checked).toBe(true);
+    await click('Park');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({
       op: 'park',
       sessionId: 'Review',
-      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: ['Build'] },
+      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: [task.id] },
     });
+  });
+
+  it('narrows a selected task to the remaining sessions when one child is unchecked', async () => {
+    add('Review', 'waiting', 1);
+    add('Build', 'working', 2, { task });
+    add('Test', 'working', 3, { task });
+    rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    await openParkingOptions();
+    option(task.name).click();
+    await tick();
+    option('Build').click();
+    await tick();
+    expect(option(task.name).indeterminate).toBe(true);
+    expect(option('Test').checked).toBe(true);
+    await click('Park');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Test'] } });
   });
 
   it('parks until another session in the same task is archived', async () => {
@@ -483,12 +511,10 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Until archived…');
-    const options = [...document.querySelectorAll('label')];
-    expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
-    options[0].click();
+    expect(option(task.name)).toBeUndefined();
+    option('Build').click();
     await tick();
-    await click('Park until archived');
+    await click('Park');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Build'] } });
   });
 
@@ -508,8 +534,7 @@ describe('session rotation', () => {
     await tick();
     expect(rotation.act).toHaveBeenCalledOnce();
     await swipe('Park for 1h', 0, -50);
-    await click('Until archived…');
-    expect(button('Park until archived').matches(':disabled')).toBe(true);
+    expect(button('Park').matches(':disabled')).toBe(true);
     expect(document.body.textContent).not.toContain(task.name);
     for (const label of ['Docs', 'Tests']) {
       const option = [...document.querySelectorAll('label')].find((el) => el.textContent?.includes(label));
@@ -517,7 +542,7 @@ describe('session rotation', () => {
       option!.click();
       await tick();
     }
-    await click('Park until archived');
+    await click('Park');
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'tasks', taskIds: ['docs', 'test'] } });
   });
 
@@ -545,7 +570,7 @@ describe('session rotation', () => {
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { users: [] } });
     add('Busy', 'done', 2);
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Busy', 0, -50);
     pointer(button('Busy'), 'pointerdown');
     await vi.advanceTimersByTimeAsync(650);
     expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: 'Busy' });
@@ -570,7 +595,7 @@ describe('session rotation', () => {
     add('Busy', 'working', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
     sessionRegistry.switchTo('Busy');
     await render();
-    await swipe('New session', 0, -50);
+    await swipe('Next parked session', 0, -50);
     await swipe('Busy', 130);
     expect(rotation.act).not.toHaveBeenCalled();
     await click('Abort and archive');
@@ -583,7 +608,7 @@ describe('session rotation', () => {
     add('Last', 'done', 1, { task: { ...task, remaining: 1 } });
     add('Unfinished', 'done', 4, { task: incompleteTask });
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Unfinished', 0, -50);
     await swipe('Detach', -130);
     expect(rotation.close).toHaveBeenCalledWith('Detach');
     await swipe('Archive one', 130);
@@ -1043,7 +1068,7 @@ describe('session rotation', () => {
     expect(queue.textContent).toMatch(position === 'top' ? /First.*Recent.*Reading/ : /Reading.*Recent.*First/);
   });
 
-  it.each(['bottom', 'top'] as const)('orders both mobile sheets with priority at the %s without changing Next', async (position) => {
+  it.each(['bottom', 'top'] as const)('orders the mobile queue with priority at the %s without changing Next', async (position) => {
     rotation.snapshot.queuePriorityPosition = position;
     add('First', 'done', 4);
     add('Second', 'done', 1);
@@ -1053,9 +1078,7 @@ describe('session rotation', () => {
     await render();
     await swipe('Next: First', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(position === 'top' ? /Reading.*Question.*Idea/ : /Idea.*Question.*Reading/);
-    await swipe('Next done session', 0, -50);
-    expect(sheet.textContent).toMatch(position === 'top' ? /First.*Second/ : /Second.*First/);
+    expect(sheet.textContent).toMatch(position === 'top' ? /First.*Second.*Reading.*Question.*Idea/ : /Idea.*Question.*Reading.*Second.*First/);
     await click('Next: First');
     expect(rotation.select).toHaveBeenCalledWith('First');
   });
@@ -1231,8 +1254,6 @@ describe('session rotation', () => {
     expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
     expect(button('Next: Finished').textContent).toContain('1 done');
     expect(button('Live overview').textContent).toContain('1');
-    await swipe('Next done session', 0, -50);
-    expect(document.body.textContent).toContain('Finished');
     await swipe('Next: Finished', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
     expect(rotation.select).not.toHaveBeenCalled();
@@ -1327,7 +1348,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Busy', 0, -50);
     button('Busy').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('Invite to chat'));
     await click('Invite to chat');

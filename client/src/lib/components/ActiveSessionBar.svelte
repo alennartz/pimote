@@ -1,5 +1,5 @@
 <script lang="ts">
-  import CircleCheck from '@lucide/svelte/icons/circle-check';
+  import Clock from '@lucide/svelte/icons/clock';
   import LoaderCircle from '@lucide/svelte/icons/loader-circle';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -25,11 +25,11 @@
   const next = $derived(queue?.next);
   let panel = $state<Panel | null>(null);
 
-  function cycleDone() {
+  function cycleParked() {
     panel = null;
-    const { done } = view.groups;
-    const index = done.findIndex((entry) => entry === view.current);
-    const target = done[index + 1] ?? done[0];
+    const { parked } = view.groups;
+    const index = parked.findIndex((entry) => entry === view.current);
+    const target = parked[index + 1] ?? parked[0];
     if (target && target !== view.current) rotation.select(target.id);
   }
 </script>
@@ -75,16 +75,16 @@
     </button>
     <button
       type="button"
-      class="text-status-connected"
-      aria-label="Next done session"
-      aria-describedby="{id}-done"
-      disabled={!view.groups.done.length}
+      class="text-muted-foreground"
+      aria-label="Next parked session"
+      aria-describedby="{id}-parked"
+      disabled={!view.groups.parked.length}
       aria-haspopup="dialog"
-      aria-expanded={panel?.kind === 'done'}
-      onclick={cycleDone}
-      {@attach rotationGesture('bar', () => (panel = { kind: 'done' }))}
+      aria-expanded={panel?.kind === 'parked'}
+      onclick={cycleParked}
+      {@attach rotationGesture('bar', () => (panel = { kind: 'parked' }))}
     >
-      <CircleCheck class="size-[17px]" /><span id="{id}-done">{view.groups.done.length}<span class="sr-only"> done. Swipe up or press Arrow Up to open the list</span></span>
+      <Clock class="size-[17px]" /><span id="{id}-parked">{view.groups.parked.length}<span class="sr-only"> parked. Swipe up or press Arrow Up to open the list</span></span>
     </button>
   </nav>
   <RotationPanel {view} bind:panel onBar />

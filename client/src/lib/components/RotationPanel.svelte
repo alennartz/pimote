@@ -14,7 +14,7 @@
   import ScheduleFollowUp from './ScheduleFollowUp.svelte';
   import RotationGroups from './RotationGroups.svelte';
   import RotationParking from './RotationParking.svelte';
-  import { toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
+  import { queuePhases, toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
   let { view, panel = $bindable(), onBar = false, queueBottomInset = 8 }: { view: View; panel: Panel | null; onBar?: boolean; queueBottomInset?: number } = $props();
   let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
@@ -23,8 +23,8 @@
   let deleteError = $state('');
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
-  const queue = $derived(panel?.kind === 'queue' || panel?.kind === 'done');
-  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'done' ? 'Done' : 'Your rotation');
+  const queue = $derived(panel?.kind === 'queue' || panel?.kind === 'parked');
+  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'parked' ? 'Parked' : 'Your rotation');
 
   $effect(() => {
     if (panel && 'id' in panel && (!target || (panel.kind === 'park' && target.row?.park))) dismiss();
@@ -120,8 +120,8 @@
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
-    <RotationGroups {view} groups={['waiting', 'draft', 'parked']} {menu} {dismiss} />
-  {:else if panel?.kind === 'done'}
+    <RotationGroups {view} groups={queuePhases} {menu} {dismiss} />
+  {:else if panel?.kind === 'parked'}
     <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} />
   {:else if target}
     {@const entry = target}
