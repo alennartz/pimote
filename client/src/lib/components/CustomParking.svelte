@@ -15,8 +15,8 @@
   let { onpark, calendar = $bindable(false) }: { onpark: (park: RotationPark) => void; calendar?: boolean } = $props();
   const control = 'bg-muted hover:bg-accent grid h-[46px] min-w-[46px] cursor-pointer place-items-center rounded-lg px-1.5 md:h-8 md:min-w-0';
   let duration = $state('');
-  let input: HTMLInputElement;
-  let calendarButton: HTMLButtonElement;
+  let input = $state<HTMLInputElement>();
+  let calendarButton = $state<HTMLButtonElement>();
   const total = $derived(parseMinutes(duration));
   const shortcut = $derived(total > 0 && Number.isFinite(new Date(Date.now() + total * 60_000).getTime()) ? parkingShortcut(total) : undefined);
 
@@ -26,14 +26,14 @@
       onpark(shortcut.park());
       return;
     }
-    input.setCustomValidity('Enter a duration, e.g. 45m or 1h 30m');
-    input.reportValidity();
+    input?.setCustomValidity('Enter a duration, e.g. 45m or 1h 30m');
+    input?.reportValidity();
   }
 
   async function back() {
     calendar = false;
     await tick();
-    calendarButton.focus();
+    calendarButton?.focus();
   }
 
   const zone = getLocalTimeZone();
@@ -80,7 +80,7 @@
         class="h-full min-w-0 flex-1 text-base outline-none md:text-[13px]"
         bind:this={input}
         bind:value={duration}
-        oninput={() => input.setCustomValidity('')}
+        oninput={(event) => event.currentTarget.setCustomValidity('')}
         spellcheck={false}
         autocomplete="off"
       />
