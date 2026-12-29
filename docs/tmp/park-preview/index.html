@@ -371,6 +371,46 @@
     .bar button {
       padding: 7px;
     }
+    .mobile #menu form {
+      gap: 7px;
+      padding: 12px 10px;
+    }
+    .mobile #menu form > svg {
+      display: none;
+    }
+    .mobile #menu form > button,
+    .mobile .bar button,
+    .mobile #park {
+      min-width: 46px;
+      min-height: 46px;
+      font-size: 15px;
+      border-radius: 9px;
+    }
+    .mobile #menu form > button {
+      flex: 0 0 auto;
+    }
+    .mobile .field {
+      min-width: 0;
+      height: 46px;
+      font-size: 16px;
+      padding: 0 0 0 8px;
+    }
+    .mobile .field button {
+      flex: 0 0 44px;
+      height: 44px;
+    }
+    .mobile #duration {
+      height: 100%;
+    }
+    .mobile form button svg {
+      width: 20px;
+      height: 20px;
+    }
+    @media (max-width: 359px) {
+      .mobile #menu form > button:nth-of-type(2) {
+        display: none;
+      }
+    }
     .mobile .bar {
       margin: 10px auto 16px;
     }
