@@ -314,7 +314,7 @@ it('gives an independently loaded child the live task goal, docs and quote conte
     expect(request).toBe('<quote>\n  <excerpt>Step</excerpt>\n</quote>\n\nWork on the assigned step.');
     expect(seen).toHaveLength(1);
     const [sections] = seen;
-    expect(sections?.['pimote-docs']).toContain('docs/shipped/markdown.md');
+    expect(sections?.output).toContain('docs/shipped/markdown.md');
     expect(sections?.['task-goal']).toEqual(goal ? expect.stringContaining(goal) : undefined);
     expect(sections?.['session-completion-criteria']).toBeUndefined();
   }

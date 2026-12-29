@@ -27,15 +27,22 @@ describe('pimote-docs prompt section', () => {
     expect(event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION]).toBe(pimoteDocsSection());
   });
 
-  it.each(['docs/shipped/markdown.md', 'docs/shipped/themes.md', 'packages/sdk/docs/themes.md'])('makes the %s guide available to every session', (guide) => {
+  it.each([
+    ['output', 'docs/shipped/markdown.md'],
+    [PIMOTE_DOCS_SECTION, 'docs/shipped/themes.md'],
+    [PIMOTE_DOCS_SECTION, 'packages/sdk/docs/themes.md'],
+  ])('routes %s to %s in every session', (name, guide) => {
     const { handlers } = setup();
     const event = { systemPromptOptions: { sections: {} as Record<string, string> } };
 
     handlers.get('before_agent_start')?.[0](event, {});
 
-    const section = event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION];
+    const section = event.systemPromptOptions.sections[name];
     const packageRoot = fileURLToPath(new URL('../../../', import.meta.url));
     expect(section).toContain(join(packageRoot, guide));
+    if (name === 'output') {
+      expect(event.systemPromptOptions.sections[PIMOTE_DOCS_SECTION]).not.toContain(guide);
+    }
   });
 
   it('lists every shipped file by absolute path with its purpose', () => {
