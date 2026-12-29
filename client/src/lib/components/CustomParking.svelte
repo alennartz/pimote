@@ -1,85 +1,117 @@
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
-  import { durationLabel, durationMinutes, parseMinutes } from './parking-duration.js';
+  import { onMount, tick } from 'svelte';
+  import type { RotationPark } from '@pimote/shared';
+  import { durationLabel, parkingShortcut, parseMinutes } from './parking-duration.js';
   import { Calendar, TimeField } from 'bits-ui';
   import { getLocalTimeZone, Time, today, toCalendarDateTime, type DateValue } from '@internationalized/date';
+  import CalendarIcon from '@lucide/svelte/icons/calendar';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import Clock from '@lucide/svelte/icons/clock';
+  import CornerDownLeft from '@lucide/svelte/icons/corner-down-left';
+  import InfinityIcon from '@lucide/svelte/icons/infinity';
   import { Button, buttonVariants } from '#lib/components/ui/button/index.js';
-  import { Input } from '#lib/components/ui/input/index.js';
-  import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
 
-  let { onpark, back, initialMinutes }: { initialMinutes: number; onpark: (at: number) => void; back: () => void } = $props();
+  let { onpark, calendar = $bindable(false) }: { onpark: (park: RotationPark) => void; calendar?: boolean } = $props();
+  const control = 'bg-muted hover:bg-accent grid h-[46px] min-w-[46px] cursor-pointer place-items-center rounded-lg px-1.5 md:h-8 md:min-w-0';
+  let duration = $state('');
+  let input: HTMLInputElement;
+  let calendarButton: HTMLButtonElement;
+  const total = $derived(parseMinutes(duration));
+  const shortcut = $derived(total > 0 && Number.isFinite(new Date(Date.now() + total * 60_000).getTime()) ? parkingShortcut(total) : undefined);
+
+  function submitDuration(event: SubmitEvent) {
+    event.preventDefault();
+    if (shortcut) {
+      onpark(shortcut.park());
+      return;
+    }
+    input.setCustomValidity('Enter a duration, e.g. 45m or 1h 30m');
+    input.reportValidity();
+  }
+
+  async function back() {
+    calendar = false;
+    await tick();
+    calendarButton.focus();
+  }
+
   const zone = getLocalTimeZone();
   const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
   let now = $state(Date.now());
-  const modes = ['For', 'Until'] as const;
-  let mode = $state<(typeof modes)[number]>('For');
   let date = $state<DateValue>(today(zone).add({ days: 1 }));
   let time = $state<Time | undefined>(new Time(9));
-  const initial = untrack(() => initialMinutes);
-  let duration = $state(durationLabel(initial));
-  let days = $state(String(Math.floor(initial / 1440)));
-  let hours = $state(String(Math.floor((initial % 1440) / 60)));
-  let minutes = $state(String(initial % 60));
-  let input = $state<HTMLInputElement | null>(null);
 
   onMount(() => {
-    input?.select();
     const timer = setInterval(() => (now = Date.now()), 15_000);
     return () => clearInterval(timer);
   });
 
-  const total = $derived(isMobileViewport() ? durationMinutes(days, hours, minutes) : parseMinutes(duration));
-
-  function returnTime(start: number) {
-    if (mode === 'For') {
-      const at = start + total * 60_000;
-      return total > 0 && Number.isFinite(new Date(at).getTime()) ? at : undefined;
-    }
+  const preview = $derived.by(() => {
     if (!time) return;
     const local = toCalendarDateTime(date, time).toDate(zone);
-    if (local.getHours() !== time.hour || local.getMinutes() !== time.minute || local.getTime() <= start) return;
+    if (local.getHours() !== time.hour || local.getMinutes() !== time.minute || local.getTime() <= now) return;
     return local.getTime();
-  }
+  });
 
-  const preview = $derived(returnTime(now));
-
-  function submit(event: SubmitEvent) {
+  function submitDate(event: SubmitEvent) {
     event.preventDefault();
     now = Date.now();
-    if (preview) onpark(preview);
+    if (preview) onpark({ kind: 'until', at: preview });
   }
 </script>
 
-<form onsubmit={submit} class="flex shrink-0 flex-col gap-3 text-sm">
-  <div class="bg-muted flex gap-1 rounded-lg p-1">
-    {#each modes as option (option)}
-      <Button
-        variant="ghost"
-        class="aria-pressed:bg-popover aria-pressed:text-foreground text-muted-foreground h-10 flex-1 aria-pressed:shadow-sm md:h-9"
-        aria-pressed={mode === option}
-        onclick={() => (mode = option)}
-      >
-        {option}
-      </Button>
+{#if !calendar}
+  <form
+    onsubmit={submitDuration}
+    class="border-border flex shrink-0 items-center gap-[7px] border-t px-2.5 py-3 text-[15px] md:gap-[5px] md:px-3 md:text-[13px] [&_svg]:size-5 md:[&_svg]:size-4"
+  >
+    <Clock class="text-muted-foreground mx-1 hidden md:block" />
+    {#each [30, 120] as minutes (minutes)}
+      {@const preset = parkingShortcut(minutes)}
+      <button type="button" class={[control, 'md:flex-1', minutes === 120 && 'max-[360px]:hidden']} aria-label={preset.label} onclick={() => onpark(preset.park())}>
+        {durationLabel(minutes)}
+      </button>
     {/each}
-  </div>
-  {#if mode === 'For'}
-    {#if isMobileViewport()}
-      <div class="flex gap-2">
-        <label class="min-w-0 flex-1">Days<Input class="mt-1 h-11" inputmode="numeric" onfocus={(event) => event.currentTarget.select()} bind:value={days} /></label>
-        <label class="min-w-0 flex-1">Hours<Input class="mt-1 h-11" inputmode="numeric" onfocus={(event) => event.currentTarget.select()} bind:value={hours} /></label>
-        <label class="min-w-0 flex-1">Minutes<Input class="mt-1 h-11" inputmode="numeric" onfocus={(event) => event.currentTarget.select()} bind:value={minutes} /></label>
-      </div>
-    {:else}
-      <div>
-        <label>Duration<Input class="mt-1 h-11" bind:ref={input} bind:value={duration} spellcheck={false} autocomplete="off" /></label>
-        <p class="text-muted-foreground mt-1.5 text-xs">Try 45m, 1h 30m or 2d. Numbers alone mean minutes.</p>
-      </div>
-    {/if}
-  {:else}
-    <Calendar.Root type="single" bind:value={date} preventDeselect minValue={today(zone)} calendarLabel="Return date" weekdayFormat="short" locale={navigator.language}>
+    <div class="bg-background focus-within:ring-ring flex h-[46px] min-w-0 flex-[3.5] items-center rounded-lg pl-2 focus-within:ring-2 md:h-8">
+      <input
+        aria-label="Duration"
+        placeholder="1h 30m"
+        class="h-full min-w-0 flex-1 text-base outline-none md:text-[13px]"
+        bind:this={input}
+        bind:value={duration}
+        oninput={() => input.setCustomValidity('')}
+        spellcheck={false}
+        autocomplete="off"
+      />
+      <button type="submit" class="text-primary grid size-11 shrink-0 cursor-pointer place-items-center md:size-8" aria-label={shortcut?.label ?? 'Park for duration'}>
+        <CornerDownLeft />
+      </button>
+    </div>
+    <button
+      type="button"
+      class={[control, 'md:w-[33px]']}
+      bind:this={calendarButton}
+      aria-label="Park until a date and time"
+      title="Park until a date and time"
+      onclick={() => (calendar = true)}
+    >
+      <CalendarIcon />
+    </button>
+    <button type="button" class={[control, 'md:w-[33px]']} aria-label="Until I unpark" title="Until I unpark" onclick={() => onpark({ kind: 'manual' })}><InfinityIcon /></button>
+  </form>
+{:else}
+  <form onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 px-4 pb-4 text-sm">
+    <Calendar.Root
+      type="single"
+      initialFocus
+      bind:value={date}
+      preventDeselect
+      minValue={today(zone)}
+      calendarLabel="Return date"
+      weekdayFormat="short"
+      locale={navigator.language}
+    >
       {#snippet children({ months, weekdays })}
         <Calendar.Header class="flex items-center justify-between">
           <Calendar.PrevButton class={buttonVariants({ variant: 'ghost', class: 'size-10' })}><ChevronLeft /></Calendar.PrevButton>
@@ -122,12 +154,12 @@
         </TimeField.Input>
       </div>
     </TimeField.Root>
-  {/if}
-  <p aria-live="polite" class={preview ? 'text-muted-foreground' : 'text-destructive'}>
-    {#if preview}Returns {format.format(preview)}{:else if mode === 'For'}Enter a duration of at least one minute.{:else}Choose a valid future date and time.{/if}
-  </p>
-  <div class="flex gap-2">
-    <Button variant="outline" class="h-12" onclick={back}><ChevronLeft /> Back</Button>
-    <Button type="submit" class="h-12 flex-1" disabled={!preview}>{mode === 'For' && preview ? `Park for ${durationLabel(total)}` : 'Park session'}</Button>
-  </div>
-</form>
+    <p aria-live="polite" class={preview ? 'text-muted-foreground' : 'text-destructive'}>
+      {#if preview}Returns {format.format(preview)}{:else}Choose a valid future date and time.{/if}
+    </p>
+    <div class="flex gap-2">
+      <Button variant="outline" class="h-12" onclick={back}><ChevronLeft /> Back</Button>
+      <Button type="submit" class="h-12 flex-1" disabled={!preview}>Park session</Button>
+    </div>
+  </form>
+{/if}
