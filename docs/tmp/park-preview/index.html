@@ -275,10 +275,28 @@
       padding: 0 6px;
     }
     .field {
-      flex: 2;
+      flex: 3.5;
       gap: 0;
       background: #191c21;
       padding-right: 1px;
+    }
+    form > button[data-icon] {
+      flex: 0 0 33px;
+    }
+    #when {
+      color-scheme: dark;
+      flex: 1;
+      background: #171a20;
+      border-radius: 6px;
+      padding: 5px 7px;
+      height: 32px;
+      font-size: 13px;
+    }
+    #dateForm button[type='submit'] {
+      background: var(--accent);
+      color: #131932;
+      font-weight: 650;
+      flex: 0 0 54px;
     }
     .field button {
       padding: 5px;
@@ -328,11 +346,17 @@
           <svg viewBox="0 0 24 24">
             <circle cx="12" cy="12" r="9" />
             <path d="M12 7v5l3 2" /></svg
-          ><button type="button">15m</button><button type="button">30m</button><button type="button">2h</button><button type="button">1d</button>
+          ><button type="button">30m</button><button type="button">2h</button>
           <div class="field">
             <input id="duration" placeholder="1h 30m" aria-label="Custom duration" /><button data-icon="enter" aria-label="Park for custom duration"></button>
           </div>
+          <button type="button" data-icon="calendar" title="Park until a date and time" aria-label="Park until a date and time"></button>
           <button type="button" data-icon="infinity" title="Until I unpark" aria-label="Until I unpark"></button>
+        </form>
+        <form id="dateForm" hidden>
+          <button type="button" data-icon="back" aria-label="Back to durations"></button>
+          <input id="when" type="datetime-local" required aria-label="Park until" />
+          <button type="submit">Park</button>
         </form>
       </section>
       <section id="result" hidden><span></span><button>Unpark</button></section>
@@ -358,6 +382,8 @@
       infinity: 'M12 12C0-5 0 29 12 12S24 29 12 12Z',
       clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
       down: 'M6 9l6 6 6-6',
+      calendar: 'M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M8 15h2',
+      back: 'M20 12H4m7-7-7 7 7 7',
     };
     function icon(key) {
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
@@ -436,7 +462,39 @@
     $('header button').onclick = () => (menu.hidden = true);
     $('.bar button:last-child').onclick = () => (menu.hidden = !menu.hidden);
     $('.bar button').onclick = () => finish('Parked for 1h');
-    document.querySelectorAll('form>button').forEach((b) => (b.onclick = () => finish(b.textContent ? 'Parked for ' + b.textContent : 'Parked until you unpark')));
+    document
+      .querySelectorAll('form:first-of-type>button:not([data-icon=calendar])')
+      .forEach((b) => (b.onclick = () => finish(b.textContent ? 'Parked for ' + b.textContent : 'Parked until you unpark')));
+    const calendar = $('[data-icon=calendar]'),
+      dateForm = $('#dateForm'),
+      when = $('#when');
+    function showDate(open) {
+      $('form').hidden = open;
+      dateForm.hidden = !open;
+      if (!open) {
+        calendar.focus();
+        return;
+      }
+      const tomorrow = new Date();
+      tomorrow.setDate(tomorrow.getDate() + 1);
+      tomorrow.setHours(9, 0, 0, 0);
+      if (!when.value) when.value = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+      when.focus();
+    }
+    calendar.onclick = () => showDate(true);
+    $('[data-icon=back]').onclick = () => showDate(false);
+    when.oninput = () => when.setCustomValidity('');
+    dateForm.onsubmit = (e) => {
+      e.preventDefault();
+      const date = new Date(when.value);
+      if (!(date.getTime() > Date.now())) {
+        when.setCustomValidity('Choose a future date and time.');
+        when.reportValidity();
+        return;
+      }
+      showDate(false);
+      finish('Parked until ' + date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+    };
     duration.oninput = () => duration.setCustomValidity('');
     $('form').onsubmit = (e) => {
       e.preventDefault();
@@ -463,7 +521,9 @@
         }),
     );
     document.onkeydown = (e) => {
-      if (e.key === 'Escape' && !query.value) menu.hidden = true;
+      if (e.key !== 'Escape') return;
+      if (!dateForm.hidden) showDate(false);
+      else if (!query.value) menu.hidden = true;
     };
   </script>
 </html>
