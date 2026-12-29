@@ -469,8 +469,15 @@ describe('session rotation', () => {
     expect(option('Write docs').checked).toBe(true);
     await click('Park until a date and time');
     expect(option(task.name)).toBeUndefined();
-    await click('Back');
-    await fill('Find a task or session', '');
+    button('Back').focus();
+    press('Escape');
+    await tick();
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a task or session"]')!;
+    expect(search.value).toBe('write');
+    search.focus();
+    press('Escape');
+    await tick();
+    expect(search.value).toBe('');
     expect(option('Build').checked).toBe(true);
     await click('Park');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({

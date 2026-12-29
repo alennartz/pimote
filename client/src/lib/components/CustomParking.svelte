@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
+  import { on } from 'svelte/events';
   import type { RotationPark } from '@pimote/shared';
   import { durationLabel, parkingShortcut, parseMinutes } from './parking-duration.js';
   import { Calendar, TimeField } from 'bits-ui';
@@ -34,6 +35,13 @@
     calendar = false;
     await tick();
     calendarButton?.focus();
+  }
+
+  function calendarKey(event: KeyboardEvent) {
+    if (event.key !== 'Escape') return;
+    event.preventDefault();
+    event.stopPropagation();
+    void back();
   }
 
   const zone = getLocalTimeZone();
@@ -98,7 +106,7 @@
     <button type="button" class={[control, 'md:w-[33px]']} aria-label="Until I unpark" title="Until I unpark" onclick={() => onpark({ kind: 'manual' })}><InfinityIcon /></button>
   </form>
 {:else}
-  <form onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 text-sm">
+  <form {@attach (form) => on(form, 'keydown', calendarKey)} onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 text-sm">
     <Calendar.Root
       type="single"
       initialFocus

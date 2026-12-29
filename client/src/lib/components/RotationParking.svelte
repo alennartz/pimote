@@ -45,6 +45,12 @@
       .join(' + '),
   );
   const search = $derived(query.trim().toLowerCase());
+  function clearSearch(event: KeyboardEvent) {
+    if (event.key !== 'Escape' || !query) return;
+    event.preventDefault();
+    event.stopPropagation();
+    query = '';
+  }
   function matches(item: { name: string; primary: string }) {
     return item.name.toLowerCase().includes(search) || item.primary.toLowerCase().includes(search);
   }
@@ -88,9 +94,12 @@
   <div class="border-border mb-1 flex min-h-0 flex-col gap-2 border-b pb-3 max-md:mb-3">
     <div class="relative shrink-0">
       <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-      <Input type="search" aria-label="Find a task or session" placeholder="Find a task or session" class="h-11 pl-9 md:h-9" bind:value={query} />
+      <Input type="search" aria-label="Find a task or session" placeholder="Find a task or session" class="h-11 pl-9 md:h-9" bind:value={query} onkeydown={clearSearch} />
     </div>
-    <div class="max-h-[min(50dvh,24rem)] min-h-11 overflow-y-auto overscroll-contain md:max-h-84">
+    <div
+      style:--rows={tasks.length + sessions.length}
+      class="h-[calc(var(--rows)*2.75rem)] max-h-[min(50dvh,24rem)] min-h-11 overflow-y-auto overscroll-contain md:h-[calc(var(--rows)*2.25rem)] md:max-h-84"
+    >
       {#each tasks as task (task.id)}
         {@const children = groups.get(task.id) ?? []}
         {@const visible = matches(task) ? children : children.filter(matches)}
@@ -117,7 +126,9 @@
       {#if !tasks.some(matches) && !sessions.some(matches)}<p class="text-muted-foreground p-2 text-center">No matches</p>{/if}
     </div>
     <div class="flex shrink-0 items-center justify-between gap-2">
-      <span class="text-muted-foreground text-sm" aria-live="polite">{summary ? `Until archived: ${summary}` : 'Until all selected are archived'}</span>
+      <span class="text-muted-foreground text-sm" aria-live="polite">
+        Until all selected are archived{#if summary}<span class="block text-xs">{summary}</span>{/if}
+      </span>
       <Button class="h-12 px-6 md:h-9" disabled={!dependencies} onclick={() => dependencies && park(dependencies)}>Park</Button>
     </div>
   </div>
