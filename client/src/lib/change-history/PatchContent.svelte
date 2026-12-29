@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shouldAddQuote } from '#lib/quote-shortcuts.js';
   import { tick, untrack } from 'svelte';
   import { MessageSquareQuote, Quote, X } from '@lucide/svelte';
   import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
@@ -106,7 +107,7 @@
   function editorKeydown(event: KeyboardEvent): void {
     if (event.isComposing) return;
     if (event.key === 'Escape') clearQuote();
-    else if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) addToReply();
+    else if (shouldAddQuote(event)) addToReply();
     else return;
     event.preventDefault();
     event.stopPropagation();

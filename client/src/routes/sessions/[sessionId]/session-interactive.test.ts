@@ -202,7 +202,15 @@ it.each([false, true])('collects, revisits and annotates passages and keeps the 
   await click('Cancel');
   expect(comment.isConnected).toBe(false);
   expect(root.draftText).toBe('My main reply');
-  await addQuote(passage, 'Why twice?');
+  const note = await select(passage);
+  await edit('Comment on quote', 'Why twice?');
+  const enter = (shiftKey: boolean) => note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', shiftKey, bubbles: true, cancelable: true }));
+  expect(enter(true)).toBe(true);
+  expect(enter(false)).toBe(mobile);
+  if (mobile) {
+    note.form!.requestSubmit();
+  }
+  await tick();
   expect(control('A & B')?.getAttribute('aria-expanded')).toBe('false');
   expect(document.activeElement).not.toBe(composer());
   await click('A & B');

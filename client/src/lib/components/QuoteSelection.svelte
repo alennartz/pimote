@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { shouldAddQuote } from '#lib/quote-shortcuts.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Quote from '@lucide/svelte/icons/quote';
   import { MAX_QUOTE_LENGTH, passageChip, type ReplyChip } from '#lib/rich/interactive/replies.js';
@@ -125,7 +126,7 @@
     event.stopPropagation();
     if (event.isComposing || adding) return;
     if (event.key === 'Escape') draft = undefined;
-    else if (event.ctrlKey || event.metaKey) void attach();
+    else if (event.target instanceof HTMLTextAreaElement && shouldAddQuote(event)) void attach();
     else return;
     event.preventDefault();
   }
