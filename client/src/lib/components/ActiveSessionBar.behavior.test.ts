@@ -155,21 +155,21 @@ describe('session rotation', () => {
     expect(rotation.select).not.toHaveBeenCalled();
   });
 
-  it('cycles through Done, skips parked sessions and returns to priority work on a center tap', async () => {
+  it('cycles through parked sessions and returns to priority work on a center tap', async () => {
     add('Review', 'waiting', 1);
-    add('First', 'done', 10);
-    add('Later', 'done', 8, { park: { kind: 'manual' } });
-    add('Second', 'done', 5);
-    add('Third', 'done', 2);
+    add('First', 'done', 10, { park: { kind: 'manual' } });
+    add('Ready', 'done', 8);
+    add('Second', 'waiting', 5, { park: { kind: 'manual' } });
+    add('Third', 'draft', 2, { park: { kind: 'manual' } });
     sessionRegistry.switchTo('Review');
     await render();
     for (const name of ['First', 'Second', 'Third', 'First']) {
       rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
-      await click('Next done session');
+      await click('Next parked session');
       expect(rotation.select).toHaveBeenLastCalledWith(name);
     }
-    await click('Next: Second');
-    expect(rotation.select).toHaveBeenLastCalledWith('Second');
+    await click('Next: Ready');
+    expect(rotation.select).toHaveBeenLastCalledWith('Ready');
   });
 
   it('opens a finished review ahead of a draft', async () => {
@@ -187,18 +187,19 @@ describe('session rotation', () => {
     add('Oldest', 'waiting', 12);
     add('Finished', 'done', 1);
     add('Busy', 'working', 4);
-    add('Later', 'waiting', 30, { park: { kind: 'manual' } });
+    add('Later', 'waiting', 30, { park: { kind: 'sessions', sessionIds: ['Busy'] } });
     sessionRegistry.switchTo('Reading');
     await render();
     expect(button('Next: Finished').textContent).toMatch(/1m.*1 done.*Finished/);
     await swipe('Next: Finished', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(/Later.*Recent.*Oldest.*Reading/);
-    expect(sheet.textContent).not.toMatch(/Finished|Busy/);
+    expect(sheet.textContent).toMatch(/Recent.*Oldest.*Reading.*Finished/);
+    expect(sheet.textContent).not.toMatch(/Later|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
-    await swipe('Next done session', 0, -50);
-    expect(document.body.textContent).toContain('Finished');
-    expect(document.body.textContent).not.toContain('Busy');
+    await swipe('Next parked session', 0, -50);
+    expect(sheet.textContent).toContain('Until archived: Busy');
+    expect(sheet.textContent).not.toMatch(/Finished|Reading/);
+    await swipe('Next: Finished', 0, -50);
     expect(rotation.select).not.toHaveBeenCalled();
     rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
     await click('Finished');
@@ -545,7 +546,7 @@ describe('session rotation', () => {
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { users: [] } });
     add('Busy', 'done', 2);
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Busy', 0, -50);
     pointer(button('Busy'), 'pointerdown');
     await vi.advanceTimersByTimeAsync(650);
     expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: 'Busy' });
@@ -570,7 +571,7 @@ describe('session rotation', () => {
     add('Busy', 'working', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
     sessionRegistry.switchTo('Busy');
     await render();
-    await swipe('New session', 0, -50);
+    await swipe('Next parked session', 0, -50);
     await swipe('Busy', 130);
     expect(rotation.act).not.toHaveBeenCalled();
     await click('Abort and archive');
@@ -583,7 +584,7 @@ describe('session rotation', () => {
     add('Last', 'done', 1, { task: { ...task, remaining: 1 } });
     add('Unfinished', 'done', 4, { task: incompleteTask });
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Unfinished', 0, -50);
     await swipe('Detach', -130);
     expect(rotation.close).toHaveBeenCalledWith('Detach');
     await swipe('Archive one', 130);
@@ -1043,7 +1044,7 @@ describe('session rotation', () => {
     expect(queue.textContent).toMatch(position === 'top' ? /First.*Recent.*Reading/ : /Reading.*Recent.*First/);
   });
 
-  it.each(['bottom', 'top'] as const)('orders both mobile sheets with priority at the %s without changing Next', async (position) => {
+  it.each(['bottom', 'top'] as const)('orders the mobile queue with priority at the %s without changing Next', async (position) => {
     rotation.snapshot.queuePriorityPosition = position;
     add('First', 'done', 4);
     add('Second', 'done', 1);
@@ -1053,9 +1054,7 @@ describe('session rotation', () => {
     await render();
     await swipe('Next: First', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(position === 'top' ? /Reading.*Question.*Idea/ : /Idea.*Question.*Reading/);
-    await swipe('Next done session', 0, -50);
-    expect(sheet.textContent).toMatch(position === 'top' ? /First.*Second/ : /Second.*First/);
+    expect(sheet.textContent).toMatch(position === 'top' ? /First.*Second.*Reading.*Question.*Idea/ : /Idea.*Question.*Reading.*Second.*First/);
     await click('Next: First');
     expect(rotation.select).toHaveBeenCalledWith('First');
   });
@@ -1231,8 +1230,6 @@ describe('session rotation', () => {
     expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
     expect(button('Next: Finished').textContent).toContain('1 done');
     expect(button('Live overview').textContent).toContain('1');
-    await swipe('Next done session', 0, -50);
-    expect(document.body.textContent).toContain('Finished');
     await swipe('Next: Finished', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
     expect(rotation.select).not.toHaveBeenCalled();
@@ -1327,7 +1324,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 2);
     sessionRegistry.switchTo('Review');
     await render();
-    await swipe('Next done session', 0, -50);
+    await swipe('Next: Busy', 0, -50);
     button('Busy').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('Invite to chat'));
     await click('Invite to chat');

@@ -30,7 +30,7 @@ export const groupStatus = {
   draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
 };
 
-export type Panel = { kind: 'queue' | 'done' } | { kind: 'park' | 'actions'; id: string; anchor?: MenuAnchor };
+export type Panel = { kind: 'queue' | 'parked' } | { kind: 'park' | 'actions'; id: string; anchor?: MenuAnchor };
 export interface Entry {
   id: string;
   name: string;

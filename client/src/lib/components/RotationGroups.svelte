@@ -21,7 +21,7 @@
     dismiss,
   }: {
     view: View;
-    groups: Group[];
+    groups: readonly Group[];
     menu: (entry: Entry, anchor: MenuAnchor) => void;
     dismiss?: () => void;
   } = $props();
@@ -86,7 +86,7 @@
       {/if}
       <span class="min-w-0 flex-1">
         <span class="block truncate font-medium">{entry.name}</span>
-        <span class="text-muted-foreground mt-0.5 block truncate text-xs">{entry.subtitle}</span>
+        <span class="text-muted-foreground mt-0.5 block text-xs {!desktop && group === 'parked' ? 'wrap-anywhere' : 'truncate'}">{entry.subtitle}</span>
       </span>
       {#if entry.row?.locked}<Lock class="text-muted-foreground size-3.5" />{/if}
       {#if entry.row}
