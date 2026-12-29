@@ -38,6 +38,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+          cache: gradle
       - name: Install Android SDKs
         run: |
           source mobile/android/versions.env
@@ -53,8 +54,20 @@ jobs:
         env:
           BASE: ${{ steps.version.outputs.base }}
         run: |
-          ./gradlew --no-daemon --no-build-cache -PplayVersionBase="$BASE" \
-            :protocol:test testDebugUnitTest lintDebug :app:bundleRelease :wear:bundleRelease
+          set -o pipefail
+          log="$RUNNER_TEMP/android-build.log"
+          for delay in 30 90 0; do
+            if ./gradlew --no-daemon --no-build-cache -PplayVersionBase="$BASE" \
+              :protocol:test testDebugUnitTest lintDebug :app:bundleRelease :wear:bundleRelease \
+              2>&1 | tee "$log"; then
+              break
+            fi
+            if (( delay == 0 )) || ! grep -Eq 'Could not (GET|HEAD) .*Received status code (429|50[0234]) from server' "$log"; then
+              exit 1
+            fi
+            echo "::warning::Dependency download failed; retrying in ${delay}s"
+            sleep "$delay"
+          done
           mkdir bundles
           cp app/build/outputs/bundle/release/app-release.aab bundles/phone.aab
           cp wear/build/outputs/bundle/release/wear-release.aab bundles/watch.aab
