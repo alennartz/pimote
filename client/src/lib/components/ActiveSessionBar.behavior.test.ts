@@ -366,9 +366,8 @@ describe('session rotation', () => {
   });
 
   it.each([
-    ['Park for 45m', new Date(2026, 11, 31, 16, 45)],
-    ['Park for 1h', new Date(2026, 11, 31, 17)],
-    ['Until tomorrow at 9:00', new Date(2027, 0, 1, 9)],
+    ['Park for 30m', new Date(2026, 11, 31, 16, 30)],
+    ['Park for 2h', new Date(2026, 11, 31, 18)],
   ] as const)('parks directly from parking options: %s', async (shortcut, expected) => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 31, 16));
@@ -400,11 +399,10 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Custom…');
   }
 
   async function fill(label: string, value: string) {
-    const input = [...document.querySelectorAll('label')].find((el) => el.textContent.trim() === label)!.querySelector('input')!;
+    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
     input.value = value;
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
@@ -413,27 +411,27 @@ describe('session rotation', () => {
   it('validates shorthand and starts the duration when parking, not when opening the dialog', async () => {
     await openCustomParking('desktop');
     await fill('Duration', '1h nope');
-    expect(button('Park session', document.querySelector('form')!).hasAttribute('disabled')).toBe(true);
+    await click('Park for duration');
+    expect(rotation.act).not.toHaveBeenCalled();
     await fill('Duration', '2h15m');
     vi.setSystemTime(new Date(2026, 11, 15, 16, 5));
     await click('Park for 2h 15m');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 15, 18, 20).getTime() } });
   });
 
-  it('combines mobile duration fields and preserves them across mode changes', async () => {
+  it('keeps the mobile shorthand when returning from the calendar', async () => {
     await openCustomParking('mobile');
-    await fill('Days', '1');
-    await fill('Hours', '0');
-    await fill('Minutes', '45');
-    await click('Until');
-    await click('For');
+    await fill('Duration', '1d 45m');
+    await click('Park until a date and time');
+    expect(document.querySelector('input[aria-label="Duration"]')).toBeNull();
+    await click('Back');
     await click('Park for 1d 45m');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 16, 16, 45).getTime() } });
   });
 
   it('rejects an elapsed local time and parks until the chosen calendar day', async () => {
     await openCustomParking('mobile');
-    await click('Until');
+    await click('Park until a date and time');
     const chooseDay = async (day: string) => {
       const days = document.querySelectorAll<HTMLElement>('[role=grid] [role=button]');
       [...days].find((el) => el.textContent.trim() === day)!.click();
@@ -450,32 +448,54 @@ describe('session rotation', () => {
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 20, 10).getTime() } });
   });
 
-  it.each(['mobile', 'desktop'])('keeps independent session and task selections when switching tabs on %s', async (device) => {
+  function option(name: string) {
+    return [...document.querySelectorAll<HTMLInputElement>('label input[type=checkbox]')].find((input) => input.closest('label')!.textContent.trim() === name)!;
+  }
+
+  it.each(['mobile', 'desktop'])('keeps task and session choices across search and calendar navigation on %s', async (device) => {
     mobile.mockReturnValue(device === 'mobile');
     add('Review', 'waiting', 1);
     add('Build', 'working', 2);
-    rotation.snapshot.tasks = [{ id: 'Build', name: 'Docs', primary: '/repo', path: '/docs' }];
+    add('Write docs', 'working', 3, { task });
+    rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Until archived…');
-    const checkbox = () => document.querySelector<HTMLInputElement>('label input[type=checkbox]')!;
-    checkbox().click();
+    option('Build').click();
+    await fill('Find a task or session', 'write');
+    expect(option('Build')).toBeUndefined();
+    option(task.name).click();
     await tick();
-    await click('Tasks');
-    expect(checkbox().checked).toBe(false);
-    checkbox().click();
-    await tick();
-    await click('Sessions (1)');
-    expect(checkbox().checked).toBe(true);
-    expect(button('Tasks (1)')).toBeDefined();
-    expect(document.body.textContent).toContain('Unpark after archiving: 1 session and 1 task.');
-    await click('Park until archived');
+    expect(option('Write docs').checked).toBe(true);
+    await click('Park until a date and time');
+    expect(option(task.name)).toBeUndefined();
+    await click('Back');
+    await fill('Find a task or session', '');
+    expect(option('Build').checked).toBe(true);
+    await click('Park');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({
       op: 'park',
       sessionId: 'Review',
-      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: ['Build'] },
+      park: { kind: 'mixed', sessionIds: ['Build'], taskIds: [task.id] },
     });
+  });
+
+  it('narrows a selected task to the remaining sessions when one child is unchecked', async () => {
+    add('Review', 'waiting', 1);
+    add('Build', 'working', 2, { task });
+    add('Test', 'working', 3, { task });
+    rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
+    sessionRegistry.switchTo('Review');
+    await render(SessionRotationControls);
+    await openParkingOptions();
+    option(task.name).click();
+    await tick();
+    option('Build').click();
+    await tick();
+    expect(option(task.name).indeterminate).toBe(true);
+    expect(option('Test').checked).toBe(true);
+    await click('Park');
+    expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Test'] } });
   });
 
   it('parks until another session in the same task is archived', async () => {
@@ -484,12 +504,10 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
     await openParkingOptions();
-    await click('Until archived…');
-    const options = [...document.querySelectorAll('label')];
-    expect(options.map((label) => label.textContent)).toEqual([expect.stringContaining('Build')]);
-    options[0].click();
+    expect(option(task.name)).toBeUndefined();
+    option('Build').click();
     await tick();
-    await click('Park until archived');
+    await click('Park');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'sessions', sessionIds: ['Build'] } });
   });
 
@@ -509,8 +527,7 @@ describe('session rotation', () => {
     await tick();
     expect(rotation.act).toHaveBeenCalledOnce();
     await swipe('Park for 1h', 0, -50);
-    await click('Until archived…');
-    expect(button('Park until archived').matches(':disabled')).toBe(true);
+    expect(button('Park').matches(':disabled')).toBe(true);
     expect(document.body.textContent).not.toContain(task.name);
     for (const label of ['Docs', 'Tests']) {
       const option = [...document.querySelectorAll('label')].find((el) => el.textContent?.includes(label));
@@ -518,7 +535,7 @@ describe('session rotation', () => {
       option!.click();
       await tick();
     }
-    await click('Park until archived');
+    await click('Park');
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'park', sessionId: 'Review', park: { kind: 'tasks', taskIds: ['docs', 'test'] } });
   });
 

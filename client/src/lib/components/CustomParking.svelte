@@ -62,10 +62,7 @@
 </script>
 
 {#if !calendar}
-  <form
-    onsubmit={submitDuration}
-    class="border-border flex shrink-0 items-center gap-[7px] border-t px-2.5 py-3 text-[15px] md:gap-[5px] md:px-3 md:text-[13px] [&_svg]:size-5 md:[&_svg]:size-4"
-  >
+  <form onsubmit={submitDuration} class="flex shrink-0 items-center gap-[7px] text-[15px] md:gap-[5px] md:text-[13px] [&_svg]:size-5 md:[&_svg]:size-4">
     <Clock class="text-muted-foreground mx-1 hidden md:block" />
     {#each [30, 120] as minutes (minutes)}
       {@const preset = parkingShortcut(minutes)}
@@ -101,7 +98,7 @@
     <button type="button" class={[control, 'md:w-[33px]']} aria-label="Until I unpark" title="Until I unpark" onclick={() => onpark({ kind: 'manual' })}><InfinityIcon /></button>
   </form>
 {:else}
-  <form onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 px-4 pb-4 text-sm">
+  <form onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 text-sm">
     <Calendar.Root
       type="single"
       initialFocus
