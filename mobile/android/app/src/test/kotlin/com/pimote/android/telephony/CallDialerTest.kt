@@ -320,7 +320,7 @@ class CallDialerTest {
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
-        assertTrue(calls.dialer.currentCall!!.showScreenOnStart)
+        assertTrue(calls.dialer.currentCall!!.launchScreenFromService)
         assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()

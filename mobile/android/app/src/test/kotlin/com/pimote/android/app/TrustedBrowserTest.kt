@@ -91,7 +91,7 @@ class TrustedBrowserTest {
         val main = shadowOf(Looper.getMainLooper())
         activity.lifecycleScope.async { activity.openTrustedWebActivity(Uri.parse("$origin/sessions/test"), server = config) }
         main.idle()
-        assertEquals("$origin/sessions/test", shadowOf(app).nextStartedActivity.dataString)
+        assertEquals("$origin/sessions/test?pimoteAndroid=1", shadowOf(app).nextStartedActivity.dataString)
         callback.onNavigationEvent(CustomTabsCallback.TAB_SHOWN, null)
         callback.onNavigationEvent(CustomTabsCallback.NAVIGATION_FINISHED, null)
         callback.onRelationshipValidationResult(CustomTabsService.RELATION_USE_AS_ORIGIN, Uri.parse("https://other.example"), true, null)

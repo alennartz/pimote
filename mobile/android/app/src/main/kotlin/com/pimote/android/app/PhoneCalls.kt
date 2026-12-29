@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.lifecycle.Lifecycle
 import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.CallEndReason
+import com.pimote.android.call.CallForegroundService
 import com.pimote.android.call.CallState
 import com.pimote.android.call.SessionTarget
 import com.pimote.android.net.WsState
@@ -161,7 +162,12 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
                 !activity.isFinishing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                     authorized() && source.ws.state.value == WsState.Connected && latest.voiceSupported == true && latest.hasTarget()
             }
-            return if (placed) null else "start_failed"
+            if (!placed) return "start_failed"
+            // Launch while the tap activity is foreground, before it finishes. A service
+            // alone cannot reliably bring the call screen forward on modern Android.
+            val call = dialer.currentCall ?: return null
+            if (!call.fromCar) activity.startActivity(CallForegroundService.inCallIntent(activity, call))
+            return null
         }
     }
 }

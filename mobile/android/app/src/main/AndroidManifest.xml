@@ -7,6 +7,7 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <!-- API 34+: required to run the ongoing-call foreground service of type phoneCall. -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_PHONE_CALL" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
     <!-- API 33+: runtime-prompted through the phone bridge so the call notification can post. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Enables the call notification's fullScreenIntent fallback so the in-call screen
@@ -153,7 +154,7 @@
         <service
             android:name="com.pimote.android.call.CallForegroundService"
             android:exported="false"
-            android:foregroundServiceType="phoneCall" />
+            android:foregroundServiceType="phoneCall|microphone" />
 
         <meta-data
             android:name="androidx.car.app.theme"

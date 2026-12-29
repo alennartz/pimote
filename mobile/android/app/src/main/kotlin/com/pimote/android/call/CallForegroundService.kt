@@ -59,12 +59,15 @@ class CallForegroundService : Service() {
         ensureChannel(notifications)
         val notification = buildNotification(call, callNotificationStatusText(controller.state.value), call.displayName)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL)
+            val microphone = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && call.fromWeb) {
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+            } else 0
+            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_PHONE_CALL or microphone)
         } else {
             startForeground(NOTIFICATION_ID, notification)
         }
-        if (call.showScreenOnStart) {
-            runCatching { startActivity(inCallIntent(call)) }
+        if (call.launchScreenFromService) {
+            runCatching { startActivity(inCallIntent(this, call)) }
                 .onFailure { L.w("Call", "Could not open call screen", it) }
         }
 
@@ -85,13 +88,9 @@ class CallForegroundService : Service() {
         }
     }
 
-    private fun inCallIntent(call: CallPresentation) = Intent(this, InCallActivity::class.java)
-        .putExtra(EXTRA_CALL_ID, call.id)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-
     private fun buildNotification(call: CallPresentation, statusText: String, displayName: String): Notification {
         val caller = Person.Builder().setName(displayName).setImportant(true).build()
-        val contentIntent = PendingIntent.getActivity(this, call.id.hashCode(), inCallIntent(call), PendingIntent.FLAG_IMMUTABLE)
+        val contentIntent = PendingIntent.getActivity(this, call.id.hashCode(), inCallIntent(this, call), PendingIntent.FLAG_IMMUTABLE)
         val hangUpIntent = PendingIntent.getService(
             this,
             call.id.hashCode(),
@@ -103,7 +102,7 @@ class CallForegroundService : Service() {
             .setContentTitle(displayName)
             .setContentText(statusText)
             .setContentIntent(contentIntent)
-            .apply { if (call.showScreenOnStart) setFullScreenIntent(contentIntent, true) }
+            .apply { if (call.launchScreenFromService) setFullScreenIntent(contentIntent, true) }
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setCategory(NotificationCompat.CATEGORY_CALL)
@@ -136,6 +135,10 @@ class CallForegroundService : Service() {
         private const val NOTIFICATION_ID = 0xCA11
         private const val ACTION_HANGUP = "com.pimote.android.call.action.HANGUP"
         private const val EXTRA_CALL_ID = "callId"
+
+        internal fun inCallIntent(context: Context, call: CallPresentation) = Intent(context, InCallActivity::class.java)
+            .putExtra(EXTRA_CALL_ID, call.id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
 
         fun start(context: Context) {
             context.startForegroundService(Intent(context, CallForegroundService::class.java))

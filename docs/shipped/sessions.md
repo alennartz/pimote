@@ -106,7 +106,7 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 ## Voice calls
 
-To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. In the Android app, when **Settings → This phone** is available, these same controls start native calls. Calls continue while the phone is locked. Tap the ongoing notification for Android controls. You can also use **Drive** or the first row in Android Auto.
+To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. In the Android app, these controls open the native call screen unless Android Auto is handling the call. Lock the phone or go back to the transcript without hanging up. Tap the ongoing notification to return to the call. If the app can’t reach Android, reopen Pimote and check **Settings → This phone**. You can also use **Drive** or the first row in Android Auto.
 
 The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with the first ready session in your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Only that session’s updates come through. If nothing is ready, the interpreter waits. When you move on, you get the next session’s current state rather than every update you missed.
 

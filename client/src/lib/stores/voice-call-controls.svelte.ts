@@ -24,6 +24,10 @@ export class VoiceCallControls {
 
   private async start(sessionId: string | null): Promise<void> {
     if (!phone.connected) {
+      if (phone.requiresNativeCall) {
+        this.state = { ...this.state, lastError: 'phone_unreachable' };
+        return;
+      }
       return sessionId === null ? this.browser.startInterpreterCall() : this.browser.startCall(sessionId);
     }
     if (this.state.phase !== 'idle') {
@@ -44,7 +48,7 @@ export class VoiceCallControls {
   }
 
   dismissError(): void {
-    if (phone.connected && this.browser.state.phase === 'idle') {
+    if ((phone.connected || phone.requiresNativeCall) && this.browser.state.phase === 'idle') {
       this.state = { ...this.state, lastError: null };
     } else {
       this.browser.state.lastError = null;
