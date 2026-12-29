@@ -90,7 +90,7 @@
       padding: 6px 0 28px;
     }
     .preview {
-      width: 414px;
+      width: 440px;
     }
     .mobile {
       width: min(390px, 100vw);
@@ -283,20 +283,83 @@
     form > button[data-icon] {
       flex: 0 0 33px;
     }
-    #when {
-      color-scheme: dark;
-      flex: 1;
-      background: #171a20;
-      border-radius: 6px;
-      padding: 5px 7px;
-      height: 32px;
-      font-size: 13px;
+    #dateForm {
+      display: block;
+      padding: 0 16px 16px;
+      color: inherit;
+      border: none;
     }
-    #dateForm button[type='submit'] {
+    #dateForm header {
+      padding: 12px 0;
+    }
+    .month,
+    .time,
+    .actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .month button {
+      width: 40px;
+      height: 40px;
+    }
+    #days {
+      display: grid;
+      grid-template-columns: repeat(7, 1fr);
+      text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    #days span {
+      line-height: 28px;
+      color: var(--muted);
+      font-size: 12px;
+    }
+    #days button {
+      margin: auto;
+      width: 100%;
+      max-width: 44px;
+      height: 36px;
+      border-radius: 8px;
+    }
+    .mobile #days button {
+      height: 40px;
+    }
+    #days [aria-current] {
+      box-shadow: inset 0 0 0 1px #555b67;
+    }
+    #days [aria-pressed='true'],
+    .actions button[type='submit'] {
       background: var(--accent);
       color: #131932;
-      font-weight: 650;
-      flex: 0 0 54px;
+    }
+    .time {
+      margin-top: 12px;
+    }
+    #when {
+      color-scheme: dark;
+      width: auto;
+      border: 1px solid #444952;
+      border-radius: 8px;
+      padding: 0 12px;
+      height: 44px;
+      font-size: 16px;
+    }
+    #returns {
+      text-align: left;
+      margin: 12px 0;
+    }
+    #returns.invalid {
+      color: #ff9696;
+    }
+    .actions button {
+      height: 48px;
+      border: 1px solid #444952;
+      padding: 0 16px;
+      font-weight: 550;
+    }
+    .actions button[type='submit'] {
+      flex: 1;
     }
     .field button {
       padding: 5px;
@@ -353,10 +416,22 @@
           <button type="button" data-icon="calendar" title="Park until a date and time" aria-label="Park until a date and time"></button>
           <button type="button" data-icon="infinity" title="Until I unpark" aria-label="Until I unpark"></button>
         </form>
-        <form id="dateForm" hidden>
-          <button type="button" data-icon="back" aria-label="Back to durations"></button>
-          <input id="when" type="datetime-local" required aria-label="Park until" />
-          <button type="submit">Park</button>
+      </section>
+      <section id="datePage" hidden>
+        <form id="dateForm">
+          <header>Park session<button type="button" data-icon="close" aria-label="Close"></button></header>
+          <div class="month">
+            <button type="button" data-icon="prev" aria-label="Previous month"></button><span aria-live="polite"></span
+            ><button type="button" data-icon="next" aria-label="Next month"></button>
+          </div>
+          <div id="days" role="group" aria-label="Return date"></div>
+          <div class="time"><label for="when">Local time</label><input id="when" type="time" value="09:00" required /></div>
+          <p id="returns" aria-live="polite"></p>
+          <div class="actions">
+            <button type="button" id="back">
+              <svg viewBox="0 0 24 24"><path d="m15 6-6 6 6 6" /></svg>Back</button
+            ><button type="submit">Park session</button>
+          </div>
         </form>
       </section>
       <section id="result" hidden><span></span><button>Unpark</button></section>
@@ -383,7 +458,8 @@
       clock: 'M21 12a9 9 0 1 1-18 0 9 9 0 1 1 18 0M12 7v5l3 2',
       down: 'M6 9l6 6 6-6',
       calendar: 'M3 5h18v16H3z M7 3v4 M17 3v4 M3 10h18 M8 15h2',
-      back: 'M20 12H4m7-7-7 7 7 7',
+      prev: 'm15 6-6 6 6 6',
+      next: 'm9 6 6 6-6 6',
     };
     function icon(key) {
       return `<svg viewBox="0 0 24 24" aria-hidden="true"><path d="${icons[key]}"/></svg>`;
@@ -448,6 +524,7 @@
     query.oninput = render;
     render();
     function finish(message) {
+      datePage.hidden = true;
       menu.hidden = true;
       result.hidden = false;
       $('#result span').textContent = message;
@@ -460,40 +537,94 @@
       $('.bar').hidden = false;
     };
     $('header button').onclick = () => (menu.hidden = true);
-    $('.bar button:last-child').onclick = () => (menu.hidden = !menu.hidden);
+    $('.bar button:last-child').onclick = () => {
+      if (!datePage.hidden) datePage.hidden = true;
+      else menu.hidden = !menu.hidden;
+    };
     $('.bar button').onclick = () => finish('Parked for 1h');
     document
-      .querySelectorAll('form:first-of-type>button:not([data-icon=calendar])')
+      .querySelectorAll('#menu form>button:not([data-icon=calendar])')
       .forEach((b) => (b.onclick = () => finish(b.textContent ? 'Parked for ' + b.textContent : 'Parked until you unpark')));
     const calendar = $('[data-icon=calendar]'),
       dateForm = $('#dateForm'),
       when = $('#when');
+    const datePage = $('#datePage'),
+      days = $('#days'),
+      returns = $('#returns');
+    const today = new Date();
+    today.setHours(0, 0, 0, 0);
+    let chosen = new Date(today);
+    chosen.setDate(chosen.getDate() + 1);
+    const month = new Date(chosen.getFullYear(), chosen.getMonth(), 1);
+    const format = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+    function updateTime() {
+      const [hour, minute] = when.value.split(':').map(Number);
+      const date = new Date(chosen);
+      date.setHours(hour, minute, 0, 0);
+      const valid = date > Date.now() && date.getHours() === hour && date.getMinutes() === minute;
+      returns.textContent = valid ? 'Returns ' + format.format(date) : 'Choose a valid future date and time.';
+      returns.classList.toggle('invalid', !valid);
+      $('.actions button[type=submit]').disabled = !valid;
+      return valid ? date : null;
+    }
+    function drawMonth() {
+      $('.month span').textContent = month.toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+      $('[data-icon=prev]').disabled = month <= today;
+      days.replaceChildren();
+      const locale = new Intl.Locale(navigator.language);
+      const start = (locale.getWeekInfo?.()?.firstDay ?? locale.weekInfo?.firstDay ?? 7) % 7;
+      for (let i = 0; i < 7; i++) {
+        const day = document.createElement('span');
+        day.textContent = new Date(2023, 0, 1 + start + i).toLocaleDateString(undefined, { weekday: 'short' });
+        days.append(day);
+      }
+      for (let n = 1; n <= 31; n++) {
+        const date = new Date(month.getFullYear(), month.getMonth(), n);
+        if (date.getMonth() !== month.getMonth()) break;
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.textContent = n;
+        if (n === 1) button.style.gridColumnStart = 1 + ((date.getDay() - start + 7) % 7);
+        button.disabled = date < today;
+        if (+date === +today) button.setAttribute('aria-current', 'date');
+        button.setAttribute('aria-label', date.toLocaleDateString(undefined, { dateStyle: 'full' }));
+        button.setAttribute('aria-pressed', +date === +chosen);
+        button.onclick = () => {
+          chosen = date;
+          days.querySelector('[aria-pressed=true]')?.setAttribute('aria-pressed', 'false');
+          button.setAttribute('aria-pressed', 'true');
+          updateTime();
+        };
+        days.append(button);
+      }
+      updateTime();
+    }
     function showDate(open) {
-      $('form').hidden = open;
-      dateForm.hidden = !open;
+      menu.hidden = open;
+      datePage.hidden = !open;
       if (!open) {
         calendar.focus();
         return;
       }
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      tomorrow.setHours(9, 0, 0, 0);
-      if (!when.value) when.value = new Date(tomorrow.getTime() - tomorrow.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
-      when.focus();
+      drawMonth();
+      $('#days [aria-pressed=true]')?.focus({ preventScroll: true });
     }
     calendar.onclick = () => showDate(true);
-    $('[data-icon=back]').onclick = () => showDate(false);
-    when.oninput = () => when.setCustomValidity('');
+    $('#back').onclick = () => showDate(false);
+    $('#dateForm header button').onclick = () => (datePage.hidden = true);
+    $('[data-icon=prev]').onclick = () => {
+      month.setMonth(month.getMonth() - 1);
+      drawMonth();
+    };
+    $('[data-icon=next]').onclick = () => {
+      month.setMonth(month.getMonth() + 1);
+      drawMonth();
+    };
+    when.oninput = updateTime;
     dateForm.onsubmit = (e) => {
       e.preventDefault();
-      const date = new Date(when.value);
-      if (!(date.getTime() > Date.now())) {
-        when.setCustomValidity('Choose a future date and time.');
-        when.reportValidity();
-        return;
-      }
-      showDate(false);
-      finish('Parked until ' + date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' }));
+      const date = updateTime();
+      if (date) finish('Parked until ' + format.format(date));
     };
     duration.oninput = () => duration.setCustomValidity('');
     $('form').onsubmit = (e) => {
@@ -507,7 +638,7 @@
       finish('Parked for ' + v + (/^\d+$/.test(v) ? 'm' : ''));
     };
     function fit() {
-      preview.style.zoom = preview.classList.contains('mobile') ? 1 : Math.min(1, (innerWidth - 16) / 414);
+      preview.style.zoom = preview.classList.contains('mobile') ? 1 : Math.min(1, (innerWidth - 16) / 440);
     }
     window.onresize = fit;
     fit();
@@ -522,7 +653,7 @@
     );
     document.onkeydown = (e) => {
       if (e.key !== 'Escape') return;
-      if (!dateForm.hidden) showDate(false);
+      if (!datePage.hidden) showDate(false);
       else if (!query.value) menu.hidden = true;
     };
   </script>
