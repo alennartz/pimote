@@ -100,7 +100,7 @@ export interface SessionManagerOptions {
   appsFactory?: ExtensionFactory;
   /** Supplies the current Apps extension factory for new sessions on hot-reload. */
   appsFactorySupplier?: () => ExtensionFactory | undefined;
-  /** Injects the `pimote-docs` system-prompt section into every session. */
+  /** Injects output guidance and the documentation index into every session. */
   pimoteDocsFactory?: ExtensionFactory;
   /** Included only when canonical session cwd equals canonical managerRoot.
    * Manager sessions use the ordinary persisted session and slot lifecycle. */
