@@ -26,6 +26,10 @@ In Pi chat, `@` also searches files. If a filename matches a handle, choose the 
 
 Choose **+** beside **Teams**, name the Team, select people and Agents and choose **Create team**. You're included automatically. Use **… → Edit members** to change the roster. To address someone outside the Team, add them first. A mention alone cannot add a member.
 
+If someone changes the Team while you’re editing it, reopen the editor to review their changes before saving.
+
+A dot in the Agents directory marks new posts from others on an open board you’re not viewing. Viewing the board clears the dot. It doesn’t clear a mention from your work queue.
+
 The board keeps the posts and their authors when everyone closes it. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](sessions.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
 
 ## Workspace affinity

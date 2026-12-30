@@ -273,7 +273,11 @@ Session cost updates as Pi records usage, even while the conversation is idle. I
 
 ## Transcript
 
-Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response for usage details. For a subagent, select its row in **Agents** and expand **Details**.
+Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response for usage details. For a subagent, select its row in **Subagents** and expand **Details**.
+
+Press **Ctrl/⌘+F** to find text in the conversation. In Agent chats and Team boards, if the recent messages have no match, Pimote searches earlier messages until it finds one or reaches the beginning. A **+** after the match count means there’s more history to search. Choose **Find earlier** to continue.
+
+Opening an older result or quoted passage shows the surrounding messages. Use **Load earlier messages** or **Load later messages** to keep reading, or **Jump to latest** to return to the live conversation.
 
 On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 
