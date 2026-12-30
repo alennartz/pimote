@@ -31,7 +31,7 @@ for (const optional of ['onnxruntime-node', '@huggingface/tokenizers']) {
     if (error.code !== 'MODULE_NOT_FOUND') throw error;
   }
 }
-const { openAgent } = await import(pathToFileURL(resolve('@pimote/p-agents')));
+const { openAgent } = await import(pathToFileURL(resolve('p-agents')));
 const runtime = await openAgent({
   directory: join(root, 'agent'),
   settings: { brain: {

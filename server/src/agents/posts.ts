@@ -8,14 +8,19 @@ type Post = { author: Pick<ConversationMember, 'kind' | 'id' | 'name' | 'handle'
 export const conversationPost = defineEntry<Post & { requestId: string; timestamp: number }>('pimote.conversationPost');
 export const humanInput = defineEntry<Partial<Post> & { requestId: string }>('human_input');
 
-export function attributedInput(text: string, { kind, id, handle, name }: ConversationMember) {
-  const entryData: Post = { author: { kind, id, handle, name }, text };
-  return { text: `@${handle}: ${text}`, entryData };
+export function humanMessage(text: string, requestId: string, author?: ConversationMember) {
+  const data: Partial<Post> & { requestId: string } = { requestId };
+  if (author) {
+    const { kind, id, handle, name } = author;
+    data.author = { kind, id, handle, name };
+    data.text = text;
+  }
+  return { requestId, text: author ? `@${author.handle}: ${text}` : text, entry: { kind: humanInput.kind, data } };
 }
 
 export async function appendPost(harness: Harness, thread: Conversation, text: string, author: ConversationMember, requestId: string) {
-  const input = attributedInput(text, author);
-  const data = { ...input.entryData, requestId, timestamp: Date.now() };
+  const input = humanMessage(text, requestId, author);
+  const data = { ...input.entry.data, timestamp: Date.now() };
   const model: Array<UserMessage> = [{ role: 'user', content: input.text, timestamp: data.timestamp }];
   await harness.commit(async (tx) => {
     if (await tx.submissionByRequest(thread.id, requestId)) {

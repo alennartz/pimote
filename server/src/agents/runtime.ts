@@ -3,14 +3,14 @@ import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/pr
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText } from '@earendil-works/pi-ai';
-import type { AgentRuntime } from '@pimote/p-agents';
+import type { AgentRuntime } from 'p-agents';
 import type { Conversation, Extension } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../session-change-history/git.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
-import { appendPost, attributedInput } from './posts.js';
+import { appendPost, humanMessage } from './posts.js';
 import { agentSessionId } from './id.js';
 import { AgentStream, watchAgent } from './stream.js';
 
@@ -107,8 +107,7 @@ export class AgentChat {
     if (!text.trim()) {
       throw new Error('An Agent message must contain text.');
     }
-    const input = author ? attributedInput(text, author) : { text };
-    const submission = await this.runtime.submit(this.thread, { requestId, ...input, whenBusy: mode, onAbort: 'keep' });
+    const submission = await this.runtime.submit(this.thread, { ...humanMessage(text, requestId, author), whenBusy: mode, onAbort: 'keep' });
     const { status } = await submission.status(ctx);
     return { outcome: status === 'queued' ? 'queued' : 'started' } as const;
   }
@@ -120,7 +119,7 @@ export class AgentChat {
     this.participating++;
     try {
       const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, conversationId);
-      return await this.runtime.send(thread, { requestId, text });
+      return await this.runtime.send(thread, humanMessage(text, requestId));
     } finally {
       this.participating--;
     }
@@ -244,7 +243,7 @@ export class AgentService {
     const directory = await privateDirectory(folder);
     const { models, settings, global, local } = await this.resources.prepare(folder);
     const [{ openAgent }, { NodeExecutionEnv }, { loadAgentExtensions }] = await Promise.all([
-      import('@pimote/p-agents'),
+      import('p-agents'),
       import('@earendil-works/pi-durable/env/node'),
       import('./extensions.js'),
     ]);

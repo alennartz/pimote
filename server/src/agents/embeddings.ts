@@ -1,11 +1,11 @@
 import { readdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import type { Embedder } from '@pimote/p-agents/embedded';
+import type { Embedder } from 'p-agents/embedded';
 import type { AgentEmbedding } from './config.js';
 
 async function identity(config: AgentEmbedding) {
-  const { resolveEmbeddingSelection, LOCAL_DEFAULT_EMBEDDING_MODEL, LLAMA_GRANITE_MODEL } = await import('@pimote/p-agents/embedded');
+  const { resolveEmbeddingSelection, LOCAL_DEFAULT_EMBEDDING_MODEL, LLAMA_GRANITE_MODEL } = await import('p-agents/embedded');
   const { model, dimensions } = resolveEmbeddingSelection({ ...config, hasExternalConfig: true });
   // Both approved Granite deployments use the same CLS-normalized vector space.
   return { model: model === LLAMA_GRANITE_MODEL ? LOCAL_DEFAULT_EMBEDDING_MODEL : model, dimensions };
@@ -45,7 +45,7 @@ async function external(config: AgentEmbedding): Promise<Embedder> {
   if (!config.apiKeyFile || Boolean(config.baseUrl) === Boolean(config.endpointFile)) {
     throw new Error('Set agents.embedding.apiKeyFile and either baseUrl or endpointFile for the external embedding service.');
   }
-  const { createConfiguredEmbedder, isLlamaEmbeddingModel } = await import('@pimote/p-agents/embedded');
+  const { createConfiguredEmbedder, isLlamaEmbeddingModel } = await import('p-agents/embedded');
   if (isLlamaEmbeddingModel(config.model)) {
     return createConfiguredEmbedder(config);
   }
@@ -62,12 +62,12 @@ async function external(config: AgentEmbedding): Promise<Embedder> {
 }
 
 async function openEmbedding(config: AgentEmbedding): Promise<Embedder> {
-  const { isLocalEmbeddingModel, createConfiguredEmbedder } = await import('@pimote/p-agents/embedded');
+  const { isLocalEmbeddingModel, createConfiguredEmbedder } = await import('p-agents/embedded');
   const local = isLocalEmbeddingModel(config.model);
   let embedder: Embedder | undefined;
   try {
     if (local) {
-      const { ensureGranite } = await import('@pimote/p-agents/granite');
+      const { ensureGranite } = await import('p-agents/granite');
       await ensureGranite();
       embedder = createConfiguredEmbedder(config);
     } else {

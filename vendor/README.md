@@ -12,6 +12,6 @@ npm run build
 bash scripts/smoke-package.sh "$(npm pack --ignore-scripts --silent)"
 ```
 
-Review the `hostDependencies` in `node_modules/@pimote/p-agents/package.json` against Pimote's runtime dependencies. Commit `vendor/p-agents.tgz`, `package-lock.json` and any changed manifest together. Normal builds and releases use the checked-in archive without refreshing it.
+Review the `hostDependencies` in `node_modules/p-agents/package.json` against Pimote's runtime dependencies. Commit `vendor/p-agents.tgz`, `package-lock.json` and any changed manifest together. Normal builds and releases use the checked-in archive without refreshing it.
 
 When changing the Granite adapter's dependencies, regenerate its standalone lock with `npm install --workspaces=false --package-lock-only --ignore-scripts` in `second-brain/packages/granite-onnx` before committing Second Brain. Pimote uses this lock for the separate CPU runtime cache, keyed by platform, architecture and adapter plus lock contents.

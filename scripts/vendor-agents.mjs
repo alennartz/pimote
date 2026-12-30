@@ -20,7 +20,7 @@ for (const [name, range] of Object.entries(hostDependencies)) {
 const [{ filename }] = JSON.parse(npm('pack', '../p-agents/dist', '--pack-destination', 'vendor', '--json'));
 renameSync(`vendor/${filename}`, 'vendor/p-agents.tgz');
 npm('install', './vendor/p-agents.tgz', '--ignore-scripts', '--no-audit', '--no-fund');
-const { sources: installed } = manifest('node_modules/@pimote/p-agents');
+const { sources: installed } = manifest('node_modules/p-agents');
 for (const [name, revision] of Object.entries(current)) {
   if (installed[name] !== revision) {
     throw new Error(`Stale ${name} runtime; expected ${revision}`);
