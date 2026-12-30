@@ -1,12 +1,12 @@
 <script lang="ts">
-  import type { LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { MentionChoice, LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
   import Bot from '@lucide/svelte/icons/bot';
   import User from '@lucide/svelte/icons/user';
-  import { matchingMentions, type MentionChoice } from '#lib/conversation-mentions.js';
+  import { matchingMentions } from '#lib/conversation-mentions.js';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { shortSessionId } from '#lib/session-summary.js';
@@ -27,6 +27,7 @@
     visible: boolean;
     mode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions';
     mentions?: MentionChoice[];
+    explicitHandle?: boolean;
     sessionId: string;
     commandName: string;
     onselect: (item: Completion) => void;
@@ -34,7 +35,7 @@
     pickerId?: string;
   }
 
-  let { items, query, visible, mode, sessionId, commandName, onselect, ondismiss, pickerId, mentions = [] }: Props = $props();
+  let { items, query, visible, mode, sessionId, commandName, onselect, ondismiss, pickerId, mentions = [], explicitHandle = false }: Props = $props();
 
   let filteredCommands = $derived.by(() => {
     if (mode !== 'command') return [];
@@ -172,7 +173,8 @@
     } else {
       displayItems;
     }
-    highlightIndex = 0;
+    // Enter should send a fully typed, unsuggested address, not replace it with a file or partial match.
+    highlightIndex = explicitHandle ? -1 : 0;
   });
 
   let listEl: HTMLDivElement | undefined = $state();

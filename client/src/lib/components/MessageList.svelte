@@ -3,12 +3,11 @@
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
   import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
-  import { indexToolResultUsage, summarizeAssistantRowUsage } from '@pimote/shared';
+  import { indexToolResultUsage, mentionChoices, summarizeAssistantRowUsage } from '@pimote/shared';
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
   import { abortSession, forkSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { conversations } from '#lib/stores/conversations.svelte.js';
-  import { mentionChoices } from '#lib/conversation-mentions.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -59,7 +58,7 @@
     return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
   });
   const directory = $derived(session && !childSurface && !source && conversations.conversationId === session.sessionId ? conversations : null);
-  const members = $derived(directory ? mentionChoices(directory, Boolean(session?.team)).map(({ member }) => member) : []);
+  const members = $derived(directory ? mentionChoices(directory, 'human', session?.team).map(({ member }) => member) : []);
   const showUsernames = $derived(Boolean(session?.team) || (session?.chat?.participants.length ?? 0) > 1 || (directory?.members.length ?? 0) > 2);
   const defaultAgent = $derived.by(() => {
     if (!directory || session?.team || !showUsernames) return;

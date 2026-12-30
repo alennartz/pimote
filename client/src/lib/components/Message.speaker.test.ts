@@ -74,7 +74,7 @@ describe('Message speaker chips', () => {
   it('keeps human attribution after other users disconnect and highlights only actual addresses', async () => {
     const author: ConversationMember = { kind: 'human', id: 'Ren', name: 'Ren', handle: 'ren' };
     const iris: ConversationMember = { kind: 'agent', id: 'agent-iris', name: 'Iris', handle: 'iris' };
-    const text = 'Hello @Iris, see `@iris` or me@iris or @iris/test.\n> quoted @iris\n@iris?';
+    const text = 'Hello @Iris, @ren here. See `@iris` or me@iris or @iris/test.\n> quoted @iris\n@iris?';
     const target = await render({ role: 'user', author, content: [{ type: 'text', text }] }, { members: [author, iris] });
     expect(speakerChips(target, 'user')[0]?.textContent?.trim()).toBe('Ren');
     expect(target.querySelector('.user-text')?.textContent).toBe(text);

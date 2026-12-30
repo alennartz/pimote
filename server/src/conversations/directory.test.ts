@@ -119,7 +119,7 @@ it('keeps invitations and delivery cursors independent per Agent and per convers
   expect(store.delivered('session', iris.id)).toBe('pi:2');
   expect(store.delivered(iris.id, manager.id)).toBe('direct:3');
   expect(store.delivered('other', iris.id)).toBeUndefined();
-  expect((await store.list('Ada', agent, iris.id)).members).toEqual(expect.arrayContaining([iris, manager]));
+  expect((await store.list('Ada', agent, iris.id)).members.filter((member) => member.kind === 'agent')).toEqual([iris]);
   expect((await store.list('Ada', primary, 'other')).members.map((row) => row.kind)).toEqual(['coding', 'human']);
 });
 

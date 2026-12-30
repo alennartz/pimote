@@ -68,15 +68,7 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
     if (!directory.members(id).includes(guestId)) {
       throw new Error('Not a participant in this conversation');
     }
-    const manager = get();
-    const chat = manager.getAgent(id);
-    if (chat) {
-      return {
-        read: async (limit: number) => (await chat.recentConversation()).slice(-limit),
-        activity: async () => activity((await chat.historyPage(undefined, windowSize)).entries.map(({ message }) => message)),
-      };
-    }
-    const slot = manager.getSession(id);
+    const slot = get().getSession(id);
     if (!slot) {
       throw new Error('Conversation unavailable');
     }
@@ -97,7 +89,7 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
         parameters: recent,
         async execute({ limit }, api, context) {
           const conversation = await current(api, context);
-          const messages = await conversation.read(count(limit));
+          const messages = conversation.read(count(limit));
           return output(
             messages
               .reverse()
@@ -113,7 +105,7 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
         parameters: recent,
         async execute({ limit }, api, context) {
           const conversation = await current(api, context);
-          const calls = await conversation.activity();
+          const calls = conversation.activity();
           return output(
             calls
               .slice(-count(limit))
@@ -130,7 +122,7 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
         parameters: obj({ callId: str({ minLength: 1, description: 'Call ID from pimote_conversation_activity.' }) }),
         async execute({ callId }, api, context) {
           const conversation = await current(api, context);
-          const item = (await conversation.activity()).find((entry) => entry.callId === callId);
+          const item = conversation.activity().find((entry) => entry.callId === callId);
           if (!item) {
             throw new Error('No such recent tool call in this conversation');
           }

@@ -9,7 +9,6 @@ import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durab
 import { expect, it, onTestFinished } from 'vitest';
 import { configureThreads, guestThread } from '../agents/guest.js';
 import { agentSessionId } from '../agents/id.js';
-import type { AgentChat } from '../agents/runtime.js';
 import { CHAT_POST } from '../session-chat-posts.js';
 import type { PimoteSessionManager } from '../session-manager.js';
 import { ConversationDirectoryStore } from './directory.js';
@@ -17,7 +16,6 @@ import { guestInspection } from './inspect.js';
 
 interface Hosts {
   getSession?(id: string): { session: { sessionManager: SessionManager } } | undefined;
-  getAgent?(id: string): Pick<AgentChat, 'recentConversation' | 'historyPage'> | undefined;
 }
 
 async function setup(live: Hosts = {}) {
@@ -71,7 +69,7 @@ it('separates attributed Pi messages, tool activity, and explicitly requested de
     timestamp: 2,
     isError: true,
   });
-  const { ask, directory, guestId } = await setup({ getAgent: () => undefined, getSession: (id: string) => (id === 'pi' ? { session: { sessionManager } } : undefined) });
+  const { ask, directory, guestId } = await setup({ getSession: (id: string) => (id === 'pi' ? { session: { sessionManager } } : undefined) });
   await directory.invite('pi', [guestId]);
   const [messages, activity, details] = await ask(
     'pi',
@@ -110,24 +108,28 @@ it('uses the bound Team, limits the history and checks membership again after re
   expect(removed.text).not.toContain('Ship today');
 });
 
-it('bounds large direct Agent reads and refuses to inspect calls from another conversation', async () => {
-  const id = agentSessionId('/agent');
-  const chat = {
-    recentConversation: async () => [{ id: 'one', author: 'reviewer', message: '🙂'.repeat(20_000) }],
-    historyPage: async () => ({ entries: [{ id: 'two', message: fauxAssistantMessage(fauxToolCall('read', { path: 'local.txt' }, { id: 'local' })) }] }),
-  };
-  const { directory, ask, guestId } = await setup({ getAgent: (target: string) => (target === id ? chat : undefined) });
-  await directory.invite(id, [guestId]);
-  const [read, inspect, missing] = await ask(
-    id,
-    fauxToolCall('pimote_conversation_read', {}),
-    fauxToolCall('pimote_conversation_inspect', { callId: 'local' }),
-    fauxToolCall('pimote_conversation_inspect', { callId: 'elsewhere' }),
-  );
-  expect(read.text).toContain('reviewer');
+it('bounds large Team reads and refuses to inspect calls from another conversation', async () => {
+  const { directory, ask } = await setup();
+  const {
+    agents: [guest],
+    humans: [alice],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [guest], workspaces: [] });
+  await directory.post(team.id, alice, '🙂'.repeat(20_000), []);
+  const [read, missing] = await ask(team.id, fauxToolCall('pimote_conversation_read', {}), fauxToolCall('pimote_conversation_inspect', { callId: 'elsewhere' }));
+  expect(read.text).toContain('alice');
   expect(read.text).not.toContain('�');
   expect(Buffer.byteLength(read.text)).toBeLessThan(13 * 1024);
-  expect(inspect.text).toContain('local.txt');
   expect(missing.error).toBe(true);
-  expect(missing.text).not.toContain('local.txt');
+});
+
+it('does not honor a stale guest invitation to a direct chat', async () => {
+  const id = agentSessionId('/agent');
+  const { directory, ask, guestId } = await setup();
+  await directory.invite(id, [guestId]);
+  const [read, activity] = await ask(id, fauxToolCall('pimote_conversation_read', {}), fauxToolCall('pimote_conversation_activity', {}));
+  for (const result of [read, activity]) {
+    expect(result.error).toBe(true);
+    expect(result.text).toContain('Not a participant');
+  }
 });

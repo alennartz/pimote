@@ -73,7 +73,7 @@
     abandonedBranchCount = 0,
     manager = false,
     showUsernames = false,
-    members = [],
+    members: addresses = [],
     defaultAgent,
     hideSpeaker = false,
     readOnly = false,
@@ -210,6 +210,7 @@
   const speaker = $derived('author' in message ? message.author : undefined);
   const agentSpeaker = $derived(speaker && speaker.kind !== 'human' ? speaker : undefined);
   const author = $derived(speaker?.id ?? ('username' in message ? message.username : undefined));
+  const members = $derived(author ? addresses.filter((member) => member.kind !== 'human' || member.id !== author) : addresses);
   const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== userIdentity.connectionName ? author : undefined));
 
   // An assistant turn cancelled by session.abort() (e.g. a voice-mode barge-in

@@ -334,13 +334,14 @@ describe('conversation mentions', () => {
   const iris = { kind: 'agent', id: 'agent-1', handle: 'iris', name: 'Iris' } as const;
   const sage = { kind: 'agent', id: 'agent-2', handle: 'sage', name: 'Sage' } as const;
   const ren = { kind: 'human', id: 'Ren', handle: 'ren', name: 'Ren' } as const;
+  const tom = { kind: 'human', id: 'Tom', handle: 'tom', name: 'Tom' } as const;
 
   beforeEach(() => {
     setupSession();
     conversations.conversationId = 's1';
     conversations.members = [coding, ren];
     conversations.agents = [iris, sage];
-    conversations.humans = [ren];
+    conversations.humans = [ren, tom];
     conversations.affinity = [sage.id];
   });
 
@@ -352,7 +353,7 @@ describe('conversation mentions', () => {
     conversations.affinity = [];
   });
 
-  it.each([false, true])('offers current participants, workspace Agents and other invites without changing the draft until selected (mobile: %s)', async (mobile) => {
+  it.each([false, true])('offers participants, workspace Agents and local humans without changing the draft until selected (mobile: %s)', async (mobile) => {
     setMobile(mobile);
     const target = await render();
     const field = await enter(target, 'Review this');
@@ -362,7 +363,7 @@ describe('conversation mentions', () => {
     const search = document.querySelector<HTMLInputElement>('[aria-label="Search people and Agents"]')!;
     expect(field.value).toBe('Review this');
     const options = Array.from(document.querySelectorAll('[role="option"]'), (option) => option.textContent);
-    expect(options).toEqual(['@coding', '@ren', '@sage', '@iris'].map((handle) => expect.stringContaining(handle)));
+    expect(options).toEqual(['@coding', '@ren', '@sage', '@tom'].map((handle) => expect.stringContaining(handle)));
     search.value = 'sage';
     search.dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
@@ -372,6 +373,25 @@ describe('conversation mentions', () => {
     expect(field.selectionStart).toBe('@sage '.length);
     expect(target.querySelector('mark')?.textContent).toBe('@sage');
     expect(sessionRegistry.viewed?.draftText).toBe(field.value);
+  });
+
+  it('recognizes a typed non-affinity Agent without suggesting it or letting a matching file take over Enter', async () => {
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+      id: 'r',
+      success: true,
+      data: command.type === 'complete_file_refs' ? { items: [{ label: 'iris.ts', value: '@iris.ts' }] } : { outcome: 'handled' },
+    }));
+    const target = await render();
+    const field = await enter(target, 'Review this @ir');
+    expect(target.textContent).not.toContain('@iris');
+    await enter(target, 'Review this @Iris');
+    await vi.waitFor(() => expect(target.textContent).toContain('iris.ts'));
+    expect(target.querySelector('mark')?.textContent).toBe('@Iris');
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @Iris' })));
+    conversations.members = [coding, ren, iris];
+    await enter(target, 'Again @ir');
+    expect(target.textContent).toContain('@iris');
   });
 
   it('keeps a selected file distinct from an Agent with the same handle, including after a session reference', async () => {
@@ -395,21 +415,31 @@ describe('conversation mentions', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '[#Case](session:case) ask @ren about @"iris"' })));
   });
 
-  it('addresses a guest during a direct chat without offering to steer the resident Agent', async () => {
+  it('ignores other Agents in a direct chat but supports humans and the resident', async () => {
     const session = sessionRegistry.sessions.s1;
     session.durable = true;
     session.isStreaming = true;
     conversations.members = [{ ...iris, id: 's1' }, ren];
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
     const target = await render();
-    const field = await enter(target, 'Review this @sa');
+    const field = await enter(target, 'Review this @');
+    expect(target.textContent).toContain('@iris');
+    expect(target.textContent).toContain('@tom');
+    expect(target.textContent).not.toContain('@sage');
+    await enter(target, 'Review this @sage ');
+    expect(target.querySelector('mark')).toBeNull();
+    expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+    await enter(target, '@iris @tom @sage ');
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris', '@tom']);
+    expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+    await enter(target, '@sage @to');
     keydown(field, 'Enter');
     await settle();
-    expect(field.value).toBe('Review this @sage ');
+    expect(field.value).toBe('@sage @tom ');
     expect(target.querySelector('[aria-label="Message delivery options"]')).toBeNull();
     target.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click();
     await settle();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @sage' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '@sage @tom' }));
     expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
   });
 
@@ -426,7 +456,11 @@ describe('conversation mentions', () => {
     expect(target.textContent).toContain('@ren');
     expect(target.textContent).toContain('@iris');
     expect(target.textContent).not.toContain('@sage');
+    expect(target.textContent).not.toContain('@tom');
     expect(target.querySelector('[aria-label="Context and token usage"]')).toBeNull();
+    await enter(target, '@sage @tom @iris ');
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris']);
+    await enter(target, 'What changed, @');
     keydown(field, 'Tab');
     await settle();
     keydown(field, 'Enter');

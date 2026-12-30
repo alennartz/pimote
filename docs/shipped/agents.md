@@ -4,12 +4,12 @@ Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home
 
 ## Who replies?
 
-Type `@` or choose **Mention a person or Agent** and search by name or handle. In a chat, the picker suggests participants first, then Agents associated with the workspace, then other people and Agents. Use the suggested handle: a name that doesn't resolve won't direct your message. On a Team board, choose from the roster.
+Type `@` or choose **Mention a person or Agent** and search by name or handle. In a coding session or direct chat you can mention any local user. In a coding session the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
 | Message                                 | Who gets called                                                                        |
 | --------------------------------------- | -------------------------------------------------------------------------------------- |
 | `Review the latest diff.`               | Pi in a coding chat, or the resident Agent in its direct chat. Nobody on a Team board. |
-| `@ada review the latest diff.`          | Only Ada. If Ada is an Agent outside the chat, this also invites her to join.          |
+| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding session this can invite Ada to join.     |
 | `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current Pi chat.                                  |
 
 Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
@@ -30,7 +30,7 @@ The board keeps the posts and their authors when everyone closes it. An open boa
 
 Choose **… → Edit workspace affinity** on an Agent or Team. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
 
-A match suggests the Agent, or the Agents on a matching Team. In chat, Pi and Agents can mention these suggestions to invite them. They can also address existing participants. Humans can invite other Agents even without a match. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
+A match suggests the Agent, or the Agents on a matching Team. In coding sessions, Pi and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
 
 ## Create an Agent
 

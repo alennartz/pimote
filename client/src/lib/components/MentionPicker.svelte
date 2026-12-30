@@ -1,7 +1,7 @@
 <script lang="ts">
   import AtSign from '@lucide/svelte/icons/at-sign';
   import { Popover, PopoverContent, PopoverTrigger } from '#lib/components/ui/popover/index.js';
-  import type { MentionChoice } from '#lib/conversation-mentions.js';
+  import type { MentionChoice } from '@pimote/shared';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
 
   let { mentions, sessionId, onopen, oninsert }: { mentions: MentionChoice[]; sessionId: string; onopen: () => void; oninsert: (token: string) => void } = $props();

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { conversationMentions, isTeamSessionId } from '../../../shared/dist/index.js';
+import { conversationMentions, isTeamSessionId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentSessionId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
@@ -83,6 +83,11 @@ export class Conversations {
   // a live server. Reattach with its original request ID instead of running it again.
   recover(restore: (id: string) => Promise<boolean>) {
     for (const job of this.directory.relays()) {
+      // Older servers allowed guests in direct chats. Don't resume those invitations.
+      if (isAgentSessionId(job.conversationId)) {
+        this.directory.finishRelay(job.id);
+        continue;
+      }
       this.schedule(job, restore);
     }
   }
@@ -163,8 +168,11 @@ export class Conversations {
   }
 
   private targets(directory: ConversationDirectory, author: Member, text: string) {
-    const permitted = directory.agents.filter((m) => author.kind === 'human' || directory.affinity.includes(m.id));
-    const recipients = conversationMentions(text, [...permitted, ...(author.kind === 'human' ? directory.humans : []), ...directory.members]);
+    const permitted = mentionChoices(directory, author.kind);
+    const recipients = conversationMentions(
+      text,
+      permitted.map(({ member }) => member),
+    );
     return recipients.filter((m) => m.id !== author.id || m.kind !== author.kind);
   }
 
@@ -328,9 +336,6 @@ export class Conversations {
       return this.directory.recentPosts(id, 50).map((post) => ({ id: post.id, author: post.author.handle, message: post.message }));
     }
     const { manager } = this.options;
-    if (isAgentSessionId(id)) {
-      return manager.getAgent(id)?.recentConversation() ?? [];
-    }
     return manager.messageRecipient(id)?.recentConversation() ?? [];
   }
 
@@ -382,7 +387,7 @@ export class Conversations {
     const targets = this.targets(refreshed, member, reply);
     const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
     await manager.withSessionOperation(id, async () => {
-      const recipient = isAgentSessionId(id) ? manager.getAgent(id) : manager.messageRecipient(id);
+      const recipient = manager.messageRecipient(id);
       if (!recipient) {
         throw new Error('The conversation closed before the Agent replied');
       }

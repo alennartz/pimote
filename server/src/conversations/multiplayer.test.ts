@@ -56,7 +56,7 @@ async function collaboration() {
   const directory = new ConversationDirectoryStore({
     stateDir: root,
     managerRoot,
-    users: () => ['alice', 'bob'],
+    users: () => ['alice', 'bob', 'carol'],
     primary: (p) => p,
     workspaces: async () => [{ name: 'Designer', path: designer, nature: 'agent' }],
   });
@@ -141,12 +141,15 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   await send({ type: 'open_session', sessionId: id });
   const prompts: Array<string> = [];
   fake.setResponses(
-    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied. @manager ask for approval.', 'Approved.'].map((reply) => ({ messages }) => {
-      prompts.push(JSON.stringify(messages));
-      return fauxAssistantMessage(reply);
-    }),
+    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
+      (reply) =>
+        ({ messages }) => {
+          prompts.push(JSON.stringify(messages));
+          return fauxAssistantMessage(reply);
+        },
+    ),
   );
-  await say(id, 'Suggest a design reviewer.');
+  await say(id, 'Suggest a design reviewer. @unknown');
   await slot.session.waitForIdle();
   await say(id, '@designer what would you change?');
   await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ sessionId: id, mentioned: true }]), { timeout: 7000 });
@@ -161,8 +164,11 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   } = await directory.list('alice');
   expect(directory.members(id)).toEqual([designer.id]);
   await directory.saveAgentAffinity(resident.id, [project]);
-  await say(id, 'Please apply that.');
-  await vi.waitFor(() => expect(slot.sessionSurface!.recentConversation().at(-1)?.message).toBe('Approved.'), { timeout: 7000 });
+  await say(id, '@bob heads up.');
+  expect(rotation.workRows('bob')).toMatchObject([{ sessionId: id, mentioned: true }]);
+  expect(prompts).toHaveLength(2);
+  await say(id, '@coding @bob please apply that.');
+  await vi.waitFor(() => expect(slot.sessionSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
   expect(prompts[2]).toContain('Try a darker border');
   expect(directory.members(id)).toContain(resident.id);
   expect(errors).not.toHaveBeenCalled();
@@ -170,23 +176,29 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
 
 it('keeps an unaddressed Team post quiet and lets a guest alert a human without polluting direct chat', async () => {
   const { directory, rotation, manager, fake, send, say, errors } = await collaboration();
-  const { agents, humans } = await directory.list('alice');
-  await send({ type: 'save_team', name: 'Review', members: [...humans, ...agents], workspaces: [] });
+  const {
+    agents: [, designer],
+    humans: [alice, bob],
+  } = await directory.list('alice');
+  await send({ type: 'save_team', name: 'Review', members: [alice, bob, designer], workspaces: [] });
   const [team] = directory.teams();
   await send({ type: 'open_session', sessionId: team.id });
-  await say(team.id, 'We changed the mobile layout.');
+  await say(team.id, 'We changed the mobile layout. @manager @carol');
+  expect(directory.posts(team.id)[0].mentions).toEqual([]);
   expect(manager.getAgents()).toHaveLength(0);
   const seen: Array<string> = [];
   fake.setResponses([
     ({ messages }) => {
       seen.push(JSON.stringify(messages));
-      return fauxAssistantMessage('Looks good. @bob please confirm.');
+      return fauxAssistantMessage('Looks good. @manager @carol @bob please confirm.');
     },
   ]);
   await say(team.id, '@designer please review');
   await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ sessionId: team.id, mentioned: true }]), { timeout: 7000 });
   expect(seen[0]).toContain('We changed the mobile layout.');
   expect(directory.posts(team.id).map((p) => p.author.handle)).toEqual(['alice', 'alice', 'designer']);
+  expect(directory.posts(team.id).at(-1)?.mentions).toEqual([bob]);
+  expect(rotation.workRows('carol')).toEqual([]);
   expect(await manager.getAgents()[0].recentConversation()).toEqual([]);
   expect(rotation.workRows('alice')).toMatchObject([{ phase: 'active' }]);
   expect(errors).not.toHaveBeenCalled();
@@ -214,27 +226,47 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 
-it('uses one resident turn for an ordinary reply after a direct-chat consultation', async () => {
-  const { directory, fake, say, send, manager, errors } = await collaboration();
+it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {
+  const { directory, rotation, fake, say, send, manager, errors } = await collaboration();
   const {
-    agents: [resident],
+    agents: [resident, designer],
   } = await directory.list('alice');
   const sessionId = resident.id;
+  await directory.saveAgentAffinity(designer.id, [resident.workspacePath!]);
   await send({ type: 'open_session', sessionId });
-  const prompts: Array<string> = [];
-  fake.setResponses(
-    ['Pick blue.', 'Will do.'].map((reply) => ({ messages }) => {
-      prompts.push(JSON.stringify(messages));
-      return fauxAssistantMessage(reply);
-    }),
-  );
-  await say(sessionId, '@designer Which color?');
   const agent = manager.getAgent(sessionId)!;
-  await vi.waitFor(async () => expect((await agent.recentConversation()).at(-1)).toMatchObject({ author: 'designer', message: 'Pick blue.' }), { timeout: 7000 });
-  expect(prompts).toHaveLength(1);
-  await say(sessionId, 'Apply it.');
+  fake.setResponses([fauxAssistantMessage('Pick blue. @designer @bob @alice'), fauxAssistantMessage('Will do.')]);
+
+  await say(sessionId, '@designer Which color?');
+  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ sessionId, mentioned: true }]), { timeout: 7000 });
+  expect((await agent.recentConversation()).at(-1)).toMatchObject({ author: 'assistant', message: 'Pick blue. @designer @bob @alice' });
+  expect(rotation.workRows('bob')).toEqual([]);
+
+  await say(sessionId, '@bob @designer take a look.');
+  expect(rotation.workRows('bob')).toMatchObject([{ sessionId, mentioned: true }]);
+  expect(fake.state.callCount).toBe(1);
+  await say(sessionId, '@manager @bob apply it.');
   await vi.waitFor(async () => expect((await agent.recentConversation()).at(-1)?.message).toBe('Will do.'), { timeout: 7000 });
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1]).toContain('Pick blue.');
+  expect(fake.state.callCount).toBe(2);
+  expect(manager.getAgents()).toEqual([agent]);
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
+
+it('does not reopen a direct chat to resume a legacy guest invitation', async () => {
+  const { directory, conversations, manager } = await collaboration();
+  const {
+    agents: [resident, designer],
+  } = await directory.list('alice');
+  await directory.invite(resident.id, [designer.id]);
+  directory.queueRelay({
+    id: 'stale',
+    conversationId: resident.id,
+    recipient: { ...designer, kind: 'agent' },
+    source: { id: 'old', author: 'alice', message: '@designer review' },
+  });
+  const restore = vi.fn(async () => true);
+  conversations.recover(restore);
+  await vi.waitFor(() => expect(directory.relays()).toEqual([]));
+  expect(restore).not.toHaveBeenCalled();
+  expect(manager.getAgents()).toEqual([]);
+});

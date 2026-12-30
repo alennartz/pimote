@@ -15,7 +15,7 @@
   import { compactSession, doneRevision } from './rotation-view.js';
   import SessionReferences from './SessionReferences.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
-  import { fileReferenceToken, mentionChoices, type MentionChoice } from '#lib/conversation-mentions.js';
+  import { fileReferenceToken } from '#lib/conversation-mentions.js';
   import MentionPicker from './MentionPicker.svelte';
   import { projectReferences } from '#lib/session-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
@@ -26,7 +26,7 @@
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import type { FileAttachment } from '@pimote/shared';
-  import { MAX_DIFF_QUOTES, splitAttachments, withAttachments } from '@pimote/shared';
+  import { MAX_DIFF_QUOTES, mentionChoices, type MentionChoice, splitAttachments, withAttachments } from '@pimote/shared';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import { watchQuoteFreshness } from '#lib/change-history/quote-freshness.svelte.js';
   import { DraftFiles } from '#lib/draft-files.svelte.js';
@@ -97,10 +97,14 @@
   // separate from parsing so the feedback appears as soon as the prefix is
   // typed, including while the command is still incomplete.
   const isBangCommand = $derived(!durable && !chips.length && inputText.trimStart().startsWith('!'));
-  const choices = $derived(!activeChild && conversations.conversationId === activeSurfaceKey ? mentionChoices(conversations, team) : []);
-  const suggestions = $derived(choices.filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName));
-  const members = $derived(suggestions.map(({ member }) => member));
-  const mentionEnabled = $derived(suggestions.length > 0 && !isBangCommand && !inputText.trimStart().startsWith('/'));
+  const choices = $derived(
+    !activeChild && conversations.conversationId === activeSurfaceKey
+      ? mentionChoices(conversations, 'human', team).filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName)
+      : [],
+  );
+  const suggestions = $derived(choices.filter(({ scope }) => scope !== 'explicit'));
+  const members = $derived(choices.map(({ member }) => member));
+  const mentionEnabled = $derived(members.length > 0 && !isBangCommand && !inputText.trimStart().startsWith('/'));
   const editor = $derived(projectReferences(inputText, mentionEnabled ? members : []));
   const directed = $derived(
     editor.mentions.length > 0 &&
@@ -1240,6 +1244,7 @@
         visible={autocompleteVisible}
         mode={autocompleteMode}
         mentions={suggestMentions ? suggestions : []}
+        explicitHandle={suggestMentions && choices.some(({ member, scope }) => scope === 'explicit' && '@' + member.handle === autocompleteQuery.toLowerCase())}
         sessionId={conversation?.sessionId ?? ''}
         commandName={selectedCommand?.name ?? ''}
         onselect={handleAutocompleteSelect}

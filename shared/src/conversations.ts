@@ -44,6 +44,46 @@ export function isTeamSessionId(id: string): boolean {
   return /^(?:[^~]+~)?team-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
 }
 
+export interface MentionChoice {
+  member: ConversationMember;
+  scope: 'member' | 'workspace' | 'invite' | 'explicit';
+}
+
+/** All valid addresses, including handles a human must type explicitly. */
+export function mentionChoices(directory: ConversationDirectory, author: ConversationMember['kind'], team = false): Array<MentionChoice> {
+  const choices: Array<MentionChoice> = [];
+  const seen = new Set<string>();
+  function add(member: ConversationMember, scope: MentionChoice['scope']) {
+    const key = member.handle.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      choices.push({ member, scope });
+    }
+  }
+  for (const member of directory.members) {
+    add(member, 'member');
+  }
+  if (team) {
+    return choices;
+  }
+  if (directory.members.some((member) => member.kind === 'coding')) {
+    const affinity = new Set(directory.affinity);
+    for (const agent of directory.agents) {
+      if (affinity.has(agent.id)) {
+        add(agent, 'workspace');
+      } else if (author === 'human') {
+        add(agent, 'explicit');
+      }
+    }
+  }
+  if (author === 'human') {
+    for (const human of directory.humans) {
+      add(human, 'invite');
+    }
+  }
+  return choices;
+}
+
 export interface ConversationMention {
   start: number;
   end: number;

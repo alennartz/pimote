@@ -6,6 +6,7 @@ import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
 import type { TeamInfo, TeamPost } from '../../../shared/dist/index.js';
+import { isAgentSessionId } from '../agents/id.js';
 
 const strings = T.Array(T.String());
 const member = T.Object({
@@ -133,6 +134,10 @@ export class ConversationRecords {
   }
 
   members(conversationId: string): Array<string> {
+    // Invitations from older versions cannot grant guests access to a direct chat.
+    if (isAgentSessionId(conversationId)) {
+      return [];
+    }
     return this.db
       .prepare('SELECT agent_id FROM invitations WHERE conversation_id = ? ORDER BY rowid')
       .all(conversationId)
