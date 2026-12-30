@@ -27,6 +27,7 @@ const ada: ConversationMember = { kind: 'agent', id: 'agent-ada', name: 'Ada', h
 const me: ConversationMember = { kind: 'human', id: userIdentity.connectionName, name: 'Me', handle: 'me' };
 const sam: ConversationMember = { kind: 'human', id: 'Sam', name: 'Sam', handle: 'sam' };
 const team: TeamInfo = {
+  revision: 1,
   id: 'team-154e9122-3fac-4b0a-97da-3ba94c5525db',
   name: 'Launch',
   members: [me, ada],
@@ -158,7 +159,27 @@ it('keeps an unavailable team member when changing workspace affinity', async ()
   await click('Edit workspace affinity');
   await fill('textarea', '**/releases');
   await click('Save');
-  await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', teamId: team.id, name: 'Launch', members: team.members, workspaces: ['**/releases'] }));
+  await vi.waitFor(() =>
+    expect(connection.send).toHaveBeenCalledWith({
+      type: 'save_team',
+      teamId: team.id,
+      revision: team.revision,
+      name: 'Launch',
+      members: team.members,
+      workspaces: ['**/releases'],
+    }),
+  );
+});
+
+it('keeps the revision that the user actually edited across a directory refresh', async () => {
+  await browse();
+  await click('Manage Launch');
+  await click('Edit workspace affinity');
+  await fill('textarea', '**/releases');
+  conversations.teams = [{ ...team, revision: team.revision + 1, members: [me] }];
+  await tick();
+  await click('Save');
+  expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'save_team', teamId: team.id, revision: team.revision }));
 });
 
 it('creates a team with humans, agents and workspace affinity, then opens its board', async () => {
@@ -201,7 +222,9 @@ it('edits membership in place from session actions', async () => {
   document.querySelector<HTMLInputElement>('input[aria-label="Sam"]')!.click();
   await tick();
   await click('Save');
-  await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', teamId: team.id, name: 'Launch', members: [me, sam], workspaces: ['**/app'] }));
+  await vi.waitFor(() =>
+    expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', teamId: team.id, revision: team.revision, name: 'Launch', members: [me, sam], workspaces: ['**/app'] }),
+  );
 });
 
 it('opens the dedicated Agent wizard and provides Agent settings without a workspace row', async () => {

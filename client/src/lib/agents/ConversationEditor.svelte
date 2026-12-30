@@ -16,9 +16,10 @@
     const known = new Set(directory.map(key));
     return [...directory, ...(team?.members ?? []).filter((member) => !known.has(key(member)))];
   });
-  let name = $state(untrack(() => team?.name ?? ''));
-  let globs = $state(untrack(() => (team?.workspaces ?? agent?.workspaces ?? []).join('\n')));
-  let selected = $state(untrack(() => team?.members.map(key) ?? []));
+  const draftTeam = untrack(() => team);
+  let name = $state(draftTeam?.name ?? '');
+  let globs = $state(untrack(() => (draftTeam?.workspaces ?? agent?.workspaces ?? []).join('\n')));
+  let selected = $state(draftTeam?.members.map(key) ?? []);
   let query = $state('');
   let error = $state('');
   let busy = $state(false);
@@ -41,8 +42,8 @@
     try {
       if (agent) {
         await conversations.saveAgentAffinity(agent.id, workspaces);
-      } else if (team) {
-        await conversations.saveTeam({ teamId: team.id, name: name.trim(), members, workspaces });
+      } else if (draftTeam) {
+        await conversations.saveTeam({ teamId: draftTeam.id, revision: draftTeam.revision, name: name.trim(), members, workspaces });
       } else {
         created ??= await conversations.saveTeam({ name: name.trim(), members, workspaces });
         await openConversation(created);

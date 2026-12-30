@@ -11,15 +11,17 @@ export interface ConversationMember {
   workspaces?: Array<string>;
 }
 
-export interface SaveTeamInput {
-  teamId?: string;
+interface TeamSettings {
   name: string;
   members: Array<ConversationMember>;
   workspaces: Array<string>;
 }
 
-export interface TeamInfo extends Omit<SaveTeamInput, 'teamId'> {
+export type SaveTeamInput = TeamSettings & ({ teamId?: undefined } | { teamId: string; revision: number });
+
+export interface TeamInfo extends TeamSettings {
   id: string;
+  revision: number;
   workspacePath: string;
 }
 

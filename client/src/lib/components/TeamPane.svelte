@@ -88,11 +88,12 @@
           class={tabClass}
           bind:ref={boardButton}
           aria-pressed={!agents}
-          aria-label="Team board"
+          aria-label="Subagent board"
           aria-describedby={agents && boards?.unread ? `${paneId}-total` : undefined}
           onclick={() => agents && onBack()}
         >
-          <MessagesSquare class="size-[15px] @max-[340px]:hidden" aria-hidden="true" /> Team board
+          <MessagesSquare class="size-[15px] @max-[400px]:hidden" aria-hidden="true" />
+          <span class="@max-[360px]:capitalize"><span class="@max-[360px]:hidden">Subagent </span>board</span>
           {#if agents && boards?.unread}
             <span id={`${paneId}-total`} class="bg-primary text-primary-foreground rounded-full px-1.5 text-[11px] tabular-nums">
               <span aria-hidden="true">{boards.unread > 99 ? '99+' : boards.unread}</span>
@@ -100,11 +101,11 @@
             </span>
           {/if}
         </Button>
-        <Button variant="ghost" class={tabClass} aria-pressed={agents} aria-label="Agents" aria-describedby={`${paneId}-count`} onclick={onAgents}>
-          <Network class="size-[15px] @max-[340px]:hidden" aria-hidden="true" /> Agents {@render count()}
+        <Button variant="ghost" class={tabClass} aria-pressed={agents} aria-label="Subagents" aria-describedby={`${paneId}-count`} onclick={onAgents}>
+          <Network class="size-[15px] @max-[400px]:hidden" aria-hidden="true" /> Subagents {@render count()}
         </Button>
       {:else}
-        <h2 class="text-foreground flex items-center gap-2 pl-1 text-[15px] font-semibold"><Network class="size-4" aria-hidden="true" /> Agents {@render count()}</h2>
+        <h2 class="text-foreground flex items-center gap-2 pl-1 text-[15px] font-semibold"><Network class="size-4" aria-hidden="true" /> Subagents {@render count()}</h2>
       {/if}
       {#if onExpand}
         <div class="ml-auto flex gap-0.5">
@@ -119,7 +120,7 @@
       {#if expanded}
         <header class="border-border flex min-h-[54px] shrink-0 items-center gap-2.5 border-b px-4">
           <MessagesSquare class="size-[19px] shrink-0" aria-hidden="true" />
-          <h2 class="shrink-0 text-[17px] font-semibold tracking-tight">Team board</h2>
+          <h2 class="shrink-0 text-[17px] font-semibold tracking-tight">Subagent board</h2>
           <span class="text-muted-foreground border-foreground/20 ml-1 truncate border-l pl-3 text-[13px]" {title}>{title}</span>
           <Button variant="ghost" size="sm" class="ml-auto text-xs" onclick={() => openChat([])}><MessageSquareText aria-hidden="true" />Root chat</Button>
         </header>
@@ -128,7 +129,7 @@
         <Popover.Root bind:open={picking}>
           <Popover.Trigger
             class="hover:bg-surface-hover focus-visible:ring-ring flex min-w-0 items-center gap-1.5 rounded-lg p-1.5 text-sm font-semibold outline-none focus-visible:ring-2 max-md:min-h-11 max-md:text-[15px]"
-            aria-label="Switch team"
+            aria-label="Switch board"
             aria-describedby={otherUnread ? `${paneId}-team ${paneId}-unread` : `${paneId}-team`}
             title={current.label}
           >
@@ -136,11 +137,11 @@
             <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
             {#if otherUnread}
               <span id={`${paneId}-unread`} class="bg-primary text-primary-foreground shrink-0 rounded-full px-1.5 text-[11px] tabular-nums">
-                {otherUnread} <span class="sr-only">unread on other teams</span>
+                {otherUnread} <span class="sr-only">unread on other boards</span>
               </span>
             {/if}
           </Popover.Trigger>
-          <Popover.Content aria-label="Teams" class="max-h-[65dvh] w-60 overflow-y-auto overscroll-contain p-1.5">
+          <Popover.Content aria-label="Subagent boards" class="max-h-[65dvh] w-60 overflow-y-auto overscroll-contain p-1.5">
             {#each boards.teams as team, index (team.boardId)}
               {@const optionId = `${paneId}-team-${index}`}
               <button
@@ -176,7 +177,7 @@
       {#snippet expandedHeader(actions: Snippet)}
         <header class="border-border flex min-h-[54px] shrink-0 items-center gap-2.5 border-b px-4">
           <Network class="size-[19px]" aria-hidden="true" />
-          <h2 class="flex items-center gap-2 text-[17px] font-semibold tracking-tight">Agents {@render count()}</h2>
+          <h2 class="flex items-center gap-2 text-[17px] font-semibold tracking-tight">Subagents {@render count()}</h2>
           <div class="ml-auto flex items-center">
             {@render actions()}
             <Button variant="ghost" size="icon" class="text-muted-foreground" bind:ref={sizeButton} aria-label="Restore right pane" title="Restore right pane" onclick={toggleSize}>

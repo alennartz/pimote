@@ -46,10 +46,10 @@ function write(message: string): void {
   composer().dispatchEvent(new Event('input', { bubbles: true }));
 }
 
-const nestedLabel = 'worker / design team';
+const nestedLabel = 'worker / design board';
 
 async function choose(team: string): Promise<void> {
-  button('Switch team').click();
+  button('Switch board').click();
   await tick();
   button(team).click();
   await tick();
@@ -107,10 +107,10 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   const send = vi.spyOn(connection, 'send').mockResolvedValue(page(assignment));
   directory({ ...nested, latest: 1 }, root);
   await tick();
-  expect(button('Switch team').textContent).toContain('1 unread');
+  expect(button('Switch board').textContent).toContain('1 unread');
   expect(send).not.toHaveBeenCalled();
   write('Root draft');
-  button('Switch team').click();
+  button('Switch board').click();
   await tick();
   expect(button(nestedLabel).textContent).toContain('1 unread');
   expect(button(nestedLabel).textContent).toContain('design · scout');
@@ -126,10 +126,10 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   expect(button('Mention writer')).toBeDefined();
   expect(document.querySelector('[aria-label="Mention scout"]')).toBeNull();
   expect(composer().value).toBe('@scout ');
-  await choose('Root team');
+  await choose('Root board');
   expect(composer().value).toBe('Root draft');
   expect(messages()).toEqual([]);
-  expect(button('Switch team').textContent).not.toContain('unread');
+  expect(button('Switch board').textContent).not.toContain('unread');
 });
 
 it('merges pages with live and replayed posts, pauses unread progress while scrolled up, and fills a reconnect gap', async () => {
@@ -187,7 +187,7 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   await tick();
   expect(messages()).toEqual([message]);
   expect(composer().value).toBe('Next question');
-  await choose('Root team');
+  await choose('Root board');
   expect(messages()).toEqual([]);
   expect(sessionRegistry.viewed?.messages).toEqual([]);
   expect(send).toHaveBeenCalledTimes(2);
@@ -224,7 +224,7 @@ it('retries failed history and ignores late responses and events for a replaceme
   expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
 });
 
-it('keeps the reader’s place and draft while Agents is open, without marking either board read', async () => {
+it('keeps the reader’s place and draft while Subagents is open, without marking either board read', async () => {
   const first = post(1, 'First');
   const next = post(2, 'New');
   vi.spyOn(connection, 'send').mockResolvedValueOnce(page(first)).mockResolvedValueOnce(page(first, next));
@@ -235,29 +235,29 @@ it('keeps the reader’s place and draft while Agents is open, without marking e
   Object.defineProperties(log, { clientHeight: { value: 180 }, scrollHeight: { value: 900 } });
   log.scrollTop = 150;
   log.dispatchEvent(new Event('scroll'));
-  button('Agents').click();
+  button('Subagents').click();
   await tick();
   expect(document.querySelector('[role="log"]')).toBeNull();
-  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Subagents').getAttribute('aria-pressed')).toBe('true');
   push(next);
   push(post(1, 'Nested', { boardId: nested.boardId }));
   await tick();
   expect(document.body.textContent).toContain('2 unread');
-  button('Team board').click();
+  button('Subagent board').click();
   await vi.waitFor(() => expect(messages()).toEqual(['First', 'New']));
   expect(composer().value).toBe('Draft');
   expect(document.querySelector('[role="log"]')?.scrollTop).toBe(150);
-  expect(button('Switch team').textContent).toContain('1 unread');
+  expect(button('Switch board').textContent).toContain('1 unread');
   button('1 new').click();
   await tick();
   expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(1);
 });
 
-it('switches teams in the maximized pane and restores the Agents tab without losing either draft', async () => {
+it('switches boards in the maximized pane and restores the Subagents tab without losing either draft', async () => {
   directory(root, nested);
   await tick();
   write('Root draft');
-  button('Agents').click();
+  button('Subagents').click();
   await tick();
   button('Maximize pane').click();
   await tick();
@@ -266,19 +266,19 @@ it('switches teams in the maximized pane and restores the Agents tab without los
   write('Nested draft');
   button('Restore right pane').click();
   await tick();
-  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Subagents').getAttribute('aria-pressed')).toBe('true');
   expect(composer()).toBeNull();
   await vi.waitFor(() => expect(document.activeElement).toBe(button('Maximize pane')));
-  button('Team board').click();
+  button('Subagent board').click();
   await tick();
   expect(composer().value).toBe('Nested draft');
-  await choose('Root team');
+  await choose('Root board');
   expect(composer().value).toBe('Root draft');
   button('Maximize pane').click();
   await tick();
   composer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
   await tick();
-  expect(button('Team board').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Subagent board').getAttribute('aria-pressed')).toBe('true');
   expect(closePane).not.toHaveBeenCalled();
 });
 
@@ -316,7 +316,7 @@ it('shows the tree without boards and reveals the root chat from an expanded boa
   button('Root chat').click();
   await tick();
   expect(select).toHaveBeenCalledWith('root', null);
-  expect(button('Team board').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Subagent board').getAttribute('aria-pressed')).toBe('true');
   expect(composer().value).toBe('Wait for review');
   button('Close pane').click();
   expect(closePane).toHaveBeenCalledOnce();
@@ -328,9 +328,9 @@ it('clears a confirmed draft and keeps the composer ready for a follow-up', asyn
   await tick();
   write('Ready');
   await tick();
-  button('Post to Root team').click();
+  button('Post to Root board').click();
   await vi.waitFor(() => expect(messages()).toEqual(['Ready']));
   expect(composer().value).toBe('');
-  expect(button('Post to Root team').disabled).toBe(true);
+  expect(button('Post to Root board').disabled).toBe(true);
   expect(document.activeElement).toBe(composer());
 });

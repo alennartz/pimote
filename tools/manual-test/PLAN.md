@@ -258,7 +258,7 @@ settings User pane).
 
 ### 15. Inspect and chat with a live subagent view
 
-**What:** Open **Team board → Agents** (or **All subagents** when no team board is available) on desktop and mobile. Inspect the root-relative hierarchy, including agent status, context usage, cost, wait metadata and the initial **Assignment**. Use **Open** to attach a view to the existing child runtime and interact with it. Closing a child view does not stop the runtime. Switch among open descendants and return to the root. Verify teardown requires confirmation, and removing a child closes its view with a notice about the saved session.
+**What:** Open **Subagent board → Subagents** (or **All subagents** when no subagent board is available) on desktop and mobile. Inspect the root-relative hierarchy, including agent status, context usage, cost, wait metadata and the initial **Assignment**. Use **Open** to attach a view to the existing child runtime and interact with it. Closing a child view does not stop the runtime. Switch among open descendants and return to the root. Verify teardown requires confirmation, and removing a child closes its view with a notice about the saved session.
 
 **Why:** This is the topic's headline path. A broken hierarchy, borrowed
 transcript, or attachment lifecycle either hides active delegated work or

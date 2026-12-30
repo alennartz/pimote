@@ -404,7 +404,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 ## Flagged ambiguities
 
-- **Team board** in the my-pi pane refers to a **subagent board**. A **Team** in the Agents directory owns a persistent board independent of any subagent hierarchy.
+- A **Team board** belongs to a persistent **Team**. A **subagent board** belongs to a parent and its immediate children in a coding session.
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
 - **Chip order** is the profile's saved manual order, not the web session rotation. Workspace-row indicators are qualified (repo chips, tag chips, warning chip).

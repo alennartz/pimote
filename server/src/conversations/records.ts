@@ -27,11 +27,19 @@ const relay = T.Object({
 });
 export type GuestRelay = Static<typeof relay>;
 
-const team = T.Object({ id: T.String(), name: T.String(), workspacePath: T.String(), members: T.Array(member), workspaces: strings });
+const team = T.Object({
+  id: T.String(),
+  revision: T.Optional(T.Integer({ minimum: 0 })),
+  name: T.String(),
+  workspacePath: T.String(),
+  members: T.Array(member),
+  workspaces: strings,
+});
 const post = T.Object({ id: T.String(), timestamp: T.Number(), author: member, message: T.String(), mentions: T.Array(member) });
 
 function readTeam(row: Record<string, SQLOutputValue>): TeamInfo {
-  return Value.Decode(team, JSON.parse(String(row.data)));
+  const data = Value.Decode(team, JSON.parse(String(row.data)));
+  return { ...data, revision: data.revision ?? 0 };
 }
 
 function readPost(row: Record<string, SQLOutputValue>): TeamPost {

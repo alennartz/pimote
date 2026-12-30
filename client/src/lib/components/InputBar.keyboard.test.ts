@@ -415,6 +415,18 @@ describe('conversation mentions', () => {
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '[#Case](session:case) ask @ren about @"iris"' })));
   });
 
+  it.each([{ ctrlKey: true }, { metaKey: true }])('queues a follow-up in a running Agent chat with modified Enter (%o)', async (modifier) => {
+    const session = sessionRegistry.sessions.s1;
+    session.durable = true;
+    session.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'queued' } });
+    const field = await enter(await render(), 'Check the results afterwards');
+    keydown(field, 'Enter', modifier);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', delivery: 'followUp', message: 'Check the results afterwards' })),
+    );
+  });
+
   it('ignores other Agents in a direct chat but supports humans and the resident', async () => {
     const session = sessionRegistry.sessions.s1;
     session.durable = true;
@@ -453,6 +465,10 @@ describe('conversation mentions', () => {
     const target = await render();
     const field = await enter(target, 'What changed, @');
     expect(field.placeholder).toBe('Message Review…');
+    keydown(field, 'Enter', { ctrlKey: true });
+    await settle();
+    expect(field.value).toBe('What changed, @');
+    expect(send).not.toHaveBeenCalled();
     expect(target.textContent).toContain('@ren');
     expect(target.textContent).toContain('@iris');
     expect(target.textContent).not.toContain('@sage');

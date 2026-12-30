@@ -89,6 +89,21 @@ it('restores membership, attributed posts, and independent board sequences witho
   expect(store.recentPosts(team.id, 2)).toEqual([second, third]);
 });
 
+it('rejects a stale affinity edit rather than restoring a removed Team member', async () => {
+  const {
+    humans: [, bob, iris],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Ops', members: [bob, iris], workspaces: [] });
+  const [draft] = (await store.list('Bob')).teams;
+  const current = await store.saveTeam('Ada', { ...team, teamId: team.id, members: [bob] });
+  restart();
+  await expect(store.saveTeam('Bob', { ...draft, teamId: team.id, workspaces: ['**/app'] })).rejects.toThrow(/Team has changed/);
+  expect((await store.list(iris.id)).teams).toEqual([]);
+  expect(store.team(team.id)).toEqual(current);
+  const updated = await store.saveTeam('Bob', { ...current, teamId: team.id, workspaces: ['**/app'] });
+  expect(updated.workspaces).toEqual(['**/app']);
+});
+
 it('retains offline members when editing but never transfers their access to a new username', async () => {
   const {
     humans: [, bob],

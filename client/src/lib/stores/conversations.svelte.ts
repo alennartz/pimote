@@ -23,6 +23,8 @@ function isTeam(value: unknown): value is TeamInfo {
     typeof value.id === 'string' &&
     'name' in value &&
     typeof value.name === 'string' &&
+    'revision' in value &&
+    typeof value.revision === 'number' &&
     'workspacePath' in value &&
     typeof value.workspacePath === 'string' &&
     'members' in value &&

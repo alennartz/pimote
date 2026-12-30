@@ -14,6 +14,8 @@ Type `@` or choose **Mention a person or Agent** and search by name or handle. I
 
 Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
 
+While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘+Enter** queues a follow-up. Team boards support immediate posts only.
+
 Direct chats, Team boards and guest requests are text-only. Send images to Pi without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
 
 A mention of a person opens or reopens the conversation in their [work queue](sessions.md#session-rotation) as **Waiting**. Reading it doesn't count as a reply. Send a message to clear the mention, **Park** to defer it or **Close** to take the conversation out of your queue. A new mention brings it back. Other participants have their own queues.
@@ -24,7 +26,7 @@ In Pi chat, `@` also searches files. If a filename matches a handle, choose the 
 
 Choose **+** beside **Teams**, name the Team, select people and Agents and choose **Create team**. You're included automatically. Use **… → Edit members** to change the roster. To address someone outside the Team, add them first. A mention alone cannot add a member.
 
-The board keeps the posts and their authors when everyone closes it. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [Team board in a subagent pane](sessions.md#team-boards) belongs to my-pi and follows its own membership and mention rules.
+The board keeps the posts and their authors when everyone closes it. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](sessions.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
 
 ## Workspace affinity
 

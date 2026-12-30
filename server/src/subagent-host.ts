@@ -664,7 +664,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const requireBoard = (boardId: string): SubagentBoards => {
     assertOpen();
     if (!provider.boards || !boards.has(boardId)) {
-      throw new Error('This team board is no longer available');
+      throw new Error('This subagent board is no longer available');
     }
     return provider.boards;
   };
@@ -751,7 +751,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       read({ boardId, before, limit = 30 }) {
         const source = requireBoard(boardId);
         if ((before !== undefined && (!Number.isSafeInteger(before) || before < 1)) || !Number.isSafeInteger(limit) || limit < 1 || limit > 100) {
-          throw new Error('Invalid team board history range');
+          throw new Error('Invalid subagent board history range');
         }
         return source.read({ boardId, before, limit });
       },

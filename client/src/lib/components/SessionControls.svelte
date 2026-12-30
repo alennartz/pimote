@@ -103,15 +103,15 @@
     type="button"
     bind:this={teamTrigger}
     class="{icon} aria-expanded:bg-accent aria-expanded:text-foreground"
-    aria-label={hasBoard ? 'Team board' : 'All subagents'}
-    title={hasBoard ? 'Team board' : 'All subagents'}
+    aria-label={hasBoard ? 'Subagent board' : 'All subagents'}
+    title={hasBoard ? 'Subagent board' : 'All subagents'}
     aria-expanded={teamOpen}
     aria-describedby={unread ? unreadId : undefined}
     onclick={openTeam}
   >
     {#if hasBoard}<MessagesSquare class="size-[18px] max-md:size-5" />{:else}<Network class="size-[18px] max-md:size-5" />{/if}
     {#if unread}
-      <span id={unreadId} class="sr-only">{unread} unread team posts</span>
+      <span id={unreadId} class="sr-only">{unread} unread subagent board posts</span>
       <span
         class="bg-primary text-primary-foreground absolute -top-1 -right-1 min-w-4 rounded-full px-1 text-[10px] leading-4 font-semibold tabular-nums max-md:top-0 max-md:right-0"
         aria-hidden="true"
@@ -133,7 +133,7 @@
     <SessionDrawer
       {viewportHeight}
       onBack={() => navigation?.back()}
-      title={navigation.screen === 'agents' || !hasBoard ? 'All subagents' : 'Team board'}
+      title={navigation.screen === 'agents' || !hasBoard ? 'All subagents' : 'Subagent board'}
       onReturnFocus={() => teamTrigger?.focus({ preventScroll: true })}
     >
       <TeamPane

@@ -271,7 +271,7 @@
 {/snippet}
 
 {#snippet boardLabel(board: 'local' | 'downstream' | undefined, sequence?: number)}
-  <span class="route-label">{board === 'local' ? 'Local board' : board === 'downstream' ? 'Downstream board' : 'Team board'}{sequence ? ` · #${sequence}` : ''}</span>
+  <span class="route-label">{board === 'local' ? 'Local board' : board === 'downstream' ? 'Downstream board' : 'Subagent board'}{sequence ? ` · #${sequence}` : ''}</span>
 {/snippet}
 
 {#snippet awaitIdentity(agent: AwaitedAgent)}

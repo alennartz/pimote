@@ -2387,10 +2387,10 @@ export class WsHandler {
 
     if (command.type === 'subagent_board_read' || command.type === 'subagent_board_post') {
       if (!this.isAttachedTo(slot)) {
-        throw new Error('Open the session before using its team boards');
+        throw new Error('Open the session before using its subagent boards');
       }
       if (!host.boards) {
-        throw new Error('Team boards are not available for this session');
+        throw new Error('Subagent boards are not available for this session');
       }
       if (command.type === 'subagent_board_read') {
         const posts = host.boards.read(command);

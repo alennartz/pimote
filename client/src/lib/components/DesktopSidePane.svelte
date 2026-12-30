@@ -87,7 +87,7 @@
     hidden={expanded || collapsed}
     role="separator"
     tabindex="0"
-    aria-label={side === 'left' ? 'Resize navigation' : 'Resize team pane'}
+    aria-label={side === 'left' ? 'Resize navigation' : 'Resize subagent pane'}
     aria-controls={paneId}
     aria-orientation="vertical"
     aria-valuemin={MIN_PANE_WIDTH}

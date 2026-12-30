@@ -168,7 +168,7 @@
           disabled={busy}
           onSelect={() => (confirmation = { root: rootSessionId, node })}
         >
-          <Trash2 class="size-4" />Remove agent
+          <Trash2 class="size-4" />Remove subagent
         </ContextMenu.Item>
       {/if}
     </ContextMenu.Content>
@@ -193,7 +193,7 @@
             type="button"
             class="fold"
             aria-expanded={!collapsed}
-            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${path} team`}
+            aria-label={`${collapsed ? 'Expand' : 'Collapse'} ${path} subagents`}
             onclick={() => (collapsed ? folded.delete(path) : folded.add(path))}
           >
             {#if collapsed}<ChevronRight />{:else}<ChevronDown />{/if}
@@ -319,10 +319,10 @@
       overlayClass="z-[70]"
     >
       <Dialog.Title>{label}?</Dialog.Title>
-      <Dialog.Description>This stops the agent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
+      <Dialog.Description>This stops the subagent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
       <div class="flex justify-end gap-3">
         <Button variant="secondary" class="max-md:min-h-12" onclick={() => (confirmation = undefined)}>Cancel</Button>
-        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction([node], 'teardown')}>Remove agent</Button>
+        <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction([node], 'teardown')}>Remove subagent</Button>
       </div>
     </Dialog.Content>
   </Dialog.Root>

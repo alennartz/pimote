@@ -255,10 +255,10 @@ describe('AgentTree hierarchy navigation', () => {
       await tick();
     };
     await tick();
-    await toggle('Collapse worker/scout team');
-    await toggle('Collapse worker team');
+    await toggle('Collapse worker/scout subagents');
+    await toggle('Collapse worker subagents');
     expect(target.textContent).toContain('2 active');
-    await toggle('Expand worker team');
+    await toggle('Expand worker subagents');
     expect(target.textContent).not.toContain('docs');
     for (const label of ['Expand all', 'Collapse all', 'Expand all']) {
       await toggle(label);
@@ -342,7 +342,7 @@ describe('Agent controls', () => {
     });
     const target = render();
     await tick();
-    target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker team"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Collapse worker subagents"]')!.click();
     await tick();
     target.querySelector<HTMLButtonElement>('button[aria-label="Interrupt all"]')!.click();
     await tick();
@@ -358,7 +358,7 @@ describe('Agent controls', () => {
     target.querySelector('[data-node="worker"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
     await tick();
     Array.from(document.querySelectorAll<HTMLElement>('[role="menuitem"]'))
-      .find((b) => b.textContent?.trim() === 'Remove agent')!
+      .find((b) => b.textContent?.trim() === 'Remove subagent')!
       .click();
     await tick();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_teardown' }));

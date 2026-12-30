@@ -13,14 +13,14 @@ Both forms can ship in one module. A module listed in both `pi.extensions` and `
 
 ## Module map
 
-| Module                   | Surfaces                                             | Guide                                                |
-| ------------------------ | ---------------------------------------------------- | ---------------------------------------------------- |
-| `@pimote/sdk/panels`     | Card data for the web client panel                   | [panels.md](panels.md)                               |
-| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper    | [activity.md](activity.md)                           |
-| `@pimote/sdk/workspaces` | Workspace source types                               | [workspaces.md](workspaces.md)                       |
-| `@pimote/sdk/subagents`  | Subagent views, controls, team boards and presenters | [subagents.md](subagents.md)                         |
-| `@pimote/sdk/pimote`     | The process-global extension factory context         | [authoring.md](authoring.md), [themes.md](themes.md) |
-| `@pimote/sdk`            | All SDK functions and types                          | —                                                    |
+| Module                   | Surfaces                                                 | Guide                                                |
+| ------------------------ | -------------------------------------------------------- | ---------------------------------------------------- |
+| `@pimote/sdk/panels`     | Card data for the web client panel                       | [panels.md](panels.md)                               |
+| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper        | [activity.md](activity.md)                           |
+| `@pimote/sdk/workspaces` | Workspace source types                                   | [workspaces.md](workspaces.md)                       |
+| `@pimote/sdk/subagents`  | Subagent views, controls, subagent boards and presenters | [subagents.md](subagents.md)                         |
+| `@pimote/sdk/pimote`     | The process-global extension factory context             | [authoring.md](authoring.md), [themes.md](themes.md) |
+| `@pimote/sdk`            | All SDK functions and types                              | —                                                    |
 
 `@pimote/sdk/workspaces` is type-only. Sources can nest repositories, Agent homes and hubs under navigation folders. Pimote materializes promised hubs on first open.
 

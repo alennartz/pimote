@@ -169,7 +169,7 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
     },
     {
       id: 'toggle-panels',
-      label: 'Toggle Team Board',
+      label: 'Toggle Subagent Board',
       keywords: ['sidebar', 'drawer', 'subagents', 'panels'],
       group: 'session',
       isAvailable: () => {

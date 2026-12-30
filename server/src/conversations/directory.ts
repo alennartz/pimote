@@ -146,6 +146,9 @@ export class ConversationDirectoryStore extends ConversationRecords {
     if (!creator || (input.teamId !== undefined && !existing?.members.some((member) => member.kind === 'human' && member.id === user))) {
       throw new Error('Team not found.');
     }
+    if (input.teamId !== undefined && input.revision !== existing?.revision) {
+      throw new Error('This Team has changed. Reopen the editor to review the latest members and settings.');
+    }
     const available = [...humans, ...agents];
     if (existing) {
       const handle = handles(available.map((member) => member.handle));
@@ -158,7 +161,14 @@ export class ConversationDirectoryStore extends ConversationRecords {
     }
     const members = [...new Set([creator, ...input.members.map((member) => rosterMember(available, member))])];
     const id = existing?.id ?? `team-${randomUUID()}`;
-    const team = { id, name: input.name.trim(), workspacePath: id.replace(/^team-/, 'team:'), members, workspaces: workspacePatterns(input.workspaces) };
+    const team = {
+      id,
+      revision: (existing?.revision ?? 0) + 1,
+      name: input.name.trim(),
+      workspacePath: id.replace(/^team-/, 'team:'),
+      members,
+      workspaces: workspacePatterns(input.workspaces),
+    };
     this.putTeam(team);
     return team;
   }

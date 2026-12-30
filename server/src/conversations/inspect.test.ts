@@ -102,7 +102,7 @@ it('uses the bound Team, limits the history and checks membership again after re
   expect(result.text).toContain('alice');
   expect(result.text).toContain('Ship today');
   expect(result.text).not.toContain('Older post');
-  await directory.saveTeam('alice', { teamId: team.id, name: team.name, members: [], workspaces: [] });
+  await directory.saveTeam('alice', { teamId: team.id, revision: team.revision, name: team.name, members: [], workspaces: [] });
   const [removed] = await ask(team.id, fauxToolCall('pimote_conversation_read', {}));
   expect(removed.error).toBe(true);
   expect(removed.text).not.toContain('Ship today');
