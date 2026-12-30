@@ -311,6 +311,30 @@ describe.each(['root', 'child'] as const)('%s live behavior', (kind) => {
     });
   });
 
+  it('shows the summary where compaction finished even after a long retained turn', () => {
+    const f = fixture(kind);
+    const target = f.mount();
+    const kept = Array.from({ length: 80 }, (_, i) => ({
+      role: 'assistant',
+      entryId: `kept-${i}`,
+      content: [{ type: 'text', text: `Answer ${i}` }],
+    }));
+    f.dispatch('full_resync', {
+      state: { ...f.surface, isStreaming: false, isCompacting: false },
+      branchEntryIds: [...kept.map((message) => message.entryId), 'compact', 'later'],
+      messages: [
+        { role: 'compactionSummary', entryId: 'compact', content: [{ type: 'text', text: 'Saved decisions' }] },
+        ...kept,
+        { role: 'user', entryId: 'later', content: [{ type: 'text', text: 'Next question' }] },
+      ],
+    });
+    expect(target.textContent).toMatch(/Answer 79.*context compacted.*Next question/s);
+    const chip = Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('context compacted'));
+    chip!.click();
+    flushSync();
+    expect(target.textContent).toContain('Saved decisions');
+  });
+
   it('shows a compacting indicator in the transcript while context compaction runs', () => {
     const f = fixture(kind);
     const target = f.mount();
