@@ -81,7 +81,9 @@ export class SessionDelivery {
   }
 
   async send(root: Root, workspacePath: string, target: string, message: string, scope: MessageScope = 'server') {
-    return this.sendFrom(this.sender(root, workspacePath), target, message, scope);
+    const receipt = await this.sendFrom(this.sender(root, workspacePath), target, message, scope);
+    await this.onSent?.(root, receipt.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    return receipt;
   }
 
   async sendFrom(sender: SessionMessageDetails, target: string, message: string, scope: MessageScope = 'server') {

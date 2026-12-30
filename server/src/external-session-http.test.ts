@@ -179,6 +179,7 @@ it('delivers a scoped agent message after the active external turn without imper
     () => fixtureManager() as any,
     undefined,
     undefined,
+    undefined,
     () => server.externalSessionManagement,
   );
   const server = await fixtureServer(

@@ -80,7 +80,7 @@ import { VoiceInterpreters } from './voice/interpreter.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
-import { listExternalSessionIds } from './external-session-storage.js';
+import { ExternalSessionStorage, listExternalSessionIds } from './external-session-storage.js';
 import { AppService, CaddyAdminClient, FileAppGatewayStore, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
@@ -270,7 +270,15 @@ export async function main(options: StartOptions = {}) {
   // HTTP route handler. The registry is process-lifetime; sessions register
   // and unregister against it as they load and shut down.
   const externalSessionsDirectory = join(PIMOTE_STATE_DIR, 'external-sessions');
-  const inventory = await enumerateSessions(config.roots, config.managerRoot, sessionRecords, taskWorkspaces.paths(), sessionMetadataStore, externalSessionsDirectory, conversationStore);
+  const inventory = await enumerateSessions(
+    config.roots,
+    config.managerRoot,
+    sessionRecords,
+    taskWorkspaces.paths(),
+    sessionMetadataStore,
+    externalSessionsDirectory,
+    conversationStore,
+  );
   const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
@@ -291,8 +299,12 @@ export async function main(options: StartOptions = {}) {
     primary: (path) => taskWorkspaces.getByPath(path)?.primary ?? path,
   });
   if (inventory) {
-    for (const team of directory.teams()) {
-      inventory.validSessionIds.add(team.id);
+    const external = new ExternalSessionStorage(externalSessionsDirectory);
+    const openIds = new Set(userProfiles.summaries().flatMap(({ name }) => userProfiles.get(name).map(({ sessionId }) => sessionId)));
+    for (const id of inventory.externalIds) {
+      if (openIds.has(id) && (await external.read(id))?.archived) {
+        inventory.archivedSessionIds.add(id);
+      }
     }
     await userProfiles.gc(inventory.validSessionIds, inventory.archivedSessionIds);
   }
@@ -1273,7 +1285,8 @@ async function enumerateSessions(
       console.warn('[pimote] static-host GC: scan incomplete (root access or work budget), skipping sweep this boot');
       return null;
     }
-    const validSessionIds = new Set([...(await listExternalSessionIds(externalSessionsDirectory)), ...(await conversationStore.listIds())]);
+    const externalIds = await listExternalSessionIds(externalSessionsDirectory);
+    const validSessionIds = new Set([...externalIds, ...(await conversationStore.listIds())]);
     const archivedSessionIds = new Set<string>();
     for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.
@@ -1285,7 +1298,7 @@ async function enumerateSessions(
         }
       }
     }
-    return { validSessionIds, archivedSessionIds };
+    return { validSessionIds, archivedSessionIds, externalIds };
   } catch (error) {
     console.warn('[pimote] static-host GC: failed to enumerate sessions, skipping sweep this boot', error);
     return null;

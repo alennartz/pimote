@@ -163,7 +163,7 @@ class SessionRepositoryImplTest {
         ws.events.emit(SessionOpenedEvent("work", work, harnessLabel = "Text harness", features = listOf("cancel")))
         ws.events.emit(UserSessionsChangedEvent(listOf(workSession, voiceSession), selectedSessionId = "work"))
         runCurrent()
-        assertTrue(repo.directory.value.openSessionRows(now = 0).isEmpty())
+        assertTrue(repo.directory.value.driveSessions().isEmpty())
         assertEquals(listOf("cancel"), repo.directory.value.openSessions.single { it.sessionId == "work" }.features)
 
         ws.events.emit(SessionStateChangedEvent("work", work.path, features = emptyList()))
@@ -175,7 +175,7 @@ class SessionRepositoryImplTest {
         runCurrent()
 
         val directory = repo.directory.value
-        assertEquals(listOf("pimote:session:voice"), directory.openSessionRows(now = 0).map { it.dialUri })
+        assertEquals(listOf("pimote:session:voice"), directory.driveSessions().map { it.destination.dialUri })
         assertEquals("work", directory.selectedSessionId)
         val textSession = directory.openSessions.single { it.sessionId == "work" }
         assertEquals("Text harness", textSession.harnessLabel)
@@ -196,8 +196,8 @@ class SessionRepositoryImplTest {
         runCurrent()
         repo.recordLocalSessionOpened("local", work, work.path)
 
-        val row = repo.directory.value.openSessionRows(now = 0).single()
-        assertEquals("pimote:session:local", row.dialUri)
+        val row = repo.directory.value.driveSessions().single()
+        assertEquals("pimote:session:local", row.destination.dialUri)
     }
 
     @Test
