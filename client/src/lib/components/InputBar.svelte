@@ -671,9 +671,7 @@
     }
 
     if (/^\/compact(?:\s|$)/.test(text)) {
-      // Compaction can run for a long time; leave the composer immediately and
-      // let the transcript's compacting indicator take over. A rejected or
-      // failed dispatch restores the text (only while the composer is empty).
+      const previousSummaryId = origin.messages.find((message) => message.role === 'compactionSummary')?.entryId;
       const submittedDraft = draftMessage;
       const submittedImages = [...draftImages];
       const customInstructions = text.slice('/compact'.length).trim() || undefined;
@@ -682,6 +680,13 @@
       try {
         await compactSession(origin, customInstructions);
       } catch (error) {
+        if (!connection.ready && isConnectionLossError(error)) {
+          const session = sessionRegistry.getSessionState(sessionId);
+          if (session && !session.draftText) {
+            session.interruptedCompact = { text: submittedDraft, previousSummaryId };
+          }
+          return;
+        }
         chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not compact session.' };
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, true);
       }

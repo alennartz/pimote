@@ -351,6 +351,83 @@ describe('compact dispatch outcome', () => {
     expect(textarea.value).toBe('');
   });
 
+  async function disconnectDuringCompact() {
+    const session = setupSession(false);
+    session.messages = [{ role: 'compactionSummary', entryId: 'previous', content: [] }];
+    vi.spyOn(connection, 'send').mockImplementation(async () => {
+      connection.ready = false;
+      throw new Error('WebSocket closed');
+    });
+    const textarea = await submit('/compact keep decisions');
+    expect(textarea.value).toBe('');
+    expect(document.querySelector('[role="alert"]')).toBeNull();
+    return textarea;
+  }
+
+  function restoreCompact(entryId: string, isCompacting = false) {
+    sessionRegistry.handleEvent({
+      type: 'full_resync',
+      sessionId: 's1',
+      state: {
+        sessionId: 's1',
+        sessionFile: undefined,
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting,
+        autoCompactionEnabled: false,
+        messageCount: 1,
+      },
+      messages: [{ role: 'compactionSummary', entryId, content: [] }],
+    });
+    connection.ready = true;
+  }
+
+  it('keeps the composer clear when compaction finished while disconnected', async () => {
+    const textarea = await disconnectDuringCompact();
+    restoreCompact('new');
+    await tick();
+    expect(textarea.value).toBe('');
+    expect(sessionRegistry.sessions.s1.draftText).toBe('');
+  });
+
+  it('recovers instructions if the restored session still has only the previous summary', async () => {
+    const textarea = await disconnectDuringCompact();
+    restoreCompact('previous');
+    await tick();
+    expect(textarea.value).toBe('/compact keep decisions');
+  });
+
+  it('recovers the command if compaction is aborted after reconnect', async () => {
+    const textarea = await disconnectDuringCompact();
+    restoreCompact('previous', true);
+    await tick();
+    expect(textarea.value).toBe('');
+    sessionRegistry.handleEvent({
+      type: 'auto_compaction_end',
+      sessionId: 's1',
+      cursor: 1,
+      timestamp: new Date().toISOString(),
+      aborted: true,
+      willRetry: false,
+      result: undefined,
+    });
+    await tick();
+    expect(textarea.value).toBe('/compact keep decisions');
+  });
+
+  it('waits for an in-progress compaction after reconnect without replacing newer text', async () => {
+    const textarea = await disconnectDuringCompact();
+    restoreCompact('previous', true);
+    await tick();
+    expect(textarea.value).toBe('');
+    await typeInto(textarea, 'next message');
+    restoreCompact('previous');
+    await tick();
+    expect(textarea.value).toBe('next message');
+  });
+
   it('restores the draft when the compact response is rejected', async () => {
     const session = setupSession(false);
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: false, error: 'rejected' });

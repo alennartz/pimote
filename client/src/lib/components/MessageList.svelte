@@ -537,12 +537,27 @@
     | { kind: 'message'; key: string; message: PimoteAgentMessage | StreamingMessage; streaming: boolean; messageIndex: number | null }
     | { kind: 'bash'; key: string; execution: BashExecutionState };
 
+  // Pi puts the summary first in model context. Show it at its native
+  // branch position instead, after the retained rows and before new turns.
+  const beforeCompaction = $derived.by(() => {
+    const first = session?.messages[0];
+    if (source || first?.role !== 'compactionSummary' || !first.entryId || first.display === false) return;
+    const branch = session?.branchEntryIds;
+    if (!branch) return;
+    const index = branch.indexOf(first.entryId);
+    if (index < 0) return;
+    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable snapshot lookup
+    return new Set(branch.slice(0, index));
+  });
+
   let savedDisplayEntries = $derived.by(() => {
     if (!session) return [] as DisplayEntry[];
     const entries: DisplayEntry[] = [];
+    let summaryIndex = 0;
     for (let i = 0; i < session.messages.length; i++) {
       const msg = session.messages[i];
       if (msg.display === false) continue;
+      if (beforeCompaction && msg.entryId && beforeCompaction.has(msg.entryId)) summaryIndex = entries.length;
       entries.push({
         kind: 'message',
         key: session.messageKeys?.[i] ?? `fallback-${i}`,
@@ -551,6 +566,10 @@
         // Keep the native index even when display:false entries are filtered out.
         messageIndex: i,
       });
+    }
+    if (summaryIndex > 0) {
+      const summary = entries.shift()!;
+      entries.splice(summaryIndex, 0, summary);
     }
     return entries;
   });

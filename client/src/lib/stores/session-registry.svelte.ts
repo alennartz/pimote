@@ -879,6 +879,7 @@ export interface PerSessionState {
   /** Client-owned composer text, persisted per tab across reloads. */
   draftText: string;
   draftOpenReply?: string;
+  interruptedCompact?: { text: string; previousSummaryId?: string };
   submittedDoneRevision?: string;
   /** Recalled uploads and locally staged images kept while reviewing changes. */
   chatDraftImages?: ReadonlyArray<string>;
@@ -1672,6 +1673,7 @@ export class SessionRegistry {
   setDraftText(sessionId: string, text: string, options?: { notify?: boolean }): void {
     const session = this.getSessionState(sessionId);
     if (session) {
+      delete session.interruptedCompact;
       session.draftText = text;
       if (!text) {
         session.draftOpenReply = undefined;
@@ -1680,6 +1682,21 @@ export class SessionRegistry {
     }
     if (options?.notify !== false) {
       setEditorText(sessionId, text);
+    }
+  }
+
+  // A lost reply isn't a failed compact. A successful one replaces the summary
+  // even when the reconnect snapshot carries no compaction reason.
+  private reconcileInterruptedCompact(sessionId: string): void {
+    const session = this.getSessionState(sessionId);
+    if (!session?.interruptedCompact || session.isCompacting) {
+      return;
+    }
+    const pending = session.interruptedCompact;
+    delete session.interruptedCompact;
+    const summaryId = session.messages.find((message) => message.role === 'compactionSummary')?.entryId;
+    if (summaryId === pending.previousSummaryId && !session.draftText && !session.draftFiles.items.length) {
+      this.setDraftText(session.sessionId, pending.text);
     }
   }
 
@@ -2067,6 +2084,7 @@ export class SessionRegistry {
       case 'connection_restored':
         if (event.state) {
           this.applyRuntimeState(session, event.state);
+          this.reconcileInterruptedCompact(sessionId);
           if (!event.state.isStreaming) {
             cancelPendingCodemodeExecutions(session.toolExecutions);
           }
@@ -2436,6 +2454,9 @@ export class SessionRegistry {
       case 'auto_compaction_end': {
         session.isCompacting = false;
         const compacted = event;
+        if (!compacted.willRetry && (compacted.aborted || compacted.errorMessage)) {
+          this.reconcileInterruptedCompact(sessionId);
+        }
         if (compacted.meta) {
           this.applyMeta(session, compacted.meta);
         }
@@ -2464,6 +2485,7 @@ export class SessionRegistry {
           this.clearBashOutputBytes(sessionId);
         }
         rebuilt.draftText = session.draftText;
+        rebuilt.interruptedCompact = session.interruptedCompact;
         rebuilt.draftOpenReply = session.draftOpenReply;
         rebuilt.draftFiles = session.draftFiles;
         rebuilt.submittedDoneRevision = session.submittedDoneRevision;
@@ -2528,6 +2550,7 @@ export class SessionRegistry {
         } else {
           this.sessions[sessionId] = rebuilt;
         }
+        this.reconcileInterruptedCompact(sessionId);
         break;
       }
 
