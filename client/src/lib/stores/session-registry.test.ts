@@ -14,6 +14,7 @@ import {
   MAX_BASH_LIVE_OUTPUT_BYTES,
 } from './session-registry.svelte.js';
 import { connection } from './connection.svelte.js';
+import { userIdentity } from './user-identity.svelte.js';
 import { commandStore } from './command-store.svelte.js';
 import { editorTextRequest } from './input-bar.svelte.js';
 import { createFakeWebSocket } from '../../test/fake-websocket.js';
@@ -134,6 +135,49 @@ describe('SessionRegistry', () => {
       registry.addSession('s2', '/path/b', 'b');
       registry.switchTo('s2');
       expect(registry.viewed).toBe(registry.sessions['s2']);
+    });
+
+    it('keeps new Team posts unread until the board is viewed, without waiting for an agent run', () => {
+      const sessionId = 'local~team-12345678-abcd-4321-bcda-432112345678';
+      registry.addSession(sessionId, 'team:12345678-abcd-4321-bcda-432112345678', 'Release');
+      registry.addSession('other', '/project', 'Project');
+      registry.switchTo('other');
+      const sam = { kind: 'human' as const, id: 'Sam', name: 'Sam', handle: 'sam' };
+      const post = { ...makeUserMessage('Ready?'), author: sam, username: sam.id };
+      const reply = { ...makeAssistantMessage('Yes'), author: { kind: 'agent' as const, id: 'ada', name: 'Ada', handle: 'ada' } };
+      const snapshot = { type: 'full_resync' as const, sessionId, state: { ...makeRuntimeState(sessionId), messageCount: 1 }, messages: [post] };
+      registry.handleEvent(snapshot);
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 2, message: reply });
+      expect(registry.sessions[sessionId]).toMatchObject({ needsAttention: true, status: 'idle' });
+      registry.handleEvent({ ...snapshot, state: { ...snapshot.state, messageCount: 2 }, messages: [post, reply] });
+      expect(registry.sessions[sessionId].needsAttention).toBe(true);
+      registry.switchTo(sessionId);
+      expect(registry.viewed?.needsAttention).toBe(false);
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 3, message: post });
+      expect(registry.viewed?.needsAttention).toBe(false);
+
+      registry.switchTo('other');
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 4, message: { ...makeUserMessage('@me thoughts?'), author: sam, username: sam.id } });
+      expect(registry.sessions[sessionId].needsAttention).toBe(true);
+      registry.applyUserSessionFacts({ order: ['other', sessionId], selectedSessionId: sessionId, orderVersion: 1, automatic: true });
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 5, message: reply });
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+    });
+
+    it('does not flag my own Team posts when I have switched away before the echo', () => {
+      const sessionId = 'local~team-12345678-abcd-4321-bcda-432112345678';
+      registry.addSession(sessionId, 'team:12345678-abcd-4321-bcda-432112345678', 'Release');
+      registry.addSession('other', '/project', 'Project');
+      registry.switchTo(sessionId);
+      registry.addOptimisticUserMessage(sessionId, 'Hi', 'local');
+      registry.switchTo('other');
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 1, clientMessageId: 'local', message: makeUserMessage('Hi') });
+      const author = { kind: 'human' as const, id: userIdentity.connectionName, name: 'Me', handle: 'me' };
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 2, message: { ...makeUserMessage('Update'), author, username: author.id } });
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+      expect(registry.sessions[sessionId].messages).toHaveLength(2);
     });
 
     it('agent_settled with aborted does not mark a background session as needing attention', () => {
@@ -2957,7 +3001,7 @@ describe('parallel new sessions', () => {
 
   it('opens one Team board by id, restores the draft and authored posts, and closes only this user’s view', async () => {
     const uuid = '12345678-abcd-4321-bcda-432112345678';
-    const team = { id: `team-${uuid}`, workspacePath: `team:${uuid}`, name: 'Release crew', members: [], workspaces: [] };
+    const team = { id: `team-${uuid}`, workspacePath: `team:${uuid}`, name: 'Release crew', members: [], workspaces: [], revision: 1 };
     const sessionId = connection.publicSessionId(team.id);
     const meta = { durable: true as const, team: true as const, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
     const snapshot = { type: 'full_resync' as const, sessionId, state: { ...makeRuntimeState(sessionId), sessionName: team.name }, messages: [] };

@@ -66,6 +66,7 @@ import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
 import { panelStore } from './panel-store.svelte.js';
 import { TeamBoards } from './team-boards.svelte.js';
+import { userIdentity } from './user-identity.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
 import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta } from '../wire-guards.js';
@@ -2403,6 +2404,13 @@ export class SessionRegistry {
           session.lastPositiveStreamingUsage = null;
           session.pendingAssistantUsage = null;
         }
+        // Teams have no agent_settled event. A post can also echo from another tab without a clientMessageId.
+        if (session.team && !ownEntry && !this.userIsLookingAt(sessionId)) {
+          const mine = message.role === 'user' && (message.author?.id ?? message.username) === userIdentity.connectionName;
+          if (!mine) {
+            session.needsAttention = true;
+          }
+        }
         session.messageCount++;
         // Capture firstMessage from first user message
         if (message.role === 'user' && session.firstMessage === undefined) {
@@ -2545,6 +2553,9 @@ export class SessionRegistry {
         rebuilt.workspace = session.workspace;
         rebuilt.durable = session.durable;
         rebuilt.team = session.team;
+        if (session.team) {
+          rebuilt.needsAttention = session.needsAttention;
+        }
         rebuilt.contextUsage = session.contextUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
         rebuilt.backgroundCostUsd = session.backgroundCostUsd;
