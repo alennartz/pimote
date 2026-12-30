@@ -22,7 +22,7 @@ Both forms can ship in one module. A module listed in both `pi.extensions` and `
 | `@pimote/sdk/pimote`     | The process-global extension factory context         | [authoring.md](authoring.md), [themes.md](themes.md) |
 | `@pimote/sdk`            | All SDK functions and types                          | —                                                    |
 
-`@pimote/sdk/workspaces` is type-only. Sources can nest repositories and hubs under navigation folders. Pimote materializes promised hubs on first open.
+`@pimote/sdk/workspaces` is type-only. Sources can nest repositories, Agent homes and hubs under navigation folders. Pimote materializes promised hubs on first open.
 
 ## Install
 

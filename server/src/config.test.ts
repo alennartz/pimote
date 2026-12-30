@@ -197,19 +197,6 @@ describe('loadConfig — roots behavior is unchanged', () => {
   });
 });
 
-describe('personaExtensions', () => {
-  it('resolves paths from the config directory or home and preserves absolute paths', () => {
-    const configPath = '/config/pimote/config.json';
-    const paths = ['extensions/notes.ts', '~/tools/report.ts', '/opt/pi/review.ts'];
-
-    expect(parseConfig(configJson({ personaExtensions: paths }), configPath, '/home/user').personaExtensions).toEqual([
-      '/config/pimote/extensions/notes.ts',
-      '/home/user/tools/report.ts',
-      '/opt/pi/review.ts',
-    ]);
-  });
-});
-
 describe('Agent settings', () => {
   it('resolves endpoint and key files outside workspaces and rejects inline secrets', () => {
     const embedding = { model: 'llama', dimensions: 384, apiKeyFile: '~/secret', endpointFile: 'service/url' };

@@ -9,7 +9,7 @@ import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
 import { ConversationRecords } from './records.js';
 
-type Workspace = Pick<WorkspaceInfo, 'path' | 'name' | 'persona'>;
+type Workspace = Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'agent'>;
 type DirectoryOptions = {
   stateDir: string;
   managerRoot: string;
@@ -59,9 +59,9 @@ export class ConversationDirectoryStore extends ConversationRecords {
 
   private async folders(): Promise<Array<Workspace>> {
     const { managerRoot } = this.options;
-    const rows = (await this.options.workspaces()).filter((row) => row.persona?.durable && row.path !== managerRoot);
+    const rows = (await this.options.workspaces()).filter((row) => row.nature === 'agent' && row.path !== managerRoot);
     rows.sort((a, b) => a.path.localeCompare(b.path));
-    return [{ path: managerRoot, name: 'Manager' }, ...rows];
+    return [{ path: managerRoot, name: 'Manager', nature: 'agent' }, ...rows];
   }
 
   private async people(user: string) {
@@ -70,14 +70,14 @@ export class ConversationDirectoryStore extends ConversationRecords {
     const handle = handles();
     const agents: Array<ConversationMember> = folders.map((row, index) => {
       const local = settings[index];
-      const name = row.path === this.options.managerRoot ? 'Manager' : local?.name?.trim() || row.persona?.name?.trim() || row.name || basename(row.path);
+      const name = row.path === this.options.managerRoot ? 'Manager' : local?.name?.trim() || row.agent?.name?.trim() || row.name || basename(row.path);
       return {
         kind: 'agent',
         id: agentSessionId(row.path),
         name,
         handle: handle(name),
         workspacePath: row.path,
-        description: local?.description ?? row.persona?.description,
+        description: local?.description ?? row.agent?.description,
         workspaces: local?.workspaces ?? [],
       };
     });

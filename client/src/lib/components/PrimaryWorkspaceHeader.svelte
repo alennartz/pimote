@@ -35,7 +35,6 @@
     items: ActionItem[];
     menuVisible?: boolean;
   } = $props();
-  const name = $derived(workspace.persona?.name ?? workspace.name);
   const iconKind = $derived(workspaceIconKind(workspace));
   const showOpen = $derived(!contextOnly && !searching && workspace.openSessionCount);
   const openUsers = $derived(openUsersLabel(workspace.openUsers));
@@ -63,7 +62,7 @@
         <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
         <span class="min-w-0 flex-1">
           <span class="flex items-baseline gap-1.5 leading-5">
-            <span class="min-w-0 font-semibold wrap-anywhere" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{name}</span>
+            <span class="min-w-0 font-semibold wrap-anywhere" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{workspace.name}</span>
             {#if workspace.favorite}<Star aria-label="Favorite" class="fill-warning text-warning size-3 shrink-0" />{/if}
             {#if workspace.missing}<span class="text-muted-foreground shrink-0 text-[11px]">Missing</span>{/if}
           </span>
@@ -81,9 +80,6 @@
         </span>
       </button>
       <div class="ml-11 max-md:ml-12">
-        {#if workspace.nature === 'persona' && workspace.persona?.description}
-          <span class="text-muted-foreground mt-0.5 block text-xs wrap-anywhere" class:truncate={!expanded}>{workspace.persona.description}</span>
-        {/if}
         {#if hasChips}
           <div class="chips mt-1 flex flex-wrap items-center gap-1" class:compact={!expanded && !searching}>
             {#if workspace.archived}<span class="bg-secondary text-muted-foreground rounded-full px-1.5 py-px text-[11px]">Archived</span>{/if}
@@ -119,9 +115,9 @@
     </div>
   </div>
   {#if !workspace.missing && !workspace.archived}
-    <NewSessionButton {name} onclick={startSession} />
+    <NewSessionButton name={workspace.name} onclick={startSession} />
   {/if}
-  <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Manage {name}" {items} bind:visible={menuVisible} />
+  <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Manage {workspace.name}" {items} bind:visible={menuVisible} />
 </div>
 
 <style>

@@ -281,7 +281,7 @@ function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, que
   // pinned order before lazy session lists land; absent when no activity.
   const annotated: WorkspaceInfo = metadata?.lastActivity ? { ...copy, lastActivity: metadata.lastActivity } : copy;
   const rank = workspaceRank(row, query);
-  if (row.persona?.durable) {
+  if (row.nature === 'agent') {
     return rank || !query ? { row: annotated, rank } : undefined;
   }
   if (!query || rank > pathRank) {
@@ -297,7 +297,7 @@ function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, que
 }
 
 function workspaceDisplayName(row: WorkspaceInfo | LauncherTaskHit): string {
-  return 'primary' in row ? row.name : (row.persona?.name ?? row.name);
+  return 'primary' in row ? row.name : (row.agent?.name ?? row.name);
 }
 
 function rankLauncherMatches<T extends WorkspaceInfo | TaskWorkspace>(rows: Array<T>, score: (row: T) => number, limit: number, order: (row: T, rank: number) => OrderKey) {
@@ -574,7 +574,7 @@ export class WorkspaceListing implements WorkspaceListingService {
   }
 
   private launcherSessions(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined, includeArchived: boolean) {
-    if ('primary' in row || !row.persona?.durable) {
+    if ('primary' in row || row.nature !== 'agent') {
       return (includeArchived ? metadata?.sessions : metadata?.unarchivedSessions) ?? [];
     }
     const name = workspaceDisplayName(row);
@@ -650,7 +650,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), workspaceLimit, order).map(({ row, key }) => {
         const { matchedSessionIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
-        const count = !query && row.persona?.durable ? { unarchivedSessionCount: 1 } : counts(row.path);
+        const count = !query && row.nature === 'agent' ? { unarchivedSessionCount: 1 } : counts(row.path);
         return { key, row: { ...copy, ...count, ...(lastActivity && { lastActivity }) } };
       });
       if (workspaces.length > 0) {
@@ -704,7 +704,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         const workspace = rowsByPath.get(hit.workspacePath);
         if (workspace && !hit.taskId) {
           const { nature, shortcutCount, hub } = workspace;
-          hit.workspace = { nature, shortcutCount, hub, ...(workspace.persona?.durable && { persona: workspace.persona }) };
+          hit.workspace = { nature, shortcutCount, hub, ...(workspace.agent && { agent: workspace.agent }) };
         }
         const users = open?.users(hit.workspacePath, hit.sessionId);
         if (users?.length) {

@@ -52,15 +52,15 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
   };
 }
 
-const adaWorkspace = makeWorkspace({ path: '/w/ada', name: 'ada', nature: 'persona', persona: { name: 'Ada' } });
-const otherWorkspace = makeWorkspace({ path: '/w/other', name: 'other', nature: 'persona' });
+const adaWorkspace = makeWorkspace({ path: '/w/ada', name: 'ada', nature: 'agent', agent: { name: 'Ada' } });
+const otherWorkspace = makeWorkspace({ path: '/w/other', name: 'other', nature: 'agent' });
 
-// Registry hub with one persona member.
+// Registry hub with one agent member.
 const hub = makeWorkspace({
   path: '/w/stack',
   name: 'stack',
   shortcutCount: 1,
-  members: [{ path: '/w/ada', name: 'ada', nature: 'persona', representation: 'symlink' }],
+  members: [{ path: '/w/ada', name: 'ada', nature: 'agent', representation: 'symlink' }],
 });
 
 const worktreeHub = makeWorkspace({
@@ -69,7 +69,7 @@ const worktreeHub = makeWorkspace({
   hub: { representation: 'worktree' },
   members: [
     { path: '/w/one', name: 'one', nature: 'code', representation: 'worktree', worktreePath: '/w/platform/one' },
-    { path: '/w/ada', name: 'ada', nature: 'persona', representation: 'symlink' },
+    { path: '/w/ada', name: 'ada', nature: 'agent', representation: 'symlink' },
   ],
 });
 const web = makeWorkspace({ path: '/w/web', name: 'web' });
@@ -141,7 +141,7 @@ describe('HubMembersDialog — member representation display', () => {
     expect(text).toMatch(/worktree/i);
   });
 
-  it('distinguishes a persona symlink member from a code worktree member', async () => {
+  it('distinguishes an agent symlink member from a code worktree member', async () => {
     destroy = render(worktreeHub);
     await tick();
 
@@ -235,7 +235,7 @@ describe('HubMembersDialog', () => {
     await vi.waitFor(() => expect(shows('Member change refused')).toBe(true));
   });
 
-  it('adds a picked persona candidate by path', async () => {
+  it('adds a picked agent candidate by path', async () => {
     destroy = render();
     await tick();
 

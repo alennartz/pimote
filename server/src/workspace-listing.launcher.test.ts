@@ -83,7 +83,7 @@ describe('WorkspaceListing.taskIndex', () => {
   function listing() {
     const enrichRows = vi.fn(async () => {});
     const deps = fakeDeps({
-      rows: [row('/w/ui'), row('/w/api', { name: 'Backend' }), row('/w/empty'), row('/w/gone', { missing: true }), row('/w/persona', { nature: 'persona' })],
+      rows: [row('/w/ui'), row('/w/api', { name: 'Backend' }), row('/w/empty'), row('/w/gone', { missing: true }), row('/w/agent', { nature: 'agent' })],
       summaries: {
         '/tasks/a': [summary('first', '2026-03-10', { firstMessage: 'Implement retries' }), summary('hidden', '2026-03-11', { name: 'Retries' })],
         '/tasks/d': [summary('preview', '2026-03-12', { name: 'Retry colors' })],
@@ -276,11 +276,11 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect((await service.query({ query: 'Pimote', offset: 5 })).rows).toMatchObject([{ path: api.path }]);
   });
 
-  it('limits task destinations only after removing unavailable, retired, persona and legacy worktree hub rows', async () => {
+  it('limits task destinations only after removing unavailable, retired, agent and legacy worktree hub rows', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [
-          row('/w/agent', { nature: 'persona' }),
+          row('/w/agent', { nature: 'agent' }),
           row('/w/archive', { archived: true }),
           row('/w/hub', { hub: { representation: 'worktree' } }),
           row('/w/missing', { missing: true }),
@@ -322,13 +322,13 @@ describe('WorkspaceListing.searchLauncher contract', () => {
           [managerPath]: [summary('manager-session', '2026-01-02T00:00:00Z', { name: 'Manager planning' })],
         },
       }),
-      launcherOnlyRows: [row(managerPath, { nature: 'persona', persona: { name: 'Manager', durable: true } })],
+      launcherOnlyRows: [row(managerPath, { nature: 'agent', agent: { name: 'Manager' } })],
     });
     await warm(service);
 
     const results = await service.searchLauncher({ query: 'manager' });
     expect(results.workspaces.map((workspace) => workspace.path)).toEqual([managerPath]);
-    expect(results.sessions).toMatchObject([{ sessionId: agentSessionId(managerPath), workspacePath: managerPath, workspace: { persona: { durable: true } } }]);
+    expect(results.sessions).toMatchObject([{ sessionId: agentSessionId(managerPath), workspacePath: managerPath, workspace: { nature: 'agent', agent: { name: 'Manager' } } }]);
 
     const dashboard = await service.query({ query: 'manager' });
     expect(dashboard.rows).toEqual([]);
@@ -438,11 +438,11 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [
-          row('/w/personas/ada', { name: 'ada', nature: 'persona', persona: { name: 'Architect' }, tags: ['design'] }),
+          row('/w/agents/ada', { name: 'ada', nature: 'agent', agent: { name: 'Architect' }, tags: ['design'] }),
           row('/w/deep/api-service', { name: 'api-service', tags: ['backend'] }),
         ],
         summaries: {
-          '/w/personas/ada': [
+          '/w/deep/api-service': [
             summary('s-name', '2026-02-01T10:00:00Z', { name: 'Webhook Retry Spec', firstMessage: 'hello' }),
             summary('s-msg', '2026-02-02T10:00:00Z', { firstMessage: 'Investigate flaky CI timeout' }),
           ],
@@ -451,7 +451,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     );
     await warm(service);
 
-    expect((await service.searchLauncher({ query: 'ARCHITECT', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/personas/ada']);
+    expect((await service.searchLauncher({ query: 'ARCHITECT', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/agents/ada']);
     expect((await service.searchLauncher({ query: 'deep/api', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/deep/api-service']);
     expect((await service.searchLauncher({ query: 'BACKEND', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/deep/api-service']);
 
@@ -459,9 +459,9 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(byName.sessions).toEqual([
       {
         sessionId: 's-name',
-        workspacePath: '/w/personas/ada',
-        workspaceName: 'Architect',
-        workspace: { nature: 'persona', shortcutCount: 0 },
+        workspacePath: '/w/deep/api-service',
+        workspaceName: 'api-service',
+        workspace: { nature: 'code', shortcutCount: 0 },
         name: 'Webhook Retry Spec',
         firstMessage: 'hello',
         modified: new Date('2026-02-01T10:00:00Z').getTime(),
@@ -478,7 +478,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const path = '/w/team';
     const service = new WorkspaceListing({
       ...fakeDeps({
-        rows: [row(path, { nature: 'persona', shortcutCount: 1 })],
+        rows: [row(path, { nature: 'code', shortcutCount: 1 })],
         summaries: { [path]: [summary('shared', '2026-03-02'), summary('closed', '2026-03-01')] },
       }),
       openSessions: () => ({
@@ -490,8 +490,8 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const search = (viewer: string) => service.searchLauncher({ query: 'team', scope: 'sessions', viewer });
     const { sessions } = await search('Lee');
     expect(sessions).toMatchObject([
-      { sessionId: 'shared', workspace: { nature: 'persona', shortcutCount: 1 }, open: { phase: 'done', otherUsers: ['Alex', 'Sam'] } },
-      { sessionId: 'closed', workspace: { nature: 'persona', shortcutCount: 1 } },
+      { sessionId: 'shared', workspace: { nature: 'code', shortcutCount: 1 }, open: { phase: 'done', otherUsers: ['Alex', 'Sam'] } },
+      { sessionId: 'closed', workspace: { nature: 'code', shortcutCount: 1 } },
     ]);
     expect(sessions[1].open).toBeUndefined();
     expect((await search('Pat')).sessions[0].open?.otherUsers).toEqual(['Alex', 'Lee', 'Sam']);

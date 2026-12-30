@@ -50,7 +50,7 @@ Removal leaves edited lines alone. If the markers are gone, adding a member appe
 
 ## Legacy worktree hubs
 
-Older hubs may still use nested worktrees. These workspaces are not tasks and cannot be used as task sources. Each repository member is a nested detached worktree starting at its source `HEAD`; Agent homes and legacy personas remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
+Older hubs may still use nested worktrees. These workspaces are not tasks and cannot be used as task sources. Each repository member is a nested detached worktree starting at its source `HEAD`; Agent homes remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
 
 A member's `path` identifies its source; `worktreePath` is the nested checkout. Git facts describe that checkout. Membership and inherited tags use the source identity.
 

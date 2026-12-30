@@ -321,9 +321,12 @@ PM_SHOTS=/tmp/pm-shots node tools/manual-test/project-management-smoke/project-m
 
 **Inputs:** none (fresh `os.tmpdir()` sandbox; `PM_SHOTS=<dir>` optionally
 redirects screenshots; `PM_KEEP=1` preserves the sandbox on a passing run).
-Expects the host's `~/.pi/agent/models.json` to contain the local `jetson`
-provider for the manager-LLM phase; without it those tests report
-environment-bounded instead of failing.
+To exercise live Agent chats and Manager tools, set `PM_AGENTS_CONFIG` to
+a JSON file with an [`agents` object](../../docs/shipped/settings.md#agents).
+The sandbox copies the host's `~/.pi/agent/models.json` if present, not
+its sign-in state. Use providers accessible from the sandbox. Without
+`PM_AGENTS_CONFIG`, the driver checks Agent creation and discovery but
+does not send prompts to Agents.
 
 **Outputs:** per-check ✓/✗/⊝ lines, coherence screenshots, and a non-zero
 exit on hard failure. On failure the sandbox and server log are preserved.
@@ -332,8 +335,8 @@ timeout, dump the client state (URL, open dialog, page head).
 
 **Prerequisites:** workspaces built (`npm run build`), `agent-browser` on
 `PATH`, `git` on `PATH`, writable `os.tmpdir()`. Tracks and kills only the
-child PID it spawns. Requires network reachability to the model endpoint
-named in `models.json` for the manager phase only.
+child PID it spawns. Live chats require access to the configured
+models and embedding service.
 
 ### workspace-paging-smoke
 
@@ -345,11 +348,11 @@ window continuity over the full set through tiny windows (no duplicate or
 skipped rows), pin contract (token adoption, omitted-token reuse,
 cross-owner rejection, limit clamping, fresh-token repin, favorites-first),
 curation edits resolving at query time without pin reordering, two-tier
-search semantics (workspace name/tag/persona-display-name tiers,
+search semantics (workspace name, tag and Agent display name,
 session name/firstMessage tier with exact `matchedSessionIds`, full-set
-filtering, `includeArchived` × rows and totals), `file_put` → AGENTS.md
-delta targeting (nested → deepest owning row; global instructions → no
-delta), and discovery-added workspaces surfacing through `workspaces_changed`.
+filtering, `includeArchived` × rows and totals), `file_put` updates for
+`SOUL.md` and `.pimote/agent.json` (global instructions → no delta), and
+new workspaces surfacing through `workspaces_changed`.
 Browser tier (virtualized `WorkspaceList` + socket instrumentation): bounded
 rendered rows and lazy session loading (rendered rows only), deep-scroll
 window continuity, curation edits mid-scroll (favorite/tag/archive) with no
@@ -403,7 +406,8 @@ node tools/manual-test/manager-tools-smoke/manager-tools-smoke.mjs
 
 **Inputs:** none by default (fresh `os.tmpdir()` sandbox; `MTMS_ROOT=<dir>`
 reuses an existing fixture tree containing `<root>/alpha`, `<root>/beta` git
-repos and an `<root>/omega` persona instead of fabricating one; the
+repos and an Agent home at `<root>/omega` with `SOUL.md` and `.pimote/agent.json`
+(name `Omega Agent`, description starting with `Fixture Agent`); the
 `pimote_create_workspace` execution is then skipped — it would mutate the
 user-supplied tree). The destructive worktree and disband flows always run
 against an isolated fixture inside the sandbox, so a user-supplied `MTMS_ROOT`
@@ -417,20 +421,12 @@ required.
 
 ### manager-lifecycle-smoke
 
-**Purpose:** Exercise the manager persona root's boot/lifecycle surfaces
-(the `manager-lifecycle` topic) against a real sandboxed pimote, driven
-over the wire (WsProbe) — no browser, no LLM: fresh-boot seeding of the
-default manager root (`~/.local/state/pimote/manager` with a persona-marker
-`AGENTS.md` and `memory.md`), seeding idempotency and user-file preservation
-across restarts (byte-identical, no merge/overwrite), the placement guard
-(a manager root that is or contains home fails boot with the guidance
-message), nested manager roots (boot OK; the entry is excluded from
-`list_workspaces` rows while the response carries the canonical `managerRoot`
-fact), and persisted manager sessions (list, ID-only open with
-`disk_full_resync` transcript replay, a run in flight across a disconnect
-keeps processing server-side, reconnect replays from the client's cursor
-with `incremental_replay`, and records stay resumable after a full server
-restart).
+**Purpose:** Check that boot seeds `SOUL.md` and `.pimote/agent.json` at
+`~/.local/state/pimote/manager`. User edits and Manager’s direct chat ID
+survive a restart. A Manager root that is or contains the home directory
+blocks boot. A root inside a scan root appears in the Agent directory but
+not the workspace listing. A separate coding session exercises transcript
+replay, disconnect during a run and resume after a full server restart.
 
 **Location:** `tools/manual-test/manager-lifecycle-smoke/manager-lifecycle-smoke.mjs`
 (shared helpers from `tools/manual-test/lib/`).

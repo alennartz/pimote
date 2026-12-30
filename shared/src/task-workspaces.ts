@@ -4,7 +4,7 @@ export type TaskState = 'active' | 'ready' | 'archived';
 export interface TaskCheckout {
   name: string;
   source: string;
-  mode: 'shared' | 'worktree' | 'persona';
+  mode: 'shared' | 'worktree' | 'agent';
   checkoutId?: string;
   startCommit?: string;
   startBranch?: string;
@@ -26,7 +26,7 @@ export interface TaskWorkspace {
 export interface TaskChoice {
   name: string;
   source: string;
-  persona: boolean;
+  agent: boolean;
   branches: Array<string>;
   defaultBranch: string;
   inherited: string;

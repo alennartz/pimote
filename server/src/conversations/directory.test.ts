@@ -18,10 +18,9 @@ const options = () => ({
   users: () => ['Bob', 'Ada', 'Iris', 'coding'],
   primary: (path: string) => (path === '/tasks/test' ? primary : path),
   workspaces: async () => [
-    { name: 'iris', path: agent, persona: { durable: true as const } },
-    { name: 'manager', path: managerRoot, persona: { durable: true as const } },
-    { name: 'pimote', path: primary },
-    { name: 'legacy', path: join(root, 'legacy'), persona: { name: 'Legacy' } },
+    { name: 'iris', path: agent, nature: 'agent' as const },
+    { name: 'manager', path: managerRoot, nature: 'agent' as const },
+    { name: 'pimote', path: primary, nature: 'code' as const },
   ],
 });
 
@@ -45,7 +44,7 @@ function restart() {
   store = new ConversationDirectoryStore(options());
 }
 
-it('resolves collisions across users, the coding agent and durable Agents, without listing legacy workspaces', async () => {
+it('resolves collisions across users, the coding agent and durable Agents, without listing code workspaces', async () => {
   const { agents, members, humans } = await store.list('Ada', primary, 'session');
   expect(agents.map((row) => row.name)).toEqual(['Manager', 'Iris']);
   const people = [...agents, ...humans, members.find((member) => member.kind === 'coding')!];

@@ -35,7 +35,7 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
   const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
   const destinations = new Map<string, WorkspaceHit>();
   for (const workspace of snapshot.workspaces) {
-    if (workspace.persona?.durable) {
+    if (workspace.nature === 'agent') {
       continue;
     }
     destinations.set(workspace.path, {
@@ -43,7 +43,7 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
       workspace,
       key: `primary:${workspace.path}`,
       heading,
-      title: workspace.persona?.name ?? workspace.name,
+      title: workspace.name,
       detail: [workspace.path, workspace.archived && 'Archived'].filter(Boolean).join(' · '),
     });
   }
@@ -126,7 +126,7 @@ export function launcherResults(
     }
   }
   for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
-    if (paths.has(session.workspacePath) || session.workspace?.persona?.durable) {
+    if (paths.has(session.workspacePath) || session.workspace?.nature === 'agent') {
       continue;
     }
     const workspaceName = labels.get(session.workspacePath) ?? session.workspaceName;

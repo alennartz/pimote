@@ -24,6 +24,8 @@ pimote_create_workspace { kind: "agent", name: "ada", parentPath: "/srv/repos", 
 
 Initializes Git and writes the optional `prompt` verbatim to `SOUL.md`. `description` is required by the Manager tool. The display name and description live in `.pimote/agent.json`; private history and memory are ignored by Git.
 
+WebSocket clients send `create_agent_workspace` with `root`, `name`, `description` and `prompt`. Use the selected parent directory as `root`.
+
 ## Hub
 
 ```text

@@ -51,7 +51,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 }
 
 const alpha = makeWorkspace({ path: '/roots/alpha', name: 'alpha' });
-const ada = makeWorkspace({ path: '/roots/ada', name: 'ada', nature: 'persona' });
+const ada = makeWorkspace({ path: '/roots/ada', name: 'ada', nature: 'agent' });
 
 function shows(text: string): boolean {
   return (document.body.textContent ?? '').includes(text);
@@ -67,7 +67,7 @@ function button(text: string): HTMLButtonElement {
 
 const flows = [
   { kind: 'repository', type: 'create_workspace' },
-  { kind: 'persona', type: 'create_persona_workspace' },
+  { kind: 'agent', type: 'create_agent_workspace' },
   { kind: 'hub', type: 'create_hub' },
 ] as const;
 
@@ -80,7 +80,7 @@ function kindButton(kind: string): HTMLButtonElement {
 }
 
 async function startCreation(kind: string): Promise<void> {
-  if (kind !== 'persona') {
+  if (kind !== 'agent') {
     kindButton(kind).click();
   }
   await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
@@ -119,7 +119,7 @@ function checkboxRow(name: string): HTMLElement {
 function render(kind?: string) {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(WorkspaceCreatorWizard, { target, props: { kind: kind === 'persona' ? kind : undefined } });
+  const component = mount(WorkspaceCreatorWizard, { target, props: { kind: kind === 'agent' ? kind : undefined } });
   return () => unmount(component);
 }
 
@@ -133,7 +133,7 @@ beforeEach(() => {
     if (command.type === 'list_workspace_parents') {
       return { id: '1', success: true, data: { paths: workspaceStore.roots } };
     }
-    if (['create_workspace', 'create_persona_workspace', 'create_hub'].includes(command.type)) {
+    if (['create_workspace', 'create_agent_workspace', 'create_hub'].includes(command.type)) {
       return { id: '1', success: true, data: { workspacePath: `/roots/${command.name}` } };
     }
     return { id: '1', success: true, data: {} };
@@ -183,10 +183,10 @@ describe('WorkspaceCreatorWizard — steps composed by kind', () => {
   });
 
   it('Agent text step edits SOUL.md', async () => {
-    destroy = render('persona');
+    destroy = render('agent');
     await tick();
 
-    await startCreation('persona');
+    await startCreation('agent');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -418,10 +418,10 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
   });
 
   it('preserves the exact SOUL.md text and opens the new Agent conversation', async () => {
-    destroy = render('persona');
+    destroy = render('agent');
     await tick();
 
-    await startCreation('persona');
+    await startCreation('agent');
     fillName('beta');
     button('Next').click();
     await tick();
@@ -429,7 +429,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     button('Create').click();
     await vi.waitFor(() =>
       expect(connection.send).toHaveBeenCalledWith(
-        expect.objectContaining({ type: 'create_persona_workspace', root: '/roots', name: 'beta', personaText: '  You are a research assistant.\n' }),
+        expect.objectContaining({ type: 'create_agent_workspace', root: '/roots', name: 'beta', prompt: '  You are a research assistant.\n' }),
       ),
     );
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
@@ -469,7 +469,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     button('Create').click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type, name: 'beta' })));
     const command = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === type)![0];
-    expect(command).toMatchObject(kind === 'persona' ? { personaText: '' } : { body: '' });
+    expect(command).toMatchObject(kind === 'agent' ? { prompt: '' } : { body: '' });
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
   });
 });

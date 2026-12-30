@@ -9,7 +9,7 @@
 </script>
 
 {#if homeNavigation.dialog?.kind === 'agent'}
-  <CreateWorkspaceDialog kind="persona" onClose={close} />
+  <CreateWorkspaceDialog kind="agent" onClose={close} />
 {:else if homeNavigation.dialog}
   {#key homeNavigation.dialog}
     <ConversationProfile id={homeNavigation.dialog.kind === 'manage' ? homeNavigation.dialog.id : undefined} onClose={close} />

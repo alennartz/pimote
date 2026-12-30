@@ -97,16 +97,9 @@ const pimote: Array<Section> = [
     ],
   },
   {
-    title: 'Extensions & files',
+    title: 'Settings files',
     icon: Boxes,
     fields: [
-      list(
-        'personaExtensions',
-        'Legacy persona extensions',
-        'Load trusted Pi extensions only in legacy persona sessions. Does not apply to Agents.',
-        'extension',
-        '~/pi-tools/notes.ts',
-      ),
       list('settingsFiles', 'Other settings files', 'Show these files in Settings next time it opens. Relative paths start at the config directory.', 'file', 'preferences.json'),
     ],
   },

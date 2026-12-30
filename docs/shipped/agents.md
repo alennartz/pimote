@@ -40,7 +40,7 @@ A match suggests the Agent, or the Agents on a matching Team. In chat, Pi and Ag
 You are Ada, a debugging specialist. Start with a reproduction and distinguish observations from guesses.
 ```
 
-Global, ancestor and workspace `AGENTS.md` instructions do not become the Agent's prompt. Use `AGENTS.md` for coding agents visiting the repository. Adding `SOUL.md` to a legacy persona starts a new direct chat without importing Pi sessions, notes or databases.
+Global, ancestor and workspace `AGENTS.md` instructions do not become the Agent's prompt. Use `AGENTS.md` for coding agents visiting the repository.
 
 **Trust an Agent before you open or invite it.** Its tools can run commands and edit files with the server's permissions. Everyone with access to its direct chat shares that history. Each conversation it joins has its own working context, but the Agent can remember what it learned across conversations. A separate chat is not a privacy boundary.
 

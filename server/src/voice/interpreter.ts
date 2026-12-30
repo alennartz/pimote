@@ -14,13 +14,7 @@ import type { SessionDelivery } from '../session-message.js';
 import { createSessionSurface } from '../session-surface.js';
 import { createVoiceExtensionForSession } from './session.js';
 
-const persona = `---
-kind: persona
-name: Voice Interpreter
-description: Help the caller work through their Pimote queue by voice.
----
-
-# Voice Interpreter
+const defaultInstructions = `# Voice Interpreter
 
 You're the caller's spoken interface to Pimote. Help them decide what to do next, pass their instructions to the right agent, and bring back the result. Keep the thread of the conversation so they can say “go ahead” or “what did they find?” without repeating themselves.
 
@@ -33,7 +27,7 @@ async function interpreterInstructions(root: string): Promise<string> {
   await mkdir(root, { recursive: true, mode: 0o700 });
   const path = join(root, 'AGENTS.md');
   try {
-    await writeFile(path, persona, { flag: 'wx', mode: 0o600 });
+    await writeFile(path, defaultInstructions, { flag: 'wx', mode: 0o600 });
   } catch (error) {
     if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST')) {
       throw error;

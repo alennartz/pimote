@@ -333,9 +333,9 @@ class ProtocolJsonTest {
     }
 
     @Test
-    fun `list_workspaces decodes persona, favorite, lastActivity, and managerRoot`() {
-        val raw = """{"workspaces":[{"path":"/srv/p","name":"coach","nature":"persona",
-            "persona":{"name":"Coach","description":"Helps"},"favorite":true,"archived":false,
+    fun `list_workspaces decodes agent, favorite, lastActivity, and managerRoot`() {
+        val raw = """{"workspaces":[{"path":"/srv/p","name":"coach","nature":"agent",
+            "agent":{"name":"Coach","description":"Helps"},"favorite":true,"archived":false,
             "missing":false,"lastActivity":1700000000000,"activeSessionCount":1,"externalProcessCount":0}],
             "roots":["/srv"],"managerRoot":"/srv/manager","total":1,"orderToken":"tok-9","more":false,"epoch":3}"""
             .replace("\n", " ")
@@ -343,7 +343,9 @@ class ProtocolJsonTest {
         assertEquals("/srv/manager", data.managerRoot)
         assertEquals("tok-9", data.orderToken)
         val workspace = data.workspaces.single()
-        assertEquals("Coach", workspace.persona?.name)
+        assertEquals("agent", workspace.nature)
+        assertEquals("Coach", workspace.agent?.name)
+        assertEquals("Helps", workspace.agent?.description)
         assertTrue(workspace.favorite)
         assertEquals(1700000000000L, workspace.lastActivity)
     }

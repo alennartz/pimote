@@ -69,10 +69,8 @@ export interface SessionManagerPort {
    *  any shared cache fill completes for the next reader (DR-072). */
   listDiskSessions(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
 
-  /** Start a new session in the workspace — the same path the open_session WS
-   *  command uses. A firstMessage, when given, is sent to the new session
-   *  immediately (the agent run continues in the background); resolves to the
-   *  new session id. */
+  /** Open the Agent's pinned chat or a new code session, dispatching any
+   *  firstMessage without waiting for the background run to complete. */
   openSession(workspacePath: string, firstMessage?: string): Promise<string>;
 
   /** Archive sessions on disk using the canonical archive flow; a session
@@ -108,7 +106,7 @@ export interface WorkspaceUpdatePatch {
 
 /**
  * Workspace-registry seam for manager tools (narrow DI port per DR-039):
- * curation over all included entries, code and persona alike, plus hub
+ * curation over all included entries, code workspaces and Agents alike, plus hub
  * materialization and membership mutations. Structural mutations invalidate
  * discovery before broadcasting; curation emits its delta through `onChange`.
  */

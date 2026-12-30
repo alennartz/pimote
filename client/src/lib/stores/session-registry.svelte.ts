@@ -2758,8 +2758,8 @@ export class SessionRegistry {
       return;
     }
     session.workspace = this.workspaceObjectResolver ? this.workspaceObjectResolver(workspace) : workspace;
-    session.workspaceName = session.workspace.persona?.name ?? session.workspace.name;
-    if (workspace.persona?.durable) {
+    session.workspaceName = session.workspace.agent?.name ?? session.workspace.name;
+    if (workspace.nature === 'agent') {
       session.durable = true;
     }
   }
@@ -3889,7 +3889,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   // open, so close the real session after the response instead of sending a
   // meaningless close_session for pending-*.
   if (request.cancelled) {
-    if (data.meta?.durable || data.workspace?.persona?.durable) {
+    if (data.meta?.durable || data.workspace?.nature === 'agent') {
       return { ...response, success: false, error: 'session_open_cancelled' };
     }
     cancelledNewSessionIds.add(realId);

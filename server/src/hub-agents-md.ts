@@ -24,14 +24,16 @@ import type { WorkspaceNature } from './workspace-model/index.js';
 const OPEN = '<!-- pimote:members (managed block) -->';
 const CLOSE = '<!-- /pimote:members -->';
 
-export type MemberKind = WorkspaceNature | 'agent';
-const memberKinds = ['code', 'persona', 'agent'] as const;
-
-export function seededMemberLine(name: string, nature: MemberKind): string {
+export function seededMemberLine(name: string, nature: WorkspaceNature): string {
   if (nature === 'agent') {
     return `- ${name} (Agent): use its persistent Pimote conversation, not a sub-agent.`;
   }
-  return nature === 'code' ? `- ${name} (code): read nested AGENTS.md for context.` : `- ${name} (persona): always spin a sub-agent in this workspace to interact with it.`;
+  return `- ${name} (code): read nested AGENTS.md for context.`;
+}
+
+// Old managed blocks can outlive both their target and its original classification.
+function obsoleteMemberLine(name: string): string {
+  return `- ${name} (persona): always spin a sub-agent in this workspace to interact with it.`;
 }
 
 /** The managed block's inner text and its absolute byte offset; null when
@@ -89,16 +91,16 @@ export function managedMemberNature(markdown: string, name: string): WorkspaceNa
   if (block === null) {
     return undefined;
   }
-  for (const nature of memberKinds) {
+  for (const nature of ['code', 'agent'] as const) {
     if (wholeLineOffset(block.inner, seededMemberLine(name, nature)) !== -1) {
-      return nature === 'agent' ? 'persona' : nature;
+      return nature;
     }
   }
-  return undefined;
+  return wholeLineOffset(block.inner, obsoleteMemberLine(name)) !== -1 ? 'agent' : undefined;
 }
 
 /** Whether every member has a seeded line in a complete managed block, ignoring surrounding whitespace. */
-export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArray<{ name: string; nature: WorkspaceNature }>): boolean {
+export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArray<{ name: string; nature: WorkspaceNature; representation: 'symlink' | 'worktree' }>): boolean {
   const block = managedBlock(markdown);
   if (block === null) {
     return false;
@@ -109,7 +111,10 @@ export function hasAllManagedMemberLines(markdown: string, members: ReadonlyArra
       .map((line) => line.trim())
       .filter(Boolean),
   );
-  return members.every((member) => lines.has(seededMemberLine(member.name, member.nature)) || (member.nature === 'persona' && lines.has(seededMemberLine(member.name, 'agent'))));
+  return members.every(
+    ({ name, nature, representation }) =>
+      lines.has(seededMemberLine(name, nature)) || (representation === 'symlink' && wholeLineOffset(block.inner, obsoleteMemberLine(name)) !== -1),
+  );
 }
 
 /** Delete `line` byte-exact; no-op when the markers or the line are gone. */
@@ -128,10 +133,14 @@ export function removeMemberLine(markdown: string, line: string): string {
 
 /** Remove exact managed lines even when the member has changed kind or disappeared. */
 export function removeManagedMember(markdown: string, name: string): string {
-  return memberKinds.reduce((text, kind) => removeMemberLine(text, seededMemberLine(name, kind)), markdown);
+  return [seededMemberLine(name, 'code'), seededMemberLine(name, 'agent'), obsoleteMemberLine(name)].reduce(removeMemberLine, markdown);
 }
 
-export function hubAgentsMarkdown(input: { name: string; members: Array<{ name: string; nature: MemberKind }>; body?: string }): string {
+export function addManagedMember(markdown: string, name: string, nature: WorkspaceNature): string {
+  return injectMemberLine(removeMemberLine(markdown, obsoleteMemberLine(name)), seededMemberLine(name, nature));
+}
+
+export function hubAgentsMarkdown(input: { name: string; members: Array<{ name: string; nature: WorkspaceNature }>; body?: string }): string {
   const head = codeWorkspaceAgentsMd(input.name, input.body ?? '');
   const intro = 'A hub is a workspace composed of shortcuts to its members:';
   const seeded = `${head}\n${intro}\n\n${OPEN}\n${CLOSE}\n`;

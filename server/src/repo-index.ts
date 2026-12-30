@@ -6,7 +6,7 @@ import type { HubSourceEntry, SourceEntry, WorkspaceSource } from './workspace-s
 import { sourceWorkspaces, sourceTree } from './workspace-sources/tree.js';
 import type { SourceTree } from './workspace-sources/tree.js';
 import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
-import type { ScanNode, WorkspaceEntry, WorkspaceNature, PersonaInfo, SparseTree } from './workspace-model/index.js';
+import type { ScanNode, WorkspaceEntry, WorkspaceNature, AgentInfo, SparseTree } from './workspace-model/index.js';
 import { creationParents, isCurrentParent } from './workspace-model/parents.js';
 import { materializeHubWorkspace } from './workspace-sources/materialize.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -111,7 +111,7 @@ export interface RepoIndexOptions {
 /**
  * The scanner-to-repo adapter: every unique canonical code entry across the
  * whole occurrence tree — scan reaches, shortcut targets outside the roots,
- * discovered hubs — keyed by its canonical path. Persona entries are dropped
+ * discovered hubs — keyed by its canonical path. Agent entries are dropped
  * even when they contain git; occurrence reach paths never identify a repo.
  */
 function collectCodeEntries(tree: SparseTree): Array<WorkspaceEntry> {
@@ -130,14 +130,10 @@ function mergeTags(a?: Array<string>, b?: Array<string>): Array<string> | undefi
   return merged.length > 0 ? merged : undefined;
 }
 
-/**
- * A source-listed workspace that is a persona home. Never a repo — persona
- * workspaces are excluded from the repo view — but never invisible either: the
- * workspace view surfaces it as a persona row.
- */
-export interface PersonaSourceEntry {
+/** An Agent home verified on disk, regardless of the source declaration. */
+export interface ResolvedAgentSource {
   path: string;
-  persona: PersonaInfo;
+  agent: AgentInfo;
   /** Source-contributed tags, carried over to the workspace row. */
   tags?: Array<string>;
 }
@@ -147,11 +143,11 @@ export interface PersonaSourceEntry {
 interface DiscoveryFacts {
   name: string;
   nature: WorkspaceNature;
-  persona: PersonaInfo | null;
+  agent: AgentInfo | null;
   shortcuts: Array<string>;
 }
 
-/** Discovery facts per canonical entry path (code and persona alike). */
+/** Discovery facts per canonical entry path (code and Agent alike). */
 function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
   const byPath = new Map<string, DiscoveryFacts>();
   for (const { entry, children } of walkWorkspaces(tree)) {
@@ -159,7 +155,7 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
       byPath.set(entry.path, {
         name: entry.name,
         nature: entry.nature,
-        persona: entry.persona ?? null,
+        agent: entry.agent ?? null,
         shortcuts: includedWorkspaces(children)
           .map((child) => child.entry.path)
           .sort(),
@@ -173,7 +169,7 @@ function discoveryFacts(tree: SparseTree): Map<string, DiscoveryFacts> {
  * Content fingerprints, keyed by canonical path, of everything the served
  * workspace rows derive from this index: discovery identity and shortcut
  * membership, repo facts with the served git status folded in, source hub
- * membership, and source personas. Timestamps are excluded — they move without
+ * membership, and source Agents. Timestamps are excluded — they move without
  * moving any row — and status-cache entries for vanished paths never
  * contribute. A refresh that reproduces these changed nothing.
  */
@@ -182,7 +178,7 @@ function factFingerprints(input: {
   folderPaths: WorkspaceFolderPaths | undefined;
   entries: ReadonlyArray<RepoInfo>;
   sourceHubs: ReadonlyArray<HubSourceEntry>;
-  personas: ReadonlyArray<PersonaSourceEntry>;
+  agents: ReadonlyArray<ResolvedAgentSource>;
   statuses: ReadonlyMap<string, RepoStatus>;
 }): Map<string, string> {
   type PathFacts = {
@@ -195,8 +191,8 @@ function factFingerprints(input: {
     hub?: Pick<HubSourceEntry, 'name' | 'memberPaths'> & {
       tags: NonNullable<HubSourceEntry['tags']> | null;
     };
-    personaSource?: Pick<PersonaSourceEntry, 'persona'> & {
-      tags: NonNullable<PersonaSourceEntry['tags']> | null;
+    agentSource?: Pick<ResolvedAgentSource, 'agent'> & {
+      tags: NonNullable<ResolvedAgentSource['tags']> | null;
     };
   };
   const facts = new Map<string, PathFacts>();
@@ -233,8 +229,8 @@ function factFingerprints(input: {
   for (const hub of input.sourceHubs) {
     parts(hub.path).hub = { name: hub.name, memberPaths: hub.memberPaths, tags: hub.tags ?? null };
   }
-  for (const persona of input.personas) {
-    parts(persona.path).personaSource = { persona: persona.persona, tags: persona.tags ?? null };
+  for (const agent of input.agents) {
+    parts(agent.path).agentSource = { agent: agent.agent, tags: agent.tags ?? null };
   }
   return new Map([...facts].map(([path, fact]) => [path, JSON.stringify([fact, input.folderPaths?.get(path) ?? []])]));
 }
@@ -351,8 +347,8 @@ async function readGitStatus(cwd: string): Promise<Omit<RepoStatus, 'at'>> {
  * Discovery consumes the workspace-model sparse scan (`scanWorkspaceModel`): every
  * unique canonical repository across all occurrences becomes one repo entry
  * — scan reaches, shortcut targets outside the roots, and hub workspaces alike —
- * while personas are excluded even when they contain git (for scanned
- * and source-contributed paths alike: a persona home is never a repo).
+ * while Agents are excluded even when they contain git (for scanned
+ * and source-contributed paths alike: an Agent home with SOUL.md is never a repo).
  * Descent stops at included workspaces, so nested repos inside a repo are never
  * crawled. TTL-cached repo listing, and per-repo git status enrichment (branch,
  * dirty, ahead/behind) with its own TTL. Expired caches are served stale while
@@ -367,7 +363,7 @@ export class RepoIndex {
   private userSources: ReadonlyArray<WorkspaceSource> = [];
   private listing: ListingStamp | null = null;
   private sourceHubs: { entries: Array<HubSourceEntry>; at: number } | null = null;
-  private personaSources: Array<PersonaSourceEntry> = [];
+  private agentSources: Array<ResolvedAgentSource> = [];
   private readonly statusCache = new Map<string, RepoStatus>();
   private readonly statusWork = new Map<string, StatusWork>();
   private readonly pendingStatusChanges = new Set<string>();
@@ -733,7 +729,7 @@ export class RepoIndex {
       folderPaths: this.listing?.folderPaths,
       entries: this.listing?.entries ?? [],
       sourceHubs: this.sourceHubs?.entries ?? [],
-      personas: this.personaSources,
+      agents: this.agentSources,
       statuses,
     });
   }
@@ -771,17 +767,13 @@ export class RepoIndex {
     return this.sourceHubs?.entries ?? [];
   }
 
-  /**
-   * Persona-natured source workspaces (kept out of the repo listing), cached with
-   * the listing. Derived, never persisted — the workspace view uses them to
-   * surface persona homes as persona rows instead of dropping them.
-   */
-  async listSourcePersonas(options?: { requireComplete?: boolean }): Promise<Array<PersonaSourceEntry>> {
+  /** Agent homes kept out of the Git listing. */
+  async listSourceAgents(options?: { requireComplete?: boolean }): Promise<Array<ResolvedAgentSource>> {
     const stamp = await this.currentStamp(false);
     if (options?.requireComplete && (!stamp.sourcesComplete || stamp !== this.listing)) {
       throw new Error('Workspace sources incomplete');
     }
-    return this.personaSources;
+    return this.agentSources;
   }
 
   /**
@@ -847,7 +839,7 @@ export class RepoIndex {
   /**
    * Drop the cached listing but keep warm git-status probes (their own TTL
    * still bounds staleness). For edits that can change discovery shape —
-   * e.g. an AGENTS.md gaining or losing a persona marker — without moving git
+   * e.g. a workspace gaining or losing SOUL.md — without moving git
    * facts: a full invalidate() would re-probe every repo before the next
    * listing can serve.
    */
@@ -924,7 +916,7 @@ export class RepoIndex {
     }
 
     const sourceHubs: Array<HubSourceEntry> = [];
-    const personaSources: Array<PersonaSourceEntry> = [];
+    const agentsByPath = new Map<string, ResolvedAgentSource>();
     let sourcesComplete = true;
     const seenHubPaths = new Set<string>();
     for (const source of sources) {
@@ -941,18 +933,28 @@ export class RepoIndex {
       }
       for (const entry of sourceWorkspaces(contributed.roots)) {
         if (entry.kind === 'hub') {
-          if (!seenHubPaths.has(entry.path)) {
-            seenHubPaths.add(entry.path);
-            const { persona } = await classifyWorkspace(nodeWorkspaceFs, entry.path);
-            if (persona) {
-              personaSources.push({ path: entry.path, persona, tags: entry.tags });
-            } else {
-              sourceHubs.push(entry);
-            }
+          if (seenHubPaths.has(entry.path)) {
+            continue;
           }
-          continue;
+          seenHubPaths.add(entry.path);
         }
         const existing = byPath.get(entry.path);
+        if (!existing) {
+          const { agent } = await classifyWorkspace(nodeWorkspaceFs, entry.path);
+          if (agent) {
+            const previous = agentsByPath.get(entry.path);
+            agentsByPath.set(entry.path, { path: entry.path, agent, tags: mergeTags(previous?.tags, entry.tags) });
+            continue;
+          }
+        }
+        // A source cannot create an Agent identity without a SOUL.md on disk.
+        if (entry.kind === 'agent') {
+          continue;
+        }
+        if (entry.kind === 'hub') {
+          sourceHubs.push(entry);
+          continue;
+        }
         if (existing) {
           // A scanned path still surfaces the source's tags and lastActivity —
           // exactly like the same source's out-of-tree paths do. The scan row
@@ -964,16 +966,7 @@ export class RepoIndex {
           });
           continue;
         }
-        // Persona taxonomy: a persona home is never a repo, however it is
-        // listed. Scanned paths already dropped their personas; unscanned
-        // source paths are classified here. Missing paths classify as code and
-        // keep their placeholder row.
-        const classification = await classifyWorkspace(nodeWorkspaceFs, entry.path);
-        if (classification.nature === 'persona') {
-          // Not a repo — but a workspace of interest: keep it for the workspace view.
-          personaSources.push({ path: entry.path, persona: classification.persona ?? { name: entry.name }, tags: entry.tags });
-          continue;
-        }
+
         byPath.set(entry.path, entry);
       }
     }
@@ -983,7 +976,7 @@ export class RepoIndex {
     const stamp: ListingStamp = { sourcesComplete, entries, tree, folderPaths: workspaceFolderPaths(tree), at: this.now() };
     if (generation === this.walkGeneration) {
       this.sourceHubs = { entries: sourceHubs, at: this.now() };
-      this.personaSources = personaSources;
+      this.agentSources = [...agentsByPath.values()];
       this.listing = stamp;
     }
     return stamp;

@@ -41,12 +41,12 @@ import java.util.UUID
 data class WorkspaceMeta(
     val workspacePath: String,
     val workspaceName: String,
-    val personaName: String? = null,
+    val agentName: String? = null,
     val favorite: Boolean = false,
     val lastActivityMs: Long? = null,
     val activeSessionCount: Int = 0,
 ) {
-    val displayName: String get() = personaName ?: workspaceName
+    val displayName: String get() = agentName ?: workspaceName
 }
 
 data class SessionMeta(
@@ -194,7 +194,7 @@ class SessionRepositoryImpl(
             val before = _directory.value
             if (before.openSessions.any { it.sessionId == sessionId }) return
             val stamp = nowProvider()
-            val label = workspace?.persona?.name?.takeIf(String::isNotBlank) ?: workspace?.name
+            val label = workspace?.agent?.name?.takeIf(String::isNotBlank) ?: workspace?.name
                 ?: before.workspaceLabel(workspacePath)
             _directory.value = before.copy(openSessions = before.openSessions + SessionMeta(
                 sessionId = sessionId,
@@ -417,12 +417,12 @@ private fun reduceDirectory(
     else -> before
 }
 
-private fun WorkspaceInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
+private fun WorkspaceInfo.displayName(): String = agent?.name?.takeIf(String::isNotBlank) ?: name
 
 private fun WorkspaceInfo.toWorkspace() = WorkspaceMeta(
     workspacePath = path,
     workspaceName = name,
-    personaName = persona?.name?.takeIf(String::isNotBlank),
+    agentName = agent?.name?.takeIf(String::isNotBlank),
     favorite = favorite,
     lastActivityMs = lastActivity,
     activeSessionCount = activeSessionCount,

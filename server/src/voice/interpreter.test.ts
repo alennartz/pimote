@@ -498,7 +498,7 @@ it('calls a private, restricted interpreter and resumes only the same caller’s
   await expect(reply(alice.session.sessionId)).resolves.toMatchObject({ success: true });
   await voice.endCall({ sessionId: first.sessionId, reason: 'user_hangup' });
   await expect(reply(alice.session.sessionId)).resolves.toMatchObject({ success: false });
-  await writeFile(join(root, 'AGENTS.md'), '---\nkind: persona\n---\nMy customized switchboard');
+  await writeFile(join(root, 'AGENTS.md'), 'My customized switchboard');
   await state.restart();
   const second = await call('Alice', 'Welcome back');
   expect(second.sessionId).toBe(first.sessionId);

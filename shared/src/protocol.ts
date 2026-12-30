@@ -11,7 +11,7 @@ import type {
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import type { Card as SdkCard } from '@pimote/sdk/panels';
-import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/workspaces';
+import type { AgentInfo, WorkspaceNature, RepoInfo as SdkRepoInfo } from '@pimote/sdk/workspaces';
 import type { ThemeCatalogSnapshot } from './themes.js';
 import type { TaskRequest } from './task-workspaces.js';
 
@@ -67,6 +67,7 @@ export type {
 export type { BodySection, BodySectionStyle, CardColor } from '@pimote/sdk/panels';
 export type { QuestionTranscript } from '@pimote/sdk';
 
+export type { AgentInfo, WorkspaceNature } from '@pimote/sdk/workspaces';
 export type Card = SdkCard;
 
 /** How a hub materializes its code members on disk. */
@@ -87,7 +88,7 @@ export interface WorkspaceMemberInfo {
   path: string;
   /** Basename inside the hub. */
   name: string;
-  nature: 'code' | 'persona';
+  nature: WorkspaceNature;
   /** How this member is materialized inside the hub. */
   representation: HubMemberRepresentation;
   /** Present for code worktree members: the checkout inside the hub. */
@@ -107,8 +108,8 @@ export interface WorkspaceInfo {
   folderPath?: Array<string>;
   /** Basename. */
   name: string;
-  nature: 'code' | 'persona';
-  persona?: { name?: string; description?: string; durable?: true };
+  nature: WorkspaceNature;
+  agent?: AgentInfo;
   /** Number of symlink shortcuts. Hub identity is reported by `hub`. */
   shortcutCount: number;
   favorite: boolean;
@@ -117,7 +118,7 @@ export interface WorkspaceInfo {
   /** True when a source-listed repo/hub is absent on disk. */
   missing: boolean;
   /** Hub fact — present for every discovered or promised hub, including a
-   *  worktree hub with only persona symlinks. */
+   *  worktree hub with only Agent symlinks. */
   hub?: HubInfo;
   /** Code member repos with git facts; derived from hub shape or a source promise. */
   repos?: Array<RepoInfo>;
@@ -126,7 +127,7 @@ export interface WorkspaceInfo {
   members?: Array<WorkspaceMemberInfo>;
   /** This row's own repo facts — copied from the repo index's cache for plain
    *  code rows it knows. Distinct from hub `repos` (the member list with git
-   *  facts). Persona rows and hub rows omit it. */
+   *  facts). Agent rows and hub rows omit it. */
   repo?: RepoInfo;
   /** Own-path user tags — the subset of `tags` that is user-removable. */
   userTags?: Array<string>;
@@ -912,18 +913,17 @@ export interface CreateWorkspaceCommand extends CommandBase {
   body?: string;
 }
 
-/** Create a persona: mkdir + seeded AGENTS.md (persona marker front
- *  matter with the text body) + memory.md stub. resp: CreatePersonaWorkspaceResponseData */
-export interface CreatePersonaWorkspaceCommand extends CommandBase {
-  type: 'create_persona_workspace';
+/** Create an Agent home with SOUL.md and .pimote/agent.json. resp: CreateAgentWorkspaceResponseData */
+export interface CreateAgentWorkspaceCommand extends CommandBase {
+  type: 'create_agent_workspace';
   /** Parent path from list_workspace_parents. */
   root: string;
   /** Workspace name — no slashes, non-empty */
   name: string;
-  /** Persona description; persona-marker front matter value. */
+  /** Agent description in .pimote/agent.json. */
   description: string;
-  /** Persona prompt body; may be empty — the seeded files are always written. */
-  personaText: string;
+  /** Initial SOUL.md instructions. */
+  prompt: string;
 }
 
 /** Disband a worktree hub: remove its nested worktrees and delete the hub
@@ -986,7 +986,7 @@ export interface LauncherSessionHit {
   workspacePath: string;
   workspaceName: string;
   /** Primary workspace identity; task hits carry taskId instead. */
-  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub' | 'persona'>;
+  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub' | 'agent'>;
   name?: string;
   firstMessage: string;
   /** Ranking context for empty searches, including the viewer's current or parked session. */
@@ -1101,7 +1101,7 @@ export interface DisbandHubResponseData {
   removedWorktreePaths: Array<string>;
 }
 
-export interface CreatePersonaWorkspaceResponseData {
+export interface CreateAgentWorkspaceResponseData {
   workspacePath: string;
 }
 
@@ -1839,7 +1839,7 @@ export type PimoteCommand =
   | SearchLauncherCommand
   | ListReposCommand
   | UpdateWorkspaceCommand
-  | CreatePersonaWorkspaceCommand
+  | CreateAgentWorkspaceCommand
   | CreateHubCommand
   | AddHubMemberCommand
   | RemoveHubMemberCommand

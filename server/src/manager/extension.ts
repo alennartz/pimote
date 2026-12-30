@@ -74,11 +74,7 @@ const RepoInfoSchema = obj({
   tags: opt(arr(str())),
 });
 
-/** Persona metadata on a persona's entry. `name` is optional: a
- *  nameless marker parses to `{}` (see parsePersonaFrontMatter), matching the
- *  `WorkspaceInfo['persona']` wire shape. */
-const PersonaInfoSchema = obj({
-  durable: opt(bool({ description: 'True for persistent Agents with a shared direct chat.' })),
+const AgentInfoSchema = obj({
   name: opt(str()),
   description: opt(str()),
 });
@@ -90,7 +86,7 @@ const PersonaInfoSchema = obj({
 const WorkspaceMemberInfoSchema = obj({
   path: str({ description: 'Canonical source/member identity used by add and remove commands; the symlink target or worktree source checkout.' }),
   name: str({ description: 'Hub-side member basename.' }),
-  nature: oneOf(['code', 'persona']),
+  nature: oneOf(['code', 'agent']),
   representation: oneOf(['symlink', 'worktree'], { description: 'How this member is materialized inside the hub.' }),
   worktreePath: opt(str({ description: 'Present for code worktree members: the checkout inside the hub.' })),
 });
@@ -99,8 +95,8 @@ const WorkspaceInfoSchema = obj({
   folderPath: opt(arr(str())),
   path: str({ description: 'Canonical path — the workspace identity and curation key.' }),
   name: str({ description: 'Workspace basename; Agents carry the basename here, not their display name.' }),
-  nature: oneOf(['code', 'persona']),
-  persona: opt(PersonaInfoSchema),
+  nature: oneOf(['code', 'agent']),
+  agent: opt(AgentInfoSchema),
   shortcutCount: int({ description: 'Immediate shortcut occurrences. Hub identity is reported by `hub`.' }),
   hub: opt(
     obj({
@@ -223,11 +219,11 @@ async function resolveParentInRoot(parentPath: string, roots: ReadonlyArray<stri
   return { parentPath: canonicalParent };
 }
 
-/** Workspace-text match: persona display name, name, path, tags. Session content
+/** Workspace-text match: Agent display name, name, path, tags. Session content
  *  never matches here — `pimote_find_sessions` owns it (revising the DR-074
  *  two-tier fold). */
 function filterByQuery(rows: Array<WorkspaceInfo>, query: string): Array<WorkspaceInfo> {
-  return rows.filter((row) => [row.persona?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
+  return rows.filter((row) => [row.agent?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
 }
 
 async function listWorkspaceRows(context: ManagerToolContext, signal?: AbortSignal): Promise<Array<WorkspaceInfo>> {
@@ -292,7 +288,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
       parameters: toolObject({
         query: opt(str({ description: 'Case-insensitive substring of workspace name, path, tags, or Agent name, default no text filter, with blank equivalent to omission.' })),
-        nature: opt(oneOf(['code', 'persona'], { description: 'Filter by code or persona (Agents and legacy personas), default both.' })),
+        nature: opt(oneOf(['code', 'agent'], { description: 'Filter by code or agent, default both.' })),
         hub: opt(bool({ description: 'true selects hubs, false excludes hubs, omission includes both.' })),
         includeArchived: opt(bool({ description: 'Include archived workspaces, default false.' })),
       }),

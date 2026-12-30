@@ -51,7 +51,7 @@ export function workspaceTree(matches: Array<WorkspaceInfo>, tasks: TreeTasks | 
   // A task or one of its sessions can match without its primary matching.
   if (searching) {
     for (const workspace of workspaceStore.workspaces) {
-      if (!workspace.persona?.durable && owners.has(workspace.path) && !(workspaceStore.hideMissing && workspace.missing)) {
+      if (workspace.nature === 'code' && owners.has(workspace.path) && !(workspaceStore.hideMissing && workspace.missing)) {
         entries.set(workspace.path, workspace);
       }
     }
@@ -83,7 +83,7 @@ export function workspaceTree(matches: Array<WorkspaceInfo>, tasks: TreeTasks | 
       parent = folder;
     }
     const children: Array<HomeNode> = [];
-    parent.children.push({ kind: 'primary', value: path, label: workspace.persona?.name ?? workspace.name, workspace, children, tasks: owned, contextOnly });
+    parent.children.push({ kind: 'primary', value: path, label: workspace.name, workspace, children, tasks: owned, contextOnly });
     if (workspace.missing) {
       continue;
     }

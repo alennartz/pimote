@@ -55,7 +55,7 @@ const commandTypeList = [
   'search_launcher',
   'list_repos',
   'update_workspace',
-  'create_persona_workspace',
+  'create_agent_workspace',
   'create_hub',
   'add_hub_member',
   'remove_hub_member',

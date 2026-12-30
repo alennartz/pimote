@@ -208,10 +208,10 @@ describe('WorkspaceStore', () => {
     it('upsertWorkspace() collapses wire rows onto one canonical object per path', () => {
       const store = new WorkspaceStore();
       const first = store.upsertWorkspace(makeWorkspace({ path: '/r/a', name: 'a' }));
-      const second = store.upsertWorkspace(makeWorkspace({ path: '/r/a', name: 'a', nature: 'persona', shortcutCount: 2 }));
+      const second = store.upsertWorkspace(makeWorkspace({ path: '/r/a', name: 'a', nature: 'agent', shortcutCount: 2 }));
 
       expect(second).toBe(first);
-      expect(first.nature).toBe('persona');
+      expect(first.nature).toBe('agent');
       expect(first.shortcutCount).toBe(2);
     });
 
@@ -221,12 +221,12 @@ describe('WorkspaceStore', () => {
 
       store.applyWorkspacesChanged({
         type: 'workspaces_changed',
-        changed: [makeWorkspace({ path: '/r/a', name: 'a', nature: 'persona' })],
+        changed: [makeWorkspace({ path: '/r/a', name: 'a', nature: 'agent' })],
         removedPaths: [],
         epoch: 1,
       });
 
-      expect(pointer.nature).toBe('persona');
+      expect(pointer.nature).toBe('agent');
     });
 
     it('workspaces_changed removals prune the canonical workspace objects', () => {

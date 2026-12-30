@@ -35,6 +35,7 @@ afterEach(async () => {
   }
   component = undefined;
   document.body.replaceChildren();
+  fileEditorStore.close();
   sessionRegistry.clearSubagentRoot('root');
   sessionRegistry.removeSession('root');
   sessionRegistry.viewedSessionId = null;
@@ -86,6 +87,34 @@ async function openUsage(pane: HTMLElement) {
 }
 
 describe('Session actions', () => {
+  it('opens SOUL.md for an Agent workspace using its display name', async () => {
+    vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+      id: '1',
+      success: true,
+      data: command.type === 'file_get' ? { path: command.path, exists: true, content: 'Research assistant' } : {},
+    }));
+    sessionRegistry.bindSessionWorkspace('root', {
+      path: '/workspace/ada',
+      name: 'ada',
+      nature: 'agent',
+      agent: { name: 'Ada Lovelace' },
+      shortcutCount: 0,
+      favorite: false,
+      archived: false,
+      tags: [],
+      missing: false,
+      activeSessionCount: 0,
+      externalProcessCount: 0,
+    });
+    const pane = await renderPane();
+    expect(pane.textContent).toContain('Ada Lovelace');
+    expect(pane.textContent).not.toContain('Edit AGENTS.md');
+    pane.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace SOUL.md"]')!.click();
+    await vi.waitFor(() => expect(fileEditorStore.open).toBe(true));
+    expect(fileEditorStore.path).toBe('/workspace/ada/SOUL.md');
+    expect(fileEditorStore.title).toBe('SOUL.md — Ada Lovelace');
+  });
+
   it('offers Team details without workspace editing or runtime controls', async () => {
     sessionRegistry.updateMeta('root', { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
     sessionRegistry.viewed!.sessionFile = undefined;

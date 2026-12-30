@@ -58,7 +58,7 @@ async function collaboration() {
     managerRoot,
     users: () => ['alice', 'bob'],
     primary: (p) => p,
-    workspaces: async () => [{ name: 'Designer', path: designer, persona: { durable: true } }],
+    workspaces: async () => [{ name: 'Designer', path: designer, nature: 'agent' }],
   });
   const push = { notify: vi.fn(), scheduleSync: vi.fn() } as never;
   const manager = await PimoteSessionManager.create(config, push, {

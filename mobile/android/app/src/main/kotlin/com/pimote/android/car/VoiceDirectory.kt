@@ -119,7 +119,7 @@ internal class VoiceDirectory(
         val labels = PhoneAccountRules.disambiguateWorkspaceLabels(sessions.map { it.workspacePath })
         val byPath = book.workspaces.associateBy { it.workspacePath }
         return sessions.associate { session ->
-            val workspace = if (session.workspacePath == book.managerRoot) "Manager" else byPath[session.workspacePath]?.personaName
+            val workspace = if (session.workspacePath == book.managerRoot) "Manager" else byPath[session.workspacePath]?.agentName
                 ?: labels[session.workspacePath] ?: session.workspaceName
             session.sessionId to sessionEntry(session, workspace)
         }
@@ -151,7 +151,7 @@ internal class VoiceDirectory(
         if (!book.workspacesLoaded) return emptyList()
         val labels = PhoneAccountRules.disambiguateWorkspaceLabels(book.workspaces.map { it.workspacePath })
         return book.workspacesInCallOrder().map { workspace ->
-            val title = workspace.personaName ?: labels[workspace.workspacePath] ?: workspace.workspaceName
+            val title = workspace.agentName ?: labels[workspace.workspacePath] ?: workspace.workspaceName
             val parent = PhoneAccountRules.rootSegmentOf(workspace.workspacePath)
             val detail = listOfNotNull(
                 "New session", if (workspace.favorite) "Favorite" else null,

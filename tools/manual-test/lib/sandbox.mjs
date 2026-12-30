@@ -8,7 +8,7 @@
 // Exports:
 //   freePort()                                        — one free TCP port
 //   gitInit(dir, branch, { dirty, commit })           — fabricate a git repo
-//   writePersona(dir, name, description)              — persona (marker)
+//   writeAgent(dir, name, description)                — Agent home
 //   seedSession(sessionsRoot, workspaceDir, text, …)    — fabricated pi session
 //     (options.at controls entry timestamps for recency fixtures)
 //   startPimote({ port, sandboxHome, agentDir, configPath, logPath })
@@ -56,11 +56,10 @@ export async function gitInit(dir, branch, { dirty = false, commit = true, env }
   }
 }
 
-/** Persona: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:` key). */
-export async function writePersona(dir, name, description) {
-  await mkdir(dir, { recursive: true });
-  const front = ['---', 'kind: persona', `name: ${name}`, `description: ${description}`, '---'].join('\n');
-  await writeFile(join(dir, 'AGENTS.md'), `${front}\nYou are ${name}, a fixture persona.\n`);
+export async function writeAgent(dir, name, description) {
+  await mkdir(join(dir, '.pimote'), { recursive: true });
+  await writeFile(join(dir, '.pimote', 'agent.json'), JSON.stringify({ name, description }));
+  await writeFile(join(dir, 'SOUL.md'), `You are ${name}, a fixture Agent.\n`);
 }
 
 /**

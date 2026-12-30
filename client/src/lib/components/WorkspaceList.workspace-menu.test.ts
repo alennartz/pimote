@@ -151,16 +151,6 @@ describe('row context menu — hub membership', () => {
     });
   });
 
-  it('does not offer hub membership management for personas with shortcuts', async () => {
-    const persona = makeWorkspace({ ...hub, nature: 'persona', persona: { name: 'Design' } });
-    workspaceStore.workspaces = [persona];
-    destroy = render();
-    await tick();
-    openMenu(persona.path);
-    await tick();
-    expect(menuItem('Manage members…')).toBeNull();
-  });
-
   it('selecting "Manage members…" opens the hub members dialog', async () => {
     workspaceStore.workspaces = [hub];
     destroy = render();

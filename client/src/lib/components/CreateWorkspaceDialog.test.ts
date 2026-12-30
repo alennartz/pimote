@@ -53,16 +53,16 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 }
 
 const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha' });
-const persona = makeWorkspace({
-  path: '/w/personas/ada-dir',
+const agent = makeWorkspace({
+  path: '/w/agents/ada-dir',
   name: 'ada-dir',
-  nature: 'persona',
-  persona: { name: 'Ada', description: 'Research assistant' },
+  nature: 'agent',
+  agent: { name: 'Ada', description: 'Research assistant' },
 });
 
 let destroy: (() => void) | null = null;
 
-function render(kind?: 'persona') {
+function render(kind?: 'agent') {
   const target = document.createElement('div');
   document.body.append(target);
   const component = mount(CreateWorkspaceDialog, { target, props: { kind, onClose: vi.fn() } });
@@ -83,7 +83,7 @@ function button(text: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.mocked(connection.send).mockClear();
-  workspaceStore.workspaces = [alpha, persona];
+  workspaceStore.workspaces = [alpha, agent];
   workspaceStore.roots = ['/roots'];
 });
 
@@ -128,7 +128,7 @@ describe('workspace creation', () => {
         return { id: '1', success: true, data: { workspacePath: '/roots/beta' } };
       }
       if (command.type === 'list_workspaces') {
-        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
+        return { id: '1', success: true, data: listWorkspacesData([alpha, agent], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -159,7 +159,7 @@ describe('workspace creation', () => {
         return { id: '1', success: false };
       }
       if (command.type === 'list_workspaces') {
-        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
+        return { id: '1', success: true, data: listWorkspacesData([alpha, agent], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -196,7 +196,7 @@ describe('creation hosting', () => {
 
   it('opens the Agent identity form directly from New agent', async () => {
     vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: true, data: { paths: ['/roots'] } });
-    destroy = render('persona');
+    destroy = render('agent');
     await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
     expect(shows('New agent')).toBe(true);
     expect(document.querySelector('input[placeholder="Agent name"]')).toBeTruthy();

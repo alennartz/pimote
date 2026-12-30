@@ -222,7 +222,7 @@ Open **Ask Manager** on mobile or start from the Manager composer on desktop. Se
 
 - `tools/manual-test/project-management-smoke/` covers workspace discovery, curation, creation, membership, guarded disband, and the browser Manager flow.
 - `tools/manual-test/manager-tools-smoke/` checks the tools with real workspace operations and no model.
-- `tools/manual-test/manager-lifecycle-smoke/` covers Manager seeding, root placement, persisted conversations and replay after disconnect.
+- `tools/manual-test/manager-lifecycle-smoke/` covers Manager seeding, root placement, direct chat identity and coding session replay after disconnect.
 - `tools/manual-test/workspace-paging-smoke/` covers paging, search and reconnect at scale.
 
 ## 13. Global Settings and workspace instructions

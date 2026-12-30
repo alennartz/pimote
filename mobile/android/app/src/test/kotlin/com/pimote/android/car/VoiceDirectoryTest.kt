@@ -12,7 +12,7 @@ class VoiceDirectoryTest {
         WorkspaceMeta("/repos/notes", "notes", favorite = true),
         WorkspaceMeta("/repos/cloud", "cloud"),
         WorkspaceMeta("/work/cloud", "cloud"),
-        WorkspaceMeta("/work/other", "other", personaName = "Reviewer"),
+        WorkspaceMeta("/work/other", "other", agentName = "Reviewer"),
         WorkspaceMeta("/repos/song-bird", "song-bird"),
     )
     private val directory = CallDirectory(

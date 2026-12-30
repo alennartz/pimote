@@ -3,7 +3,7 @@
   import * as Dialog from './ui/dialog/index.js';
   import WorkspaceCreatorWizard from './WorkspaceCreatorWizard.svelte';
 
-  let { kind, onClose }: { kind?: 'persona'; onClose: () => void } = $props();
+  let { kind, onClose }: { kind?: 'agent'; onClose: () => void } = $props();
 </script>
 
 <Dialog.Root
@@ -14,7 +14,7 @@
 >
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
-      <Dialog.Title>{kind === 'persona' ? 'New agent' : 'Create workspace'}</Dialog.Title>
+      <Dialog.Title>{kind === 'agent' ? 'New agent' : 'Create workspace'}</Dialog.Title>
     </Dialog.Header>
     {#if workspaceStore.roots.length}
       <WorkspaceCreatorWizard {kind} onDone={onClose} />

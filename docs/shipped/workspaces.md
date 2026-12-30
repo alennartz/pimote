@@ -30,8 +30,7 @@ Press **Enter** to start a coding session in a code workspace or resume a select
 
 Pimote combines a scan of the `roots` in [Settings](settings.md) with entries from [workspace sources](../../packages/sdk/docs/workspaces.md). The scanner classifies each directory it reaches:
 
-- A regular `SOUL.md` makes it an Agent, even when it also has `.git` or `AGENTS.md`.
-- Without `SOUL.md`, existing `kind: persona` markers in `AGENTS.md` still identify legacy Pi personas.
+- A regular `SOUL.md` identifies an [Agent home](agents.md#create-an-agent), even in a repository listed by a workspace source. `AGENTS.md` does not affect discovery.
 - Otherwise, a `.git` file or directory makes it a repository.
 - With neither marker, the scanner keeps looking inside. It retains the directory as a folder only if it leads to a workspace or is itself a scan root.
 
@@ -56,7 +55,7 @@ For example, if `/srv/repos` contains `team/tools/api/.git` and an empty `scratc
 
 The scan stops at a workspace. It does not discover repositories in real subdirectories, including nested worktrees. A top-level symlink to a directory outside a code workspace is a **shortcut**: discovery restarts at its target, regardless of the link's name. Pimote does not follow links from Agent homes. A shortcut counts as a hub member only when the target is a known workspace.
 
-Each path to a workspace is an **occurrence**. All scanned occurrences share one entry identified by its canonical real `path`. A row's `name` is its basename; an Agent's display name is in `persona.name` on the wire.
+Each path to a workspace is an **occurrence**. All scanned occurrences share one entry identified by its canonical real `path`. A row's `name` is its basename. For an Agent, `agent.name` and `agent.description` carry the optional display name and description from `.pimote/agent.json`.
 
 Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a session](sessions.md#workspaces-that-accept-sessions) may create it.
 
@@ -64,7 +63,7 @@ To prepare a virtual workspace without starting a session, ask Manager to touch 
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `hub: true` for code hubs. The Manager tool still lists Agent homes under `nature: "persona"` alongside legacy Pi personas; look for `persona.durable: true` to distinguish Agents. Teams have no workspace path to search. The workspace tree also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
+`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 
@@ -74,6 +73,6 @@ Favorites, archive state, and user tags attach to the primary workspace's `path`
 
 ## Freshness
 
-Discovery and session metadata cache results for 30 seconds and can serve cached data while refreshing. Pimote invalidates discovery on workspace creation, hub changes, Settings saves of `AGENTS.md`, and extension reloads. Curation updates the row without a rescan. After a manual `mv`, `rm`, or `ln`, allow time for expiry and background refresh before searching again.
+Discovery and session metadata cache results for 30 seconds and can serve cached data while refreshing. Pimote invalidates discovery on workspace creation, hub changes, saves of a workspace’s `SOUL.md` or `.pimote/agent.json`, and extension reloads. Curation updates the row without a rescan. After a manual `mv`, `rm`, or `ln`, allow time for expiry and background refresh before searching again.
 
 Manager reads return cached Git facts without waiting for a probe. A row can show `branch: null`, `dirty: false`, and zero `ahead` and `behind` until the probe finishes. Pimote sends changes via `workspaces_changed`; check again before treating a checkout as clean.

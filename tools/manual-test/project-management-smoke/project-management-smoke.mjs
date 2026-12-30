@@ -2,10 +2,9 @@
 // End-to-end smoke for the workspace-management topic (dashboard, hubs, manager).
 //
 // Boots the real pimote server in an isolated HOME against a fabricated
-// multi-root workspace tree (nested entries beneath skipped wrappers, persona
-// workspaces, a shortcut-linked external repo, a dirty repo, named branches, a
-// fabricated pi session), seeds a local model via PI_CODING_AGENT_DIR for the
-// manager LLM, and drives the real PWA with agent-browser plus a second
+// multi-root workspace tree (nested entries beneath skipped wrappers, Agent
+// homes, a shortcut-linked external repo, a dirty repo, named branches, a
+// fabricated pi session), and drives the real PWA with agent-browser plus a second
 // WebSocket probe client (two-client `workspaces_changed` sync).
 //
 // Workspace-UX flows under test: repository, hub, and Agent creation,
@@ -17,17 +16,17 @@
 //
 // Discovery semantics under test: sparse scan with no depth bound (nested
 // entries under SKIPPED wrappers are discovered, never inside included git
-// repos), personas via AGENTS.md marker front matter, shortcuts via top-level
-// out-of-tree symlinks of included workspaces, and WorkspaceInfo defaults
-// (nature/persona/shortcutCount/missing/repos?/userTags?).
+// repos), Agents via SOUL.md, shortcuts via top-level out-of-tree symlinks
+// of code workspaces, and WorkspaceInfo defaults.
 //
 // Shared boot/probe/browser helpers live in tools/manual-test/lib/.
 //
 // Optional environment variables:
 //   PM_SHOTS=/tmp/dir  keep coherence screenshots outside the disposable sandbox
 //   PM_KEEP=1          keep the sandbox even on a passing run
+//   PM_AGENTS_CONFIG   path to a JSON file with an agents object for live chats
 
-import { copyFile, lstat, mkdir, mkdtemp, readFile, readdir, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
+import { copyFile, lstat, mkdir, mkdtemp, readFile, readlink, realpath, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { execFile as execFileCb } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { tmpdir } from 'node:os';
@@ -37,10 +36,9 @@ import { promisify } from 'node:util';
 const execFile = promisify(execFileCb);
 
 import { makeReporter } from '../lib/report.mjs';
-import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
+import { freePort, gitInit, writeAgent, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
 import { WORKSPACE_INPUT, MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
-import { existingSessionDirs } from '../lib/session-dir.mjs';
 import { seedLegacyWorktreeHub } from '../../../server/test-utils/legacy-worktree-hub.ts';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
@@ -70,7 +68,7 @@ const {
 
 /** A Pimote extension module (default factory) registering the smoke workspace
  *  source through the extension host's `workspaces.registerSource` seam. */
-function workspaceSourceModule({ repoDir, hubDir, memberPath, hookLog }) {
+function workspaceSourceModule({ repoDir, hubDir, agentHome, agentRepo, memberPath, hookLog }) {
   return `// Smoke fixture Pimote extension — @pimote/sdk/workspaces vocabulary.
 import { appendFile, mkdir, writeFile } from 'node:fs/promises';
 import { execFile as execFileCb } from 'node:child_process';
@@ -89,6 +87,9 @@ const smokeSource = {
     return [
       { kind: 'repo', path: REPO, name: 'source-repo', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['from-source'] },
       { kind: 'hub', path: HUB, name: 'kiwi', memberPaths: [MEMBER] },
+      { kind: 'agent', path: ${JSON.stringify(agentHome)}, tags: ['support'] },
+      { kind: 'agent', path: HUB + '-unmarked' },
+      { kind: 'repo', path: ${JSON.stringify(agentRepo)}, name: 'reviewer', branch: null, dirty: false, ahead: 0, behind: 0 },
     ];
   },
   /** Open hook: self-filter by path, scaffold the missing repo entry. */
@@ -139,9 +140,9 @@ async function closeViewedSession() {
   return false;
 }
 
-async function openManagerHistoryRecord() {
-  await browser(['fill', WORKSPACE_INPUT, 'Manager']);
-  await browser(['click', 'section[aria-label="Manager sessions"] button[data-home-result]:has-text("PONG")']);
+async function openManagerChat() {
+  await browser(['find', 'role', 'button', 'click', '--name', 'Agents', '--exact']);
+  await browser(['click', 'section[aria-label="Agents"] button[data-home-result]:has-text("Manager")']);
   return waitForSessionSurface();
 }
 
@@ -241,20 +242,11 @@ async function main() {
   const configDir = join(sandboxHome, '.config', 'pimote');
   await mkdir(configDir, { recursive: true });
 
-  // Agent dir for the sandbox: real models.json (local jetson provider),
-  //     fresh settings.json defaulting to it (no credentials involved).
   const agentDir = join(sandboxHome, 'agent');
   await mkdir(agentDir, { recursive: true });
-  const modelsSrc = join(REAL_AGENT_DIR, 'models.json');
-  let jetsonUsable;
-  try {
-    const models = JSON.parse(await readFile(modelsSrc, 'utf8'));
-    jetsonUsable = Boolean(models.providers?.jetson);
-    if (jetsonUsable) {
-      await copyFile(modelsSrc, join(agentDir, 'models.json'));
-    }
-  } catch {
-    jetsonUsable = false;
+  const agents = process.env.PM_AGENTS_CONFIG ? JSON.parse(await readFile(process.env.PM_AGENTS_CONFIG, 'utf8')).agents : undefined;
+  if (agents && (await exists(join(REAL_AGENT_DIR, 'models.json')))) {
+    await copyFile(join(REAL_AGENT_DIR, 'models.json'), join(agentDir, 'models.json'));
   }
 
   // Workspace tree (two configured roots + one external dir outside them).
@@ -271,9 +263,12 @@ async function main() {
   await gitInit(join(rootA, 'gamma', 'sub', 'deeper', 'deepest'), 'main'); // deep under a skipped wrapper — discovered
   await gitInit(join(rootB, 'delta'), 'feature/zebra');
   await gitInit(join(externalDir, 'charlie'), 'main'); // external repo, reached via shortcut
-  await writePersona(join(rootA, 'omega'), 'Omega', 'Fixture persona without shortcuts');
-  await writePersona(join(rootA, 'sigma'), 'Sigma Persona', 'Fixture persona with a shortcut');
-  await symlink(join(externalDir, 'charlie'), join(rootA, 'sigma', 'ext')); // top-level out-of-tree symlink → shortcut
+  await writeAgent(join(rootA, 'omega'), 'Omega', 'Fixture Agent without links');
+  await gitInit(join(rootA, 'sigma'), 'main');
+  await writeAgent(join(rootA, 'sigma'), 'Sigma Agent', 'Fixture Agent with a link');
+  await symlink(join(externalDir, 'charlie'), join(rootA, 'gamma', 'lib', 'ext'));
+  await gitInit(join(externalDir, 'private-repo'), 'main');
+  await symlink(join(externalDir, 'private-repo'), join(rootA, 'sigma', 'ext'));
   await seedSession(join(agentDir, 'sessions'), join(rootA, 'alpha'), 'What is the launch checklist?', '1. Fuel the rocket. 2. Wake the manager.');
 
   // Workspace-source fixture (SDK workspace vocabulary): a missing repo entry
@@ -282,17 +277,23 @@ async function main() {
   //     materialize on open (never opened here).
   const sourceRepoDir = join(rootB, 'source-repo');
   const sourceHubDir = join(externalDir, 'kiwi');
+  const agentHome = join(externalDir, 'support');
+  await writeAgent(agentHome, 'Support', 'Outside the scan roots');
+  const agentRepo = join(externalDir, 'reviewer');
+  await gitInit(agentRepo, 'main');
+  await writeFile(join(agentRepo, 'SOUL.md'), 'You review changes.\n');
   const hookLog = join(sandboxHome, 'workspace-source-hooks.log');
   const sourcesDir = join(configDir, 'extensions');
   await mkdir(sourcesDir, { recursive: true });
   await writeFile(
     join(sourcesDir, 'smoke-workspace-source.mjs'),
-    workspaceSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, memberPath: join(rootB, 'delta'), hookLog }),
+    workspaceSourceModule({ repoDir: sourceRepoDir, hubDir: sourceHubDir, agentHome, agentRepo, memberPath: join(rootB, 'delta'), hookLog }),
   );
 
   const configPath = join(configDir, 'config.json');
   const config = {
     roots: [rootA, rootB],
+    agents,
     port: 0, // replaced below
     bufferSize: 100,
     updateCheck: false,
@@ -308,7 +309,7 @@ async function main() {
   log('sandbox HOME =', sandboxHome);
   log('roots        =', rootA, '+', rootB);
   log('port         =', port);
-  log('jetson model =', jetsonUsable ? 'available (manager LLM live)' : 'UNAVAILABLE — manager LLM tests will be environment-bounded');
+  log('Agent chats =', agents ? 'live' : 'not configured');
 
   let child;
   const westDir = join(rootA, 'west');
@@ -330,7 +331,7 @@ async function main() {
     child = startPimote({ port, sandboxHome, agentDir, configPath, logPath });
     await waitForListening(child, port, logPath);
 
-    section('W — list_workspaces structural probes (sparse scan, personas, shortcuts)');
+    section('W — list_workspaces structural probes (sparse scan, Agents, shortcuts)');
     let probeA = new WsProbe(port, `pm-probe-a-${randomUUID().slice(0, 8)}`);
     let probeB = new WsProbe(port, `pm-probe-b-${randomUUID().slice(0, 8)}`);
     await probeA.open();
@@ -350,20 +351,22 @@ async function main() {
     assert(byPath.has(join(rootA, 'gamma', 'lib')), 'nested entry under skipped wrapper discovered (gamma/lib)');
     assert(byPath.has(deepRepoDir), 'nested entry discovered (gamma/sub/deep-repo)');
     assert(byPath.has(join(rootA, 'gamma', 'sub', 'deeper', 'deepest')), 'deeply nested entry discovered — no depth bound (…/deepest)');
-    // Personas (marker front matter, no .git).
     const omega = byPath.get(omegaDir);
     const sigma = byPath.get(sigmaDir);
     assert(
-      omega?.nature === 'persona' && omega?.persona?.name === 'Omega' && omega?.persona?.description === 'Fixture persona without shortcuts',
-      'persona row carries nature + persona metadata',
+      omega?.nature === 'agent' && omega?.agent?.name === 'Omega' && omega?.agent?.description === 'Fixture Agent without links',
+      'Agent row carries the configured name and description',
     );
-    assert(omega?.name === 'omega', 'workspace name is the basename, never the persona name');
-    assert(sigma?.nature === 'persona' && sigma?.persona?.name === 'Sigma Persona', 'second persona row carries its marker name');
-    assert(sigma?.shortcutCount === 1 && !sigma.hub && !sigma.members, 'a legacy persona can have shortcuts without being a hub');
+    assert(omega?.name === 'omega', 'workspace name is the basename, never the Agent name');
+    assert(sigma?.nature === 'agent' && sigma?.agent?.name === 'Sigma Agent', 'SOUL.md takes precedence over Git');
+    assert(sigma?.shortcutCount === 0 && !sigma.hub && !sigma.members, 'links in an Agent home do not create shortcuts or hub members');
+    assert(!byPath.has(join(externalDir, 'private-repo')), 'discovery does not follow links from Agent homes');
     assert((byPath.get(join(rootA, 'beta'))?.shortcutCount ?? -1) === 0, 'plain repository reports shortcutCount 0');
-    // Shortcut-linked external repo: discovered through sigma's symlink.
     assert(byPath.get(charlieDir)?.nature === 'code', 'external repo reached via shortcut is its own repository row');
-    // Source-contributed rows.
+    const support = byPath.get(agentHome);
+    assert(support?.nature === 'agent' && support.agent?.name === 'Support' && support.tags.includes('support'), 'source Agent carries its metadata and tags');
+    assert(!byPath.has(sourceHubDir + '-unmarked'), 'a source cannot declare an Agent without SOUL.md');
+    assert(byPath.get(agentRepo)?.nature === 'agent', 'SOUL.md identifies an Agent in a source-listed repository without agent.json');
     const sourceRepoRow = byPath.get(sourceRepoDir);
     assert(sourceRepoRow?.missing === true, 'source-listed repo absent on disk reports missing: true');
     assert(
@@ -378,7 +381,7 @@ async function main() {
         typeof f.path !== 'string' ||
         typeof f.name !== 'string' ||
         f.name !== f.path.split('/').filter(Boolean).at(-1) ||
-        (f.nature !== 'code' && f.nature !== 'persona') ||
+        (f.nature !== 'code' && f.nature !== 'agent') ||
         typeof f.shortcutCount !== 'number' ||
         f.favorite !== false ||
         f.archived !== false ||
@@ -388,16 +391,18 @@ async function main() {
         typeof f.externalProcessCount !== 'number',
     );
     assert(badDefaults.length === 0, `every WorkspaceInfo row carries required defaults + basename names (${workspaces1.length} rows)`);
-    const badPersona = workspaces1.filter((f) => (f.nature === 'persona') !== Boolean(f.persona));
-    assert(badPersona.length === 0, 'persona metadata present iff nature === "persona"');
+    assert(
+      workspaces1.every((row) => row.nature === 'agent' || !row.agent),
+      'code rows omit Agent metadata',
+    );
     assert(list1.data.total === workspaces1.length && list1.data.more === false, 'small windows accumulate the complete pinned listing');
-    const personaMatches = await probeA.listWorkspaces({ query: 'Sigma Persona' });
-    assert(personaMatches.data.total === 1 && personaMatches.data.workspaces[0]?.path === sigmaDir, 'server-authoritative search filters the full pinned order');
+    const agentMatches = await probeA.listWorkspaces({ query: 'Sigma Agent' });
+    assert(agentMatches.data.total === 1 && agentMatches.data.workspaces[0]?.path === sigmaDir, 'server-authoritative search filters the full pinned order');
 
     // Own repo facts feed dashboard rows. Complete list_repos remains a picker seam.
     assert(byPath.get(join(rootB, 'delta'))?.repo?.branch === 'feature/zebra', 'plain workspace row carries its own branch facts');
     assert(byPath.get(join(rootA, 'beta'))?.repo?.dirty === true, 'plain workspace row carries its own dirty facts');
-    assert(omega?.repo === undefined && sigma?.repo === undefined, 'persona rows omit own repo facts');
+    assert(omega?.repo === undefined && sigma?.repo === undefined, 'Agent rows omit own repo facts');
     const reposList = await probeA.send({ type: 'list_repos' });
     const repoByPath = new Map((reposList.data?.repos ?? []).map((r) => [r.path, r]));
     assert(repoByPath.get(join(rootB, 'delta'))?.branch === 'feature/zebra', 'delta reports branch feature/zebra (list_repos)');
@@ -405,7 +410,7 @@ async function main() {
     assert(repoByPath.get(join(rootA, 'alpha'))?.dirty === false, 'alpha reports dirty=false (list_repos)');
     assert(repoByPath.get(join(rootA, 'alpha'))?.branch === 'main', 'alpha reports branch main (list_repos)');
     assert(repoByPath.has(charlieDir), 'shortcut target repo appears in the repo index (list_repos)');
-    assert(!repoByPath.has(omegaDir) && !repoByPath.has(sigmaDir), 'personas are excluded from the repo index');
+    assert(!repoByPath.has(omegaDir) && !repoByPath.has(sigmaDir) && !repoByPath.has(agentRepo), 'Agents are excluded from the repo index');
 
     section('W — update_workspace favorite + registry round-trip');
     const favResp = await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'beta'), favorite: true });
@@ -462,14 +467,14 @@ async function main() {
       'the worktree member reports its canonical path, representation, and checkout path',
     );
     assert(
-      vaneOmega?.representation === 'symlink' && vaneOmega?.worktreePath === undefined && vaneOmega?.nature === 'persona',
-      'the persona member reports symlink representation without a checkout path',
+      vaneOmega?.representation === 'symlink' && vaneOmega?.worktreePath === undefined && vaneOmega?.nature === 'agent',
+      'the Agent member reports symlink representation without a checkout path',
     );
     assert(
       vane?.repos?.some((r) => r.path === join(rootA, 'alpha') && r.worktreePath === alphaWorktree),
       'the member repo reports the nested checkout while keeping the canonical source identity (the detached checkout itself has no branch)',
     );
-    assert(vane?.shortcutCount === 1, 'shortcutCount counts symlink members only (the persona link)');
+    assert(vane?.shortcutCount === 1, 'shortcutCount counts symlink members only (the Agent link)');
 
     section('W — disband_hub guards (dirty, observed session, unreachable HEAD) and success with idle-session close');
     // Dirty guard: an untracked file rejects before any disk change.
@@ -533,24 +538,24 @@ async function main() {
       'the source repository stays on main, clean, with no stale worktree registration',
     );
 
-    section('W — add_hub_member / remove_hub_member + create_persona_workspace');
+    section('W — add_hub_member / remove_hub_member + create_agent_workspace');
     // Wire probes for the membership and Agent creation commands: success paths,
     // duplicate-name rejection, and workspaces_changed deltas carrying members.
-    const personaMark = Date.now();
-    const personaResp = await probeB.send({
-      type: 'create_persona_workspace',
+    const agentMark = Date.now();
+    const agentResp = await probeB.send({
+      type: 'create_agent_workspace',
       root: rootA,
       name: 'rho',
       description: 'Wire-probed Agent',
-      personaText: 'You are Rho, a wire-probed Agent.',
+      prompt: 'You are Rho, a wire-probed Agent.',
     });
-    assert(personaResp.success === true && personaResp.data?.workspacePath === rhoDir, 'create_persona_workspace returns the created workspace path');
+    assert(agentResp.success === true && agentResp.data?.workspacePath === rhoDir, 'create_agent_workspace returns the created workspace path');
     const rhoConfig = JSON.parse(await readFile(join(rhoDir, '.pimote', 'agent.json'), 'utf8'));
     assert(rhoConfig.name === 'rho' && rhoConfig.description === 'Wire-probed Agent', 'Agent configuration carries the name and description');
     assert((await readFile(join(rhoDir, 'SOUL.md'), 'utf8')) === 'You are Rho, a wire-probed Agent.', 'Agent instructions land in SOUL.md');
     assert(
       await waitUntil(async () =>
-        probeA.eventsSince(personaMark, 'workspaces_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.persona?.durable && !row.hub)),
+        probeA.eventsSince(agentMark, 'workspaces_changed').some((entry) => (entry.event.changed ?? []).some((row) => row.path === rhoDir && row.nature === 'agent' && !row.hub)),
       ),
       'workspaces_changed broadcasts the new Agent row',
     );
@@ -566,7 +571,7 @@ async function main() {
         probeA
           .eventsSince(addMark, 'workspaces_changed')
           .some((entry) =>
-            (entry.event.changed ?? []).some((row) => row.path === westDir && (row.members ?? []).some((m) => m.path === rhoDir && m.name === 'rho' && m.nature === 'persona')),
+            (entry.event.changed ?? []).some((row) => row.path === westDir && (row.members ?? []).some((m) => m.path === rhoDir && m.name === 'rho' && m.nature === 'agent')),
           ),
       ),
       'workspaces_changed carries WorkspaceInfo.members with the new member',
@@ -602,9 +607,9 @@ async function main() {
     // synthetic workspace row classified on the fly — without listing or
     // curating the cwd merely because a session was opened in it.
     const strayCode = join(sandboxHome, 'stray-code'); // no git, no marker
-    const strayPersona = join(sandboxHome, 'stray-persona'); // marker front matter
+    const strayAgent = join(sandboxHome, 'stray-agent');
     await mkdir(strayCode, { recursive: true });
-    await writePersona(strayPersona, 'Stray Persona', 'Persona outside the scan roots');
+    await writeAgent(strayAgent, 'Stray Agent', 'Agent outside the scan roots');
     await seedSession(join(agentDir, 'sessions'), strayCode, 'Session in an unscanned cwd', 'Answer from the fallback.');
 
     const straySessions = await probeA.send({ type: 'list_sessions', workspacePath: strayCode });
@@ -623,7 +628,7 @@ async function main() {
       codeWorkspace?.path === strayCode &&
         codeWorkspace?.name === 'stray-code' &&
         codeWorkspace?.nature === 'code' &&
-        codeWorkspace?.persona === undefined &&
+        codeWorkspace?.agent === undefined &&
         codeWorkspace?.shortcutCount === 0,
       'fallback workspace row: basename name, code nature (no marker, no git), shortcutCount 0',
     );
@@ -636,27 +641,24 @@ async function main() {
       'fallback workspace row carries plain defaults (favorite/archived/missing false, tags empty)',
     );
 
-    const personaOpen = await probeA.send({ type: 'open_session', workspacePath: strayPersona });
-    assert(personaOpen.success === true && Boolean(personaOpen.data?.sessionId), 'open_session succeeds in an unscanned persona-marker cwd');
-    const personaWorkspace = personaOpen.data?.workspace;
-    assert(
-      personaWorkspace?.nature === 'persona' &&
-        personaWorkspace?.name === 'stray-persona' &&
-        personaWorkspace?.persona?.name === 'Stray Persona' &&
-        personaWorkspace?.persona?.description === 'Persona outside the scan roots',
-      'fallback classifies the marker cwd as persona with its front-matter metadata',
-    );
+    const agentOpen = await probeA.send({ type: 'open_session', workspacePath: strayAgent });
+    if (agents) {
+      const workspace = agentOpen.data?.workspace;
+      assert(
+        agentOpen.success && workspace?.nature === 'agent' && workspace.name === 'stray-agent' && workspace.agent?.name === 'Stray Agent',
+        'an unscanned Agent opens its own chat with the configured identity',
+      );
+      await probeA.send({ type: 'close_session', sessionId: agentOpen.data?.sessionId });
+    } else {
+      assert(!agentOpen.success && /embedding/i.test(agentOpen.error), 'an unconfigured Agent does not fall back to a Pi session');
+    }
 
     const afterFallback = await probeA.listWorkspaces({ repin: true });
-    assert(
-      !afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayPersona),
-      'unscanned cwds are never listed merely because a session was opened there',
-    );
+    assert(!afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayAgent), 'unscanned cwds are never listed merely because a session was opened there');
     // Close the fallback sessions: an open profile session makes the
     // browser's next viewed-session close adopt it instead of returning to
     // the dashboard (the shared per-user open-session set).
     await probeA.send({ type: 'close_session', sessionId: codeOpen.data?.sessionId });
-    await probeA.send({ type: 'close_session', sessionId: personaOpen.data?.sessionId });
 
     section('W — legacy registry read-compat (multiRepo → hubs)');
     // A registry.json written before the rename (legacy `multiRepo` key)
@@ -709,7 +711,7 @@ async function main() {
     );
     await probeA.send({ type: 'update_workspace', workspacePath: join(rootA, 'alpha'), removeTags: ['migrated'] });
 
-    section('B — dashboard render (desktop): icons, personas, sparse scan');
+    section('B — dashboard render (desktop): icons, Agents, sparse scan');
     await browser(['close'], { allowFailure: true });
     await browser(['set', 'viewport', '1280', '900']);
     await browser(['open', `http://127.0.0.1:${port}/`]);
@@ -720,21 +722,23 @@ async function main() {
       await evalBrowser(`document.querySelectorAll('[role=tree]').length===1 && !!document.querySelector('[role=treeitem][aria-level="2"]')`),
       'Home shows one nested workspace tree',
     );
-    for (const workspace of legacyList.data.workspaces.filter((row) => !row.persona?.durable)) {
-      const name = workspace.persona?.name ?? workspace.name;
+    for (const workspace of legacyList.data.workspaces.filter((row) => row.nature === 'code')) {
+      const name = workspace.name;
       assert((await rowText(workspace.path)).includes(name), `dashboard lists workspace ${name} after virtualized scrolling`);
     }
     await revealWorkspace(join(rootA, 'gamma', 'lib'));
     assert(await evalBrowser(`!!document.querySelector('[role=treeitem][title="gamma"]')`), 'the navigation folder gamma is visible above its workspace');
     assert((await rowIcon(join(rootA, 'beta'))) === 'repository', 'beta renders the repository icon');
     assert((await rowIcon(westDir)) === 'hub', 'west renders the hub icon');
-    assert((await rowIcon(omegaDir)) === 'persona', 'omega renders the persona icon');
-    assert((await rowIcon(sigmaDir)) === 'persona', 'a legacy persona with shortcuts still renders the persona icon');
-    // Persona rows lead with the persona display name + description subtitle.
-    const omegaText = await rowText(omegaDir);
-    assert(omegaText.includes('Omega') && omegaText.includes('Fixture persona without shortcuts'), 'persona row shows the persona name and description subtitle');
-    const sigmaText = await rowText(sigmaDir);
-    assert(sigmaText.includes('Sigma Persona') && !sigmaText.includes('sigma'), 'persona row never shows the workspace basename as its name');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Agents', '--exact']);
+    const agentRows = 'section[aria-label="Agents"] button[data-home-result]';
+    await browser(['wait', `${agentRows}:has-text("Omega")`]);
+    const agentNames = () => evalBrowser(`Array.from(document.querySelectorAll('${agentRows}'), (row) => row.innerText).join(' ')`);
+    assert((await agentNames()).includes('Fixture Agent without links'), 'the Agent directory shows descriptions');
+    await fillSelector('[aria-label="Search agents"]', 'Sigma Agent');
+    const filtered = await agentNames();
+    assert(filtered.includes('Sigma Agent') && !filtered.includes('Omega'), 'directory search matches Agent display names');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
     // Creation has its own wizard, separate from directory curation.
     await browser(['click', 'button[title="More workspace actions"]']);
     await browser(['wait', 400]);
@@ -759,7 +763,7 @@ async function main() {
 
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
-    section('B — new-session dialog search (workspaces + persona display names)');
+    section('B — new-session dialog search (coding workspaces only)');
     await browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
     await browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
     const picker = '[role="dialog"] input[role="combobox"][aria-label="Search workspaces"]';
@@ -772,10 +776,9 @@ async function main() {
     await browser(['fill', picker, 'launch checklist']);
     await browser(['wait', '[role="dialog"] [role="listbox"][aria-busy="false"]']);
     assert(!(await optionText()).includes('launch checklist'), 'the New… picker does not offer matching sessions');
-    await browser(['fill', picker, 'Sigma Persona']);
-    await browser(['wait', `${options}:has-text("Sigma Persona")`]);
-    const personaSearch = await optionText();
-    assert(personaSearch.includes('Sigma Persona') && !personaSearch.includes('delta'), 'picker search matches persona display names and filters the rest');
+    await browser(['fill', picker, 'Sigma Agent']);
+    await browser(['wait', '[role="dialog"] [role="listbox"][aria-busy="false"]']);
+    assert(!(await optionText()).includes('Sigma Agent'), 'Agent homes are not coding session destinations');
     await browser(['screenshot', join(shotsDir, '02-search.png')], { allowFailure: true });
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
@@ -915,8 +918,13 @@ async function main() {
     assert((await textStepTitle()) === 'SOUL.md', 'Agent creation edits SOUL.md');
     await fillSelector('[role="dialog"] textarea', 'You are Nova, the wizard-seeded guide.');
     assert((await clickDialogButton('Create')) === true, 'Create saves the Agent');
-    assert((await waitForSessionSurface()) === true, 'Agent creation opens its direct chat');
-    await closeViewedSession();
+    if (agents) {
+      assert((await waitForSessionSurface()) === true, 'Agent creation opens its direct chat');
+      await closeViewedSession();
+    } else {
+      await browser(['wait', '[role="dialog"] p:has-text("embedding")']);
+      await browser(['press', 'Escape']);
+    }
     assert((await readFile(join(novaDir, 'SOUL.md'), 'utf8')) === 'You are Nova, the wizard-seeded guide.', 'SOUL.md stores instructions verbatim');
     const novaConfig = JSON.parse(await readFile(join(novaDir, '.pimote', 'agent.json'), 'utf8'));
     assert(novaConfig.name === 'nova' && novaConfig.description === 'Wizard-seeded Agent', 'Agent configuration carries the name and description');
@@ -955,14 +963,14 @@ async function main() {
       (await evalBrowser(`Boolean(document.querySelector('[role="dialog"] button[aria-label="Remove alpha"]'))`)) === true,
       'members dialog lists current members with remove buttons',
     );
-    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'add picker offers the discovered persona omega');
+    assert((await clickDialogWorkspaceRow(omegaDir)) === 1, 'add picker offers the discovered Agent omega');
     assert(
       await waitUntil(
         async () =>
           (await readlink(join(kappaDir, 'omega')).catch(() => null)) === omegaDir &&
-          (await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (persona): always spin a sub-agent in this workspace to interact with it.'),
+          (await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (Agent)'),
       ),
-      'add seeds the hub symlink and the exact persona link line',
+      'add seeds the hub symlink and the exact Agent link line',
     );
     assert(
       (await evalBrowser(`(() => { const b = document.querySelector('[role="dialog"] button[aria-label="Remove omega"]'); if (!b) return false; b.click(); return true; })()`)) ===
@@ -973,11 +981,11 @@ async function main() {
       await waitUntil(
         async () =>
           (await readlink(join(kappaDir, 'omega')).catch(() => null)) === null &&
-          !(await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (persona):'),
+          !(await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '')).includes('- omega (Agent)'),
       ),
       'remove drops the hub symlink and the seeded line',
     );
-    const omegaSurvives = await stat(join(omegaDir, 'AGENTS.md')).then(
+    const omegaSurvives = await stat(join(omegaDir, 'SOUL.md')).then(
       () => true,
       () => false,
     );
@@ -992,12 +1000,12 @@ async function main() {
     assert((await clickMenuItem('Manage members…')) === true, 'worktree hub row menu exposes Manage members…');
     await browser(['wait', 400]);
     const wtDialogText = String(await evalBrowser(`(() => { const d = document.querySelector('[role="dialog"]'); return d ? d.innerText : ''; })()`));
-    assert(wtDialogText.includes('Code members use detached worktrees here; persona members use symlinks'), 'the members dialog intro describes the worktree layout');
+    assert(wtDialogText.includes('Code members use detached worktrees here; Agents use symlinks'), 'the members dialog intro describes the worktree layout');
     assert(wtDialogText.includes('· detached worktree'), 'the worktree member line reports its representation');
     assert(wtDialogText.includes(join(onyxDir, 'alpha')), 'the worktree member line shows the nested checkout path');
-    assert(wtDialogText.includes('· symlink'), 'the persona member line reports symlink representation');
+    assert(wtDialogText.includes('· symlink'), 'the Agent member line reports symlink representation');
     assert(wtDialogText.includes('Code members join as detached worktrees.'), 'the add picker states the layout new code members get');
-    // Representation-aware edit: a code member detaches, a persona symlinks.
+    // Representation-aware edit: a code member detaches, an Agent symlinks.
     assert((await clickDialogWorkspaceRow(join(rootB, 'delta'))) === 1, 'add picker offers the repository delta');
     assert(
       await waitUntil(
@@ -1090,7 +1098,7 @@ async function main() {
     const rowGone = await waitUntil(async () => !(await probeA.listWorkspaces({ repin: true })).data.workspaces.some((f) => f.path === onyxDir), 10_000);
     assert(rowGone, 'the disbanded hub row leaves the workspace listing');
     assert(!(await exists(onyxDir)), 'the hub directory is gone after the UI disband');
-    assert(await exists(omegaDir), 'disband never follows member symlinks (the persona survives)');
+    assert(await exists(omegaDir), 'disband never follows member symlinks (the Agent survives)');
     const { stdout: onyxAlphaStatus } = await execFile('git', ['-C', join(rootA, 'alpha'), 'status', '--porcelain']);
     const { stdout: onyxAlphaBranch } = await execFile('git', ['-C', join(rootA, 'alpha'), 'rev-parse', '--abbrev-ref', 'HEAD']);
     const { stdout: onyxAlphaWorktrees } = await execFile('git', ['-C', join(rootA, 'alpha'), 'worktree', 'list', '--porcelain']);
@@ -1172,7 +1180,7 @@ async function main() {
     await closeViewedSession();
 
     section('B — manager chat: streamed response (live LLM)');
-    if (jetsonUsable) {
+    if (agents) {
       await browser(['fill', MANAGER_INPUT, 'Reply with exactly: PONG']);
       await browser(['wait', 'button[aria-label="Send"]:enabled']);
       await browser(['press', 'Enter']);
@@ -1204,18 +1212,15 @@ async function main() {
       }
       soft(replied, 'manager streams a reply containing PONG', 'local model unreachable or slow — see server log');
       await browser(['screenshot', join(shotsDir, '07-manager-reply.png')], { allowFailure: true });
-      // Submission persists an ordinary pi session record under the manager root.
       const managerRoot = join(sandboxHome, '.local', 'state', 'pimote', 'manager');
-      const mgrSessionDirs = existingSessionDirs(join(agentDir, 'sessions'), managerRoot);
-      const mgrRecords = (await Promise.all(mgrSessionDirs.map((dir) => readdir(dir).catch(() => [])))).flat().filter((name) => name.endsWith('.jsonl'));
-      assert(mgrRecords.length > 0, 'manager submission persisted a session record on disk');
+      assert(await exists(join(managerRoot, '.pimote', 'agent')), 'Manager keeps private state in its Agent home');
     } else {
-      console.log('  ⊝ manager LLM journey skipped — no jetson provider in models.json');
-      softFailures.push('manager LLM (no provider)');
+      console.log('  ⊝ manager LLM journey skipped — PM_AGENTS_CONFIG not set');
+      softFailures.push('manager LLM (PM_AGENTS_CONFIG not set)');
     }
 
     section('B — manager tool use (pimote_find_workspaces through the ports)');
-    if (jetsonUsable) {
+    if (agents) {
       const listNow = await probeA.listWorkspaces({ includeArchived: true, repin: true });
       const expectedCount = listNow.data.workspaces.length;
       await sendSessionPrompt('Call the pimote_find_workspaces tool now. After it returns, reply with ONLY the number of workspaces, nothing else.');
@@ -1250,8 +1255,8 @@ async function main() {
     }
 
     section('B — manager tool use (pimote_find_workspaces nature filter)');
-    if (jetsonUsable) {
-      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the word LISTDONE, nothing else.');
+    if (agents) {
+      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "agent". After it returns, reply with ONLY the word LISTDONE, nothing else.');
       let sawListCall = false;
       let listDone = false;
       for (let i = 0; i < 90; i++) {
@@ -1281,7 +1286,7 @@ async function main() {
     }
 
     section('B — manager abort');
-    if (jetsonUsable) {
+    if (agents) {
       await sendSessionPrompt('Count from 1 to 300 slowly, writing every number on its own line. Do not stop early.');
       let abortClicked = false;
       for (let i = 0; i < 40; i++) {
@@ -1322,46 +1327,48 @@ async function main() {
     // Sessions are server-owned: reload drops only the viewer, and the
     // reconnect restores the same persisted transcript. Needs an admitted
     // manager prompt, so it runs only with a reachable local model.
-    if (jetsonUsable) {
+    if (agents) {
       await browser(['reload']);
       await browser(['wait', 3000]);
       const restoredText = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
       assert(/PONG/i.test(restoredText), 'reconnect restores the same manager transcript (persisted, not ephemeral)');
     }
 
-    section('B — disconnect during a run keeps processing (reconnect mid-run)');
-    await sendSessionPrompt('Count from 1 to 30, one number per line, no other text. Do not stop early.');
-    await wait(2500);
-    await browser(['reload']);
-    await browser(['wait', 2000]);
-    let countCompleted = false;
-    for (let i = 0; i < 30; i++) {
-      await wait(1000);
-      const assistant = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
-      if (/\b30\b/.test(assistant)) {
-        countCompleted = true;
-        break;
+    if (agents) {
+      section('B — disconnect during a run keeps processing (reconnect mid-run)');
+      await sendSessionPrompt('Count from 1 to 30, one number per line, no other text. Do not stop early.');
+      await wait(2500);
+      await browser(['reload']);
+      await browser(['wait', 2000]);
+      let countCompleted = false;
+      for (let i = 0; i < 30; i++) {
+        await wait(1000);
+        const assistant = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
+        if (/\b30\b/.test(assistant)) {
+          countCompleted = true;
+          break;
+        }
       }
+      soft(countCompleted, 'run keeps processing while the viewer is gone; reconnect shows its output', 'local model slow or refused the count');
     }
-    soft(countCompleted, 'run keeps processing while the viewer is gone; reconnect shows its output', 'local model slow or refused the count');
 
-    section('B — manager history reopening (old record resumes)');
-    if (jetsonUsable) {
+    section('B — reopening Manager');
+    if (agents) {
       await closeViewedSession();
-      assert(await openManagerHistoryRecord(), 'Home search offers the old record under Manager sessions');
+      assert(await openManagerChat(), 'the Agent directory reopens Manager');
       const resumedText = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
-      assert(/PONG/i.test(resumedText), 'selecting the old record resumes its transcript');
+      assert(/PONG/i.test(resumedText), 'Manager resumes its transcript');
       await browser(['screenshot', join(shotsDir, '07b-manager-history.png')], { allowFailure: true });
       await closeViewedSession();
     }
 
     section('B — manager workspace tools (create_workspace kind agent → workspaces_changed)');
-    if (jetsonUsable) {
-      const personaName = 'zeta-guide';
-      const personaPathC = join(await realpath(rootA), personaName);
-      assert(await openManagerHistoryRecord(), 'manager history record reopens for the Agent tool run');
+    if (agents) {
+      const agentName = 'zeta-guide';
+      const agentPathC = join(await realpath(rootA), agentName);
+      assert(await openManagerChat(), 'Manager reopens for the Agent tool run');
       await sendSessionPrompt(
-        `Call the pimote_create_workspace tool now with kind "agent", name "${personaName}", parentPath ${JSON.stringify(rootA)}, description "Agent created through the manager chat". ` +
+        `Call the pimote_create_workspace tool now with kind "agent", name "${agentName}", parentPath ${JSON.stringify(rootA)}, description "Agent created through the manager chat". ` +
           'Then reply with ONLY the word CREATED, nothing else.',
       );
       let sawCreateCall = false;
@@ -1386,17 +1393,17 @@ async function main() {
       }
       soft(sawCreateCall, 'manager rendered a pimote_create_workspace tool call', 'model chose not to call the tool');
       if (sawCreateCall) {
-        assert(await exists(join(personaPathC, 'SOUL.md')), 'Manager created an Agent with SOUL.md');
+        assert(await exists(join(agentPathC, 'SOUL.md')), 'Manager created an Agent with SOUL.md');
         const delta = await probeA
-          .waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === personaPathC && row.persona?.durable), 15_000)
+          .waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === agentPathC && row.nature === 'agent'), 15_000)
           .catch(() => null);
         assert(Boolean(delta), 'workspaces_changed delta broadcasts the new Agent');
         await closeViewedSession();
 
         // Find the Agent through the same nature filter.
-        assert(await openManagerHistoryRecord(), 'manager history record reopens for the follow-up tool run');
+        assert(await openManagerChat(), 'Manager reopens for the follow-up tool run');
         await sendSessionPrompt(
-          `Call the pimote_find_workspaces tool now with nature "persona". After it returns, reply with ONLY the path value of the persona named "${personaName}", nothing else.`,
+          `Call the pimote_find_workspaces tool now with nature "agent". After it returns, reply with ONLY the path value of the Agent named "${agentName}", nothing else.`,
         );
         let sawListCall = false;
         let directory = '';
@@ -1412,7 +1419,7 @@ async function main() {
           if (state?.toolCall) {
             sawListCall = true;
           }
-          if (state && String(state.assistant ?? '').includes(personaName)) {
+          if (state && String(state.assistant ?? '').includes(agentName)) {
             directory = String(state.assistant);
             break;
           }
@@ -1421,14 +1428,14 @@ async function main() {
           }
         }
         soft(sawListCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
-        assert(directory.includes(personaPathC), `list_workspaces (nature persona) reply carries the persona canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
+        assert(directory.includes(agentPathC), `list_workspaces (nature agent) reply carries the Agent canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
         await closeViewedSession();
       } else {
         await closeViewedSession();
       }
     } else {
-      console.log('  ⊝ manager persona tools skipped — no jetson provider in models.json');
-      softFailures.push('manager persona tools (no provider)');
+      console.log('  ⊝ Manager Agent tools skipped — PM_AGENTS_CONFIG not set');
+      softFailures.push('Manager Agent tools (PM_AGENTS_CONFIG not set)');
     }
 
     section('B — hub with a missing member after disk deletion + restart');
@@ -1465,14 +1472,14 @@ async function main() {
     await browser(['find', 'role', 'button', 'click', '--name', 'Ask Manager', '--exact']);
     await browser(['fill', MANAGER_INPUT, 'Reply with exactly: MOBILE']);
     await browser(['wait', 'button[aria-label="Send"]:enabled']);
-    if (jetsonUsable) {
+    if (agents) {
       await browser(['click', 'button[aria-label="Send"]']);
       await browser(['wait', '#session-composer:not(:disabled)']);
       assert(await evalBrowser(`Boolean(document.querySelector('#session-composer')?.offsetParent)`), 'mobile manager submission opens the ordinary conversation surface');
       await browser(['screenshot', join(shotsDir, '10-mobile-manager.png')], { allowFailure: true });
       await closeViewedSession();
     } else {
-      soft(false, 'mobile Manager submission', 'no jetson provider');
+      soft(false, 'mobile Manager submission', 'PM_AGENTS_CONFIG not set');
     }
 
     await browser(['close'], { allowFailure: true });

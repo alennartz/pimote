@@ -36,7 +36,6 @@ import { firstPrompt } from './conversation-history.js';
 import { notifyDownloadOffer } from './file-download/notification.js';
 import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
-import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
@@ -79,14 +78,6 @@ import type { SubagentHost } from './subagent-host.js';
 import { createSessionSurface, createSessionInteractionState } from './session-surface.js';
 import type { SessionInteractionState, SessionSurface, SessionSurfaceSnapshot } from './session-surface.js';
 import { CHAT_POST_REWOUND, projectChatEntries, stagedChatPosts } from './session-chat-posts.js';
-
-export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
-  const { personaExtensions } = config;
-  if (!personaExtensions?.length || (await classifyWorkspace(nodeWorkspaceFs, cwd)).nature !== 'persona') {
-    return [];
-  }
-  return [...personaExtensions];
-}
 
 /** Narrow interface for the WebSocket used for event routing.
  *  Avoids importing the `ws` package type in session-manager. */
@@ -1713,7 +1704,6 @@ export class PimoteSessionManager {
         const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = {
           eventBus,
           extensionFactories,
-          additionalExtensionPaths: taskPrimary ? [] : await resolveSessionExtensionPaths(cwd, this.currentConfig()),
           agentsFilesOverride: taskPrimary ? ({ agentsFiles }) => taskContextFiles(taskPrimary, cwd, agentDir, agentsFiles) : undefined,
         };
         if (changeHistoryRuntime) {

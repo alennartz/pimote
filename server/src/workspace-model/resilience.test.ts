@@ -1,8 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { includedWorkspaces, scanWorkspaceModel, walkWorkspaces } from './index.js';
 import type { WorkspaceFs, WorkspaceScanWarning, SparseTree } from './index.js';
-import { parsePersonaFrontMatter } from './marker.js';
-import { dir, file, link, marker, memFs, repo } from './workspace-fs.test-fixture.js';
+import { dir, file, link, memFs, repo } from './workspace-fs.test-fixture.js';
 import type { FsDirectoryEntries } from './workspace-fs.test-fixture.js';
 
 function entries(tree: SparseTree): Array<string> {
@@ -10,45 +9,12 @@ function entries(tree: SparseTree): Array<string> {
 }
 
 describe('scanWorkspaceModel — identity checked before I/O (transient re-read failures)', () => {
-  it('references the shared entry on a later reach when the marker read fails transiently', async () => {
-    const base = memFs({
-      '/root': dir({ '.git': dir(), l1: link('/ext/b'), l2: link('/ext/b') }),
-      '/ext/b': dir({ 'AGENTS.md': marker('Bee'), inner: repo() }),
-    });
-    // The marker reads fine on first discovery and fails on every later reach —
-    // without identity-first reuse the second encounter re-classifies `b` as
-    // skipped (unreadable marker, no git) and descends through it.
-    let markerReads = 0;
-    const fs: WorkspaceFs = {
-      ...base,
-      readFile: async (p: string): Promise<string> => {
-        if (p.endsWith('AGENTS.md') && ++markerReads > 1) {
-          throw new Error('EIO: transient');
-        }
-        return base.readFile(p);
-      },
-    };
-
-    const warnings: Array<WorkspaceScanWarning> = [];
-    const tree = await scanWorkspaceModel({ roots: ['/root'], fs, onWarning: (w) => warnings.push(w) });
-
-    const [rootOcc] = tree.roots;
-    const first = includedWorkspaces(rootOcc.children).find((c) => c.path === '/root/l1');
-    const later = includedWorkspaces(rootOcc.children).find((c) => c.path === '/root/l2');
-    expect(first).toBeDefined();
-    expect(later).toBeDefined();
-    // Same shared entry object, first-discovery children reused.
-    expect(later!.entry).toBe(first!.entry);
-    // Descent never restarted through the already-included workspace.
-    expect([...new Set(entries(tree))].sort()).toEqual(['/ext/b', '/root']);
-    expect(warnings).toEqual([]);
-  });
-
-  it('still references the shared entry when the later readdir fails transiently', async () => {
+  it('references the shared entry when the later readdir fails transiently', async () => {
     const base = memFs({
       '/root': dir({ '.git': dir(), l1: link('/ext/b'), l2: link('/ext/b') }),
       '/ext/b': repo(),
     });
+
     const fs: WorkspaceFs = {
       ...base,
       readdir: (p: string) => (p === '/root/l2' ? Promise.reject(new Error('EIO: transient')) : base.readdir(p)),
@@ -109,17 +75,6 @@ describe('scanWorkspaceModel — file symlinks below skipped directories', () =>
 
     expect(warnings).toEqual([]);
     expect(entries(tree)).toEqual(['/root/stuff/repo']);
-  });
-});
-
-describe('parsePersonaFrontMatter — block scalars', () => {
-  it('does not close on an indented --- inside a YAML block scalar', () => {
-    const content = ['---', 'kind: persona', 'name: X', 'description: |', '  first', '  ---', '  second', '---', 'prompt body'].join('\n');
-
-    const parsed = parsePersonaFrontMatter(content);
-    expect(parsed?.name).toBe('X');
-    expect(parsed?.description).toContain('second');
-    expect(parsed?.description).toContain('---');
   });
 });
 
@@ -185,6 +140,7 @@ describe('scanWorkspaceModel — fast-path traversal and pruning', () => {
         kept: repo(),
       }),
     });
+
     const tree = await scanWorkspaceModel({ roots: ['/root'], fs });
     expect(entries(tree)).toEqual(['/root/kept']);
   });
@@ -197,6 +153,7 @@ describe('scanWorkspaceModel — fast-path traversal and pruning', () => {
         c: dir({ r3: repo() }),
       }),
     });
+
     const delays = new Map([
       ['/root/a', 30],
       ['/root/b', 15],

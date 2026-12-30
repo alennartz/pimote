@@ -385,7 +385,7 @@
               {:else if hit.kind === 'conversation'}
                 {#if 'members' in hit.entry}<Users class="text-muted-foreground" />
                 {:else if hit.entry.workspacePath === connection.managerRoot}<Sparkles class="text-muted-foreground" />
-                {:else}<WorkspaceNatureIcon kind="persona" class="text-muted-foreground" />{/if}
+                {:else}<WorkspaceNatureIcon kind="agent" class="text-muted-foreground" />{/if}
               {:else if hit.kind === 'manager'}<Sparkles class="text-muted-foreground" />
               {:else if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} class="text-muted-foreground" />
               {:else if hit.kind === 'task'}<Layers class="text-muted-foreground" />

@@ -89,7 +89,7 @@ async function launch(
         return { ...ack, data: { tasks: [{ ...workspace, sessions: [] }] } };
       }
       if (command.request.op === 'choices') {
-        const choice = { name: primary.name, source: primary.path, defaultBranch: 'main', inherited: 'main', persona: false, branches: ['main', 'feature'], sharing: [] };
+        const choice = { name: primary.name, source: primary.path, defaultBranch: 'main', inherited: 'main', agent: false, branches: ['main', 'feature'], sharing: [] };
         return { ...ack, data: { choices: [choice] } };
       }
       if (command.request.op === 'create') {
@@ -247,12 +247,12 @@ describe('creating a session from the launcher', () => {
   });
 
   it('restricts explicit primary, new session, and eligible new task pickers to their advertised destinations', async () => {
-    const persona: WorkspaceInfo = { ...primary, name: 'ada-dir', path: '/people/ada', nature: 'persona', persona: { name: 'Ada Lovelace' }, taskCount: undefined };
+    const emptyRepo: WorkspaceInfo = { ...primary, name: 'Empty repo', path: '/repos/empty', taskCount: undefined };
     const retired = { ...primary, path: '/repos/retired', name: 'Retired', archived: true };
-    const send = await launch({ workspaces: [primary, persona, retired] });
+    const send = await launch({ workspaces: [primary, emptyRepo, retired] });
     await query('> primary');
     option('New session in primary')!.click();
-    await vi.waitFor(() => expect(option('Ada Lovelace')).toBeDefined());
+    await vi.waitFor(() => expect(option('Empty repo')).toBeDefined());
     expect(option(task.name)).toBeUndefined();
     expect(option(session.name)).toBeUndefined();
     await key('Escape');
@@ -261,14 +261,14 @@ describe('creating a session from the launcher', () => {
     await vi.waitFor(() => expect(option('New session in primary')).toBeUndefined());
     openRotationLauncher();
     await vi.waitFor(() => expect(option(task.name)).toBeDefined());
-    expect(option('Ada Lovelace')).toBeDefined();
+    expect(option('Empty repo')).toBeDefined();
     expect(option(session.name)).toBeUndefined();
     expect(option('Open Settings')).toBeUndefined();
     launchWorkspace({ view: 'task' });
     await tick();
     await vi.waitFor(() => expect(option(primary.path)).toBeDefined());
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', taskCapableOnly: true, scope: 'workspaces' }));
-    expect(option('Ada Lovelace')).toBeUndefined();
+    expect(option('Empty repo')).toBeUndefined();
     expect(option(retired.path)).toBeUndefined();
     expect(option(task.name)).toBeUndefined();
     option(primary.path)!.click();

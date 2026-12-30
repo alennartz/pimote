@@ -936,7 +936,7 @@ describe('ConnectionStore — restore success', () => {
       workspace: {
         path: '/repos/agent',
         name: 'agent',
-        nature: 'persona',
+        nature: 'agent',
         shortcutCount: 2,
         favorite: false,
         archived: false,

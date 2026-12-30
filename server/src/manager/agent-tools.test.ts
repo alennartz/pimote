@@ -65,8 +65,8 @@ describe('pimote_create_workspace (kind: agent)', () => {
     run: (params: unknown) => Promise<{ details?: any; structuredContent: any; isError?: boolean }>;
     cleanup: () => Promise<void>;
   }> {
-    const root = await mkdtemp(join(tmpdir(), 'persona-create-'));
-    const parentPath = join(root, 'personas');
+    const root = await mkdtemp(join(tmpdir(), 'agent-create-'));
+    const parentPath = join(root, 'agents');
     await mkdir(parentPath);
     const ports = makePorts({ config: { roots: [root], managerRoot: join(root, 'manager-home'), idleTimeout: 1000, bufferSize: 10, port: 3000 } });
     const { toolDefs, api } = makeFakePi();
@@ -97,7 +97,7 @@ describe('pimote_create_workspace (kind: agent)', () => {
       await expect(realpath(join(sandbox.parentPath, 'ada'))).resolves.toBe(workspacePath);
       expect((await runWorkspaceGit(workspacePath, ['rev-parse', '--show-toplevel'])).trim()).toBe(workspacePath);
 
-      expect((await classifyWorkspace(nodeWorkspaceFs, workspacePath)).persona).toMatchObject({ name: 'ada', description: 'helpful agent', durable: true });
+      expect(await classifyWorkspace(nodeWorkspaceFs, workspacePath)).toEqual({ nature: 'agent', agent: { name: 'ada', description: 'helpful agent' } });
       expect(await readFile(join(workspacePath, 'SOUL.md'), 'utf8')).toBe('You are Ada, the debugging specialist.');
     } finally {
       await sandbox.cleanup();
@@ -130,7 +130,7 @@ describe('pimote_create_workspace (kind: agent)', () => {
   it('returns an error and creates nothing when parentPath is not under any scan root', async () => {
     const sandbox = await makeSandbox();
     try {
-      const outside = await mkdtemp(join(tmpdir(), 'persona-outside-'));
+      const outside = await mkdtemp(join(tmpdir(), 'agent-outside-'));
       try {
         const result = await sandbox.run({ kind: 'agent', name: 'ada', parentPath: outside, description: 'helpful agent' });
 
@@ -188,7 +188,7 @@ describe('pimote_create_workspace (kind: agent)', () => {
 
   it('rejects a parent symlink that escapes the canonical scan root', async () => {
     const sandbox = await makeSandbox();
-    const outside = await mkdtemp(join(tmpdir(), 'persona-escape-'));
+    const outside = await mkdtemp(join(tmpdir(), 'agent-escape-'));
     try {
       const alias = join(sandbox.root, 'escape');
       await symlink(outside, alias);
@@ -203,7 +203,7 @@ describe('pimote_create_workspace (kind: agent)', () => {
     }
   });
 
-  it('accepts a canonical scan-root alias and returns the real persona path', async () => {
+  it('accepts a canonical scan-root alias and returns the real Agent path', async () => {
     const sandbox = await makeSandbox();
     try {
       const alias = join(sandbox.root, 'alias');

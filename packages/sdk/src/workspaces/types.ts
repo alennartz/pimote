@@ -1,3 +1,18 @@
+export type WorkspaceNature = 'code' | 'agent';
+
+/** Optional display metadata from an Agent home's .pimote/agent.json. */
+export interface AgentInfo {
+  name?: string;
+  description?: string;
+}
+
+/** A source can list an existing Agent home; SOUL.md is required on disk. */
+export interface AgentSourceEntry {
+  kind: 'agent';
+  path: string;
+  tags?: Array<string>;
+}
+
 /** Repository identity and Git status shared by workspace sources and the wire protocol. */
 export interface RepoInfo {
   path: string;
@@ -46,10 +61,10 @@ export interface FolderSourceEntry {
   children: Array<SourceEntry>;
 }
 
-export type SourceEntry = RepoSourceEntry | HubSourceEntry | FolderSourceEntry;
+export type SourceEntry = RepoSourceEntry | AgentSourceEntry | HubSourceEntry | FolderSourceEntry;
 
 /**
- * A Pimote extension contributes repositories and hubs, optionally nested
+ * A Pimote extension contributes repositories, Agents and hubs, optionally nested
  * under folders, alongside workspaces discovered under scan roots.
  */
 export interface WorkspaceSource {

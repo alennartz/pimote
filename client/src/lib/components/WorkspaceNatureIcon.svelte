@@ -1,11 +1,11 @@
 <script module lang="ts">
   import type { HubInfo } from '@pimote/shared';
 
-  export const workspaceKindLabels = { repository: 'Repository', persona: 'Agent', hub: 'Hub' } as const;
+  export const workspaceKindLabels = { repository: 'Repository', agent: 'Agent', hub: 'Hub' } as const;
   export type WorkspaceIconKind = keyof typeof workspaceKindLabels;
 
-  export function workspaceIconKind(workspace: { nature: 'code' | 'persona'; shortcutCount: number; hub?: HubInfo }): WorkspaceIconKind {
-    if (workspace.nature === 'persona') return 'persona';
+  export function workspaceIconKind(workspace: { nature: 'code' | 'agent'; shortcutCount: number; hub?: HubInfo }): WorkspaceIconKind {
+    if (workspace.nature === 'agent') return 'agent';
     return workspace.hub !== undefined || workspace.shortcutCount > 0 ? 'hub' : 'repository';
   }
 </script>
@@ -51,7 +51,7 @@
 {:else}
   <svg
     class={className}
-    data-workspace-icon="persona"
+    data-workspace-icon="agent"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"

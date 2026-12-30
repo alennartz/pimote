@@ -1,63 +1,39 @@
 import type { Dirent } from 'node:fs';
 import { join } from 'node:path';
-import type { WorkspaceFs, PersonaInfo } from './index.js';
-import { parsePersonaFrontMatter } from './marker.js';
+import type { AgentInfo, WorkspaceFs } from './index.js';
 
-/** Marker/git classification of one workspace. `null` means the workspace is skipped. */
-export type WorkspaceClassification = { nature: 'persona'; persona: PersonaInfo } | { nature: 'code' } | null;
+export type WorkspaceClassification = { nature: 'agent'; agent: AgentInfo } | { nature: 'code'; agent?: never };
 
-/**
- * SOUL.md takes precedence over both a legacy AGENTS.md marker and Git.
- *
- * Invalid optional configuration must not demote an Agent to a code workspace.
- */
+/** Only a regular SOUL.md identifies an Agent, even in a Git checkout. */
 export async function classifyListing(
   fs: WorkspaceFs,
   workspacePath: string,
   listing: Array<Dirent>,
-  onUnreadableMarker?: (markerPath: string, error: unknown) => void,
-): Promise<WorkspaceClassification> {
-  const hasEntry = (name: string): boolean => listing.some((dirent) => dirent.name === name);
+  onUnreadableConfig?: (configPath: string, error: unknown) => void,
+): Promise<WorkspaceClassification | null> {
+  if (!listing.some((entry) => entry.name === 'SOUL.md' && entry.isFile())) {
+    return listing.some((entry) => entry.name === '.git') ? { nature: 'code' } : null;
+  }
 
-  if (listing.some((entry) => entry.name === 'SOUL.md' && entry.isFile())) {
-    const persona: PersonaInfo = { durable: true };
-    if (listing.some((entry) => entry.name === '.pimote' && entry.isDirectory())) {
-      const config = join(workspacePath, '.pimote', 'agent.json');
-      try {
-        const settings = await fs.readdir(join(workspacePath, '.pimote'));
-        if (!settings.some((entry) => entry.name === 'agent.json' && entry.isFile())) {
-          return { nature: 'persona', persona };
-        }
+  const agent: AgentInfo = {};
+  if (listing.some((entry) => entry.name === '.pimote' && entry.isDirectory())) {
+    const settings = join(workspacePath, '.pimote');
+    const config = join(settings, 'agent.json');
+    try {
+      if ((await fs.readdir(settings)).some((entry) => entry.name === 'agent.json' && entry.isFile())) {
         const info: unknown = JSON.parse(await fs.readFile(config));
         if (info && typeof info === 'object') {
           if ('name' in info && typeof info.name === 'string') {
-            persona.name = info.name;
+            agent.name = info.name;
           }
           if ('description' in info && typeof info.description === 'string') {
-            persona.description = info.description;
+            agent.description = info.description;
           }
         }
-      } catch (error) {
-        onUnreadableMarker?.(config, error);
       }
-    }
-    return { nature: 'persona', persona };
-  }
-  if (hasEntry('AGENTS.md')) {
-    const markerPath = join(workspacePath, 'AGENTS.md');
-    const persona = await readPersonaMarker(fs, markerPath, onUnreadableMarker);
-    if (persona) {
-      return { nature: 'persona', persona };
+    } catch (error) {
+      onUnreadableConfig?.(config, error);
     }
   }
-  return hasEntry('.git') ? { nature: 'code' } : null;
-}
-
-async function readPersonaMarker(fs: WorkspaceFs, markerPath: string, onUnreadableMarker?: (markerPath: string, error: unknown) => void): Promise<PersonaInfo | null> {
-  try {
-    return parsePersonaFrontMatter(await fs.readFile(markerPath));
-  } catch (error) {
-    onUnreadableMarker?.(markerPath, error);
-    return null;
-  }
+  return { nature: 'agent', agent };
 }

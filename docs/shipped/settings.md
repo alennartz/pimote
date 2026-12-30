@@ -49,7 +49,6 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
 | `agents`                                              | object                          | none                             | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                       |
-| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for legacy personas only.                                                                                    |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
@@ -67,8 +66,7 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - `managerRoot` is set and is not a non-empty string;
 - `sessionDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
-- `settingsFiles` is not an array of strings;
-- `personaExtensions` is not an array of non-blank path strings.
+- `settingsFiles` is not an array of strings.
 
 A field with the wrong type falls back to its default. Only the cases above fail the write.
 
@@ -87,7 +85,6 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
-| `personaExtensions`                               | When Pimote creates a session runtime, including when it reopens, resets, or forks a session.                  |
 | `defaultInterpreterModel`                         | Applies when the Voice Interpreter runtime is next created.                                                    |
 | `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
 | `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
@@ -134,23 +131,6 @@ Add `extensions` (JavaScript or TypeScript files), `skills` (files or directorie
 
 Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. For local extras, review the configuration, files and dependencies before adding the canonical path and digest shown in the approval error to `agents.trustedExtras` in the server config. The digest covers settings, **not** the contents of referenced files.
 
-### Legacy persona Pi extensions
-
-Add paths to `personaExtensions` in the native config:
-
-```json
-{
-  "roots": ["/srv/repos"],
-  "personaExtensions": ["./persona-tools/notes.ts", "~/pi-tools/report.ts"]
-}
-```
-
-Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose workspace has `kind: persona` in its own `AGENTS.md`. A marker in a parent directory does not qualify. These extensions are not loaded into Agents with `SOUL.md`.
-
-This list does not change Pi's normal extension discovery or affect standalone Pi sessions. To keep an extension persona-only, leave it out of Pi's regular settings and auto-discovery locations.
-
-Load only extensions you trust. They run with Pimote's permissions and can change shared state, such as the model catalog.
-
 ### Manager root placement
 
 The Manager root must not be the home directory or contain it. Pimote seeds `SOUL.md` there and keeps the Manager out of workspace listings. Existing files are not overwritten.
@@ -187,7 +167,7 @@ A missing file stays listed. A successful save creates it, including parent dire
 
 Saving writes the file atomically through a temporary file and a rename, and follows a symlink to its target. The server validates only the native config. Other catalog files are written exactly as submitted.
 
-An `AGENTS.md` save invalidates workspace discovery and broadcasts the change.
+Saving a workspace’s `SOUL.md` or `.pimote/agent.json` refreshes discovery and broadcasts the updated workspace row.
 
 ## Extension files
 

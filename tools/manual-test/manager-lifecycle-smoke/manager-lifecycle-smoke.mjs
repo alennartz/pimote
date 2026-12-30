@@ -1,22 +1,18 @@
 #!/usr/bin/env node
-// Boot/lifecycle smoke for the manager persona root (manager-lifecycle topic).
+// Boot/lifecycle smoke for the Manager root.
 //
 // Exercises the manager's boot-time surfaces against a real pimote server in
 // an isolated HOME, driven over the wire (WsProbe) — no browser, no LLM:
 //
-//   1. Seeding: a fresh boot creates the default manager root
-//      (`~/.local/state/pimote/manager`) with a persona-marker AGENTS.md
-//      (`kind: persona`, `name: manager`, one-line description) and a
-//      memory.md stub.
-//   2. Seeding idempotency: a restart reseeds nothing; user-edited
-//      AGENTS.md / memory.md survive restarts byte-identical.
+//   1. A fresh boot seeds the Manager's SOUL.md and .pimote/agent.json.
+//   2. User edits survive restarts and appear in the Agent directory.
 //   3. Placement guard: an explicit managerRoot that is or contains the
 //      home directory fails boot with the guidance message.
 //   4. Nested manager root: a manager root inside a scan root boots; its
 //      entry is excluded from list_workspaces rows while the response carries
 //      the canonical managerRoot fact.
-//   5. Persisted manager sessions: ordinary pi session records under the
-//      manager root list, open ID-only, replay their transcript, and stay
+//   5. Ordinary Pi sessions in a coding workspace list, open by ID,
+//      replay their transcript, and stay
 //      resumable after a full server restart. A run started before a
 //      disconnect keeps processing server-side; the reconnecting client
 //      replays from its cursor while a sandbox marker proves completion.
@@ -40,19 +36,8 @@ import { WsProbe } from '../lib/ws-probe.mjs';
 
 const { assert, soft, section, log, stats } = makeReporter('ml-smoke');
 
-const USER_AGENTS = [
-  '---',
-  'kind: persona',
-  'name: manager',
-  'description: user-owned manager persona',
-  '---',
-  '',
-  '# Manager (user-owned)',
-  '',
-  'USER-OWNED MARKER. Keep your long-term notes up to date in memory.md.',
-  '',
-].join('\n');
-const USER_MEMORY = '# Memory\n\nUSER MEMORY MARKER.\n';
+const USER_SOUL = 'You are the keeper of this installation.\n';
+const USER_CONFIG = { name: 'manager', description: 'User-owned Manager' };
 
 async function fileOrNull(path) {
   try {
@@ -101,7 +86,7 @@ async function expectBootFailure({ port, sandboxHome, agentDir, configPath, logP
 }
 
 async function main() {
-  console.log('[ml-smoke] manager persona-root boot/lifecycle smoke');
+  console.log('[ml-smoke] Manager root boot/lifecycle smoke');
   const sandboxHome = await mkdtemp(join(tmpdir(), 'manager-lifecycle-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
@@ -110,7 +95,7 @@ async function main() {
 
   const managerRoot = join(sandboxHome, '.local', 'state', 'pimote', 'manager');
   const scanRoot = join(sandboxHome, 'scan');
-  await gitInit(scanRoot);
+  await gitInit(scanRoot, 'main');
 
   // The server resolves its config at <XDG_CONFIG_HOME>/pimote/config.json
   // (paths.ts); each boot swaps the variant into that one slot.
@@ -128,34 +113,31 @@ async function main() {
   try {
     section('1 — fresh boot seeds the default manager root');
     child = await boot({ ...base, configPath, logPath: nextLog() });
-    const agentsSeeded = await fileOrNull(join(managerRoot, 'AGENTS.md'));
-    const memorySeeded = await fileOrNull(join(managerRoot, 'memory.md'));
-    assert(agentsSeeded !== null, 'default manager root AGENTS.md is created on first boot');
-    assert(memorySeeded !== null, 'default manager root memory.md is created on first boot');
-    assert(agentsSeeded?.includes('kind: persona') && /^name: manager$/m.test(agentsSeeded ?? ''), 'seed AGENTS.md is a persona marker named "manager"');
-    const descriptionLine = (agentsSeeded ?? '').split('\n').find((line) => line.startsWith('description: '));
-    assert(Boolean(descriptionLine && descriptionLine.slice('description: '.length).trim().length > 0), 'seed AGENTS.md carries a nonempty one-line description');
-    assert((agentsSeeded ?? '').includes('memory.md'), 'seed AGENTS.md carries the maintain-memory.md indication');
-    assert(!/pimote_/.test(agentsSeeded ?? ''), 'seed AGENTS.md lists no pimote tools (tools are injected)');
-    assert((memorySeeded ?? '').trim().length > 0, 'memory.md stub is nonempty');
+    const soul = join(managerRoot, 'SOUL.md');
+    const settings = join(managerRoot, '.pimote', 'agent.json');
+    const seededSoul = await readFile(soul, 'utf8');
+    const seededSettings = await readFile(settings, 'utf8');
+    const config = JSON.parse(seededSettings);
+    assert(Boolean(seededSoul.trim()), 'default Manager has instructions');
+    assert(config.name === 'manager' && Boolean(config.description?.trim()), 'Manager configuration carries a name and description');
 
     section('2 — restart reseeds nothing');
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
-    assert((await fileOrNull(join(managerRoot, 'AGENTS.md'))) === agentsSeeded, 'AGENTS.md byte-identical after restart');
-    assert((await fileOrNull(join(managerRoot, 'memory.md'))) === memorySeeded, 'memory.md byte-identical after restart');
+    assert((await readFile(soul, 'utf8')) === seededSoul, 'SOUL.md byte-identical after restart');
+    assert((await readFile(settings, 'utf8')) === seededSettings, 'agent.json byte-identical after restart');
 
     section('3 — user files are never touched across restarts');
-    await writeFile(join(managerRoot, 'AGENTS.md'), USER_AGENTS, 'utf8');
-    await writeFile(join(managerRoot, 'memory.md'), USER_MEMORY, 'utf8');
+    await writeFile(soul, USER_SOUL);
+    await writeFile(settings, JSON.stringify(USER_CONFIG));
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
-    assert((await fileOrNull(join(managerRoot, 'AGENTS.md'))) === USER_AGENTS, 'user AGENTS.md survives restart byte-identical (no merge, no overwrite)');
-    assert((await fileOrNull(join(managerRoot, 'memory.md'))) === USER_MEMORY, 'user memory.md survives restart byte-identical');
+    assert((await readFile(soul, 'utf8')) === USER_SOUL, 'user SOUL.md survives restart byte-identical');
+    assert((await readFile(settings, 'utf8')) === JSON.stringify(USER_CONFIG), 'user agent.json survives restart byte-identical');
 
-    section('4 — persisted manager sessions: list, ID-only open, replay');
+    section('4 — Manager directory entry and persisted coding session');
     const sessionsRoot = join(agentDir, 'sessions');
-    const seededId = await seedSession(sessionsRoot, managerRoot, 'Seeded question for the manager', 'Seeded manager answer.');
+    const seededId = await seedSession(sessionsRoot, scanRoot, 'Seeded question', 'Seeded answer.');
     const probeA = new WsProbe(port, 'ml-probe-a');
     await probeA.open();
 
@@ -165,35 +147,25 @@ async function main() {
     assert(!listing.data.roots.includes(managerRootC), 'managerRoot is not a scan root');
     assert(!listing.data.workspaces.some((row) => row.path === managerRootC), 'manager root entry is not a workspace row');
 
-    const sessions = await probeA.send({ type: 'list_sessions', workspacePath: managerRootC });
-    assert(
-      sessions.success === true && sessions.data.sessions.some((s) => s.id === seededId),
-      'list_sessions lists the manager-root session record (source of the old-sessions click)',
-    );
+    const directory = await probeA.send({ type: 'conversation_directory' });
+    const managers = directory.data?.agents.filter((entry) => entry.workspacePath === managerRootC);
+    assert(managers?.length === 1 && managers[0].description === USER_CONFIG.description, 'the Agent directory lists one Manager with the configured description');
 
-    // A new session at the manager root uses the manager persona.
-    // The acting connection applies its own open locally: classification
-    // arrives in the command response's `workspace` (session_opened goes to
-    // other clients only).
-    const created = await probeA.send({ type: 'open_session', workspacePath: managerRootC });
-    assert(created.success === true && Boolean(created.data?.sessionId), 'open_session at the manager root creates a session (submission path)');
-    const createdWorkspace = created.data?.workspace;
-    assert(createdWorkspace?.nature === 'persona' && createdWorkspace?.persona?.name === 'manager', 'manager root classifies as persona "manager" on the wire');
-    assert(createdWorkspace?.persona?.description === 'user-owned manager persona', 'classification reflects the user-owned AGENTS.md, not the shipped seed');
-    await probeA.send({ type: 'close_session', sessionId: created.data.sessionId }).catch(() => undefined);
+    const sessions = await probeA.send({ type: 'list_sessions', workspacePath: scanRoot });
+    assert(sessions.success === true && sessions.data.sessions.some((s) => s.id === seededId), 'list_sessions lists the coding session');
 
     const open = await probeA.send({ type: 'open_session', sessionId: seededId });
-    assert(open.success === true && open.data?.sessionId === seededId, 'ID-only open_session resolves the manager-root record');
+    assert(open.success === true && open.data?.sessionId === seededId, 'ID-only open_session resolves the coding session');
     assert(open.data?.restoreMode === 'disk_full_resync', `disk record replays as disk_full_resync (got ${open.data?.restoreMode})`);
     const resync = await probeA.waitForEvent('full_resync', (e) => e.sessionId === seededId);
     const transcript = JSON.stringify(resync?.messages ?? []);
-    assert(transcript.includes('Seeded manager answer.'), 'full resync replays the persisted transcript');
+    assert(transcript.includes('Seeded answer.'), 'full resync replays the persisted transcript');
 
     await probeA.send({ type: 'view_session', sessionId: seededId });
     const bash = await probeA.send({ type: 'bash', sessionId: seededId, command: 'echo MLS-BASH-MARKER' });
     assert(
       bash.success === true && String(bash.data?.result?.output ?? '').includes('MLS-BASH-MARKER'),
-      `native bash runs in the manager session (got ${JSON.stringify(bash.data?.result ?? bash)})`,
+      `native bash runs in the coding session (got ${JSON.stringify(bash.data?.result ?? bash)})`,
     );
 
     section('5 — disconnect mid-run: processing continues; reconnect replays from the cursor');
@@ -247,17 +219,20 @@ async function main() {
     );
     probeB.close();
 
-    section('6 — full server restart: manager sessions stay resumable');
+    section('6 — full server restart: Manager identity and coding session survive');
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
     const probeC = new WsProbe(port, 'ml-probe-c');
     await probeC.open();
-    const sessionsAfter = await probeC.send({ type: 'list_sessions', workspacePath: managerRootC });
-    assert(sessionsAfter.success === true && sessionsAfter.data.sessions.some((s) => s.id === seededId), 'manager session record survives a full server restart');
+    const directoryAfter = await probeC.send({ type: 'conversation_directory' });
+    const managerAfter = directoryAfter.data?.agents.find((entry) => entry.workspacePath === managerRootC);
+    assert(managerAfter?.id && managerAfter.id === managers?.[0]?.id, 'the Manager keeps its direct chat ID after restart');
+    const sessionsAfter = await probeC.send({ type: 'list_sessions', workspacePath: scanRoot });
+    assert(sessionsAfter.success === true && sessionsAfter.data.sessions.some((s) => s.id === seededId), 'coding session survives a full server restart');
     const reopen = await probeC.send({ type: 'open_session', sessionId: seededId });
-    assert(reopen.success === true && reopen.data?.sessionId === seededId, 'old manager session reopens after restart (behind-the-click journey)');
+    assert(reopen.success === true && reopen.data?.sessionId === seededId, 'coding session reopens after restart');
     const resync2 = await probeC.waitForEvent('full_resync', (e) => e.sessionId === seededId);
-    assert(JSON.stringify(resync2?.messages ?? []).includes('Seeded manager answer.'), 'reopened session replays its persisted transcript');
+    assert(JSON.stringify(resync2?.messages ?? []).includes('Seeded answer.'), 'reopened session replays its persisted transcript');
     probeC.close();
     await stopPimote(child);
     child = null;
@@ -272,11 +247,11 @@ async function main() {
     const nestedScan = join(sandboxHome, 'nested-scan');
     const nestedKeep = join(nestedScan, 'keep');
     const nestedMgr = join(nestedScan, 'mgr');
-    await gitInit(nestedKeep);
+    await gitInit(nestedKeep, 'main');
     await writeConfig({ roots: [nestedScan], managerRoot: nestedMgr });
     child = await boot({ ...base, configPath, logPath: nextLog() });
-    const nestedSeeded = await fileOrNull(join(nestedMgr, 'AGENTS.md'));
-    assert((nestedSeeded ?? '').includes('name: manager'), 'nested manager root seeds its persona marker');
+    const nestedSeeded = await fileOrNull(join(nestedMgr, 'SOUL.md'));
+    assert(Boolean(nestedSeeded?.trim()), 'nested Manager root seeds SOUL.md');
     const probeD = new WsProbe(port, 'ml-probe-d');
     await probeD.open();
     const nestedListing = await probeD.listWorkspaces({ repin: true });

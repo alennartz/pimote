@@ -73,10 +73,9 @@ function toolExtension(name: string): string {
   }`;
 }
 
-it('loads extra Pi extensions only in personas and applies config changes to replacement sessions', async () => {
-  const root = await mkdtemp(join(tmpdir(), 'pimote-persona-extensions-'));
-  const persona = join(root, 'persona');
-  const code = join(persona, 'code');
+it('treats a former persona as code and loads only ordinary Pi extensions across resets', async () => {
+  const root = await mkdtemp(join(tmpdir(), 'pimote-code-extensions-'));
+  const code = join(root, 'code');
   const agentDir = join(root, 'agent');
   const configPath = join(root, 'config.json');
   const nativeConfig = { ...config, roots: [root] };
@@ -85,26 +84,20 @@ it('loads extra Pi extensions only in personas and applies config changes to rep
   try {
     await mkdir(join(code, '.git'), { recursive: true });
     await mkdir(agentDir);
-    await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\n---\n');
-    await writeFile(join(root, 'extra.mjs'), toolExtension('persona_probe'));
+    await writeFile(join(code, 'AGENTS.md'), '---\nkind: persona\n---\n');
+    await writeFile(join(root, 'extra.mjs'), toolExtension('extra_probe'));
     await writeFile(join(agentDir, 'ordinary.mjs'), toolExtension('ordinary_probe'));
     await writeFile(join(agentDir, 'settings.json'), JSON.stringify({ extensions: ['./ordinary.mjs'] }));
     await configRuntime.putFile(configPath, JSON.stringify({ ...nativeConfig, personaExtensions: ['./extra.mjs'] }));
 
-    const manager = await PimoteSessionManager.create(nativeConfig, push, { configSupplier: () => configRuntime.snapshot() });
+    const manager = await PimoteSessionManager.create(configRuntime.snapshot(), push, { configSupplier: () => configRuntime.snapshot() });
     try {
-      const personaSlot = manager.getSlot(await manager.openSession(persona))!;
-      const codeSlot = manager.getSlot(await manager.openSession(code))!;
-      expect(personaSlot.session.getToolDefinition('persona_probe')).toBeDefined();
-      expect(codeSlot.session.getToolDefinition('persona_probe')).toBeUndefined();
-      for (const slot of [personaSlot, codeSlot]) {
-        expect(slot.session.getToolDefinition('ordinary_probe')).toBeDefined();
-      }
-
-      await configRuntime.putFile(configPath, JSON.stringify(nativeConfig));
-      expect(personaSlot.session.getToolDefinition('persona_probe')).toBeDefined();
-      await personaSlot.runtime.newSession();
-      expect(personaSlot.session.getToolDefinition('persona_probe')).toBeUndefined();
+      const slot = manager.getSlot(await manager.openSession(code))!;
+      expect(slot.session.getToolDefinition('ordinary_probe')).toBeDefined();
+      expect(slot.session.getToolDefinition('extra_probe')).toBeUndefined();
+      await slot.runtime.newSession();
+      expect(slot.session.getToolDefinition('ordinary_probe')).toBeDefined();
+      expect(slot.session.getToolDefinition('extra_probe')).toBeUndefined();
     } finally {
       await manager.dispose();
     }

@@ -1,8 +1,8 @@
 # Workspace sources
 
-A workspace source adds repositories and hubs to Pimote's discovery results, even outside the configured scan roots. Folders organize those workspaces for navigation. A session opens in a workspace, never in a folder.
+A workspace source adds repositories, hubs and Agent homes to Pimote's discovery results, even outside the configured scan roots. Folders organize those workspaces for navigation. A session opens in a workspace, never in a folder.
 
-Register the source in a [Pimote extension](authoring.md). This example lists an existing repository and promises a primary hub that shares it:
+Register the source in a [Pimote extension](authoring.md). This example lists an Agent home and a repository, and promises a primary hub that shares the repository:
 
 ```ts
 import type { PimoteExtension } from '@pimote/sdk/pimote';
@@ -13,6 +13,7 @@ const source: WorkspaceSource = {
   id: 'platform',
   async list() {
     return [
+      { kind: 'agent', path: '/srv/agents/ada', tags: ['support'] },
       {
         kind: 'folder',
         path: '/srv/apps',
@@ -43,10 +44,16 @@ interface WorkspaceSource {
 
 ## Entries
 
-Return repositories and hubs directly or nest them under folders:
+Return repositories, hubs and Agent homes directly or nest them under folders:
 
 ```ts
-type SourceEntry = RepoSourceEntry | HubSourceEntry | FolderSourceEntry;
+type SourceEntry = RepoSourceEntry | HubSourceEntry | AgentSourceEntry | FolderSourceEntry;
+
+interface AgentSourceEntry {
+  kind: 'agent';
+  path: string;
+  tags?: string[];
+}
 
 interface RepoSourceEntry extends RepoInfo {
   kind: 'repo';
@@ -67,13 +74,26 @@ interface FolderSourceEntry {
 }
 ```
 
-Use normalized absolute paths. A workspace's canonical path identifies it across sessions, curation and hub membership. For a path that does not exist yet, supply the path where it will be created. Pimote excludes paths such as the manager root. If several sources list the same hub, the first wins.
+Use normalized absolute paths. A workspace's canonical path identifies it across sessions, curation and hub membership. For a missing repository or hub, supply the path where it will be created. Pimote excludes paths such as the manager root. If several sources list the same hub, the first wins.
+
+Use `kind: 'agent'` for an existing Agent home. Pimote skips the entry unless the directory contains a regular `SOUL.md`. A repository listed with `kind: 'repo'` and a regular `SOUL.md` also appears as an Agent home. `AGENTS.md` does not affect classification.
+
+Workspace rows use `nature: WorkspaceNature`. An Agent home has `nature: 'agent'` and cannot own hub members. Its optional `agent?: AgentInfo` comes from `.pimote/agent.json`. The display name defaults to the directory basename.
+
+```ts
+type WorkspaceNature = 'code' | 'agent';
+
+interface AgentInfo {
+  name?: string;
+  description?: string;
+}
+```
 
 ### Navigation folders
 
-Each folder represents a directory, not a display group. Each child must sit directly below its parent. Include a folder for every intervening directory. Pimote skips misplaced children and drops folders with no remaining repository or hub descendants.
+Each folder represents a directory, not a display group. Each child must sit directly below its parent. Include a folder for every intervening directory. Pimote skips misplaced children and drops folders with no remaining workspace descendants.
 
-The directories need not exist at listing time. Only repositories and hubs contribute workspace rows. A source cannot grant creation rights: the dashboard offers a directory for workspace creation only if the filesystem scan independently qualifies it.
+The directories need not exist at listing time. A source cannot grant creation rights: the dashboard offers a directory for workspace creation only if the filesystem scan independently qualifies it.
 
 ### Promised hubs
 
@@ -107,7 +127,7 @@ interface RepoInfo {
 | `missing`                            | Pimote marks absent paths missing. Supplying `true` for an existing repository suppresses its status probe. |
 | `worktreePath`                       | The nested checkout whose Git facts are shown for an isolated member. `path` stays the source repository.   |
 
-A regular `SOUL.md` identifies an Agent home even in a listed repository. Without it, `kind: persona` in `AGENTS.md` still identifies a legacy Pi persona. Neither can own hub members. Users can see source tags but cannot remove them. Favorites and archive state belong to the user, not the source.
+Users can see source tags but cannot remove them. Favorites and archive state belong to the user, not the source.
 
 ## Open hooks
 
@@ -128,4 +148,4 @@ Pimote caches the listing for 30 seconds. A stale read serves cached rows during
 
 ## Exports
 
-`@pimote/sdk/workspaces` exports types only: `WorkspaceSource`, `SourceEntry`, `RepoSourceEntry`, `HubSourceEntry`, `FolderSourceEntry` and `RepoInfo`. They are also available from `@pimote/sdk`.
+`@pimote/sdk/workspaces` exports types only: `WorkspaceSource`, `SourceEntry`, `RepoSourceEntry`, `HubSourceEntry`, `AgentSourceEntry`, `FolderSourceEntry`, `WorkspaceNature`, `AgentInfo` and `RepoInfo`. They are also available from `@pimote/sdk`.

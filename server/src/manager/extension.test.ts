@@ -164,9 +164,8 @@ it('routes requests to the pinned Manager and reserves privileged durable tools 
     start,
   );
   const entry = {
-    ...makePersonaWorkspace(child),
+    ...makeAgentWorkspace(child),
     folderPath: [root],
-    persona: { name: 'Ada', durable: true },
   };
   ports.workspaces.list.mockResolvedValue([entry]);
   for (const folder of [child, root]) {
@@ -255,8 +254,8 @@ function makeWorkspace(path: string): WorkspaceInfo {
   };
 }
 
-function makePersonaWorkspace(path: string): WorkspaceInfo {
-  return { ...makeWorkspace(path), nature: 'persona', persona: { name: 'Ada', description: 'helpful agent' } };
+function makeAgentWorkspace(path: string): WorkspaceInfo {
+  return { ...makeWorkspace(path), nature: 'agent', agent: { name: 'Ada', description: 'helpful agent' } };
 }
 
 function makeRecord(overrides: Partial<DiskSessionRecord> & { id: string }): DiskSessionRecord {
@@ -411,7 +410,7 @@ describe('pimote_find_workspaces', () => {
       'path',
       'name',
       'nature',
-      'persona',
+      'agent',
       'shortcutCount',
       'favorite',
       'archived',
@@ -437,7 +436,7 @@ describe('pimote_find_workspaces', () => {
     const inventory = [{ path: '/w/api', name: 'api', nature: 'code' as const, representation: 'worktree' as const, worktreePath: '/w/hub/api' }];
     const ownRepo = { path: '/w/bare', name: 'bare', branch: 'main', dirty: false, ahead: 0, behind: 0 };
     ports.workspaces.list.mockResolvedValue([
-      makePersonaWorkspace('/w/ada'),
+      makeAgentWorkspace('/w/ada'),
       { ...makeWorkspace('/w/hub'), hub: { representation: 'worktree' }, repos: hubMembers, members: inventory },
       { ...makeWorkspace('/w/bare'), repo: ownRepo },
     ]);
@@ -446,7 +445,7 @@ describe('pimote_find_workspaces', () => {
 
     expect(result.isError ?? false).toBe(false);
     const [ada, hub, bare] = result.structuredContent.workspaces;
-    expect(ada.persona).toEqual({ name: 'Ada', description: 'helpful agent' });
+    expect(ada.agent).toEqual({ name: 'Ada', description: 'helpful agent' });
     expect(hub.hub).toEqual({ representation: 'worktree' });
     expect(hub.repos).toEqual(hubMembers);
     expect(hub.members).toEqual(inventory);
@@ -487,15 +486,15 @@ describe('pimote_find_workspaces', () => {
     expect(byPath.get('/w/beta')!.activeSessionCount).toBe(0);
   });
 
-  it('filters by persona or code nature', async () => {
+  it('filters by Agent display name and workspace nature', async () => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/app'), makePersonaWorkspace('/w/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/app'), makeAgentWorkspace('/w/research')]);
 
-    const toolDefs = register(ports);
-    const personas = (await toolNamed(toolDefs, 'pimote_find_workspaces').execute('c', { nature: 'persona' }, undefined, undefined, {})) as ToolResult;
-    const code = (await toolNamed(toolDefs, 'pimote_find_workspaces').execute('c', { nature: 'code' }, undefined, undefined, {})) as ToolResult;
+    const find = toolNamed(register(ports), 'pimote_find_workspaces');
+    const agents = (await find.execute('c', { nature: 'agent', query: 'ADA' }, undefined, undefined, {})) as ToolResult;
+    const code = (await find.execute('c', { nature: 'code' }, undefined, undefined, {})) as ToolResult;
 
-    expect((personas.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/ada']);
+    expect((agents.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/research']);
     expect((code.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/app']);
   });
 
@@ -653,7 +652,7 @@ describe('pimote_find_sessions', () => {
 
   it.each(['', '   ', '\n\t'])('treats blank workspacePath %j as omitted while Pi coerces other filters', async (workspacePath) => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makePersonaWorkspace('/w/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makeAgentWorkspace('/w/ada')]);
     ports.sessions.listDiskSessions.mockImplementation(async (path) => [makeRecord({ id: path, firstMessage: 'login work', archived: true })]);
     const result = await callThroughPi(listTool(ports), { workspacePath, query: 'login', open: 'false', includeArchived: 'true' });
 
@@ -681,16 +680,16 @@ describe('pimote_find_sessions', () => {
     expect(result.result.content[0]).toMatchObject({ text: expect.stringContaining('Validation failed') });
   });
 
-  it('searches only the given workspacePath when provided, including personas', async () => {
+  it('searches only the given workspacePath when provided, including Agents', async () => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makePersonaWorkspace('/w/personas/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makeAgentWorkspace('/w/agents/ada')]);
     ports.sessions.listDiskSessions.mockResolvedValue([makeRecord({ id: 's1', name: 'login bug' })]);
 
-    const result = (await listTool(ports).execute('call-1', { query: 'login', workspacePath: '/w/personas/ada' }, undefined, undefined, {})) as ToolResult;
+    const result = (await listTool(ports).execute('call-1', { query: 'login', workspacePath: '/w/agents/ada' }, undefined, undefined, {})) as ToolResult;
 
     expect(ports.sessions.listDiskSessions).toHaveBeenCalledTimes(1);
-    expect(ports.sessions.listDiskSessions).toHaveBeenCalledWith('/w/personas/ada', undefined);
-    expect(result.structuredContent.sessions[0].workspacePath).toBe('/w/personas/ada');
+    expect(ports.sessions.listDiskSessions).toHaveBeenCalledWith('/w/agents/ada', undefined);
+    expect(result.structuredContent.sessions[0].workspacePath).toBe('/w/agents/ada');
   });
 
   it('rejects an unknown workspacePath without touching the session port', async () => {
@@ -936,17 +935,6 @@ describe('pimote_start_session', () => {
 
     expect(ports.sessions.openSession).toHaveBeenCalledWith('/w/alpha', undefined);
     expect(result.structuredContent.firstMessageSent).toBe(false);
-  });
-
-  it('opens a session in a persona', async () => {
-    const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makePersonaWorkspace('/w/personas/ada')]);
-    ports.sessions.openSession.mockResolvedValue('sess-44');
-
-    const result = (await startTool(ports).execute('call-1', { workspacePath: '/w/personas/ada' }, undefined, undefined, {})) as ToolResult;
-
-    expect(ports.sessions.openSession).toHaveBeenCalledWith('/w/personas/ada', undefined);
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-44', workspacePath: '/w/personas/ada', firstMessageSent: false });
   });
 
   it('rejects an unknown workspace without opening a session', async () => {
@@ -1295,7 +1283,7 @@ describe('pimote_create_workspace', () => {
     expect(schema.properties.memberPaths).not.toHaveProperty('minItems');
     expect(schema.properties.description).not.toHaveProperty('pattern');
     expect(schema.required).toEqual(['kind', 'name', 'parentPath']);
-    expect(toolNamed(toolDefs, 'pimote_find_workspaces').parameters.properties.nature.enum).toEqual(['code', 'persona']);
+    expect(toolNamed(toolDefs, 'pimote_find_workspaces').parameters.properties.nature.enum).toEqual(['code', 'agent']);
     expect(Value.Check(schema, { kind: 'agent', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
     expect(Value.Check(schema, { kind: 'hub', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
   });

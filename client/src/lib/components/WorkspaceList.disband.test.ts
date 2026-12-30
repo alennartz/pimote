@@ -156,15 +156,6 @@ afterEach(async () => {
 });
 
 describe('row context menu — guarded worktree disband', () => {
-  it('never offers worktree disband on persona rows', async () => {
-    workspaceStore.workspaces = [{ ...worktreeHub, nature: 'persona', persona: { name: 'Design' } }];
-    destroy = render();
-    await tick();
-    openMenu('Design');
-    await tick();
-    expect(menuItem('Disband worktree hub…')).toBeNull();
-  });
-
   it('does not offer disband on symlink hubs', async () => {
     workspaceStore.workspaces = [symlinkHub];
     destroy = render();

@@ -517,21 +517,14 @@ function isForwardedNew(message: string): boolean {
 }
 
 /** The synthetic workspace row for a session cwd the registry does not list:
- *  classified on the fly (marker/git → nature/persona) with plain defaults.
+ *  classified on the fly with plain defaults.
  *  Pure construction from explicit inputs — the cwd is never listed or
  *  curated merely because a session was opened there. */
 async function buildFallbackWorkspace(workspacePath: string): Promise<WorkspaceInfo> {
-  const { nature, persona } = await classifyWorkspace(nodeWorkspaceFs, workspacePath);
-  const classified: Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'persona'> = {
+  return {
     path: workspacePath,
     name: basename(workspacePath),
-    nature,
-  };
-  if (persona) {
-    classified.persona = persona;
-  }
-  return {
-    ...classified,
+    ...(await classifyWorkspace(nodeWorkspaceFs, workspacePath)),
     shortcutCount: 0,
     favorite: false,
     archived: false,
@@ -1049,7 +1042,7 @@ export class WsHandler {
           if (command.body !== undefined) {
             hubInput.body = command.body;
           }
-          if ('description' in command || 'personaText' in command) {
+          if ('description' in command || 'prompt' in command) {
             throw new Error('Create a Team from Agents, not as a filesystem hub.');
           }
           const created = await workspaceRegistry.createHub(hubInput);
@@ -1059,7 +1052,7 @@ export class WsHandler {
           break;
         }
 
-        case 'create_persona_workspace': {
+        case 'create_agent_workspace': {
           const { repoIndex, workspaceListing } = this.requireWorkspaceDeps();
           if (!isValidWorkspaceName(command.name)) {
             this.sendResponse(id, false, undefined, 'Invalid workspace name');
@@ -1067,7 +1060,7 @@ export class WsHandler {
           }
           const parent = await repoIndex.resolveWorkspaceParent(command.root);
           try {
-            const workspacePath = await seedAgentWorkspace(parent, command.name, command.description, command.personaText);
+            const workspacePath = await seedAgentWorkspace(parent, command.name, command.description, command.prompt);
             repoIndex.invalidateListing();
             WsHandler.broadcastWorkspacesChanged(workspaceListing, [workspacePath], [], this.clientRegistry);
             this.sendResponse(id, true, { workspacePath });
@@ -1138,7 +1131,7 @@ export class WsHandler {
             this.hiddenManager?.assertPath(folder);
             const users = this.userProfiles?.openSessions().users(folder, agentSessionId(folder));
             const workspace = await this.resolveWorkspaceInfo(folder);
-            const info = this.sessionManager.agentActivity.info(folder, workspace.persona?.name ?? basename(folder), users);
+            const info = this.sessionManager.agentActivity.info(folder, workspace.agent?.name ?? basename(folder), users);
             this.sendResponse(id, true, { sessions: [info] });
             break;
           }
@@ -1941,21 +1934,13 @@ export class WsHandler {
         case 'file_put': {
           const runtime = this.globalSettings?.configRuntime;
           const data = runtime ? await runtime.putFile(command.path, command.content) : await writeEditableFile(command.path, command.content);
-          if (['AGENTS.md', 'SOUL.md'].includes(basename(data.path)) || data.path.endsWith(`${sep}.pimote${sep}agent.json`)) {
-            // Workspace rows are keyed by workspace roots: the edit maps to the row
-            // that owns it (the enclosing registered root), never to a bare
-            // directory. An AGENTS.md owned by no row — the global agent
-            // instructions — touches no workspace state: no cache bust, no
-            // no-op delta, no epoch bump.
+          if (basename(data.path) === 'SOUL.md' || data.path.endsWith(`${sep}.pimote${sep}agent.json`)) {
             const workspacePath = await this.resolveOwningWorkspaceRow(data.path).catch((error: unknown) => {
               console.warn('[WsHandler] Workspace resolution failed:', error instanceof Error ? error.message : String(error));
               return undefined;
             });
             if (workspacePath !== undefined) {
-              // Discovery can reclassify the workspace (persona marker), so the
-              // listing must re-walk — but warm git probes stay: an edit does
-              // not move git facts, and a full invalidate() would re-probe
-              // every repo before the delta can resolve its row.
+              // Refresh Agent identity without dropping warm Git probes.
               this.repoIndex?.invalidateListing();
               WsHandler.broadcastWorkspacesChanged(this.workspaceListing, [workspacePath], [], this.clientRegistry);
             }
@@ -3933,10 +3918,7 @@ export class WsHandler {
     WsHandler.broadcastEvent(clientRegistry, event);
   }
 
-  /** The workspace row that owns an edited file. Rows are keyed by workspace roots,
-   *  so a nested `workspace/sub/AGENTS.md` resolves to its enclosing row
-   *  `workspace`; a file under no registered row (the global agent instructions)
-   *  owns nothing. */
+  /** Resolve nested Agent settings to the enclosing registered workspace. */
   private async resolveOwningWorkspaceRow(filePath: string): Promise<string | undefined> {
     const workspace = await resolveContainingWorkspace(filePath);
     const rows = this.workspaceRegistry ? await this.workspaceRegistry.listLazy() : undefined;

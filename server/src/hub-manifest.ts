@@ -1,10 +1,10 @@
 import { constants } from 'node:fs';
 import { lstat, open, readFile, readdir, readlink, realpath, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { parsePersonaFrontMatter } from './workspace-model/marker.js';
+
 import { runWorkspaceGit } from './git-process.js';
-import { injectMemberLine, removeManagedMember, seededMemberLine } from './hub-agents-md.js';
-import type { MemberKind } from './hub-agents-md.js';
+import { addManagedMember, removeManagedMember } from './hub-agents-md.js';
+import type { WorkspaceNature } from './workspace-model/index.js';
 import { defaultWorktreeGitRunner, HubWorktrees } from './hub-worktrees.js';
 import { readHead } from './task-git.js';
 
@@ -177,10 +177,7 @@ async function legacyMembers(primary: string): Promise<Array<Member> | undefined
         continue;
       }
       if (!(await lstat(join(source, '.git')).catch(absent)) && !(await lstat(join(source, 'SOUL.md')).catch(absent))?.isFile()) {
-        const instructions = await readFile(join(source, 'AGENTS.md'), 'utf8').catch(absent);
-        if (!instructions || !parsePersonaFrontMatter(instructions)) {
-          continue;
-        }
+        continue;
       }
       checkHubMemberName(entry.name);
       members.push({ name: entry.name, source });
@@ -257,7 +254,7 @@ async function assertEditable(primary: string, memberName: string): Promise<void
   }
 }
 
-type MemberChange = Member & { action: 'add' | 'remove'; nature: MemberKind; representation: 'symlink' | 'worktree' };
+type MemberChange = Member & { action: 'add' | 'remove'; nature: WorkspaceNature; representation: 'symlink' | 'worktree' };
 
 /** Returns false for legacy layouts; changes to a tracked hub either commit fully or fail. */
 export async function changePrimaryMember(primary: string, change: MemberChange): Promise<boolean> {
@@ -297,7 +294,7 @@ export async function changePrimaryMember(primary: string, change: MemberChange)
   const [agents, ignore] = await Promise.all(['AGENTS.md', '.gitignore'].map((file) => git(primary, 'cat-file', 'blob', `${tracked.id}:${file}`)));
   const changes = [
     [HUB_MARKER_FILE, tracked.text, next],
-    ['AGENTS.md', agents, adding ? injectMemberLine(agents, seededMemberLine(name, nature)) : removeManagedMember(agents, name)],
+    ['AGENTS.md', agents, adding ? addManagedMember(agents, name, nature) : removeManagedMember(agents, name)],
     ['.gitignore', ignore, adding ? addMemberIgnore(ignore, name) : removeMemberIgnore(ignore, name)],
   ];
   const undo: Array<() => Promise<void>> = [];

@@ -9,7 +9,7 @@ A directory shown for navigation in the sparse tree. It leads to workspaces or r
 _Avoid_: branch, group
 
 **Workspace**:
-A directory or declared destination for work. Repositories, hubs, Agent homes and legacy personas have workspace identities; a Team does not.
+A directory or declared destination for work. Repositories, hubs and Agent homes have workspace identities; a Team does not.
 _Avoid_: folder, project, worktree
 
 **Repository**:
@@ -37,9 +37,6 @@ An association between an Agent or Team and a set of primary workspaces. It info
 **Mention**:
 An `@handle` in conversation text that addresses a participant. A mention asks an agent to respond or brings the conversation to a human’s attention in their queue.
 _Avoid_: private message
-
-**Legacy persona**:
-A Pi workspace identified by `kind: persona` front matter in `AGENTS.md` without `SOUL.md`. The wire nature `persona` also covers Agents, distinguished by `persona.durable`.
 
 **Scan root**:
 A directory in the Pimote server config where sparse discovery starts; discovery runs nowhere else.
@@ -257,7 +254,7 @@ _Avoid_: session owner, call owner
 The hierarchy of folders and workspace occurrences reached from scan roots or supplied by workspace sources.
 
 **Skipped directory**:
-A directory without a code, Agent or legacy persona marker. Discovery descends through it, retaining it as a folder only when needed for navigation.
+A directory with neither a Git marker nor a regular `SOUL.md` file. Discovery descends through it, retaining it as a folder only when needed for navigation.
 
 **Workspace entry**:
 A discovered workspace keyed by its canonical path. One entry can appear at multiple occurrences.

@@ -15,7 +15,7 @@ Element.prototype.scrollIntoView ??= () => {};
 const primary = '/repos/Hub';
 const base = { id: 'filters', name: 'Search filters', primary, path: '/tasks/filters' };
 const created: TaskWorkspace = { id: 'polish', name: 'Polish', primary, path: '/tasks/polish', state: 'active', createdAt: 1, checkouts: [] };
-const root: TaskChoice = { name: 'Hub', source: primary, defaultBranch: 'main', inherited: 'main', persona: false, branches: ['main', 'next'], sharing: [] };
+const root: TaskChoice = { name: 'Hub', source: primary, defaultBranch: 'main', inherited: 'main', agent: false, branches: ['main', 'next'], sharing: [] };
 const api = {
   ...root,
   name: 'API',
@@ -23,7 +23,7 @@ const api = {
   branches: ['main', 'release', ...Array.from({ length: 10 }, (_, i) => `fix/${i}`)],
   sharing: ['Release notes', 'API changes'],
 };
-const persona = { ...root, name: 'Designer', source: '/repos/Designer', persona: true, inherited: '', defaultBranch: '', branches: [] };
+const agent = { ...root, name: 'Designer', source: '/repos/Designer', agent: true, inherited: '', defaultBranch: '', branches: [] };
 
 let component: ReturnType<typeof mount>;
 const onClose = vi.fn();
@@ -66,7 +66,7 @@ beforeEach(() => {
       case 'choices': {
         const hub = request.basedOn ? { ...root, inherited: 'a'.repeat(40) } : root;
         const member = request.rootBranch === 'next' ? { ...api, name: 'Worker', source: '/repos/Worker' } : api;
-        return { choices: [hub, member, persona] };
+        return { choices: [hub, member, agent] };
       }
       case 'index':
         return {

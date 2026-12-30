@@ -88,7 +88,7 @@ function isWorkspaceMemberInfo(value: unknown): value is NonNullable<WorkspaceIn
     'name' in value &&
     typeof value.name === 'string' &&
     'nature' in value &&
-    (value.nature === 'code' || value.nature === 'persona') &&
+    (value.nature === 'code' || value.nature === 'agent') &&
     'representation' in value &&
     (value.representation === 'symlink' || value.representation === 'worktree') &&
     (!('worktreePath' in value) || value.worktreePath === undefined || typeof value.worktreePath === 'string')
@@ -103,10 +103,9 @@ function validDurableFlag(value: unknown): boolean {
   return isObject(value) && (!('durable' in value) || value.durable === undefined || value.durable === true);
 }
 
-function isPersonaInfo(value: unknown): value is NonNullable<WorkspaceInfo['persona']> {
+function isAgentInfo(value: unknown): value is NonNullable<WorkspaceInfo['agent']> {
   return (
     isObject(value) &&
-    validDurableFlag(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
     (!('description' in value) || value.description === undefined || typeof value.description === 'string')
   );
@@ -120,7 +119,7 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     'name' in value &&
     typeof value.name === 'string' &&
     'nature' in value &&
-    (value.nature === 'code' || value.nature === 'persona') &&
+    (value.nature === 'code' || value.nature === 'agent') &&
     'shortcutCount' in value &&
     typeof value.shortcutCount === 'number' &&
     'favorite' in value &&
@@ -140,7 +139,7 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
     'externalProcessCount' in value &&
     typeof value.externalProcessCount === 'number' &&
-    (!('persona' in value) || value.persona === undefined || isPersonaInfo(value.persona)) &&
+    (!('agent' in value) || value.agent === undefined || isAgentInfo(value.agent)) &&
     (!('hub' in value) || value.hub === undefined || isHubInfo(value.hub)) &&
     (!('repos' in value) || value.repos === undefined || (Array.isArray(value.repos) && value.repos.every(isRepoInfo))) &&
     (!('members' in value) || value.members === undefined || (Array.isArray(value.members) && value.members.every(isWorkspaceMemberInfo))) &&

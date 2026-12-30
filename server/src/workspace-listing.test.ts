@@ -414,7 +414,7 @@ describe('WorkspaceListing', () => {
     it('workspace tier matches display name, name, path, and tags case-insensitively, returning rows without matchedSessionIds', async () => {
       const { deps } = fakeWorld({
         rows: [
-          row('/w/agent', { name: 'agent', nature: 'persona', persona: { name: 'Helper' } }),
+          row('/w/agent', { name: 'agent', nature: 'agent', agent: { name: 'Helper' } }),
           row('/w/api-server', { name: 'api-server' }),
           row('/w/deep/nested', { name: 'nested' }),
           row('/w/tagged', { name: 'plain', tags: ['priority'] }),
@@ -424,7 +424,7 @@ describe('WorkspaceListing', () => {
       const service = new WorkspaceListing(deps);
 
       for (const [query, expected] of [
-        ['HELPER', '/w/agent'], // persona display name
+        ['HELPER', '/w/agent'], // agent display name
         ['gent', '/w/agent'], // workspace name
         ['api-SERV', '/w/api-server'], // name
         ['deep/nest', '/w/deep/nested'], // path

@@ -4,7 +4,7 @@ import { AgentActivity } from './agents/activity.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
 import { Conversations } from './conversations/router.js';
 import { agentSessionId } from './agents/id.js';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
@@ -2831,8 +2831,8 @@ describe('WsHandler', () => {
         workspacePath: '/home/user/projects/agent',
         eventBuffer: createMockEventBuffer({ replayResult: [] }),
       });
-      const personaRow = workspaceRow('/home/user/projects/agent', { nature: 'persona', shortcutCount: 2, persona: { name: 'Helper' } });
-      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow] });
+      const agentRow = workspaceRow('/home/user/projects/agent', { nature: 'agent', shortcutCount: 2, agent: { name: 'Helper' } });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow] });
 
       const sessions = new Map([['session-1', session]]);
       const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
@@ -2849,7 +2849,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-workspace-row');
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
-        workspace: { path: '/home/user/projects/agent', nature: 'persona', shortcutCount: 2 },
+        workspace: { path: '/home/user/projects/agent', nature: 'agent', shortcutCount: 2 },
         meta: { gitBranch: null, lifetimeCostUsd: 0 },
         commands: expect.arrayContaining([expect.objectContaining({ name: 'new' })]),
       });
@@ -5637,21 +5637,21 @@ describe('WsHandler', () => {
   describe('list_workspaces', () => {
     it('includes roots and serves registry WorkspaceInfo rows with live session counts', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects', '/opt/repos'], list: async () => [] });
-      const personaRow = workspaceRow('/home/user/projects/agent', {
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+      const agentRow = workspaceRow('/home/user/projects/agent', {
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
       });
-      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow, workspaceRow('/home/user/projects/api')] });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow, workspaceRow('/home/user/projects/api')] });
       const sessions = new Map<string, ManagedSlot>([
         ['s1', createMockSlot({ id: 's1', workspacePath: '/home/user/projects/agent' })],
         ['s2', createMockSlot({ id: 's2', workspacePath: '/home/user/projects/agent' })],
       ]);
       const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok', epoch: 0 }),
-        query: async () => ({ rows: [{ ...personaRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
+        query: async () => ({ rows: [{ ...agentRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
       });
       const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, sessions, workspaceListing });
 
@@ -5664,8 +5664,8 @@ describe('WsHandler', () => {
       expect(workspaces).toHaveLength(2);
       expect(workspaces[0]).toMatchObject({
         path: '/home/user/projects/agent',
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
@@ -6123,34 +6123,39 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('AGENTS.md ownership', () => {
-    it('resolves ownership with lazy rows without running the full listing', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'pimote-agents-owner-'));
-      try {
-        const row = workspaceRow(dir);
-        const fullList = vi.fn(async () => {
-          throw new Error('full workspace listing must not run');
-        });
-        const lazyList = vi.fn(async () => [row]);
-        const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh: async () => {} });
-        const { handler, sent } = createTestHandler('client-1', { workspaceRegistry });
+  it('refreshes the owning workspace for Agent identity edits but not code instructions', async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pimote-agent-owner-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const row = workspaceRow(dir);
+    const fullList = vi.fn(async () => [row]);
+    const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: async () => [row] });
+    const invalidateListing = vi.fn();
+    const repoIndex = mockRepoIndex({ roots: [dir], invalidateListing });
+    const buildDelta = vi.fn(async () => ({ type: 'workspaces_changed' as const, changed: [row], removedPaths: [], epoch: 1 }));
+    const workspaceListing = createMockWorkspaceListing({ buildDelta });
+    const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, workspaceListing });
+    const save = async (file: string, content: string) => {
+      await handler.handleMessage(JSON.stringify({ type: 'file_put', path: join(dir, file), content, id: file }));
+      expect(findResponse(sent, file)).toMatchObject({ success: true });
+    };
 
-        await handler.handleMessage(JSON.stringify({ type: 'file_put', path: join(dir, 'AGENTS.md'), content: '# instructions\n', id: 'req-agents-owner' }));
+    await save('AGENTS.md', '---\nkind: persona\n---\n');
+    expect(invalidateListing).not.toHaveBeenCalled();
+    expect(buildDelta).not.toHaveBeenCalled();
 
-        expect(findResponse(sent, 'req-agents-owner')).toMatchObject({ success: true });
-        expect(lazyList).toHaveBeenCalledOnce();
-        expect(fullList).not.toHaveBeenCalled();
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+    await save('SOUL.md', 'Research');
+    await save('.pimote/agent.json', '{"name":"Sidekick"}');
+    expect(invalidateListing).toHaveBeenCalledTimes(2);
+    expect(buildDelta).toHaveBeenCalledTimes(2);
+    expect(buildDelta).toHaveBeenLastCalledWith([dir], []);
+    expect(fullList).not.toHaveBeenCalled();
   });
 
   describe('session workspace resolution (session events)', () => {
-    it('serves the registry WorkspaceInfo row (persona metadata + curation) in the open response', async () => {
+    it('serves the registry WorkspaceInfo row (Agent metadata + curation) in the open response', async () => {
       const row = workspaceRow('/home/user/projects/agent', {
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         shortcutCount: 2,
         favorite: true,
         archived: true,
@@ -6173,8 +6178,8 @@ describe('WsHandler', () => {
           workspace: {
             path: '/home/user/projects/agent',
             name: 'agent',
-            nature: 'persona',
-            persona: { name: 'Helper', description: 'helps' },
+            nature: 'agent',
+            agent: { name: 'Helper', description: 'helps' },
             shortcutCount: 2,
             favorite: true,
             archived: true,
@@ -6264,17 +6269,19 @@ describe('WsHandler', () => {
 
     it('classifies an unlisted cwd on the fly and never lists or curates it', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-workspace-'));
-      writeFileSync(join(dir, 'AGENTS.md'), '---\nkind: persona\nname: Sidekick\ndescription: runs errands\n---\n\n# Sidekick\n');
+      writeFileSync(join(dir, 'SOUL.md'), '# Sidekick\n');
+      mkdirSync(join(dir, '.pimote'));
+      writeFileSync(join(dir, '.pimote', 'agent.json'), JSON.stringify({ name: 'Sidekick', description: 'runs errands' }));
       try {
         const update = vi.fn(async () => {});
         const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], update });
         const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
         const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-persona' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-agent' }));
 
         expect(findEvents(sent, 'session_opened')).toEqual([]);
-        expect(findResponse(sent, 'req-open-persona')).toMatchObject({
+        expect(findResponse(sent, 'req-open-agent')).toMatchObject({
           success: true,
           data: {
             sessionId: 'new-session-id',
@@ -6282,8 +6289,8 @@ describe('WsHandler', () => {
             workspace: {
               path: dir,
               name: basename(dir),
-              nature: 'persona',
-              persona: { name: 'Sidekick', description: 'runs errands' },
+              nature: 'agent',
+              agent: { name: 'Sidekick', description: 'runs errands' },
               shortcutCount: 0,
               favorite: false,
               archived: false,

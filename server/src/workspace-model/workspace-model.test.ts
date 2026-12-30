@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { includedWorkspaces, scanWorkspaceModel } from './index.js';
 import type { WorkspaceOccurrence, SparseTree } from './index.js';
-import { dir, file, link, marker, memFs, repo } from './workspace-fs.test-fixture.js';
+import { dir, file, link, agent, memFs, repo } from './workspace-fs.test-fixture.js';
 import type { FsDirectoryEntries } from './workspace-fs.test-fixture.js';
 
 /** Order-free projection of an occurrence for compact assertions. */
@@ -20,45 +20,20 @@ function scan(roots: Array<string>, tree: FsDirectoryEntries): Promise<SparseTre
 describe('scanWorkspaceModel — classification', () => {
   it('stops discovery at an Agent even when it contains links to external repositories', async () => {
     const tree = await scan(['/root'], {
-      '/root': dir({ ada: dir({ 'SOUL.md': file(''), '.git': dir(), 'AGENTS.md': marker('old'), external: link('/elsewhere') }) }),
+      '/root': dir({ ada: dir({ 'SOUL.md': file(''), '.git': dir(), 'AGENTS.md': file('---\nkind: persona\nname: old\n---\n'), external: link('/elsewhere') }) }),
       '/elsewhere': repo(),
     });
 
     const [ada] = includedWorkspaces(tree.roots);
-    expect(ada.entry).toMatchObject({ nature: 'persona', persona: { durable: true } });
+    expect(ada.entry).toMatchObject({ nature: 'agent', agent: {} });
     expect(ada.children).toEqual([]);
   });
 
-  it('classifies a workspace with agent-definition front matter as a persona', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({
-        'my-workspace': dir({
-          'AGENTS.md': marker('product-manager', 'Drives the product'),
-        }),
-      }),
-    });
-
-    expect(includedWorkspaces(tree.roots)).toHaveLength(1);
-    const occ = includedWorkspaces(tree.roots)[0];
-    expect(occ.path).toBe('/root1/my-workspace');
-    expect(occ.via).toBe('scan');
-    // name is the basename, never the persona name; persona carries the front matter.
-    expect(occ.entry).toEqual({
-      path: '/root1/my-workspace',
-      name: 'my-workspace',
-      nature: 'persona',
-      persona: { name: 'product-manager', description: 'Drives the product' },
-    });
-    expect(occ.children).toEqual([]);
-  });
-
-  it('omits persona description when the front matter has none', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({ solo: dir({ 'AGENTS.md': marker('solo') }) }),
-    });
-
-    expect(includedWorkspaces(tree.roots)).toHaveLength(1);
-    expect(includedWorkspaces(tree.roots)[0].entry.persona).toEqual({ name: 'solo' });
+  it('shows Agent metadata without changing the basename or workspace identity', async () => {
+    const tree = await scan(['/root'], { '/root': dir({ ada: agent('Architect', 'Designs bridges') }) });
+    expect(includedWorkspaces(tree.roots).map(({ entry }) => entry)).toEqual([
+      { path: '/root/ada', name: 'ada', nature: 'agent', agent: { name: 'Architect', description: 'Designs bridges' } },
+    ]);
   });
 
   it('classifies a workspace with a .git directory as code', async () => {
@@ -83,82 +58,21 @@ describe('scanWorkspaceModel — classification', () => {
     expect(includedWorkspaces(tree.roots)[0].entry.nature).toBe('code');
   });
 
-  it('prefers persona over code when marker and git are both present', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({ both: dir({ '.git': dir(), 'AGENTS.md': marker('chief') }) }),
-    });
-
-    expect(includedWorkspaces(tree.roots)).toHaveLength(1);
-    expect(includedWorkspaces(tree.roots)[0].entry.nature).toBe('persona');
-  });
-
-  it('treats front matter without a kind: persona key as no marker', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({
-        w: dir({
-          'AGENTS.md': file('---\nname: no-kind\n---\nprompt body'),
-          inner: repo(),
-        }),
+  it('ignores legacy AGENTS.md markers both with and without Git', async () => {
+    const legacy = file('---\nkind: persona\nname: Ada\n---\nBody.');
+    const fs = memFs({
+      '/root': dir({
+        code: dir({ '.git': dir(), 'AGENTS.md': legacy }),
+        folder: dir({ 'AGENTS.md': legacy, nested: repo() }),
+        plain: dir({ 'AGENTS.md': legacy }),
       }),
     });
-
-    expect(paths(includedWorkspaces(tree.roots))).toEqual(['/root1/w/inner']);
-  });
-
-  it('treats an AGENTS.md without front matter as no marker', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({
-        w: dir({
-          'AGENTS.md': file('project instructions, no front matter'),
-          inner: repo(),
-        }),
-      }),
-    });
-
-    expect(paths(includedWorkspaces(tree.roots))).toEqual(['/root1/w/inner']);
-  });
-
-  it('treats a front-matter block that does not begin the AGENTS.md as no marker', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({
-        w: dir({
-          'AGENTS.md': file('intro text\n---\nname: late\n---\n'),
-          inner: repo(),
-        }),
-      }),
-    });
-
-    expect(paths(includedWorkspaces(tree.roots))).toEqual(['/root1/w/inner']);
-  });
-
-  it('captures quoted YAML strings and ignores other agent-definition keys', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({
-        p: dir({ 'AGENTS.md': file('---\nkind: persona\nname: "007"\ndescription: "A name: with punctuation"\ntools: [read, bash]\nmodel: example\n---\nprompt') }),
-      }),
-    });
-    expect(includedWorkspaces(tree.roots)[0].entry.persona).toEqual({ name: '007', description: 'A name: with punctuation' });
-  });
-
-  it.each(['123', 'true', 'null', '[agent]', '{key: value}'])('omits a non-string YAML name (%s)', async (name) => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({ w: dir({ 'AGENTS.md': file(`---\nkind: persona\nname: ${name}\n---\n`), inner: repo() }) }),
-    });
-    expect(includedWorkspaces(tree.roots)[0].entry.persona).toEqual({});
-  });
-
-  it.each(['---\nkind: persona\nname: missing-close\n', '---\nkind: persona\nname: [broken\n---\n'])('falls back to git for malformed front matter (%s)', async (content) => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({ w: dir({ '.git': dir(), 'AGENTS.md': file(content) }) }),
-    });
-    expect(includedWorkspaces(tree.roots)[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
-  });
-
-  it('classifies marker-less AGENTS.md plus git as code', async () => {
-    const tree = await scan(['/root1'], {
-      '/root1': dir({ w: dir({ '.git': dir(), 'AGENTS.md': file('project instructions') }) }),
-    });
-    expect(includedWorkspaces(tree.roots)[0].entry).toEqual({ path: '/root1/w', name: 'w', nature: 'code' });
+    const tree = await scanWorkspaceModel({ roots: ['/root'], fs });
+    expect(includedWorkspaces(tree.roots).map(({ entry }) => entry)).toEqual([
+      { path: '/root/code', name: 'code', nature: 'code' },
+      { path: '/root/folder/nested', name: 'nested', nature: 'code' },
+    ]);
+    expect(fs.calls.readFile).toEqual([]);
   });
 
   it('does not treat package.json as an inclusion marker', async () => {
@@ -193,7 +107,7 @@ describe('scanWorkspaceModel — pruning', () => {
       '/root1': dir({
         w: dir({
           node_modules: dir({ pkg: repo() }),
-          dist: dir({ pkg: dir({ 'AGENTS.md': marker('buried') }) }),
+          dist: dir({ pkg: agent('buried') }),
           repo: repo(),
         }),
       }),
@@ -236,7 +150,7 @@ describe('scanWorkspaceModel — sparse descent', () => {
         outer: dir({
           '.git': dir(),
           inner: repo(),
-          'inner-persona': dir({ 'AGENTS.md': marker('hidden') }),
+          'inner-agent': agent('hidden'),
         }),
       }),
     });
@@ -269,7 +183,7 @@ describe('scanWorkspaceModel — shortcuts', () => {
       '/ext': dir({
         t: dir({ '.git': dir(), link2: link('/ext2/u') }),
       }),
-      '/ext2': dir({ u: dir({ 'AGENTS.md': marker('builder', 'builds things') }) }),
+      '/ext2': dir({ u: agent('builder', 'builds things') }),
     });
 
     const a = includedWorkspaces(tree.roots)[0];
@@ -277,8 +191,8 @@ describe('scanWorkspaceModel — shortcuts', () => {
     expect(shortcut.children).toHaveLength(1);
     const [nested] = includedWorkspaces(shortcut.children);
     expect(shape(nested)).toEqual({ path: '/root1/a/link/link2', via: 'shortcut', entryPath: '/ext2/u' });
-    expect(nested.entry.nature).toBe('persona');
-    expect(nested.entry.persona).toEqual({ name: 'builder', description: 'builds things' });
+    expect(nested.entry.nature).toBe('agent');
+    expect(nested.entry.agent).toEqual({ name: 'builder', description: 'builds things' });
     expect(nested.children).toEqual([]);
   });
 
@@ -420,14 +334,14 @@ describe('scanWorkspaceModel — identity', () => {
 
 describe('scanWorkspaceModel — roots', () => {
   it('classifies configured roots normally and stops at included roots', async () => {
-    const tree = await scan(['/code', '/persona'], {
+    const tree = await scan(['/code', '/worker'], {
       '/code': dir({ '.git': dir(), nested: repo() }),
-      '/persona': dir({ 'AGENTS.md': marker('chief'), nested: repo() }),
+      '/worker': dir({ 'SOUL.md': file(), nested: repo() }),
     });
 
-    expect(paths(includedWorkspaces(tree.roots)).sort()).toEqual(['/code', '/persona']);
+    expect(paths(includedWorkspaces(tree.roots)).sort()).toEqual(['/code', '/worker']);
     expect(includedWorkspaces(tree.roots).find((o) => o.path === '/code')?.entry.nature).toBe('code');
-    expect(includedWorkspaces(tree.roots).find((o) => o.path === '/persona')?.entry.nature).toBe('persona');
+    expect(includedWorkspaces(tree.roots).find((o) => o.path === '/worker')?.entry.nature).toBe('agent');
     expect(includedWorkspaces(tree.roots).every((o) => o.children.length === 0)).toBe(true);
   });
 
@@ -522,23 +436,19 @@ describe('scanWorkspaceModel — filesystem failures', () => {
     expect(warnings).toContainEqual({ path: '/root1/bad', operation, error });
   });
 
-  it('warns on unreadable AGENTS.md and falls back to git or skipped descent', async () => {
+  it('keeps an Agent even when optional metadata is invalid and does not follow a symlinked SOUL.md', async () => {
     const fs = memFs({
-      '/root1': dir({
-        code: dir({ '.git': dir(), 'AGENTS.md': marker('unreadable') }),
-        skipped: dir({ 'AGENTS.md': marker('unreadable'), r: repo() }),
+      '/root': dir({
+        ada: dir({ '.git': dir(), 'SOUL.md': file(), '.pimote': dir({ 'agent.json': file('{') }) }),
+        code: dir({ '.git': dir(), 'SOUL.md': link('/root/ada/SOUL.md') }),
       }),
     });
-    const error = new Error('permission denied');
-    fs.readFile = async () => {
-      throw error;
-    };
-    const warnings: Array<{ path: string; operation: string; error: unknown }> = [];
-    const tree = await scanWorkspaceModel({ roots: ['/root1'], fs, onWarning: (warning) => warnings.push(warning) });
-    expect(paths(includedWorkspaces(tree.roots)).sort()).toEqual(['/root1/code', '/root1/skipped/r']);
-    expect(includedWorkspaces(tree.roots).every((o) => o.entry.nature === 'code')).toBe(true);
-    for (const path of ['/root1/code/AGENTS.md', '/root1/skipped/AGENTS.md']) {
-      expect(warnings).toContainEqual({ path, operation: 'readFile', error });
-    }
+    const warnings: Array<{ path: string }> = [];
+    const tree = await scanWorkspaceModel({ roots: ['/root'], fs, onWarning: (warning) => warnings.push(warning) });
+    expect(includedWorkspaces(tree.roots).map(({ entry }) => entry)).toEqual([
+      { path: '/root/ada', name: 'ada', nature: 'agent', agent: {} },
+      { path: '/root/code', name: 'code', nature: 'code' },
+    ]);
+    expect(warnings).toMatchObject([{ path: '/root/ada/.pimote/agent.json' }]);
   });
 });

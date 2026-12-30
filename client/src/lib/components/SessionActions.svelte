@@ -34,7 +34,7 @@
   const session = $derived(selectedPath ? child : root);
   const workspace = $derived(
     connection.managerLabel(session?.workspacePath) ??
-      session?.workspace?.persona?.name ??
+      session?.workspace?.agent?.name ??
       session?.workspace?.name ??
       (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
   );
@@ -75,7 +75,7 @@
     if (!canEditInstructions || !current?.workspacePath) return;
     onClose();
     await tick();
-    if (current.durable) await fileEditorStore.openWorkspaceInstructions(current.workspacePath, current.workspace?.persona?.name, true);
+    if (current.durable) await fileEditorStore.openWorkspaceInstructions(current.workspacePath, current.workspace?.agent?.name, true);
     else await fileEditorStore.openWorkspaceInstructions(current.workspacePath);
   }
 </script>

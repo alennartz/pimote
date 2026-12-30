@@ -8,7 +8,7 @@
   const KIND_ROW = ['repository', 'hub'] as const;
 
   function displayName(workspace: WorkspaceInfo): string {
-    return workspace.persona?.name ?? workspace.name;
+    return workspace.agent?.name ?? workspace.name;
   }
 
   export function validateWorkspaceName(name: string): string | null {
@@ -20,8 +20,8 @@
 
   export function creationCommand(input: { kind: WizardKind; root: string; name: string; description: string; text: string; memberPaths: string[] }): PimoteCommand {
     const { kind, root, name, description, text, memberPaths } = input;
-    if (kind === 'persona') {
-      return { type: 'create_persona_workspace', root, name, description: description.trim(), personaText: text };
+    if (kind === 'agent') {
+      return { type: 'create_agent_workspace', root, name, description: description.trim(), prompt: text };
     }
     const body = text.trim();
     return kind === 'hub' ? { type: 'create_hub', root, name, memberPaths, body } : { type: 'create_workspace', root, name, body };
@@ -39,7 +39,7 @@
   import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
 
-  let { kind: fixedKind, onDone }: { kind?: 'persona'; onDone?: () => void } = $props();
+  let { kind: fixedKind, onDone }: { kind?: 'agent'; onDone?: () => void } = $props();
 
   type WizardStep = 'identity' | 'members' | 'text';
 
@@ -199,8 +199,8 @@
     {#if kind !== null}
       {#if step === 'identity'}
         <div class="flex flex-col gap-1.5">
-          <Input bind:value={name} placeholder={kind === 'persona' ? 'Agent name' : 'Workspace name'} autocapitalize="none" />
-          {#if kind === 'persona'}
+          <Input bind:value={name} placeholder={kind === 'agent' ? 'Agent name' : 'Workspace name'} autocapitalize="none" />
+          {#if kind === 'agent'}
             <Input bind:value={description} placeholder="Description (optional)" />
           {/if}
           {#if loadingParents}
@@ -231,7 +231,7 @@
       {:else}
         <div class="flex flex-col gap-1.5">
           <div class="text-sm wrap-anywhere">{selectedParent.replace(/\/$/, '')}/{name.trim()}</div>
-          <label for={textId} class="text-muted-foreground text-xs font-medium">{kind === 'persona' ? 'SOUL.md' : 'Vision'}</label>
+          <label for={textId} class="text-muted-foreground text-xs font-medium">{kind === 'agent' ? 'SOUL.md' : 'Vision'}</label>
           <textarea
             id={textId}
             bind:value={text}

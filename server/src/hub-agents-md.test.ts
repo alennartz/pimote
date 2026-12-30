@@ -21,9 +21,9 @@ function blockInner(markdown: string): string {
 
 describe('seededMemberLine', () => {
   it('is byte-deterministic per (name, nature), one line, without paths', () => {
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
 
-    expect(line).toBe(seededMemberLine('ada', 'persona'));
+    expect(line).toBe(seededMemberLine('ada', 'agent'));
     expect(seededMemberLine('ada', 'code')).not.toBe(line);
     expect(line).toContain('ada');
     expect(line.trim().split('\n')).toHaveLength(1);
@@ -33,7 +33,7 @@ describe('seededMemberLine', () => {
 
 describe('injectMemberLine', () => {
   it('inserts the line into the managed block and leaves all bytes outside it unchanged', () => {
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
     const out = injectMemberLine(userDoc, line);
 
     expect(blockInner(out)).toContain(line);
@@ -53,7 +53,7 @@ describe('injectMemberLine', () => {
   });
 
   it('keeps previously seeded lines when a second member is injected', () => {
-    const first = seededMemberLine('ada', 'persona');
+    const first = seededMemberLine('ada', 'agent');
     const second = seededMemberLine('repo-b', 'code');
     const out = injectMemberLine(injectMemberLine(userDoc, first), second);
 
@@ -65,11 +65,11 @@ describe('injectMemberLine', () => {
 describe('managedMemberNature', () => {
   it('recognizes only exact seeded lines inside the managed block', () => {
     const code = seededMemberLine('repo-a', 'code');
-    const persona = seededMemberLine('ada', 'persona');
-    const doc = injectMemberLine(injectMemberLine(userDoc, code), persona);
+    const agent = seededMemberLine('ada', 'agent');
+    const doc = injectMemberLine(injectMemberLine(userDoc, code), agent);
 
     expect(managedMemberNature(doc, 'repo-a')).toBe('code');
-    expect(managedMemberNature(doc, 'ada')).toBe('persona');
+    expect(managedMemberNature(doc, 'ada')).toBe('agent');
     expect(managedMemberNature(doc, 'other')).toBeUndefined();
     expect(managedMemberNature(`${doc}\n${code}\n`, 'repo-a')).toBe('code');
   });
@@ -85,7 +85,7 @@ describe('managedMemberNature', () => {
 
 describe('removeMemberLine', () => {
   it('deletes the seeded line byte-exact, restoring the document before the injection', () => {
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
     const seeded = injectMemberLine(userDoc, line);
     const out = removeMemberLine(seeded, line);
 
@@ -94,7 +94,7 @@ describe('removeMemberLine', () => {
   });
 
   it('leaves a line it did not seed alone', () => {
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
     const edited = injectMemberLine(userDoc, line).replace(line, '- the user rewrote this member line');
     const out = removeMemberLine(edited, line);
 
@@ -103,14 +103,14 @@ describe('removeMemberLine', () => {
   });
 
   it('does nothing when the block markers are gone', () => {
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
     const doc = `# Hub\n\n${line}\n`;
 
     expect(removeMemberLine(doc, line)).toBe(doc);
   });
 
   it('removes one seeded line and leaves the other members byte-exact', () => {
-    const first = seededMemberLine('ada', 'persona');
+    const first = seededMemberLine('ada', 'agent');
     const second = seededMemberLine('repo-b', 'code');
     const seeded = injectMemberLine(injectMemberLine(userDoc, first), second);
     const out = removeMemberLine(seeded, first);

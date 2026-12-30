@@ -962,7 +962,7 @@ describe('SessionRegistry', () => {
       const workspaceRow: WorkspaceInfo = {
         path: '/path',
         name: 'proj',
-        nature: 'persona',
+        nature: 'agent',
         shortcutCount: 2,
         favorite: false,
         archived: false,
@@ -3383,7 +3383,7 @@ describe('openExistingSession (workspace binding)', () => {
     const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
       favorite: false,
       archived: false,
@@ -3408,9 +3408,10 @@ describe('openExistingSession (workspace binding)', () => {
     expect(opened).toBe(true);
     expect(sessionRegistry.sessions['s-bind'].workspace).toMatchObject({
       path: '/repos/agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
     });
+    expect(sessionRegistry.sessions['s-bind'].durable).toBe(true);
     expect(sessionRegistry.sessions['s-bind'].cwd).toBe('/actual/reopened');
   });
 });
@@ -3436,7 +3437,7 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
     const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
       favorite: false,
       archived: false,
@@ -3447,9 +3448,10 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
     };
     connection.onSessionRestored!('s-hydrate', { sessionId: 's-hydrate', workspacePath: '/repos/agent', workspace: workspaceRow });
 
+    expect(sessionRegistry.sessions['s-hydrate'].durable).toBe(true);
     expect(sessionRegistry.sessions['s-hydrate'].workspace).toMatchObject({
       path: '/repos/agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
     });
   });

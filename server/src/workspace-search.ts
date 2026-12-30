@@ -74,7 +74,7 @@ export function workspaceRank(row: WorkspaceInfo, query: string): number {
   if (!query) {
     return 1;
   }
-  const name = Math.max(nameRank(row.name, query), row.persona?.name ? nameRank(row.persona.name, query) : 0);
+  const name = Math.max(nameRank(row.name, query), row.agent?.name ? nameRank(row.agent.name, query) : 0);
   if (name) {
     return name;
   }

@@ -169,8 +169,11 @@
     const reload = () => untrack(() => void conversations.load(id ?? ''));
     reload();
     return connection.onEvent((event) => {
-      if (event.type === 'conversations_changed' || (event.type === 'workspaces_changed' && (event.removedPaths.length || event.changed.some((row) => row.persona?.durable))))
-        reload();
+      if (event.type === 'conversations_changed') reload();
+      if (event.type === 'workspaces_changed') {
+        const affectsAgent = event.changed.some((row) => row.nature === 'agent' || conversations.agents.some((agent) => agent.workspacePath === row.path));
+        if (event.removedPaths.length || affectsAgent) reload();
+      }
     });
   });
 

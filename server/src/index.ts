@@ -26,7 +26,7 @@ import { createAgentMessagingExtension } from './manager/durable.js';
 import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
-import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
+import { PimoteSessionManager } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
 import { SessionSummaryIndex } from './session-summaries.js';
@@ -137,7 +137,6 @@ export async function main(options: StartOptions = {}) {
   const pimoteExtensionHost = createPimoteExtensionHost({
     extensionDirectory: PIMOTE_EXTENSIONS_DIR,
     packageManager,
-    additionalExtensionPaths: (cwd) => resolveSessionExtensionPaths(cwd, configRuntime.snapshot()),
   });
 
   const sessionSummaries = new SessionSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined);
@@ -358,7 +357,7 @@ export async function main(options: StartOptions = {}) {
     delivery,
     topology,
     configSupplier: () => configRuntime.snapshot(),
-    agentFolders: async () => (await workspaceRegistry.listLazy()).filter((row) => row.persona?.durable).map((row) => row.path),
+    agentFolders: async () => (await workspaceRegistry.listLazy()).filter((row) => row.nature === 'agent').map((row) => row.path),
     agents: (manager) =>
       new AgentService({
         config: () => configRuntime.snapshot(),
@@ -431,8 +430,8 @@ export async function main(options: StartOptions = {}) {
       {
         path: config.managerRoot,
         name: basename(config.managerRoot),
-        nature: 'persona',
-        persona: { name: 'Manager', durable: true },
+        nature: 'agent',
+        agent: { name: 'Manager' },
         shortcutCount: 0,
         favorite: false,
         archived: false,
@@ -1240,13 +1239,11 @@ async function enumerateSessions(
       return null;
     }
     const validSessionIds = new Set([agentSessionId(managerRoot)]);
-    for (const entry of (await sources?.listSourcePersonas({ requireComplete: true })) ?? []) {
-      if (entry.persona.durable) {
-        validSessionIds.add(agentSessionId(await realpath(entry.path)));
-      }
+    for (const entry of (await sources?.listSourceAgents({ requireComplete: true })) ?? []) {
+      validSessionIds.add(agentSessionId(await realpath(entry.path)));
     }
     for (const { entry } of walkWorkspaces(tree)) {
-      if (entry.persona?.durable) {
+      if (entry.nature === 'agent') {
         validSessionIds.add(agentSessionId(entry.path));
       }
     }
@@ -1273,7 +1270,7 @@ async function enumerateSessions(
  * at a configured root — missing, non-directory, or unreadable root — so whole
  * subtrees went unenumerated and the sweep is suppressed. Everything else is
  * local: warnings below a root (unreadable markers, dangling symlinks,
- * unreadable subdirectories) and AGENTS.md content warnings (readFile) only
+ * unreadable subdirectories) and Agent settings warnings (readFile) only
  * drop local discoveries and leave the sweep permitted. The scan work budget
  * (operation `'budget'`) is handled separately by the caller: an exhausted
  * budget means the tree itself is incomplete.

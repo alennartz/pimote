@@ -89,7 +89,7 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
   );
 }
 
-type Mutation = Extract<PimoteCommand, { type: 'create_workspace' | 'create_persona_workspace' | 'create_hub' | 'add_hub_member' | 'remove_hub_member' | 'disband_hub' }>;
+type Mutation = Extract<PimoteCommand, { type: 'create_workspace' | 'create_agent_workspace' | 'create_hub' | 'add_hub_member' | 'remove_hub_member' | 'disband_hub' }>;
 
 /** One browser connection, with its own order token and delta clock. */
 export class Workspaces {
@@ -138,7 +138,7 @@ export class Workspaces {
       case 'task_workspace':
         return tasks(this.request, this.origins(), command, this.read);
       case 'create_workspace':
-      case 'create_persona_workspace':
+      case 'create_agent_workspace':
       case 'create_hub':
       case 'add_hub_member':
       case 'remove_hub_member':

@@ -21,15 +21,17 @@ fun normalizeUserName(raw: String?): String =
 // Shared data types
 
 @Serializable
-data class PersonaInfo(
+data class AgentInfo(
     val name: String? = null,
+    val description: String? = null,
 )
 
 @Serializable
 data class WorkspaceInfo(
     val path: String,
     val name: String,
-    val persona: PersonaInfo? = null,
+    val nature: String = "code",
+    val agent: AgentInfo? = null,
     val favorite: Boolean = false,
     /** Curation flag; a row flipped to archived leaves the unarchived set the contact list mirrors. */
     val archived: Boolean = false,
@@ -198,7 +200,7 @@ data class CallBindResponseData(
 @Serializable
 data class ListWorkspacesResponseData(
     val workspaces: List<WorkspaceInfo>,
-    /** Server-canonical manager persona path, separate from scan roots. */
+    /** Server-canonical Manager path, separate from scan roots. */
     val managerRoot: String? = null,
     val orderToken: String? = null,
     /** True when more rows exist past this window — keep paging. */

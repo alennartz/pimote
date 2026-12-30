@@ -5,7 +5,7 @@ export function shortSessionId(sessionId: string): string {
 
 export interface SessionSummarySource {
   durable?: true;
-  workspace?: { persona?: { name?: string } } | null;
+  workspace?: { agent?: { name?: string } } | null;
   extensionTitle?: string | null;
   sessionName?: string | null;
   firstMessage?: string | undefined;
@@ -37,8 +37,8 @@ export function getSessionDisplayName(session: SessionSummarySource | null | und
   if (!session) {
     return null;
   }
-  if (session.durable && session.workspace?.persona?.name) {
-    return session.workspace.persona.name;
+  if (session.durable && session.workspace?.agent?.name) {
+    return session.workspace.agent.name;
   }
   if (session.extensionTitle) {
     return session.extensionTitle;

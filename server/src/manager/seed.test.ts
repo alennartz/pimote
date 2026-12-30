@@ -11,7 +11,7 @@ describe('seedManagerRoot', () => {
     const root = await mkdtemp(join(tmpdir(), 'manager-seed-'));
     onTestFinished(() => rm(root, { recursive: true, force: true }));
     await seedManagerRoot(root);
-    expect((await classifyWorkspace(nodeWorkspaceFs, root)).persona).toMatchObject({ name: 'manager', durable: true });
+    expect(await classifyWorkspace(nodeWorkspaceFs, root)).toMatchObject({ nature: 'agent', agent: { name: 'manager' } });
     expect(await readFile(join(root, 'SOUL.md'), 'utf8')).toContain('Pimote');
     await expect(stat(join(root, 'AGENTS.md'))).rejects.toMatchObject({ code: 'ENOENT' });
     await expect(stat(join(root, 'memory.md'))).rejects.toMatchObject({ code: 'ENOENT' });
