@@ -54,6 +54,7 @@ import type {
   UserOpenViewRef,
   AssistantRowUsage,
   ToolResultUsageIndex,
+  TranscriptQuery,
 } from '@pimote/shared';
 
 import { attachmentPreview, isPimoteCommandEnvelope, isTeamSessionId, summarizeAssistantRowUsage } from '@pimote/shared';
@@ -218,14 +219,24 @@ function historyPage(response: PimoteResponse) {
   if (!isAgentMessageArray(messages) || (page.hasOlder && !messages[0]?.entryId)) {
     throw new Error('Invalid conversation history.');
   }
-  return { messages, hasOlder: page.hasOlder };
+  return {
+    messages,
+    hasOlder: page.hasOlder,
+    hasNewer: 'hasNewer' in page && page.hasNewer === true,
+    firstId: ('firstId' in page && stringField(page.firstId)) || messages[0]?.entryId,
+    lastId: ('lastId' in page && stringField(page.lastId)) || messages.at(-1)?.entryId,
+  };
 }
 
-async function loadHistoryPage(sessionId: string, entryId: string) {
-  const page = historyPage(await connection.send({ type: 'get_transcript_window', sessionId, query: { anchor: { kind: 'before', entryId }, count: 40 } }));
+export async function loadHistoryPage(sessionId: string, anchor: TranscriptQuery['anchor'], signal?: AbortSignal) {
+  const page = historyPage(await connection.send({ type: 'get_transcript_window', sessionId, query: { anchor, count: 40 } }));
+  if (anchor.kind === 'before' && page.hasOlder && page.firstId === anchor.entryId) {
+    throw new Error('Could not advance conversation history.');
+  }
   const deferred = page.messages.filter((message) => message.deferred);
   // The content endpoint accepts at most 32 IDs per request, including tool results.
   for (let i = 0; i < deferred.length; i += 32) {
+    signal?.throwIfAborted();
     const entryIds = deferred.slice(i, i + 32).flatMap((message) => (message.entryId ? [message.entryId] : []));
     const content = historyPage(await connection.send({ type: 'get_entry_content', sessionId, entryIds }));
     for (const message of content.messages) {
@@ -3005,7 +3016,7 @@ export class SessionRegistry {
     session.loadingOlder = true;
     session.historyError = undefined;
     try {
-      const { messages, hasOlder } = await loadHistoryPage(sessionId, entryId);
+      const { messages, hasOlder } = await loadHistoryPage(sessionId, { kind: 'before', entryId });
       if (this.sessions[sessionId] !== session || session.messages[0]?.entryId !== entryId) {
         return;
       }

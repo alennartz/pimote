@@ -11,6 +11,7 @@
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
+  import { ConversationHistory } from '#lib/conversation-history.svelte.js';
   import { previousUserAbove, type PendingTranscriptJump, type UserMessagePosition } from '#lib/transcript-navigation.js';
   import { needsDraftPrompt, applyDraftChoice, type DraftChoice } from '#lib/draft-policy.js';
   import { createTranscriptWheel } from '#lib/transcript-wheel.js';
@@ -66,7 +67,9 @@
     return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
   });
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-  let surfaceToolExecutions = $derived(session?.toolExecutions ?? {});
+  const history = $derived(!source && !childSurface && session?.durable ? new ConversationHistory(session.sessionId) : undefined);
+  const transcript = $derived(history?.page ?? session);
+  let surfaceToolExecutions = $derived(transcript?.toolExecutions ?? {});
   let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
   let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
   let forkAction = $derived(source || childSurface || readOnly || session?.durable ? undefined : handleFork);
@@ -213,10 +216,30 @@
     return () => clearTimeout(timer);
   });
 
-  const findMatches = $derived.by(() => {
-    if (!findQueryDebounced || !session) return [];
-    return findInConversation(session.messages, findQueryDebounced);
+  const liveMatches = $derived(findQueryDebounced && session ? findInConversation(session.messages, findQueryDebounced) : []);
+  const findMatches = $derived(history?.matches.length ? [...history.matches, ...liveMatches] : liveMatches);
+  const findPending = $derived(findQuery.trim() !== findQueryDebounced);
+  const earlierCursor = $derived(history && session?.hasOlder ? session.messages[0]?.entryId : undefined);
+
+  $effect(() => {
+    const view = history;
+    const query = findQueryDebounced;
+    const before = earlierCursor;
+    if (findPending) return;
+    untrack(() => {
+      activeFindMatch = null;
+      view?.resetFind(before);
+      if (view && query && before && !liveMatches.length) void view.open({ kind: 'before', entryId: before }, query);
+    });
+    return () => view?.cancel();
   });
+
+  async function findEarlier() {
+    const view = history;
+    if (!view?.before) return;
+    const page = await view.open({ kind: 'before', entryId: view.before }, findQueryDebounced);
+    if (page && view === history) void onFindMatch(view.matches[0]);
+  }
 
   const branchCounts = $derived.by(() => (treeSnapshot ? abandonedBranchCounts(treeSnapshot.tree) : new Map<string, number>()));
 
@@ -363,9 +386,19 @@
 
   let clearPassage: (() => void) | undefined;
 
+  async function resolveEntry(entryId: string) {
+    const view = history;
+    view?.cancel();
+    if (view && !messageEntryIds.has(entryId)) {
+      if (view.page && session?.messages.some((message) => message.entryId === entryId)) view.latest();
+      else if (!(await view.open({ kind: 'around', entryId })) || view !== history) return;
+    }
+    return messageEntryIds.get(entryId);
+  }
+
   export async function showPassage(quote: PassageQuote): Promise<boolean> {
     if (session?.sessionId !== quote.sessionId) return false;
-    const key = quote.message.startsWith('entry:') ? messageEntryIds.get(quote.message.slice(6)) : quote.message.slice(4);
+    const key = quote.message.startsWith('entry:') ? await resolveEntry(quote.message.slice(6)) : quote.message.slice(4);
     if (!key) return false;
     wheel.cancel();
     mountEntryPage(key);
@@ -394,12 +427,12 @@
     activeFindMatch = null;
   }
 
-  function onFindMatch(match: FindMatch): void {
+  async function onFindMatch(match: FindMatch) {
     activeFindMatch = match;
     const fallbackIndex = match.messageKey.startsWith('message-') ? Number(match.messageKey.slice(8)) : -1;
     const fallbackEntry = fallbackIndex >= 0 ? displayEntries.find((entry) => entry.kind === 'message' && entry.messageIndex === fallbackIndex) : undefined;
-    const key = messageEntryIds.get(match.messageKey) ?? fallbackEntry?.key;
-    if (!key) return;
+    const key = fallbackEntry?.key ?? (await resolveEntry(match.messageKey));
+    if (!key || activeFindMatch?.messageKey !== match.messageKey) return;
     // scrollToEntry mounts a page before scrolling when the match is outside the window.
     scrollToEntry(key);
   }
@@ -496,12 +529,15 @@
 
   $effect(() => {
     const first = findMatches[0];
-    if (!findQuery.trim() || !first) {
+    if (findPending || !findQuery.trim() || !first) {
       if (!findQuery.trim()) activeFindMatch = null;
       return;
     }
-    if (!activeFindMatch || !findMatches.some((match) => match.messageKey === activeFindMatch?.messageKey && match.offset === activeFindMatch.offset)) {
-      onFindMatch(first);
+    if (
+      !activeFindMatch ||
+      !findMatches.some((match) => match.messageKey === activeFindMatch?.messageKey && match.blockIndex === activeFindMatch.blockIndex && match.offset === activeFindMatch.offset)
+    ) {
+      untrack(() => void onFindMatch(first));
     }
   });
 
@@ -521,7 +557,7 @@
   });
 
   export function showingLatest(): boolean {
-    return !!scrollContainer && !showJumpToLatest && scrollContainer.scrollTop >= -1 && scrollContainer.clientHeight > 0 && savedDisplayEntries.length > 0;
+    return !history?.page && !!scrollContainer && !showJumpToLatest && scrollContainer.scrollTop >= -1 && scrollContainer.clientHeight > 0 && savedDisplayEntries.length > 0;
   }
 
   // Native smooth scrolling can keep targeting the old distance from the top.
@@ -554,7 +590,7 @@
   // branch position instead, after the retained rows and before new turns.
   const beforeCompaction = $derived.by(() => {
     const first = session?.messages[0];
-    if (source || first?.role !== 'compactionSummary' || !first.entryId || first.display === false) return;
+    if (source || history?.page || first?.role !== 'compactionSummary' || !first.entryId || first.display === false) return;
     const branch = session?.branchEntryIds;
     if (!branch) return;
     const index = branch.indexOf(first.entryId);
@@ -564,16 +600,16 @@
   });
 
   let savedDisplayEntries = $derived.by(() => {
-    if (!session) return [] as DisplayEntry[];
+    if (!transcript) return [] as DisplayEntry[];
     const entries: DisplayEntry[] = [];
     let summaryIndex = 0;
-    for (let i = 0; i < session.messages.length; i++) {
-      const msg = session.messages[i];
+    for (let i = 0; i < transcript.messages.length; i++) {
+      const msg = transcript.messages[i];
       if (msg.display === false) continue;
       if (beforeCompaction && msg.entryId && beforeCompaction.has(msg.entryId)) summaryIndex = entries.length;
       entries.push({
         kind: 'message',
-        key: session.messageKeys?.[i] ?? `fallback-${i}`,
+        key: transcript.messageKeys?.[i] ?? `fallback-${i}`,
         message: msg as PimoteAgentMessage | StreamingMessage,
         streaming: false,
         // Keep the native index even when display:false entries are filtered out.
@@ -590,7 +626,7 @@
   // Keep saved row identities stable while streaming usage snapshots change.
   let displayEntries = $derived.by(() => {
     const entries: DisplayEntry[] = [...savedDisplayEntries];
-    if (!session) return entries;
+    if (!session || history?.page) return entries;
     if (session.streamingMessage && session.streamingKey) {
       if (session.streamingMessage.display !== false) {
         entries.push({
@@ -608,7 +644,7 @@
     return entries;
   });
 
-  let toolResultUsageIndex = $derived.by(() => indexToolResultUsage(session?.messages ?? []));
+  let toolResultUsageIndex = $derived.by(() => indexToolResultUsage(transcript?.messages ?? []));
 
   // Rendered window
   //
@@ -649,6 +685,16 @@
     if (!id) return;
     await sessionRegistry.loadOlderMessages(id);
     if (windowViewKey === id && displayEntries.length) windowAnchor = { view: id, key: displayEntries[0].key };
+  }
+
+  async function loadAdjacent(kind: 'before' | 'after') {
+    const view = history;
+    const entryId = kind === 'before' ? view?.page?.firstId : view?.page?.lastId;
+    if (!view || !entryId) return;
+    const page = await view.open({ kind, entryId });
+    if (!page || view !== history) return;
+    const adjacent = kind === 'before' ? page.lastId : page.firstId;
+    if (adjacent) scrollToEntry(messageEntryIds.get(adjacent) ?? null);
   }
 
   function previousUserBefore(end: number): string | null {
@@ -746,13 +792,14 @@
     if (entry.streaming) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
     if (entry.messageIndex === null) return null;
     if (source?.assistantRowUsageByMessageKey) return source.assistantRowUsageByMessageKey[entry.key] ?? null;
+    if (history?.page) return summarizeAssistantRowUsage(entry.message, history.page.messages, toolResultUsageIndex);
     if (source) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
     return sessionRegistry.getAssistantRowUsage(session.sessionId, entry.messageIndex, toolResultUsageIndex);
   }
 
   // Show streaming indicator when streaming but nothing visible has arrived yet.
   let showStreamingIndicator = $derived.by(() => {
-    if (!session?.isStreaming) return false;
+    if (history?.page || !session?.isStreaming) return false;
     const streamingMessage = session.streamingMessage;
     // A hidden in-flight message renders no row, so the turn must still show as running.
     if (streamingMessage?.display === false) return true;
@@ -760,6 +807,7 @@
   });
 
   function scrollToBottom() {
+    history?.latest();
     promptJump = undefined;
     wheel.cancel();
     clearTimeout(scrollEndTimer);
@@ -825,7 +873,7 @@
   let lastActivityText = $derived.by(() => {
     // Don't show during active streaming — check before reading timestamp or `now`
     // so streaming sessions don't subscribe to activity timestamp updates.
-    if (session?.isStreaming) return null;
+    if (history?.page || session?.isStreaming) return null;
     // Touch `now` to re-evaluate on timer ticks
     void now;
     const lastActivity = session?.lastBotActivityTimestamp;
@@ -857,7 +905,13 @@
         </div>
       {/if}
 
-      {#if !source && session?.durable && session.hasOlder && windowStart === 0}
+      {#if history?.page}
+        {#if history.page.hasOlder && windowStart === 0}
+          <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={history.loading} onclick={() => loadAdjacent('before')}>
+            Load earlier messages
+          </button>
+        {/if}
+      {:else if !source && session?.durable && session.hasOlder && windowStart === 0}
         <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={session.loadingOlder} onclick={loadOlderMessages}>
           {session.loadingOlder ? 'Loading…' : 'Load earlier messages'}
         </button>
@@ -904,6 +958,11 @@
         </div>
       {/each}
 
+      {#if history?.page?.hasNewer}
+        <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={history.loading} onclick={() => loadAdjacent('after')}>
+          Load later messages
+        </button>
+      {/if}
       <!-- Streaming indicator (agent is working but no content yet) -->
       {#if showStreamingIndicator}
         <div class="streaming-indicator-row">
@@ -950,9 +1009,20 @@
       {/key}
     {/if}
   {/if}
+  {#if history?.error}<p role="alert" class="text-destructive text-center text-sm">{history.error}</p>{/if}
   {#if findOpen}
     <div class="findbar-host">
-      <ConversationFindBar bind:this={findBar} bind:query={findQuery} matches={findMatches} onMatch={onFindMatch} onClose={closeFind} />
+      <ConversationFindBar
+        bind:this={findBar}
+        bind:query={findQuery}
+        matches={findPending ? [] : findMatches}
+        loading={findPending || history?.loading}
+        active={activeFindMatch}
+        failed={Boolean(history?.error)}
+        onEarlier={history?.before && findQueryDebounced && !findPending ? findEarlier : undefined}
+        onMatch={onFindMatch}
+        onClose={closeFind}
+      />
     </div>
   {/if}
 
@@ -1057,7 +1127,7 @@
   {/if}
 
   <!-- Scroll to bottom button -->
-  {#if showJumpToLatest}
+  {#if showJumpToLatest || history?.page}
     <button class="scroll-to-bottom" aria-label="Jump to latest" onclick={scrollToBottom}>
       <ArrowDown size={18} />
     </button>

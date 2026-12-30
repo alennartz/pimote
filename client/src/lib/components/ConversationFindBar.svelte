@@ -7,18 +7,14 @@
     onMatch: (match: FindMatch) => void;
     onClose: () => void;
     query?: string;
+    loading?: boolean;
+    failed?: boolean;
+    onEarlier?: () => void;
+    active?: FindMatch | null;
   }
 
-  let { matches, onMatch, onClose, query = $bindable('') }: Props = $props();
-  let currentIndex = $state(-1);
-
-  $effect(() => {
-    // A new query produces a new match list. Start before the first result so
-    // the first Next action selects the first match.
-    matches.length;
-    query;
-    currentIndex = -1;
-  });
+  let { matches, onMatch, onClose, query = $bindable(''), loading, failed, onEarlier, active }: Props = $props();
+  let currentIndex = $derived(matches.findIndex((match) => match.messageKey === active?.messageKey && match.blockIndex === active.blockIndex && match.offset === active.offset));
 
   function move(direction: 1 | -1): void {
     if (matches.length === 0) return;
@@ -38,7 +34,18 @@
 
 <div class="findbar" role="search">
   <input bind:this={inputElement} bind:value={query} placeholder="Find in conversation" aria-label="Find in conversation" />
-  <span class="count" aria-live="polite">{matches.length > 0 ? `${matches.length} matches` : query.trim() ? 'No matches' : ''}</span>
+  <span class="count" aria-live="polite">
+    {#if loading}
+      Searching…
+    {:else if matches.length}
+      {matches.length}{onEarlier ? '+' : ''} {matches.length === 1 && !onEarlier ? 'match' : 'matches'}
+    {:else if query.trim() && !failed && !onEarlier}
+      No matches
+    {/if}
+  </span>
+  {#if onEarlier}
+    <button class="earlier" type="button" disabled={loading} onclick={onEarlier}>Find earlier</button>
+  {/if}
   <button type="button" aria-label="Previous match" onclick={() => move(-1)} disabled={matches.length === 0}>↑</button>
   <button type="button" aria-label="Next match" onclick={() => move(1)} disabled={matches.length === 0}>↓</button>
   <button type="button" aria-label="Close find" onclick={onClose}>✕</button>
@@ -86,6 +93,12 @@
     background: transparent;
     color: var(--foreground);
     cursor: pointer;
+  }
+
+  .earlier {
+    width: auto;
+    white-space: nowrap;
+    font-size: 0.8rem;
   }
 
   button:hover:not(:disabled),
