@@ -57,8 +57,11 @@ _Avoid_: session owner
 **Session rotation**:
 A user's open root sessions, with three queues for action: **Done**, then **Waiting**, then **Drafts**, oldest first in each. Working sessions, **Active** Team boards and parked sessions stay outside those queues.
 
+**Queue monitoring**:
+Manager follows a user's work queue through a live subscription. The subscription can start from a request in chat or a work queue call.
+
 **Queue focus**:
-The one session a Manager subscription or Voice Interpreter call follows in a user’s rotation. Each subscription has its own focus, independent of browser selection; locks and parking belong to the user.
+The one session a subscription follows in a user’s rotation. Each subscription has its own focus, independent of browser selection; locks and parking belong to the user.
 
 **Done**:
 The root agent declared its assignment complete and its run settled. This is a handoff for review, not permission to remove a checkout.
@@ -80,7 +83,7 @@ An ordered set of Git working-tree observations owned by one root session, not a
 The saved entry ID for one user's progress in one session. Participation and **Mark caught up** advance it in append order. A private recap uses the starting anchor for that visit. If the anchor lies on an abandoned branch, the recap starts after the last shared entry.
 
 **Subagent**:
-A Pi conversation created and lifecycle-managed as another session's child by my-pi's subagents extension. It has its own transcript and live runtime but is not an independent root session.
+A background conversation a resident delegates work to. Pi uses my-pi's subagents extension; an Agent uses p-agents. Each child has its own transcript but is not an independent root session.
 _Avoid_: Agent, guest, independent session
 
 **Subagent view**:
@@ -239,12 +242,15 @@ _Avoid_: intermediate nodes
 A persisted session marked as archived. Archiving closes its live runtime and observers; unarchiving clears the archive flag but requires an explicit open.
 _Avoid_: deleted session
 
-**Voice Interpreter**:
-The persistent switchboard that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to the caller’s work queue across connected servers during a call.
-_Avoid_: voice mode, Manager
+**Voice mode**:
+A temporary interaction mode in which a session’s resident receives the caller’s speech as messages and speaks its replies in the same conversation.
 
 **Direct call**:
-A voice call to an existing or newly opened session in its own role, rather than a call to the Voice Interpreter.
+A call to a Pi coding chat or an Agent’s direct chat that leaves queue monitoring unchanged.
+
+**Work queue call**:
+A call to Manager that starts queue monitoring for the caller or uses their existing subscription.
+_Avoid_: Voice Interpreter
 
 **Voice call holder**:
 The client bound to the single active voice call for a session. A forced bind transfers the call, not the session.
