@@ -116,7 +116,8 @@
     "surrealdb": "2.1.1",
     "typebox": "^1.4.8",
     "web-push": "^4.0.0",
-    "ws": "^8.23.1"
+    "ws": "^8.23.1",
+    "yaml": "^2.9.0"
   },
   "bundleDependencies": [
     "p-agents",
