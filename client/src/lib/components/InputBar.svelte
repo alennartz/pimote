@@ -16,7 +16,6 @@
   import SessionReferences from './SessionReferences.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
-  import MentionPicker from './MentionPicker.svelte';
   import { projectReferences } from '#lib/session-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
@@ -1146,10 +1145,8 @@
     if (surfaceStreaming()) return 'Steer the agent…';
     return draft ? 'Describe a task…' : 'Message the agent…';
   });
-  const textareaClass = $derived(
-    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55] ' +
-      (mentionEnabled ? 'max-md:pr-[5.25rem]' : 'max-md:pr-11'),
-  );
+  const textareaClass =
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -1363,17 +1360,13 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
-        {#if mentionEnabled}
-          {#key activeSurfaceKey}
-            <MentionPicker mentions={suggestions} sessionId={activeSurfaceKey} onopen={handleAutocompleteDismiss} oninsert={(token) => addContext(token, true)} />
-          {/key}
-        {/if}
         {#if !isMobileViewport() && !durable}
           {#key activeSurfaceKey}
             <ComposerTools
               disabled={noSession}
               sessionId={activeSurfaceKey}
               commands={commandItems}
+              mentions={mentionEnabled ? suggestions : []}
               onopen={handleAutocompleteDismiss}
               onfiles={(picked) => files?.add(picked)}
               oninsert={addContext}

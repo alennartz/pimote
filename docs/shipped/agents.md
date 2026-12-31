@@ -6,7 +6,7 @@ You can [call an Agent](sessions.md#voice-calls) in its direct chat. The Agent c
 
 ## Who replies?
 
-Type `@` or choose **Mention a person or Agent** and search by name or handle. In a coding session or direct chat you can mention any local user. In a coding session the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
+Type `@` to search by name or handle. In a desktop coding session, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding session or direct chat you can mention any local user. In a coding session the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
 | Message                                 | Who gets called                                                                        |
 | --------------------------------------- | -------------------------------------------------------------------------------------- |

@@ -357,12 +357,26 @@ describe('conversation mentions', () => {
     conversations.affinity = [];
   });
 
-  it.each([false, true])('offers participants, workspace Agents and local humans without changing the draft until selected (mobile: %s)', async (mobile) => {
-    setMobile(mobile);
+  it('completes a typed mention on mobile without a dedicated button', async () => {
+    setMobile(true);
+    const target = await render();
+    expect(target.querySelector('[aria-label="Mention a person or Agent"]')).toBeNull();
+    const field = await enter(target, 'Review this @sa');
+    const suggestion = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('@sage'));
+    suggestion!.click();
+    await settle();
+    expect(field.value.trimEnd()).toBe('Review this @sage');
+    expect(target.querySelector('mark')?.textContent).toBe('@sage');
+  });
+
+  it('offers participants, workspace Agents and local humans through Add context without changing the draft until selected', async () => {
     const target = await render();
     const field = await enter(target, 'Review this');
     field.setSelectionRange(0, 0);
-    target.querySelector<HTMLButtonElement>('[aria-label="Mention a person or Agent"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!.click();
+    await settle();
+    const mention = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Mention a person or Agent'));
+    mention!.click();
     await settle();
     const search = document.querySelector<HTMLInputElement>('[aria-label="Search people and Agents"]')!;
     expect(field.value).toBe('Review this');
