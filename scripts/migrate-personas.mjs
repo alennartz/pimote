@@ -7,7 +7,7 @@ import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { createNodeEngines } from '@surrealdb/node';
-import { openEmbeddedBrain, resolveEmbeddingSelection, LOCAL_DEFAULT_EMBEDDING_MODEL } from 'p-agents/embedded';
+import { openEmbeddedBrain, resolveEmbeddingSelection, LOCAL_DEFAULT_EMBEDDING_MODEL, LLAMA_GRANITE_MODEL, LLAMA_GRANITE_DIMENSIONS } from 'p-agents/embedded';
 import { Surreal } from 'surrealdb';
 import { parse } from 'yaml';
 import { AgentResources } from '../server/src/agents/models.ts';
@@ -19,16 +19,28 @@ const { values, positionals } = parseArgs({ options: { apply: { type: 'boolean' 
 if (values.help) {
   console.log(`node --import tsx scripts/migrate-personas.mjs [--apply] [HOME ...]
 Defaults to Manager. Explicit homes replace the default. Rehearses on private copies unless --apply is given.
-For local Granite personas only. Stop pimote.service and other writers before applying.
-Adds agents.embedding if missing. Preserves AGENTS.md, .pi, old config keys and Pi transcripts.`);
+Migrates local Granite personas to shared llama.cpp Granite. Stop pimote.service and other writers before applying.
+If unset, takes Agent chat from Pimote's defaultModel and uses the endpoint and api-key files in ~/.config/llama-embeddings.
+Preserves AGENTS.md, .pi, old config keys and Pi transcripts.`);
   process.exit(0);
 }
 
-const embedding = { model: 'local', dimensions: 384 };
-function requireGranite(settings) {
+const embedding = {
+  model: 'llama',
+  dimensions: LLAMA_GRANITE_DIMENSIONS,
+  endpointFile: '~/.config/llama-embeddings/endpoint',
+  apiKeyFile: '~/.config/llama-embeddings/api-key',
+};
+
+function requireGranite(settings, expected) {
   const selected = resolveEmbeddingSelection({ ...settings, hasExternalConfig: !!(settings?.baseUrl || settings?.apiKey) });
-  assert.equal(selected.model, LOCAL_DEFAULT_EMBEDDING_MODEL, 'Only legacy local Granite embeddings are supported');
+  assert.equal(selected.model, expected, 'Expected compatible Granite embeddings');
   assert.equal(selected.dimensions, embedding.dimensions);
+}
+
+function defaultChatModel({ provider, modelId, thinkingLevel } = {}) {
+  assert(provider && modelId, 'Set agents.model in Pimote config.json before migrating');
+  return `${provider}/${modelId}${thinkingLevel ? `:${thinkingLevel}` : ''}`;
 }
 
 function requireStopped() {
@@ -59,7 +71,7 @@ async function inspect(home) {
   const { secondBrain } = JSON.parse(await readFile(join(home, '.pi/settings.json'), 'utf8'));
   const source = join(home, '.pi/private/brain.surreal');
   assert.equal(secondBrain?.dbPath, source, `Unexpected Second Brain path for ${home}`);
-  requireGranite(secondBrain.embedding);
+  requireGranite(secondBrain.embedding, LOCAL_DEFAULT_EMBEDDING_MODEL);
   assert.equal(await realpath(source), source);
   assert((await readdir(join(source, 'manifest'))).some((file) => file.endsWith('.manifest')), `Missing SurrealKV manifest: ${source}`);
   for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
@@ -169,14 +181,15 @@ async function main() {
   const raw = JSON.parse(original);
   const configured = parseConfig(original);
   raw.agents ??= {};
+  raw.agents.model ??= defaultChatModel(raw.defaultModel);
   raw.agents.embedding ??= embedding;
-  const updated = configured.agents?.embedding ? original : JSON.stringify(raw, null, 2) + '\n';
+  const updated = configured.agents?.embedding && configured.agents.model ? original : JSON.stringify(raw, null, 2) + '\n';
   const config = parseConfig(updated);
-  requireGranite(config.agents.embedding);
+  requireGranite(config.agents.embedding, LLAMA_GRANITE_MODEL);
   const homes = await Promise.all((positionals.length ? positionals : [config.managerRoot]).map((path) => realpath(path)));
   assert.equal(new Set(homes).size, homes.length, 'Duplicate Agent home');
   const personas = await Promise.all(homes.map(inspect));
-  console.log(`${values.apply ? 'Apply' : 'Dry run'}: ${updated === original ? 'keep' : 'add'} local Granite (384) in ${configPath}`);
+  console.log(`${values.apply ? 'Apply' : 'Dry run'}: chat=${config.agents.model}, shared llama.cpp Granite (${embedding.dimensions}); ${updated === original ? 'keep' : 'update'} ${configPath}`);
   await using cleanup = new AsyncDisposableStack();
   const temp = await mkdtemp(join(tmpdir(), 'pimote-migrate-'));
   cleanup.defer(() => rm(temp, { recursive: true, force: true }));
