@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted for direct calls in the mobile web client. Desktop direct calls keep the chat open, and Voice Interpreter calls use the call bar.
+Accepted for direct calls in the mobile web client. Desktop direct calls keep the chat open, and work queue calls use the call bar.
 
 ## Context
 
@@ -16,6 +16,6 @@ We rejected an interactive transcript because pocket or palm contact should do n
 
 ## Consequences
 
-- Mobile direct calls share conversation rendering but intentionally suppress transcript interactions. Desktop direct calls use the composer call control and `VoiceCallBar` without replacing the transcript. The interpreter also uses the call bar on mobile.
+- Mobile direct calls share conversation rendering but intentionally suppress transcript interactions. Desktop direct calls use the composer call control and `VoiceCallBar` without replacing the transcript. Work queue calls also use the call bar on mobile.
 - Abort uses the ordinary session abort command, not the persisted voice-interrupt entry. The call ends separately.
 - The gesture cap and non-interactive transcript trade flexibility for fewer accidental actions.

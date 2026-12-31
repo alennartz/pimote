@@ -74,7 +74,7 @@ The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Open **Settings → This phone**. Choose **Servers and profiles** to switch the phone, watch and Android Auto together, or to edit, remove or add connections. Removing a server does not sign you out of the browser or delete drafts there.
-3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open session. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
+3. Tap **Call** in the work queue to speak with Manager, or start a voice call from an open session. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. If another device is on the call, tap **Move call here** to transfer it. Android Auto never takes over a call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
 4. Under **This phone**, turn on **Session alerts**. If sign-in is required, choose **Sign in** first. **Android notification settings** applies to the whole app without changing individual subscriptions. Tapping an alert opens the original server and session without changing the selection for the car or watch. If you get duplicates, turn off site notifications in Chrome and leave notifications enabled for the native app. The phone suppresses alerts for the chat you’re viewing while it’s connected. Other sessions can still notify you. Resolved alerts clear through the verified browser connection, silent pushes or a background check while alerts are visible. Android can delay background updates.
 5. If the site is offline, long-press the Pimote icon and choose **Servers** to edit a connection or open a different server. If **This phone** is missing, check site verification, the APK and the browser (Chrome 115+). If the app cannot reach Android, it won’t start a browser call. Opening the site directly in a browser still supports browser calling.
 
@@ -96,7 +96,7 @@ See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md#match-
 
 For native sign-in with **Pimote Dev**, allow `com.pimote.android.debug:/oauth/callback` on your test authentication application.
 
-For device acceptance, start a direct call from a session, check that the native call screen opens, lock the screen and check audio in both directions. Mute through the notification’s call screen, return to the session, then reload. Check that mute, elapsed time and the original call persist. Hang up from the web controls and check that the notification clears. Repeat with a Voice Interpreter call and hang up from Android.
+For device acceptance, start a direct call from a session, check that the native call screen opens, lock the screen and check audio in both directions. Mute through the notification’s call screen, return to the session, then reload. Check that mute, elapsed time and the original call persist. Hang up from the web controls and check that the notification clears. Repeat with a call from the work queue and hang up from Android.
 
 Leave unsent text in a session, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same session, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a session alert and check that it opens its own destination instead.
 
@@ -204,24 +204,24 @@ without rewriting your configuration.
 
 ### Start on the phone
 
-Open **Settings → This phone → Drive**. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Settings → This phone → Drive**. Tap **Call Work queue** to call Manager hands-free about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 
-Ask the interpreter “What needs my attention?” or “Which sessions are waiting for me?” In a direct call, try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the end-call control still works.
+Ask Manager “What needs my attention?” or “Which sessions are waiting for me?” In a direct call, try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the end-call control still works.
 
 ### Start by voice in the car
 
-Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+Tap **Call Work queue** at the top of **Pimote** to manage your work queue. Below it, local sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Teams, remote sessions, working sessions and parked sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
-| Say in car search        | Result                                                                                         |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| “Call Voice Interpreter” | Manage the work queue without choosing a session.                                              |
-| “Resume”                 | Call the selected session.                                                                     |
-| “Resume login fix”       | Call the matching open conversation by name or workspace.                                      |
-| “New in song bird”       | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
-| “Call Manager”           | Resume an open Manager session or start one.                                                   |
-| “Redial”                 | Return to the last direct drive call on this server and profile.                               |
+| Say in car search  | Result                                                                                         |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| “Call Work queue”  | Manage the work queue without choosing a session.                                              |
+| “Resume”           | Call the selected session.                                                                     |
+| “Resume login fix” | Call the matching open conversation by name or workspace.                                      |
+| “New in song bird” | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
+| “Call Manager”     | Resume an open Manager session or start one.                                                   |
+| “Redial”           | Return to the last direct drive call on this server and profile.                               |
 
 Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate workspace names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
 

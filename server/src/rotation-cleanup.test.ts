@@ -523,6 +523,19 @@ describe('archiving from session rotation', () => {
     expect(tasks.isArchived(path)).toBe(true);
   });
 
+  it('keeps Done sessions open when a feature branch holds the task tip until the default branch catches up', async () => {
+    const { path } = await create();
+    const file = await record(path, 'one', 'done', true);
+    git(path, 'commit', '--allow-empty', '-qm', 'work');
+    git(path, 'branch', 'feature');
+    await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/feature.*not merged into main/);
+    expect(metadata.isArchived(file)).toBe(false);
+    expect(live.has('one')).toBe(true);
+    git(primary, 'merge', '--ff-only', 'feature');
+    await cleanup.commit(path, await action(path));
+    expect(tasks.isArchived(path)).toBe(true);
+  });
+
   it('verifies squash evidence retained from individually archived sessions instead of trusting detached HEAD', async () => {
     const { path } = await create();
     await record(path, 'one', 'done', true);

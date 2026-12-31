@@ -5,6 +5,7 @@ import com.pimote.android.call.SessionTarget
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.DriveDestination
 import com.pimote.android.session.driveBlocker
+import com.pimote.android.session.isCallWorkspace
 import com.pimote.android.util.L
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -30,7 +31,7 @@ internal data class CallPresentation(
     val displayName: String,
     val fromCar: Boolean,
     val handsFree: Boolean,
-    val interpreter: Boolean,
+    val queue: Boolean,
     val fromWeb: Boolean,
     val id: String = UUID.randomUUID().toString(),
 ) {
@@ -55,6 +56,11 @@ internal class CallDialer(
         return true
     }
 
+    fun confirmTakeover(serverId: String, callId: String) {
+        if (projected()) return
+        control(serverId, callId) { confirmTakeover() }
+    }
+
     suspend fun placeCall(
         account: CallAccount,
         dialUri: String,
@@ -64,7 +70,7 @@ internal class CallDialer(
         isReady: () -> Boolean = { true },
     ): Boolean {
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
-            PhoneAccountRules.ParsedDial.VoiceInterpreter -> SessionTarget.VoiceInterpreter
+            PhoneAccountRules.ParsedDial.WorkQueue -> SessionTarget.WorkQueue
             is PhoneAccountRules.ParsedDial.Workspace -> SessionTarget.NewSessionInWorkspace(dial.workspacePath)
             is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
             null -> return false
@@ -72,7 +78,7 @@ internal class CallDialer(
         val snapshot = account.directory.value
         if (snapshot.voiceSupported != true) return false
         return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
-            allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession, canStart = isReady)
+            allowTakeover = allowTakeover && !fromCar && target !is SessionTarget.NewSessionInWorkspace, canStart = isReady)
     }
 
     suspend fun placeDriveCall(account: CallAccount, destination: DriveDestination, isReady: () -> Boolean): Boolean {
@@ -103,7 +109,8 @@ internal class CallDialer(
         canStart: () -> Boolean,
     ): Boolean {
         currentCoroutineContext().ensureActive()
-        if (!canStart()) return false
+        fun ready() = canStart() && account.directory.value.canCall(target)
+        if (!ready()) return false
         val admission = reserve(account, allowTakeover) ?: return false
         val connection = admission.connection
         scope.launch {
@@ -128,19 +135,29 @@ internal class CallDialer(
         }
 
         return connection.dispatch(target, startForeground) {
-            if (!canStart()) return@dispatch null
+            if (!ready()) return@dispatch null
             val inCar = fromCar || projected()
             CallPresentation(
                 account.serverId, account.directory, name, fromCar = inCar, handsFree = inCar || handsFree,
-                interpreter = target == SessionTarget.VoiceInterpreter, fromWeb = fromWeb,
+                queue = target == SessionTarget.WorkQueue, fromWeb = fromWeb,
             )
         }
     }
 }
 
+private fun CallDirectory.canCall(target: SessionTarget): Boolean = voiceSupported == true && when (target) {
+    SessionTarget.WorkQueue -> true
+    is SessionTarget.ExistingSession -> profileLoaded && openSessions.any {
+        it.sessionId == target.sessionId && !it.archived && isCallSession(it.sessionId, it.workspacePath)
+    }
+    is SessionTarget.NewSessionInWorkspace -> workspacesLoaded && !workspaceLoadFailed &&
+        target.workspacePath.isCallWorkspace() &&
+        (target.workspacePath == managerRoot || workspaces.any { it.workspacePath == target.workspacePath })
+}
+
 private fun CallDirectory.callerName(target: SessionTarget): String {
     val label = when (target) {
-        SessionTarget.VoiceInterpreter -> SessionTarget.VoiceInterpreter.NAME
+        SessionTarget.WorkQueue -> SessionTarget.WorkQueue.NAME
         is SessionTarget.NewSessionInWorkspace -> workspaceLabel(target.workspacePath)
         is SessionTarget.ExistingSession -> {
             val session = openSessions.firstOrNull { it.sessionId == target.sessionId } ?: return "Pimote"

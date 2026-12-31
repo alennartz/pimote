@@ -5,7 +5,6 @@ import type { VoiceCallSeams } from './voice-call.svelte.js';
 import { VoiceCallStore } from './voice-call.svelte.js';
 import { VoiceCallControls } from './voice-call-controls.svelte.js';
 import { connection } from './connection.svelte.js';
-import { abortSession } from './session-registry.svelte.js';
 
 // The browser seams pull in WebRTC, audio, and signalling code most sessions
 // never use. Load them behind a dynamic import; the forwarding seams keep the
@@ -21,12 +20,7 @@ function ensureSeams(): Promise<MediaSeams> {
   seamsLoading ??= import('./voice-call-seams.js')
     .then((module) => {
       const seams = module.createBrowserVoiceCallSeams({
-        onPeerReady() {
-          const { sessionId } = browserCall.state;
-          if (sessionId) {
-            browserCall.handleServerEvent({ type: 'call_ready', sessionId });
-          }
-        },
+        onPeerReady: () => void browserCall.mediaConnected(),
         onPeerFailure: () => void browserCall.mediaFailed(),
       });
       realSeams = seams;
@@ -66,8 +60,8 @@ const voiceSeams: VoiceCallSeams = {
   now: () => realSeams?.now?.() ?? Date.now(),
 };
 
-const browserCall = new VoiceCallStore({ ...voiceSeams, abortSession });
-export const voiceCallStore = new VoiceCallControls(browserCall, abortSession);
+const browserCall = new VoiceCallStore(voiceSeams);
+export const voiceCallStore = new VoiceCallControls(browserCall);
 connection.onDisconnect(() => browserCall.disconnect());
 
 /** Inbound peer audio level (0..1) for the calling-mode pulse animation.

@@ -42,10 +42,10 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `defaultTheme`                                        | string                          | `pimote/dark`                    | Theme used by profiles that do not save an override. Applies after a native config save.                                         |
 | `idleTimeout`                                         | number                          | `1800000`                        | Milliseconds before the reaper closes an idle session.                                                                           |
 | `bufferSize`                                          | number                          | `1000`                           | Events retained per session replay buffer.                                                                                       |
-| `defaultInterpreterModel`                             | string or `{provider, modelId}` | automatic                        | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the session model to pi.        |
 | `sessionDoneCriteria`                                 | nonempty string                 | see criteria above               | Replaces the session completion criteria in the root agent’s system prompt. Does not bypass archive checks.                      |
 | `recapModel`                                          | string or `{provider, modelId}` | current session model            | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the session model. |
-| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
+| `defaultVoiceModel`                                   | string or `{provider, modelId}` | current session model            | Temporary model for Pi and Agent calls, including Manager. For example, `provider/model:low`.                                    |
+| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Speechmux signalling and model endpoints.                                                                                        |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
 | `agents`                                              | object                          | none                             | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                       |
@@ -53,9 +53,9 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
 
-To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
+Leave `defaultVoiceModel` empty to keep the conversation’s model. Without a thinking suffix, the voice model uses the conversation’s effort level where supported. An unknown or unavailable model at connection time leaves the original selection in place. The retired `defaultInterpreterModel` setting is ignored.
 
-`defaultInterpreterModel` applies only to the [Voice Interpreter](sessions.md#voice-calls). A direct voice call keeps the session’s current model. Sessions started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
+To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
 
 ### Validation
 
@@ -74,21 +74,21 @@ A field with the wrong type falls back to its default. Only the cases above fail
 
 Pimote watches the native config file on disk and hot-reloads valid changes from both dashboard saves and external edits. Invalid external edits are ignored with a warning, and the last valid configuration stays active.
 
-| Field                                             | Applies                                                                                                        |
-| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `sessionDoneCriteria`                             | When Pimote creates a session runtime.                                                                         |
-| `recapModel`                                      | On the next recap request, including in open sessions.                                                         |
-| `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
-| `appName`                                         | At once for federation; on the next HTML shell or manifest request for the web app.                            |
-| `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open sessions stay open.                         |
-| `idleTimeout`                                     | At the next reaper check.                                                                                      |
-| `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
-| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
-| `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
-| `defaultInterpreterModel`                         | Applies when the Voice Interpreter runtime is next created.                                                    |
-| `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
-| `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
-| `port`, `managerRoot`                             | Only at restart.                                                                                               |
+| Field                                             | Applies                                                                                                   |
+| ------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `sessionDoneCriteria`                             | When Pimote creates a session runtime.                                                                    |
+| `recapModel`                                      | On the next recap request, including in open sessions.                                                    |
+| `settingsFiles`, `defaultTheme`                   | At once.                                                                                                  |
+| `appName`                                         | At once for federation; on the next HTML shell or manifest request for the web app.                       |
+| `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open sessions stay open.                    |
+| `idleTimeout`                                     | At the next reaper check.                                                                                 |
+| `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                            |
+| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                 |
+| `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                |
+| `defaultVoiceModel`                               | On the next call, including in open sessions.                                                             |
+| `voice`                                           | Capabilities update at once. Active calls keep their URLs; new calls use the updated URLs.                |
+| `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior). |
+| `port`, `managerRoot`                             | Only at restart.                                                                                          |
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
 

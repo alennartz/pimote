@@ -59,7 +59,7 @@ import com.pimote.android.net.WsState
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.DriveDestination
 import com.pimote.android.session.driveBlocker
-import com.pimote.android.session.driveInterpreter
+import com.pimote.android.session.driveWorkQueue
 import com.pimote.android.session.driveWorkspaces
 import com.pimote.android.session.driveSessions
 import com.pimote.android.app.AppContainer
@@ -265,7 +265,7 @@ internal fun DrivePicker(
                     val destination = review.destination
                     val blocker = status.callBlocker(review)
                     Column(verticalArrangement = Arrangement.spacedBy(space.s)) {
-                        if (destination == driveInterpreter) {
+                        if (destination == driveWorkQueue) {
                             Text("Manage your work queue by voice", style = fonts.labelMedium)
                         } else {
                             Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
@@ -294,9 +294,9 @@ internal fun DrivePicker(
                 }
             } else {
                 if (account != null && status.voiceBlocker == null) item {
-                    val choice = DriveSelection(account, driveInterpreter)
+                    val choice = DriveSelection(account, driveWorkQueue)
                     val blocker = status.callBlocker(choice)
-                    PimoteButton(SessionTarget.VoiceInterpreter.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
+                    PimoteButton(SessionTarget.WorkQueue.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
                         enabled = blocker == null, leadingIcon = painterResource(R.drawable.lu_phone_call))
                     if (blocker != null) Hint(blocker)
                     if (status.permission != null) TextButton(onClick = openPermissions) { Text("Open app permissions") }

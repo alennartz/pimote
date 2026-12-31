@@ -175,7 +175,7 @@
     </dl>
     {#if !desktop && session && !session.team}
       <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
-        {#if !session.durable && !child && serverCapabilities.voice}
+        {#if !child && serverCapabilities.voice}
           <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
         {/if}
         {@render editInstructions()}

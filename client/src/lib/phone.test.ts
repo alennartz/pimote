@@ -37,7 +37,7 @@ const state = {
     sessionId: null,
     startedAt: null,
     micMuted: false,
-    interpreter: false,
+    queue: false,
     held: false,
     systemMuted: false,
     route: null,
@@ -98,7 +98,7 @@ it('negotiates the phone channel before exposing controls and keeps call details
   tab.post({ type: 'ack', request: start.request });
   tab.post({ ...state, settings: { ...state.settings, user: 'another' } });
   await vi.waitFor(() => expect(phone.settings?.user).toBe('another'));
-  expect(phone.open('call.start', { sessionId: null })).toBe(false);
+  expect(phone.open('call.start', { queue: true })).toBe(false);
   expect(phone.send('call.end', { id: 'other' })).toBe(false);
   vi.useFakeTimers();
   expect(phone.open('settings.servers')).toBe(true);

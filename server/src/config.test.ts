@@ -31,59 +31,11 @@ it('accepts session completion criteria and rejects unusable overrides', () => {
   }
 });
 
-describe('loadConfig — voice model references', () => {
-  beforeEach(() => {
-    fs.readFile.mockReset();
-  });
-
-  it.each(['', 'provider/custom model', 'provider/model:low'])('preserves the interpreter reference %j verbatim', async (value) => {
-    fs.readFile.mockResolvedValue(configJson({ defaultInterpreterModel: value }));
-
-    await expect(loadConfig()).resolves.toMatchObject({
-      defaultInterpreterModel: value,
-    });
-  });
-
-  it('normalizes an object interpreter reference to a provider/model slug', async () => {
-    fs.readFile.mockResolvedValue(configJson({ defaultInterpreterModel: { provider: 'anthropic', modelId: 'claude-sonnet-4-5' } }));
-
-    await expect(loadConfig()).resolves.toMatchObject({
-      defaultInterpreterModel: 'anthropic/claude-sonnet-4-5',
-    });
-  });
-
-  it('ignores the retired worker model setting in existing configurations', async () => {
-    fs.readFile.mockResolvedValue(configJson({ defaultWorkerModel: 'custom/worker' }));
-
-    expect(await loadConfig()).not.toHaveProperty('defaultWorkerModel');
-  });
-
-  it('leaves a missing interpreter reference undefined', async () => {
-    fs.readFile.mockResolvedValue(configJson({}));
-
-    await expect(loadConfig()).resolves.toMatchObject({
-      defaultInterpreterModel: undefined,
-    });
-  });
-
-  it.each([
-    ['null', null],
-    ['an array', ['anthropic', 'claude-sonnet-4-5']],
-    ['an empty object', {}],
-    ['a missing provider', { modelId: 'claude-sonnet-4-5' }],
-    ['a missing model ID', { provider: 'anthropic' }],
-    ['an empty provider', { provider: '', modelId: 'claude-sonnet-4-5' }],
-    ['an empty model ID', { provider: 'anthropic', modelId: '' }],
-    ['a non-string provider', { provider: 7, modelId: 'claude-sonnet-4-5' }],
-    ['a non-string model ID', { provider: 'anthropic', modelId: 7 }],
-    ['a number', 7],
-  ])('maps %s to an absent interpreter model', async (_label, value) => {
-    fs.readFile.mockResolvedValue(configJson({ defaultInterpreterModel: value }));
-
-    await expect(loadConfig()).resolves.toMatchObject({
-      defaultInterpreterModel: undefined,
-    });
-  });
+it('ignores retired voice model settings in existing configurations', async () => {
+  fs.readFile.mockResolvedValue(configJson({ defaultWorkerModel: 'custom/worker', defaultInterpreterModel: 'custom/interpreter' }));
+  const config = await loadConfig();
+  expect(config).not.toHaveProperty('defaultWorkerModel');
+  expect(config).not.toHaveProperty('defaultInterpreterModel');
 });
 
 describe('ensureVapidKeys', () => {

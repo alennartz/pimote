@@ -2,6 +2,7 @@ package com.pimote.android.net
 
 import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
+import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.ListWorkspacesCommand
 import com.pimote.android.protocol.GetRotationCommand
@@ -9,7 +10,6 @@ import com.pimote.android.protocol.GetUiThemeCommand
 import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListUsersCommand
 import com.pimote.android.protocol.OpenSessionCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.PimoteEventSerializer
@@ -424,8 +424,8 @@ class WsClientImpl(
     private fun encodeCommand(command: PimoteCommand): String = when (command) {
         is CallAbortCommand -> json.encodeToString(CallAbortCommand.serializer(), command)
         is CallBindCommand -> json.encodeToString(CallBindCommand.serializer(), command)
+        is CallConnectedCommand -> json.encodeToString(CallConnectedCommand.serializer(), command)
         is CallEndCommand -> json.encodeToString(CallEndCommand.serializer(), command)
-        is OpenVoiceInterpreterCommand -> json.encodeToString(OpenVoiceInterpreterCommand.serializer(), command)
         is OpenSessionCommand -> json.encodeToString(OpenSessionCommand.serializer(), command)
         is ListWorkspacesCommand -> json.encodeToString(ListWorkspacesCommand.serializer(), command)
         is ListUsersCommand -> json.encodeToString(ListUsersCommand.serializer(), command)

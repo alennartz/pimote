@@ -99,9 +99,9 @@ const commandTypeList = [
   'kill_conflicting_processes',
   'kill_conflicting_sessions',
   'extension_ui_response',
-  'open_voice_interpreter',
   'call_abort',
   'call_bind',
+  'call_connected',
   'call_end',
   'login_list',
   'login_begin',
@@ -255,6 +255,9 @@ interface PimoteEnvelopeFields {
   error?: unknown;
   type?: unknown;
   sessionId?: unknown;
+  queue?: unknown;
+  force?: unknown;
+  bindId?: unknown;
   historyId?: unknown;
   workspacePath?: unknown;
   sessionName?: unknown;
@@ -276,6 +279,10 @@ function isCommandType(value: unknown): value is PimoteCommand['type'] {
 
 function isEventType(value: unknown): value is PimoteEvent['type'] {
   return typeof value === 'string' && eventTypes.has(value);
+}
+
+function isNonemptyId(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() !== '';
 }
 
 function isLauncherContext(value: unknown): boolean {
@@ -307,6 +314,11 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
+    (value.type !== 'call_connected' || (isNonemptyId(value.id) && isNonemptyId(value.sessionId) && isNonemptyId(value.bindId))) &&
+    (value.type !== 'call_bind' ||
+      (isNonemptyId(value.id) &&
+        (value.force === undefined || typeof value.force === 'boolean') &&
+        (value.queue === true ? value.sessionId === undefined : (value.queue === undefined || value.queue === false) && isNonemptyId(value.sessionId)))) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.sessionId === undefined || typeof value.sessionId === 'string')
   );
@@ -328,6 +340,9 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
     return false;
   }
   if (value.sessionId !== undefined && typeof value.sessionId !== 'string') {
+    return false;
+  }
+  if (value.type === 'call_ended' && (!isNonemptyId(value.sessionId) || (value.bindId !== undefined && !isNonemptyId(value.bindId)))) {
     return false;
   }
   if (value.cursor !== undefined && (typeof value.cursor !== 'number' || !Number.isFinite(value.cursor))) {

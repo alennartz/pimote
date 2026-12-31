@@ -4,6 +4,7 @@ import com.pimote.android.net.TypedResponse
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallBindResponseData
+import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
@@ -18,6 +19,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -146,7 +148,7 @@ class CallControllerTest {
     // bind failures
 
     @Test
-    fun `call_bind_failed_owned retries once with force=true`() = runTest {
+    fun `an occupied direct call retries only after handset confirmation`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
@@ -160,6 +162,10 @@ class CallControllerTest {
         ws.respondNext(
             TypedResponse<CallBindResponseData>(first.id, success = false, data = null, error = CallBindErrorCodes.OWNED),
         )
+        runCurrent()
+        assertEquals(CallState.Binding("S1", awaitingTakeover = true), cc.state.value)
+        assertEquals(listOf(first), ws.sent)
+        cc.confirmTakeover()
         advanceUntilIdle()
 
         val retry = ws.sent.last { it is CallBindCommand } as CallBindCommand
@@ -172,6 +178,49 @@ class CallControllerTest {
         ws.emit(CallReadyEvent("S1"))
         advanceUntilIdle()
         assertTrue(cc.state.value is CallState.Active)
+    }
+
+    @Test
+    fun `leaving takeover unanswered never moves the call`() = runTest {
+        val ws = FakeWsClient()
+        val cc = newController(ws, FakeSpeechmuxPeer(), TestScope(StandardTestDispatcher(testScheduler)))
+        cc.startOutgoing(SessionTarget.WorkQueue, FakeCallConnection())
+        runCurrent()
+        val first = ws.sent.single()
+        ws.respondNext(TypedResponse<CallBindResponseData>(first.id, false, null, CallBindErrorCodes.OWNED))
+        advanceUntilIdle()
+        assertEquals(CallState.Ended(null, CallEndReason.IN_USE), cc.state.value)
+        cc.confirmTakeover()
+        runCurrent()
+        assertEquals(listOf(first), ws.sent)
+    }
+
+    @Test
+    fun `explicit queue takeover retries the same target and releases the successful bind`() = runTest {
+        val ws = FakeWsClient()
+        val peer = FakeSpeechmuxPeer()
+        val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
+        cc.startOutgoing(SessionTarget.WorkQueue, FakeCallConnection())
+        advanceUntilIdle()
+        val first = ws.sent.single() as CallBindCommand
+        ws.respondNext(TypedResponse<CallBindResponseData>(first.id, false, null, CallBindErrorCodes.OWNED))
+        runCurrent()
+        cc.confirmTakeover()
+        advanceUntilIdle()
+        val retry = ws.sent.last() as CallBindCommand
+        assertEquals(true, retry.queue)
+        assertEquals(null, retry.sessionId)
+        assertEquals(true, retry.force)
+        ws.respondNext(TypedResponse(retry.id, true, CallBindResponseData("manager", "wss://test"), null))
+        advanceUntilIdle()
+        val connected = ws.sent.filterIsInstance<CallConnectedCommand>().single()
+        assertEquals("manager", connected.sessionId)
+        assertEquals(retry.id, connected.bindId)
+        cc.endCurrentCall()
+        advanceUntilIdle()
+        val end = ws.sent.last() as CallEndCommand
+        assertEquals("manager", end.sessionId)
+        assertEquals(retry.id, end.bindId)
     }
 
     @Test
@@ -340,6 +389,8 @@ class CallControllerTest {
         ws.respondNext(
             TypedResponse<CallBindResponseData>(first.id, success = false, data = null, error = CallBindErrorCodes.OWNED),
         )
+        runCurrent()
+        cc.confirmTakeover()
         advanceUntilIdle()
         val retry = ws.sent.last { it is CallBindCommand } as CallBindCommand
         assertEquals(true, retry.force)

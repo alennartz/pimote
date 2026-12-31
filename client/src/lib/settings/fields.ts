@@ -107,15 +107,9 @@ const pimote: Array<Section> = [
     title: 'Voice',
     icon: AudioLines,
     fields: [
-      {
-        type: 'modelRef',
-        key: 'defaultInterpreterModel',
-        label: 'Queue call model',
-        hint: 'Used for calls about your work queue. Direct calls keep the session model. Accepts provider/model:level.',
-        placeholder: 'Automatic',
-      },
+      { type: 'modelRef', key: 'defaultVoiceModel', label: 'Voice model', hint: 'Only during calls. Append :level to set thinking effort.', placeholder: 'Session model' },
       text('voice.speechmuxSignalUrl', 'Signalling URL', 'Public WebSocket endpoint for voice calls.', 'wss://…'),
-      text('voice.speechmuxLlmWsUrl', 'Voice model URL', 'Internal WebSocket endpoint for the language model.', 'ws://…'),
+      text('voice.speechmuxLlmWsUrl', 'Speechmux URL', 'Internal WebSocket endpoint for the Speechmux LLM protocol.', 'ws://…'),
     ],
   },
   {

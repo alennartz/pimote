@@ -3,6 +3,7 @@ package com.pimote.android.call
 import com.pimote.android.net.TypedResponse
 import com.pimote.android.net.WsClient
 import com.pimote.android.net.WsState
+import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.telephony.CallConnection
@@ -32,6 +33,7 @@ class FakeWsClient : WsClient {
 
     /** Every command the controller sent (request + send), in order. */
     val sent = mutableListOf<PimoteCommand>()
+    var rejectConnection = false
 
     /**
      * Pending request continuations keyed by the position they appeared in
@@ -46,6 +48,9 @@ class FakeWsClient : WsClient {
         timeoutMillis: Long,
     ): TypedResponse<T> {
         sent.add(command)
+        if (command is CallConnectedCommand) {
+            return TypedResponse(command.id, !rejectConnection, null, "not_call_holder".takeIf { rejectConnection })
+        }
         val def = CompletableDeferred<TypedResponse<*>>()
         pending.addLast(def)
         return def.await() as TypedResponse<T>

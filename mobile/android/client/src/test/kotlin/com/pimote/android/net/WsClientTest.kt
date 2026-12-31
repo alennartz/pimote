@@ -2,9 +2,8 @@ package com.pimote.android.net
 
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
+import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallReadyEvent
-import com.pimote.android.protocol.OpenVoiceInterpreterCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.protocol.PimoteEvent
 import com.pimote.android.protocol.UserSessionsChangedEvent
 import com.pimote.android.theme.UiTheme
@@ -25,6 +24,7 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.serialization.builtins.serializer
 import kotlinx.serialization.json.Json
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -109,7 +109,8 @@ class WsClientTest {
         advanceUntilIdle()
 
         // The command went out on the wire with id=R1.
-        assertTrue(conn.sent.any { it.contains("\"id\":\"R1\"") && it.contains("\"call_bind\"") })
+        assertEquals(Json.parseToJsonElement("""{"type":"call_bind","id":"R1","sessionId":"S"}"""),
+            Json.parseToJsonElement(conn.sent.single()))
 
         // Server responds.
         conn.emit(
@@ -125,7 +126,7 @@ class WsClientTest {
     }
 
     @Test
-    fun `opening the interpreter requires no workspace or attached session`() = runTest {
+    fun `binding the work queue omits sessionId and returns the Manager and signaling endpoint`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()
         val client = WsClientImpl(transport, FakeNetworkMonitor().apply { emit(true) }, backgroundScope)
@@ -134,13 +135,19 @@ class WsClientTest {
         conn.emit(WsTransport.Event.Open)
         runCurrent()
         val opening = async {
-            client.request(OpenVoiceInterpreterCommand("open"), OpenVoiceInterpreterResponseData.serializer())
+            client.request(CallBindCommand("bind", queue = true), CallBindResponseData.serializer())
         }
         runCurrent()
-        assertEquals(Json.parseToJsonElement("""{"type":"open_voice_interpreter","id":"open"}"""),
+        assertEquals(Json.parseToJsonElement("""{"type":"call_bind","id":"bind","queue":true}"""),
             Json.parseToJsonElement(conn.sent.single()))
-        conn.emit(WsTransport.Event.TextMessage("""{"id":"open","success":true,"data":{"sessionId":"private"}}"""))
-        assertEquals("private", opening.await().data?.sessionId)
+        conn.emit(WsTransport.Event.TextMessage("""{"id":"bind","success":true,"data":{"sessionId":"manager","webrtcSignalUrl":"wss://test"}}"""))
+        assertEquals(CallBindResponseData("manager", "wss://test"), opening.await().data)
+        val confirmation = async { client.request(CallConnectedCommand("rtc", "manager", "bind"), Unit.serializer()) }
+        runCurrent()
+        assertEquals(Json.parseToJsonElement("""{"type":"call_connected","id":"rtc","sessionId":"manager","bindId":"bind"}"""),
+            Json.parseToJsonElement(conn.sent.last()))
+        conn.emit(WsTransport.Event.TextMessage("""{"id":"rtc","success":true}"""))
+        assertTrue(confirmation.await().success)
     }
 
     @Test

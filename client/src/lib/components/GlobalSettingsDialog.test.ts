@@ -267,6 +267,8 @@ describe('Settings dialog rendering', () => {
     control('Check for updates').click();
     await fill('Search settings', 'speechmuxSignalUrl');
     await fill('Signalling URL', 'wss://example.org');
+    await fill('Search settings', 'defaultVoiceModel');
+    await fill('Voice model', 'local/v1:low');
     await fill('Search settings', '');
     button('Edit advanced settings in JSON').click();
     await tick();
@@ -277,6 +279,7 @@ describe('Settings dialog rendering', () => {
       ...JSON.parse(original),
       defaultTheme: 'pimote/light',
       updateCheck: false,
+      defaultVoiceModel: 'local/v1:low',
       voice: { custom: true, speechmuxSignalUrl: 'wss://example.org' },
     });
     store.edit('/pimote.json', draft.replace('/repos', '/new'));

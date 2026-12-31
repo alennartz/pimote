@@ -59,13 +59,14 @@ For manual cleanup in the workspace tree, choose **… → Mark ready for cleanu
 In the **Cleanup** filter, use the trash icon for one task or **Clean up all** for a group under the same primary. Check the named worktrees before confirming. Pimote never forces removal. It skips unsafe tasks and reports why:
 
 - Close active sessions and observers. Replaced links or checkouts, uncommitted changes, and non-ignored untracked files block removal. Archiving deletes Git-ignored files in dedicated checkouts. Back up any you need first.
-- A dedicated checkout’s tip is safe if any local or remote-tracking branch contains it. For a squash merge, supply the **squash commit itself**, not the latest branch tip. Pimote checks that a branch contains it and uses Git to simulate merging the task into that commit’s parent. The merge must be conflict-free and reproduce the squash commit’s tree exactly. Unrelated branch changes before or after the squash are fine.
+- Pimote checks whether each dedicated checkout’s tip has landed on its repository’s default branch. For a squash merge, supply the **squash commit itself**, not the latest branch tip. Pimote checks that the default branch contains it and uses Git to simulate merging the task into that commit’s parent. The merge must be conflict-free and reproduce the squash commit’s tree exactly. Unrelated branch changes before or after the squash are fine.
 
-If every final commit is on a branch or has a verified squash, **Archive entire task** and **Cleanup** proceed without adding Git refs. Earlier commits left behind by a rebase, amend or reset may become unrecoverable, even if they contained other work.
+If every final commit is on its default branch or has a verified squash there, **Archive entire task** and **Cleanup** proceed without adding Git refs. Earlier commits left behind by a rebase, amend or reset may become unrecoverable, even if they contained other work.
 
-If a final commit is unpublished, review each repository’s Git status. **Refresh Git status** rechecks local branches and remote-tracking refs without fetching. You can cancel to keep working, or:
+If any final commit hasn’t landed, review each repository’s Git status. **Refresh Git status** rechecks local branches and remote-tracking refs without fetching. You can cancel to keep working, or:
 
-- **Fast-forward** updates the branch currently checked out in that repository’s primary and its files to the task commit. It requires a clean primary and a direct fast-forward. It does not push or archive. After the last unpublished commit lands, choose **Archive task**.
+- **Fast-forward** updates the branch currently checked out in that repository’s primary and its files to the task commit. It requires a clean primary and a direct fast-forward. It does not push or archive. After the last commit lands, choose **Archive task**.
+- **Archive without merging** leaves unmerged commits on their existing branches. This option is available when every unmerged tip is on a local or remote-tracking branch.
 - **Add Git refs and archive** adds local Git references under `refs/pimote/archived/<task-id>/` in each affected repository to keep unpublished final commits and their abandoned history recoverable. It does not merge, push or create a branch.
 - **Archive without new Git refs** requires confirmation. Unpublished commits may become unrecoverable after Git garbage collection.
 

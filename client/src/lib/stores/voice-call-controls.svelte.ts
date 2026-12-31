@@ -1,3 +1,4 @@
+import type { CallTarget } from '@pimote/shared';
 import { phone } from '#lib/phone.svelte.js';
 import { userIdentity } from './user-identity.svelte.js';
 import type { VoiceCallState, VoiceCallStore } from './voice-call.svelte.js';
@@ -5,30 +6,28 @@ import type { VoiceCallState, VoiceCallStore } from './voice-call.svelte.js';
 /** The browser and Android are separate call holders. Only the holder's
  * snapshots drive the controls, even if the phone connects mid-call. */
 export class VoiceCallControls {
-  constructor(
-    private readonly browser: VoiceCallStore,
-    private readonly abortSession: (sessionId: string) => Promise<void>,
-  ) {}
+  constructor(private readonly browser: VoiceCallStore) {}
 
   private profileMatches = $derived(phone.settings?.user === userIdentity.connectionName);
   readonly phoneCall = $derived.by(() => (this.browser.state.phase === 'idle' && phone.connected && this.profileMatches ? phone.call : null));
   state: VoiceCallState = $derived.by(() => this.phoneCall ?? this.browser.state);
+  readonly takeOver = $derived.by(() => (!phone.connected && !phone.requiresNativeCall ? this.browser.takeOver : undefined));
 
   startCall(sessionId: string): Promise<void> {
-    return this.start(sessionId);
+    return this.start({ sessionId });
   }
 
-  startInterpreterCall(): Promise<void> {
-    return this.start(null);
+  startQueueCall(): Promise<void> {
+    return this.start({ queue: true });
   }
 
-  private async start(sessionId: string | null): Promise<void> {
+  private async start(target: CallTarget): Promise<void> {
     if (!phone.connected) {
       if (phone.requiresNativeCall) {
         this.state = { ...this.state, lastError: 'phone_unreachable' };
         return;
       }
-      return sessionId === null ? this.browser.startInterpreterCall() : this.browser.startCall(sessionId);
+      return target.queue ? this.browser.startQueueCall() : this.browser.startCall(target.sessionId);
     }
     if (this.state.phase !== 'idle') {
       throw new Error('voice_call_already_in_progress');
@@ -43,7 +42,7 @@ export class VoiceCallControls {
     }
     // Opening Android must happen inside the user gesture. Never fall back
     // to a second microphone or bind when the launch fails.
-    const opened = phone.open('call.start', { sessionId });
+    const opened = phone.open('call.start', target);
     this.state = { ...this.state, lastError: opened ? null : 'phone_unreachable' };
   }
 
@@ -51,6 +50,7 @@ export class VoiceCallControls {
     if ((phone.connected || phone.requiresNativeCall) && this.browser.state.phase === 'idle') {
       this.state = { ...this.state, lastError: null };
     } else {
+      this.browser.takeOver = undefined;
       this.browser.state.lastError = null;
     }
   }
@@ -100,18 +100,6 @@ export class VoiceCallControls {
       return;
     }
     this.dismissError();
-    if (call.interpreter) {
-      this.send('call.abort');
-    } else if (call.sessionId) {
-      // Direct abort recovers queued drafts in this tab; only the interpreter
-      // needs the private holder's socket.
-      try {
-        await this.abortSession(call.sessionId);
-      } catch {
-        if (this.phoneCall?.id === call.id) {
-          this.state = { ...this.state, lastError: 'call_abort_failed' };
-        }
-      }
-    }
+    this.send('call.abort');
   }
 }

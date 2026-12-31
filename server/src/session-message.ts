@@ -9,7 +9,6 @@ import { matchesSessionFile } from './session-file.js';
 import { isAgentSessionId } from './agents/id.js';
 import type { SessionIdentity, ToolRegistry } from './manager/registry.js';
 import type { PimoteSessionManager } from './session-manager.js';
-import type { SessionSurface } from './session-surface.js';
 import type { SessionRecordLocation } from './session-records.js';
 import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
@@ -21,7 +20,11 @@ Your normal responses are visible to the user, not the sending agent. To reply t
 `;
 }
 
-type MessageScope = 'server' | 'queue';
+interface QueueScope {
+  active: () => boolean;
+  includes: (id: string) => boolean;
+  peers?: QueuePeers;
+}
 
 export function piSessionSender(root: SessionIdentity, workspacePath: string): SessionMessageDetails {
   return { sessionId: root.getSessionId(), sessionName: root.getSessionName(), workspacePath };
@@ -37,15 +40,6 @@ type Remote = (origin: string, request: Dispatch) => Promise<Reply>;
 export class SessionDelivery {
   private remote?: Remote;
   conversations?: Conversations;
-  private readonly privateRecipients = new Map<
-    string,
-    {
-      recipient: Pick<SessionSurface, 'receiveSessionMessage'>;
-      includes: (id: string) => boolean;
-      peers?: QueuePeers;
-      signal: AbortSignal;
-    }
-  >();
 
   constructor(
     private readonly serverId: string,
@@ -59,28 +53,22 @@ export class SessionDelivery {
     this.remote = remote;
   }
 
-  /** Private calls can exchange messages with the caller's open roots without becoming public slots. */
-  connectPrivateRoot(id: string, recipient: Pick<SessionSurface, 'receiveSessionMessage'>, includes: (id: string) => boolean, peers?: QueuePeers) {
-    const controller = new AbortController();
-    this.privateRecipients.set(id, { recipient, includes, peers, signal: controller.signal });
-    return () => {
-      controller.abort();
-      this.privateRecipients.delete(id);
-    };
-  }
-
   private sender({ sessionId, sessionName, workspacePath }: SessionMessageDetails): SessionMessageDetails {
     const id = localSessionId(this.serverId, sessionId);
     return { sessionId: qualifyId(this.serverId, id), sessionName, workspacePath };
   }
 
-  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, scope: MessageScope = 'server') {
+  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, resolveScope?: () => QueueScope | undefined) {
+    const scope = resolveScope?.();
     const result = await this.sendFrom(piSessionSender(root, workspacePath), recipient, message, scope);
-    await this.onSent?.(root, result.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    // Pi has no scope resolver. A Manager without a subscription at dispatch must never credit a later subscriber.
+    if (!resolveScope || scope?.active()) {
+      await this.onSent?.(root, result.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    }
     return result;
   }
 
-  async sendFrom(local: SessionMessageDetails, recipient: string, message: string, scope: MessageScope = 'server') {
+  async sendFrom(local: SessionMessageDetails, recipient: string, message: string, scope?: QueueScope) {
     const sender = this.sender(local);
     const target = recipient.trim();
     if (!message.trim() || !target) {
@@ -93,26 +81,20 @@ export class SessionDelivery {
     }
     const request = { type: 'sendMessage' as const, sessionId, sender, message };
     let data: unknown;
-    if (scope === 'server' && origin === this.serverId && isTeamSessionId(sessionId)) {
+    if (!scope && origin === this.serverId && isTeamSessionId(sessionId)) {
       if (!this.conversations) {
         throw new Error('Team unavailable');
       }
       await this.conversations.postAsAgent(localSessionId(origin, sessionId), localSessionId(this.serverId, sender.sessionId), message);
       return { sessionId, outcome: 'posted' as const };
     }
-    if (scope === 'server') {
+    if (!scope) {
       data = await this.dispatch(origin, request);
+    } else if (origin === this.serverId) {
+      const id = localSessionId(origin, target);
+      data = this.unwrap(await this.receive(request, () => scope.includes(id)));
     } else {
-      const call = this.privateRecipients.get(localSessionId(this.serverId, sender.sessionId));
-      if (!call) {
-        throw new Error('No active interpreter call.');
-      }
-      if (origin === this.serverId) {
-        const id = localSessionId(origin, target);
-        data = this.unwrap(await this.receive(request, () => !call.signal.aborted && call.includes(id)));
-      } else {
-        data = this.unwrap(await call.peers?.request(origin, { type: 'message', sessionId, message }));
-      }
+      data = this.unwrap(await scope.peers?.request(origin, { type: 'message', sessionId, message }));
     }
     if (!data || typeof data !== 'object' || !('outcome' in data) || (data.outcome !== 'started' && data.outcome !== 'queued')) {
       throw new Error('Missing session message acknowledgement');
@@ -160,17 +142,6 @@ export class SessionDelivery {
       if (allowed && !allowed()) {
         return { success: false, error: 'Session unavailable.' };
       }
-      const call = this.privateRecipients.get(id);
-      if (call) {
-        const origin = originOf(sender.sessionId);
-        const remote = origin && origin !== this.serverId;
-        const member = remote ? await call.peers?.request(origin, { type: 'member', sessionId: sender.sessionId }) : undefined;
-        if (remote ? !member?.success || member.data !== true : !call.includes(localSessionId(this.serverId, sender.sessionId))) {
-          return { success: false, error: 'Session unavailable.' };
-        }
-        const outcome = await call.recipient.receiveSessionMessage(sender, message, call.signal);
-        return { success: true, data: { outcome } };
-      }
       if (isAgentSessionId(id)) {
         let agent = sessions.getAgent(id);
         if (!agent) {
@@ -215,7 +186,7 @@ export class SessionDelivery {
   }
 }
 
-export function createSessionMessageExtension(root: SessionIdentity, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server') {
+export function createSessionMessageExtension(root: SessionIdentity, workspacePath: string, delivery: SessionDelivery, scope?: () => QueueScope | undefined) {
   return (pi: ToolRegistry) => {
     pi.registerTool({
       name: 'pimote_send_message',
@@ -225,11 +196,9 @@ export function createSessionMessageExtension(root: SessionIdentity, workspacePa
       promptSnippet: 'Message another root session by its known ID.',
       promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
       description:
-        scope === 'queue'
-          ? 'Sends text to another open session in the caller’s work queue, including federated sessions where messaging is allowed. Returns sessionId and outcome (started or queued), not the reply.'
-          : 'Sends text with your identity to another session, reopening it unless archived, or posts to a local Team you belong to. Returns sessionId and outcome: started, queued or posted; only @mentions wake Team members.',
+        'Sends text with your identity to another session or posts to a local Team you belong to. When following a work queue, use open sessions in that queue. Returns sessionId and outcome: started, queued or posted; only @mentions wake Team members.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s queue.' : 'ID of another root session, local or federated.' }),
+        sessionId: str({ minLength: 1, description: 'ID of another root session, local or federated.' }),
         message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
       }),
       outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued', 'posted']) }),

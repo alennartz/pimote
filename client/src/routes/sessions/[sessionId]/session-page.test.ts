@@ -84,7 +84,7 @@ it.each(['desktop', 'mobile'])('minimizes the %s editor to read the conversation
   }
 });
 
-it('keeps the desktop conversation in place while the composer mic starts and ends a call', async () => {
+it.each(['coding', 'Agent'])('keeps the desktop %s chat in place while the composer mic starts and ends a direct call', async (kind) => {
   vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
   const idle = voiceCallStore.state;
   const start = vi.spyOn(voiceCallStore, 'startCall').mockImplementation(async (sessionId) => {
@@ -95,6 +95,9 @@ it('keeps the desktop conversation in place while the composer mic starts and en
   });
   sessionRegistry.addSession('root', '/work/app', 'app');
   sessionRegistry.switchTo('root');
+  if (kind === 'Agent') {
+    sessionRegistry.updateMeta('root', { durable: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
+  }
   const page = mount(SessionPage, { target: document.body });
   try {
     await tick();

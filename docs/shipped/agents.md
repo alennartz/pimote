@@ -2,6 +2,8 @@
 
 Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home. Select an Agent to open its direct chat, or a Team to open its board. To bring someone into a coding session instead, mention them right in the chat. The directory and mention picker are local to the server you're using.
 
+You can [call an Agent](sessions.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
+
 ## Who replies?
 
 Type `@` or choose **Mention a person or Agent** and search by name or handle. In a coding session or direct chat you can mention any local user. In a coding session the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.

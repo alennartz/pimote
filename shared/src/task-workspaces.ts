@@ -83,6 +83,7 @@ export interface TaskGitStatus {
   behind: number;
   blocked?: string;
   containedBy?: string;
+  unmergedInto?: string;
   squash?: string;
   unverifiedSquash?: string;
   abandoned: Array<string>;

@@ -148,7 +148,8 @@ class CallForegroundService : Service() {
 
 fun callNotificationStatusText(state: CallState): String = when (state) {
     is CallState.Dialing -> "Calling…"
-    is CallState.Binding, is CallState.Negotiating -> "Connecting…"
+    is CallState.Binding -> if (state.awaitingTakeover) "In a call on another device" else "Connecting…"
+    is CallState.Negotiating -> "Connecting…"
     is CallState.Active -> "Voice call"
     is CallState.Ended -> "Call ended"
     CallState.Idle -> "Voice call"

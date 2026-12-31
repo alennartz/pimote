@@ -77,18 +77,20 @@
     {@const token = review.token}
     <ul class="divide-y rounded-lg border">
       {#each review.checkouts as row (row.name)}
-        {@const safe = row.containedBy || row.squash}
+        {@const mergedTip = row.squash || (row.containedBy && !row.unmergedInto)}
         <li class="space-y-1.5 p-3">
           <div class="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
             <strong class="font-semibold">{row.name}</strong>
-            {#if safe}
+            {#if row.unmergedInto}
+              <span class="text-status-reconnecting font-medium">On {row.containedBy}, not merged into {row.unmergedInto}</span>
+            {:else if mergedTip}
               <span class="inline-flex items-center gap-1"><Check class="size-4" />{row.squash ? `Verified squash ${short(row.squash)}` : `On ${row.containedBy}`}</span>
             {:else}
               <span class="text-status-reconnecting font-medium">Not on a branch</span>
             {/if}
           </div>
           <p class="line-clamp-2"><span class="text-muted-foreground">Task</span> <code title={row.head}>{short(row.head)}</code> {row.subject}</p>
-          {#if !safe}
+          {#if !mergedTip}
             <p><span class="text-muted-foreground">Primary</span> {row.branch ?? 'Detached'} <code title={row.primary}>{short(row.primary)}</code></p>
             <p>Task is {row.ahead} ahead, {row.behind} behind.</p>
             {#if row.blocked}<p class="text-status-reconnecting">Primary: {row.blocked}</p>{/if}
@@ -98,6 +100,8 @@
             {/if}
             {#if !row.branch}
               <p>Check out a branch in the primary to fast-forward.</p>
+            {:else if row.unmergedInto && row.branch !== row.unmergedInto}
+              <p>Merge into {row.unmergedInto} manually, then refresh.</p>
             {:else if row.behind}
               <p>Histories diverged. Rebase or merge manually, then refresh.</p>
             {:else if row.ahead && !row.blocked}
@@ -113,6 +117,8 @@
     </p>
     {#if !token}
       <Button class="h-11 w-full" onclick={() => onConfirm({})}>Archive task</Button>
+    {:else if review.checkouts.every((row) => row.containedBy || row.squash)}
+      <Button class="h-11 w-full" onclick={() => onConfirm({ preserveToken: token })}>Archive without merging</Button>
     {:else if discard}
       <p role="alert">Without new Git refs, Git may permanently delete unpublished commits during garbage collection. You may not be able to restore this task.</p>
       <div class="flex flex-wrap gap-2">

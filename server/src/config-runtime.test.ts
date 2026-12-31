@@ -141,7 +141,6 @@ describe('Native config runtime', () => {
       appName: 'NewName',
       defaultTheme: 'pimote/dark',
       settingsFiles: ['extra.md'],
-      defaultInterpreterModel: 'voice/model',
       idleTimeout: 2000,
       bufferSize: 200,
       updateCheck: false,
@@ -158,7 +157,6 @@ describe('Native config runtime', () => {
       'appName',
       'defaultTheme',
       'settingsFiles',
-      'defaultInterpreterModel',
       'idleTimeout',
       'bufferSize',
       'updateCheck',
@@ -174,16 +172,16 @@ describe('Native config runtime', () => {
     expect(applied.managerRoot).toBe(original.managerRoot);
   });
 
-  it('applies and clears the recap model override on a Settings save', async () => {
+  it.each(['recapModel', 'defaultVoiceModel'] as const)('applies and clears %s on a Settings save', async (key) => {
     const config = runtime();
-    await config.putFile(path, JSON.stringify({ ...initial, recapModel: { provider: 'catalog', modelId: 'org/small' } }));
-    expect(config.snapshot().recapModel).toBe('catalog/org/small');
+    await config.putFile(path, JSON.stringify({ ...initial, [key]: { provider: 'catalog', modelId: 'org/small' } }));
+    expect(config.snapshot()[key]).toBe('catalog/org/small');
 
-    await config.putFile(path, JSON.stringify({ ...initial, recapModel: 'catalog/other' }));
-    expect(config.snapshot().recapModel).toBe('catalog/other');
+    await config.putFile(path, JSON.stringify({ ...initial, [key]: '  catalog/other:low ' }));
+    expect(config.snapshot()[key]).toBe('catalog/other:low');
 
     await config.putFile(path, JSON.stringify(initial));
-    expect(config.snapshot().recapModel).toBeUndefined();
+    expect(config.snapshot()[key]).toBeUndefined();
   });
 
   it('keeps active VAPID keys when a reload omits one or both keys', async () => {
@@ -266,23 +264,10 @@ describe('Native config runtime', () => {
     expect(closed).toBe(true);
   });
 
-  it('supplies new consumer policies without changing captured session, voice, or buffer policies', async () => {
+  it('supplies new buffer and idle policies without changing captured values', async () => {
     const config = runtime();
-    const voicePolicy = () => {
-      const value = config.snapshot();
-      return { interpreter: value.defaultInterpreterModel };
-    };
-    const existingVoice = voicePolicy();
     const existingBufferSize = config.snapshot().bufferSize;
-    const next = {
-      ...initial,
-      defaultInterpreterModel: 'new-interpreter',
-      bufferSize: 200,
-      idleTimeout: 2000,
-    };
-    await config.putFile(path, JSON.stringify(next));
-    expect(voicePolicy()).toEqual({ interpreter: 'new-interpreter' });
-    expect(existingVoice).toEqual({ interpreter: undefined });
+    await config.putFile(path, JSON.stringify({ ...initial, bufferSize: 200, idleTimeout: 2000 }));
     expect(config.snapshot().bufferSize).toBe(200);
     expect(existingBufferSize).toBe(100);
     const idleAt = 1500;

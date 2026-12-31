@@ -181,6 +181,14 @@ class SpeechmuxPeerImpl(
     private val signalConnected = kotlinx.coroutines.CompletableDeferred<Unit>()
     private val connectedDeferred = kotlinx.coroutines.CompletableDeferred<Unit>()
 
+    private fun fail(reason: String) {
+        if (closed.get()) return
+        _state.value = PeerState.Failed(reason)
+        val error = PeerConnectionFailed(reason)
+        signalConnected.completeExceptionally(error)
+        connectedDeferred.completeExceptionally(error)
+    }
+
     // Publish the native resources together: disconnect can arrive at any stage of dialing.
     private fun open(signalUrl: String) {
         synchronized(this) {
@@ -202,14 +210,11 @@ class SpeechmuxPeerImpl(
                             // ICE-disconnect grace timer.
                             iceDisconnectGraceJob?.cancel()
                             iceDisconnectGraceJob = null
-                            _state.value = PeerState.Connected
-                            connectedDeferred.complete(Unit)
                         }
                         PeerConnection.IceConnectionState.FAILED -> {
                             iceDisconnectGraceJob?.cancel()
                             iceDisconnectGraceJob = null
-                            _state.value = PeerState.Failed("ice_failed")
-                            connectedDeferred.completeExceptionally(PeerConnectionFailed("ice_failed"))
+                            fail("ice_failed")
                         }
                         PeerConnection.IceConnectionState.DISCONNECTED -> {
                             // DISCONNECTED is usually transient (Wi-Fi↔cellular
@@ -219,8 +224,7 @@ class SpeechmuxPeerImpl(
                             if (iceDisconnectGraceJob == null) {
                                 iceDisconnectGraceJob = scope.launch {
                                     delay(ICE_DISCONNECT_GRACE_MS)
-                                    _state.value = PeerState.Failed("ice_disconnected")
-                                    connectedDeferred.completeExceptionally(PeerConnectionFailed("ice_disconnected"))
+                                    fail("ice_disconnected")
                                 }
                             }
                         }
@@ -229,6 +233,17 @@ class SpeechmuxPeerImpl(
                 }
                 override fun onConnectionChange(state: PeerConnection.PeerConnectionState?) {
                     L.i("Peer", "peerConnectionState=$state")
+                    when (state) {
+                        // ICE alone can connect before DTLS is ready to carry the greeting.
+                        PeerConnection.PeerConnectionState.CONNECTED -> {
+                            if (_state.compareAndSet(PeerState.Connecting, PeerState.Connected) ||
+                                _state.compareAndSet(PeerState.Negotiating, PeerState.Connected)
+                            ) connectedDeferred.complete(Unit)
+                        }
+                        PeerConnection.PeerConnectionState.FAILED -> fail("peer_failed")
+                        PeerConnection.PeerConnectionState.CLOSED -> fail("peer_closed")
+                        else -> Unit
+                    }
                 }
                 override fun onIceConnectionReceivingChange(p0: Boolean) {}
                 override fun onIceGatheringChange(p0: PeerConnection.IceGatheringState?) {}
@@ -340,13 +355,6 @@ class SpeechmuxPeerImpl(
 
             // Open signaling.
             val sigListener = object : WebSocketListener() {
-                private fun fail(reason: String) {
-                    if (closed.get()) return
-                    _state.value = PeerState.Failed(reason)
-                    val error = PeerConnectionFailed(reason)
-                    signalConnected.completeExceptionally(error)
-                    connectedDeferred.completeExceptionally(error)
-                }
                 override fun onOpen(webSocket: WebSocket, response: Response) {
                     L.i("Peer", "signaling onOpen")
                     signalConnected.complete(Unit)

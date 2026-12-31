@@ -22,7 +22,8 @@ import { ConversationDirectoryStore } from './conversations/directory.js';
 import { guestInspection } from './conversations/inspect.js';
 import { agentSessionId, isAgentSessionId } from './agents/id.js';
 import { openProviderHost } from './agents/models.js';
-import { createAgentMessagingExtension } from './manager/durable.js';
+import { createAgentMessagingExtension, createQueueExtension } from './manager/durable.js';
+import { QueueMonitor } from './manager/queue-monitor.js';
 import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
@@ -70,7 +71,6 @@ import {
   PIMOTE_STATE_DIR,
 } from './paths.js';
 import { FileSessionMetadataStore } from './session-metadata.js';
-import { VoiceInterpreters } from './voice/interpreter.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
@@ -151,8 +151,9 @@ export async function main(options: StartOptions = {}) {
   // Exclude the manager root from discovered listings and workspace trees.
   const taskDirectory = join(PIMOTE_STATE_DIR, 'tasks');
   await mkdir(taskDirectory, { recursive: true, mode: 0o700 });
-  const interpreterRoot = join(await realpath(PIMOTE_STATE_DIR), 'voice-interpreter');
-  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot, interpreterRoot, await realpath(taskDirectory)] });
+  // Keep private transcripts from previous installations out of workspace discovery.
+  const retiredVoiceRoot = join(await realpath(PIMOTE_STATE_DIR), 'voice-interpreter');
+  const repoIndex = new RepoIndex(config.roots, { excludeEntryPaths: [config.managerRoot, retiredVoiceRoot, await realpath(taskDirectory)] });
   const initialPimoteRegistry = await pimoteExtensionHost.start();
   for (const diagnostic of initialPimoteRegistry.diagnostics) {
     console.warn(`[pimote-extensions] ${diagnostic.path}: ${diagnostic.message}`);
@@ -370,11 +371,20 @@ export async function main(options: StartOptions = {}) {
             () => directory,
           ),
         ],
+        voiceAuthor: async (username) => {
+          const member = (await directory.list(username)).humans.find(({ id }) => id === username);
+          if (!member) {
+            throw new Error('Unknown caller');
+          }
+          return member;
+        },
+        directExtensions: (folder) => (folder === config.managerRoot ? [createQueueExtension(queueMonitor)] : []),
         managerExtensions: (folder, sessionId) => [
           createAgentMessagingExtension({
             folder,
             sessionId,
             manager: managerContextBinding.get(),
+            monitor: folder === config.managerRoot ? queueMonitor : undefined,
             awareness: () => conversations.agentAwareness(sessionId),
             delivery,
             topology,
@@ -400,7 +410,7 @@ export async function main(options: StartOptions = {}) {
     },
     changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
-    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.sessionState.id) ?? false,
+    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.hasMedia(slot.sessionState.id) ?? false,
   });
 
   sessionManagerRef.current = sessionManager;
@@ -442,7 +452,6 @@ export async function main(options: StartOptions = {}) {
       },
     ],
     enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
-    requestStatusRefresh: (rows) => workspaceRegistry.requestStatusRefresh(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
     listLiveSessions: () => [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()],
@@ -538,7 +547,7 @@ export async function main(options: StartOptions = {}) {
   sessionManager.onCodingReply = (slot, message, id) => conversations.reply(slot.sessionState.id, message, id);
   delivery.conversations = conversations;
   const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager, sessionRecords);
-  userProfiles.onOpenSessionsChange = () => subscriptions.refresh();
+  userProfiles.onOpenSessionsChange = (username) => subscriptions.refresh(username);
   rotationRef.current = rotation;
   sessionManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
   /** Manager mutations share the session manager's lifecycle lock with the
@@ -824,7 +833,7 @@ export async function main(options: StartOptions = {}) {
   };
   managerContextBinding.bind(managerContext);
 
-  const interpreterTools = (username: string): ManagerToolContext => ({
+  const queueTools = (username: string): ManagerToolContext => ({
     ...managerContext,
     sessions: {
       ...managerContext.sessions,
@@ -832,19 +841,18 @@ export async function main(options: StartOptions = {}) {
       resumeSession: (id) => resumeSession(id, username),
     },
   });
-  const interpreters = new VoiceInterpreters({
-    root: interpreterRoot,
-    config: () => configRuntime.snapshot(),
-    manager: sessionManager,
+  const managerId = agentSessionId(config.managerRoot);
+  const queueMonitor: QueueMonitor = new QueueMonitor({
+    sessionId: managerId,
     subscriptions,
-    delivery,
-    hasOpenSession: (username, id) => userProfiles.hasOpenSession(username, id),
-    tools: interpreterTools,
+    getChat: () => sessionManager.getAgent(managerId),
+    tools: queueTools,
   });
+  const monitorQueue = (username: string, signal: AbortSignal) => queueMonitor.start(username, signal);
 
   // WsHandler needs the orchestrator before createServer supplies the live registry.
   const voiceBoot = buildVoiceOrchestrator({
-    interpreters,
+    monitorQueue,
     config,
     configSupplier: () => configRuntime.snapshot(),
     sessionManager,
@@ -904,7 +912,7 @@ export async function main(options: StartOptions = {}) {
     ...globalSettingsBase,
     conversations,
     topology,
-    workQueue: { serve: serveWorkQueue(subscriptions, interpreterTools, delivery), connect: (link) => subscriptions.connect(link) },
+    workQueue: { serve: serveWorkQueue(subscriptions, queueTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
     onSessionDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),
@@ -940,7 +948,7 @@ export async function main(options: StartOptions = {}) {
     // The user is on the line — we don't need to ping their phone for idle
     // signals or extension UI prompts. Pushes resume automatically once the
     // call ends and `isCallActive` flips back to false.
-    pushNotificationService.setSuppressionPredicate((sessionId) => orchestrator.isCallActive(sessionId));
+    pushNotificationService.setSuppressionPredicate((sessionId) => orchestrator.hasMedia(sessionId));
 
     // Tear down orchestrator bookkeeping when a session is being closed.
     sessionManager.onBeforeSessionClose = async (sessionId) => {
@@ -948,9 +956,10 @@ export async function main(options: StartOptions = {}) {
         return;
       }
       const holder = orchestrator.callHolder.get(sessionId);
+      const bindId = orchestrator.bindId(sessionId);
       await orchestrator.endCall({ sessionId, reason: 'server_ended' });
       if (holder) {
-        server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended');
+        server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended', bindId);
       }
     };
   };
@@ -1024,7 +1033,7 @@ export async function main(options: StartOptions = {}) {
 
     if (isVoiceConfigured(current) && !voiceOrchestratorRef.current) {
       const nextVoiceBoot = buildVoiceOrchestrator({
-        interpreters,
+        monitorQueue,
         config: current,
         configSupplier: () => configRuntime.snapshot(),
         sessionManager,
@@ -1131,7 +1140,7 @@ export async function main(options: StartOptions = {}) {
   sessionManager.startIdleCheck(
     () => configRuntime.snapshot().idleTimeout,
     (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
-    (sessionId) => userProfiles.hasFollowUp(sessionId) || conversations.busy(sessionId),
+    (sessionId) => (sessionId === managerId && !!queueMonitor.owner) || userProfiles.hasFollowUp(sessionId) || conversations.busy(sessionId),
   );
 
   const host = options.loopback ? '127.0.0.1' : undefined;

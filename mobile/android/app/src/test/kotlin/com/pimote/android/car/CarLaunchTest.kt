@@ -103,20 +103,20 @@ class CarLaunchTest {
         .single { it.title.toString() == name }
 
     @Test
-    fun `the first row and spoken interpreter command work without a directory or queue`() {
+    fun `the first row and spoken work queue command work without a directory or queue`() {
         calls.status.value = ready.copy(directory = CallDirectory(voiceSupported = true), rotation = null)
         val screen = launch()
         val home = screen.onGetTemplate()
         val primary = home.itemList!!.items.first() as Row
-        assertEquals("Call Voice Interpreter", primary.title.toString())
+        assertEquals("Call Work queue", primary.title.toString())
         primary.onClickDelegate!!.sendClick(callback)
-        assertEquals(listOf(PhoneAccountRules.INTERPRETER_URI), calls.placed)
+        assertEquals(listOf(PhoneAccountRules.WORK_QUEUE_URI), calls.placed)
         calls.status.value = ready.copy(rotation = null, rotationFailed = true)
         val speech = screen.onGetTemplate().searchCallbackDelegate
-        speech.sendSearchTextChanged("Call Voice Interpreter", callback)
+        speech.sendSearchTextChanged("Call Work queue", callback)
         assertEquals(1, calls.placed.size)
-        speech.sendSearchSubmitted("Call Voice Interpreter", callback)
-        assertEquals(List(2) { PhoneAccountRules.INTERPRETER_URI }, calls.placed)
+        speech.sendSearchSubmitted("Call Work queue", callback)
+        assertEquals(List(2) { PhoneAccountRules.WORK_QUEUE_URI }, calls.placed)
         calls.status.value = ready.copy(account = "other")
         primary.onClickDelegate!!.sendClick(callback)
         assertEquals(2, calls.placed.size)
@@ -159,9 +159,9 @@ class CarLaunchTest {
         )
         val screen = launch()
         val rows = screen.onGetTemplate().itemList!!.items.map { it as Row }
-        assertEquals(listOf("Call Voice Interpreter", "Audio route", "Wake word"), rows.map { it.title.toString() })
+        assertEquals(listOf("Call Work queue", "Audio route", "Wake word"), rows.map { it.title.toString() })
         calls.status.value = calls.status.value.copy(rotation = RotationSnapshot(emptyList()))
-        assertEquals("Call Voice Interpreter", (screen.onGetTemplate().itemList!!.items.single() as Row).title.toString())
+        assertEquals("Call Work queue", (screen.onGetTemplate().itemList!!.items.single() as Row).title.toString())
         rows.single { it.title.toString() == "Audio route" }.onClickDelegate!!.sendClick(callback)
         assertTrue(calls.placed.isEmpty())
         calls.status.value = ready

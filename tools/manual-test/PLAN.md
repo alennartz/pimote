@@ -133,7 +133,7 @@ pimote usable as a phone client.
 
 **What:** Start a direct call from the desktop composer or from **Session actions** on mobile. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the session open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
 
-Also start a Voice Interpreter call from the desktop sidebar or mobile work queue. Its call bar stays available while switching sessions; hanging up leaves your queue and sessions in place.
+Call from the desktop sidebar or mobile work queue. Verify Manager follows the caller’s queue, its call bar stays available while switching sessions and the exchange appears in Manager’s chat. Repeat after asking Manager to monitor the queue by text. Only the second subscription should survive hangup.
 
 **Drivers:**
 

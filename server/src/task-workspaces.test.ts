@@ -150,6 +150,36 @@ describe('task workspace lifecycle', () => {
     expect(result.skipped).toHaveLength(1);
     expect(await readFile(join(t.path, 'file'), 'utf8')).toBe('new');
   });
+  it('requires review for a detached tip on a feature branch and invalidates approval if that branch disappears', async () => {
+    const { id, path } = await create('Feature');
+    git(path, 'commit', '--allow-empty', '-qm', 'detached');
+    git(path, 'branch', 'feature');
+    await service.request({ op: 'ready', id });
+    const archive = (preserveToken?: string) => service.request({ op: 'archive', primary, ids: [id], preserveToken });
+    expect((await archive()).skipped?.[0].reason).toMatch(/feature.*not merged into main/);
+    const { review } = await service.request({ op: 'archive_review', id });
+    expect(review?.checkouts).toMatchObject([{ containedBy: 'feature', unmergedInto: 'main' }]);
+    git(primary, 'branch', '-D', 'feature');
+    expect((await archive(review?.token)).skipped?.[0].reason).toMatch(/not on any local or remote-tracking branch/);
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+    await service.verify(path);
+  });
+
+  it('archives a reviewed feature branch without merging or creating backup refs', async () => {
+    const { id, path } = await create('Feature');
+    git(path, 'switch', '-qc', 'feature');
+    git(path, 'commit', '--allow-empty', '-qm', 'work');
+    const head = git(path, 'rev-parse', 'HEAD');
+    const base = git(primary, 'rev-parse', 'main');
+    await service.request({ op: 'ready', id });
+    const { review } = await service.request({ op: 'archive_review', id });
+    expect(review?.token).toBeTruthy();
+    expect((await service.request({ op: 'archive', primary, ids: [id], preserveToken: review!.token })).skipped).toEqual([]);
+    expect(git(primary, 'rev-parse', 'main')).toBe(base);
+    expect(git(primary, 'rev-parse', 'feature')).toBe(head);
+    expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
+  });
+
   it('archives a reset task without backing up abandoned commits', async () => {
     const t = await create('Reset');
     git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
@@ -269,6 +299,7 @@ describe('task workspace lifecycle', () => {
       await writeFile(join(member, 'file'), 'final');
       git(member, 'commit', '--amend', '-qam', 'final');
     }
+    git(api, 'branch', 'feature');
     git(primary, 'merge', '--squash', git(api, 'rev-parse', 'HEAD'));
     git(primary, 'commit', '-qm', 'squashed');
     const squash = git(primary, 'rev-parse', 'HEAD');

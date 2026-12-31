@@ -526,7 +526,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(sessionRank.sessions.map((s) => s.sessionId)).toEqual(['s-name-older', 's-msg-newer']);
   });
 
-  it('never mutates active connection pins, order tokens, or epochs and enriches only the bounded slice', async () => {
+  it('opens and filters without probing Git or disturbing the active workspace window', async () => {
     const enrichRows = vi.fn(async () => {});
     const rows = Array.from({ length: 15 }, (_, i) => row(`/w/repo-${String(i).padStart(2, '0')}`));
     const service = new WorkspaceListing(fakeDeps({ rows, enrichRows }));
@@ -535,10 +535,11 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const before = await service.query({ connectionId: 'conn-1', offset: 0, limit: 5 });
     enrichRows.mockClear();
 
+    const opened = await service.searchLauncher({ query: '' });
+    expect(opened.workspaces).toHaveLength(rows.length);
     const hit = await service.searchLauncher({ query: 'repo', limit: 3 });
     expect(hit.workspaces).toHaveLength(3);
-    expect(enrichRows).toHaveBeenCalledTimes(1);
-    expect(enrichRows.mock.calls[0][0]).toHaveLength(3);
+    expect(enrichRows).not.toHaveBeenCalled();
 
     const after = await service.query({ connectionId: 'conn-1', offset: 0, limit: 5 });
     expect(after.orderToken).toBe(pin.token);
@@ -558,20 +559,5 @@ describe('WorkspaceListing.searchLauncher contract', () => {
 
     const result = await service.searchLauncher({ query: 'cold' });
     expect(result.sessions.map((s) => s.sessionId)).toEqual(['cold-s']);
-  });
-
-  it('returns cached results immediately without blocking on slow git status probes', async () => {
-    const pending = Promise.withResolvers<void>();
-    const requestStatusRefresh = vi.fn(() => pending.promise);
-    const service = new WorkspaceListing({
-      ...fakeDeps({ rows: [row('/w/pimote', { name: 'pimote' })] }),
-      requestStatusRefresh,
-    });
-    await warm(service);
-
-    const result = await service.searchLauncher({ query: 'pimote', scope: 'workspaces' });
-    expect(result.workspaces.map((f) => f.path)).toEqual(['/w/pimote']);
-    expect(requestStatusRefresh).toHaveBeenCalledTimes(1);
-    pending.resolve();
   });
 });

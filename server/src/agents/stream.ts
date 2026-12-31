@@ -1,9 +1,10 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { contentText } from '@earendil-works/pi-ai';
 import type { AssistantMessage, AssistantMessageEvent, ToolResultMessage, UserMessage } from '@earendil-works/pi-ai';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { Conversation, ConversationView, ConversationWatch, Cursor, EntryId, EntryRecord, InboxState, LiveState, UsageState } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
-import { conversationPost, humanInput } from './posts.js';
+import { conversationPost, humanInput, queueNotice, voiceGreeting } from './posts.js';
 
 type ChatEvent = AgentSessionEvent & { clientMessageId?: string; entryId?: string };
 type Listener = (event: ChatEvent) => void;
@@ -64,7 +65,7 @@ export async function watchAgent(thread: Conversation) {
   return thread.watch(ctx);
 }
 
-function visibleMessage(entry: EntryRecord): Message | undefined {
+export function visibleMessage(entry: EntryRecord): Message | undefined {
   if (conversationPost.is(entry)) {
     const { text, timestamp, author, requestId } = entry.data;
     return { role: 'user', content: text, timestamp, author, requestId };
@@ -100,11 +101,19 @@ function visibleMessage(entry: EntryRecord): Message | undefined {
   return undefined;
 }
 
+export function replyText(message: Message) {
+  if (message.role === 'assistant' && (message.stopReason === 'stop' || message.stopReason === 'length')) {
+    const text = contentText(message.content);
+    return text.trim() ? text : undefined;
+  }
+  return undefined;
+}
+
 function live(view: ConversationView): LiveState {
   return view.docs['pi.live'] ?? {};
 }
 
-function validEntryId(id: number): id is EntryId {
+export function validEntryId(id: number): id is EntryId {
   return Number.isSafeInteger(id) && id > 0;
 }
 
@@ -113,7 +122,7 @@ function inbox(view: ConversationView) {
   const items = state.items ?? [];
   const queue = { steering: new Array<string>(), followUp: new Array<string>() };
   for (const item of items) {
-    if (item.mode !== 'write' && typeof item.content === 'string') {
+    if (item.mode !== 'write' && typeof item.content === 'string' && item.entry?.kind !== voiceGreeting.kind && item.entry?.kind !== queueNotice.kind) {
       const data = item.entry?.data;
       const text = data && typeof data === 'object' && 'text' in data && typeof data.text === 'string' ? data.text : item.content;
       queue[item.mode === 'steer' ? 'steering' : 'followUp'].push(text);
@@ -124,18 +133,31 @@ function inbox(view: ConversationView) {
 
 export class AgentStream {
   private view: ConversationView;
+  private reply?: string;
   private readonly listeners = new Set<Listener>();
+  private readonly voiceListeners = new Set<Listener>();
 
   constructor(
     private readonly thread: Conversation,
     private readonly watch: ConversationWatch,
   ) {
     this.view = watch.value;
+    for (let i = this.view.entries.length - 1; i >= 0; i--) {
+      const message = visibleMessage(this.view.entries[i]);
+      if (message) {
+        this.reply = replyText(message);
+        break;
+      }
+    }
     watch.start(async (call) => {
       if (call.kind === 'value') {
         await this.advance(call.value);
       }
     });
+  }
+
+  latestReply() {
+    return this.isStreaming || live(this.view).runFailure ? undefined : this.reply;
   }
 
   get isStreaming() {
@@ -162,13 +184,28 @@ export class AgentStream {
     };
   }
 
+  subscribeVoice(listener: Listener) {
+    this.voiceListeners.add(listener);
+    return () => {
+      this.voiceListeners.delete(listener);
+    };
+  }
+
   async close() {
     this.listeners.clear();
+    this.voiceListeners.clear();
     await this.watch.stop();
   }
 
-  private emit(event: ChatEvent) {
-    for (const listener of this.listeners) {
+  private emit(event: ChatEvent, voiceOnly = false) {
+    if (!voiceOnly) {
+      this.notify(this.listeners, event);
+    }
+    this.notify(this.voiceListeners, event);
+  }
+
+  private notify(listeners: Set<Listener>, event: ChatEvent) {
+    for (const listener of listeners) {
       try {
         listener(event);
       } catch (error) {
@@ -253,8 +290,9 @@ export class AgentStream {
     this.view = next;
     const before = live(previous);
     const after = live(next);
-    const started = !before.run && (after.run || entries.some((entry) => humanInput.is(entry)));
+    const started = !before.run && (after.run || entries.some((entry) => humanInput.is(entry) || voiceGreeting.is(entry) || entry.kind === 'pi.assistant'));
     if (started) {
+      this.reply = undefined;
       this.emit({ type: 'agent_start' });
       this.emit({ type: 'turn_start' });
     }
@@ -264,10 +302,18 @@ export class AgentStream {
     let partial = before.generation?.message;
     const messages: Array<Message> = [];
     for (const entry of entries) {
+      if (voiceGreeting.is(entry)) {
+        const message = entry.model?.[0];
+        if (message?.role === 'user') {
+          this.emit({ type: 'message_start', message, clientMessageId: entry.data.requestId, entryId: `agent-entry-${entry.id}` }, true);
+        }
+        continue;
+      }
       const message = visibleMessage(entry);
       if (!message) {
         continue;
       }
+      this.reply = replyText(message);
       messages.push(message);
       const entryId = `agent-entry-${entry.id}`;
       const clientMessageId = message.role === 'user' ? message.requestId : undefined;

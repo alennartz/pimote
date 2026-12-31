@@ -773,7 +773,7 @@ export class UserProfiles {
   }
 
   /** Synchronous: a removed root must stop receiving queued data before persistence. */
-  onOpenSessionsChange?: () => void;
+  onOpenSessionsChange?: (user: string) => void;
   onFollowUp?: (user: string, ref: SessionRef, message: string) => void;
 
   hasFollowUp(sessionId: string): boolean {
@@ -856,7 +856,7 @@ export class UserProfiles {
     }
     // A new session appends to the persisted order; the order is never re-sorted.
     profile.order = normalizeOrder(profile.sessions, profile.order);
-    this.onOpenSessionsChange?.();
+    this.onOpenSessionsChange?.(user);
     await this.persistOrLog();
     this.openSetsChanged?.(previous ? [previous, ref.workspacePath] : [ref.workspacePath]);
     return true;
@@ -874,7 +874,7 @@ export class UserProfiles {
     profile.order = normalizeOrder(sessions, profile.order);
     profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
     this.removeNotifications(user, (item) => item.sessionId === sessionId);
-    this.onOpenSessionsChange?.();
+    this.onOpenSessionsChange?.(user);
     return true;
   }
 

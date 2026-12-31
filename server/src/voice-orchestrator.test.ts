@@ -2,7 +2,6 @@ import { describe, it, expect, vi } from 'vitest';
 import { VoiceOrchestrator, CallBindError } from './voice-orchestrator.js';
 import type { VoiceSessionBusResolver } from './voice-orchestrator.js';
 import type { PimoteConfig } from './config.js';
-import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
 
 function fakeConfig(overrides: Partial<PimoteConfig> = {}): PimoteConfig {
@@ -46,35 +45,59 @@ function fakeBus(): EventBusController & { emitted: Array<{ type: string; payloa
   };
 }
 
-function fakeSlot(id: string): ManagedSlot {
-  return { sessionState: { id } } as unknown as ManagedSlot;
-}
-
 function makeOrchestrator(options?: {
-  slotLookup?: Map<string, ManagedSlot>;
   busLookup?: Map<string, ReturnType<typeof fakeBus>>;
   configOverrides?: Partial<PimoteConfig>;
   notifyCallEnded?: (sessionId: string) => void;
+  monitorQueue?: (username: string, signal: AbortSignal) => Promise<{ snapshot: string; release: () => void }>;
 }) {
-  const slots = options?.slotLookup ?? new Map<string, ManagedSlot>([['s-1', fakeSlot('s-1')]]);
   const buses = options?.busLookup ?? new Map([['s-1', fakeBus()]]);
 
   const resolver: VoiceSessionBusResolver = {
-    getSlot: (id) => slots.get(id) ?? null,
     getEventBus: (id) => buses.get(id) ?? null,
   };
 
   const orchestrator = new VoiceOrchestrator({
     config: fakeConfig(options?.configOverrides),
-    sessionManager: {} as PimoteSessionManager,
     busResolver: resolver,
     notifyCallEnded: options?.notifyCallEnded,
+    monitorQueue: options?.monitorQueue,
   });
 
-  return { orchestrator, buses, slots };
+  return { orchestrator, buses };
 }
 
 describe('VoiceOrchestrator lifecycle', () => {
+  it('does not let a cancelled queue startup speak into a subsequent direct call', async () => {
+    const start = Promise.withResolvers<{ snapshot: string; release: () => void }>();
+    const release = vi.fn();
+    const { orchestrator, buses } = makeOrchestrator({ monitorQueue: () => start.promise });
+    const sessionId = 's-1';
+    await orchestrator.bindCall({ sessionId, queue: true, clientId: 'first', bindId: 'one', force: false });
+    orchestrator.connected({ sessionId, clientId: 'first', bindId: 'one' });
+    await orchestrator.endCall({ sessionId, reason: 'server_ended' });
+    await orchestrator.bindCall({ sessionId, clientId: 'second', bindId: 'two', force: false });
+    start.resolve({ snapshot: 'first queue', release });
+    await vi.waitFor(() => expect(release).toHaveBeenCalledOnce());
+    expect(orchestrator.connected({ sessionId, clientId: 'first', bindId: 'one' })).toBe(false);
+    expect(orchestrator.callHolder.get(sessionId)).toBe('second');
+    expect(buses.get(sessionId)?.emitted.filter((event) => event.type === 'pimote:voice:activate')).toHaveLength(1);
+  });
+
+  it('expires an abandoned reservation without starting voice or a queue watch', async () => {
+    vi.useFakeTimers();
+    try {
+      const monitorQueue = vi.fn();
+      const { orchestrator, buses } = makeOrchestrator({ monitorQueue });
+      await orchestrator.bindCall({ sessionId: 's-1', clientId: 'phone', queue: true, force: false, bindId: 'lost' });
+      await vi.runAllTimersAsync();
+      expect(orchestrator.isCallActive('s-1')).toBe(false);
+      expect(monitorQueue).not.toHaveBeenCalled();
+      expect(buses.get('s-1')!.emitted).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
   it('stop() clears active-call state and is idempotent', async () => {
     const { orchestrator } = makeOrchestrator();
     await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
@@ -90,7 +113,7 @@ describe('VoiceOrchestrator lifecycle', () => {
 describe('VoiceOrchestrator.bindCall', () => {
   it('emits pimote:voice:activate on the session bus and returns signalling info', async () => {
     const { orchestrator, buses } = makeOrchestrator();
-    const res = await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    const res = await orchestrator.bindCall({ bindId: 'bind', sessionId: 's-1', clientId: 'c-1', force: false });
     expect(res.sessionId).toBe('s-1');
     expect(res.webrtcSignalUrl).toBe('wss://speechmux/signal');
     // The pimote side no longer mints or proxies per-call auth tokens or
@@ -99,6 +122,8 @@ describe('VoiceOrchestrator.bindCall', () => {
     expect(res).not.toHaveProperty('turn');
 
     const bus = buses.get('s-1')!;
+    expect(bus.emitted).toEqual([]);
+    expect(orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' })).toBe(true);
     expect(bus.emitted).toEqual([
       {
         type: 'pimote:voice:activate',
@@ -113,7 +138,7 @@ describe('VoiceOrchestrator.bindCall', () => {
   });
 
   it('throws call_bind_failed_session_not_found for unknown session', async () => {
-    const { orchestrator } = makeOrchestrator({ slotLookup: new Map() });
+    const { orchestrator } = makeOrchestrator({ busLookup: new Map() });
     await expect(orchestrator.bindCall({ sessionId: 'missing', clientId: 'c-1', force: false })).rejects.toMatchObject({
       name: 'CallBindError',
       code: 'call_bind_failed_session_not_found',
@@ -144,7 +169,8 @@ describe('VoiceOrchestrator.bindCall', () => {
 describe('VoiceOrchestrator.endCall', () => {
   it('emits pimote:voice:deactivate and clears active-call state', async () => {
     const { orchestrator, buses } = makeOrchestrator();
-    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false, bindId: 'bind' });
+    orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' });
     await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
 
     const bus = buses.get('s-1')!;
@@ -154,7 +180,8 @@ describe('VoiceOrchestrator.endCall', () => {
 
   it('is idempotent — a second endCall for the same session is a no-op', async () => {
     const { orchestrator, buses } = makeOrchestrator();
-    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false, bindId: 'bind' });
+    orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' });
     await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
     await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
     const bus = buses.get('s-1')!;
@@ -173,7 +200,8 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
   it('a deactivate emitted by the extension clears state and notifies the owner', async () => {
     const notifyCallEnded = vi.fn();
     const { orchestrator, buses } = makeOrchestrator({ notifyCallEnded });
-    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false, bindId: 'bind' });
+    orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' });
     expect(orchestrator.isCallActive('s-1')).toBe(true);
 
     // Simulate the voice extension self-deactivating (speechmux WS dropped).
@@ -188,7 +216,8 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
   it('our own endCall does not trigger notifyCallEnded (no feedback loop)', async () => {
     const notifyCallEnded = vi.fn();
     const { orchestrator } = makeOrchestrator({ notifyCallEnded });
-    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false, bindId: 'bind' });
+    orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' });
     await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
     expect(notifyCallEnded).not.toHaveBeenCalled();
   });
@@ -196,7 +225,8 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
   it('a deactivate after the call already ended is ignored', async () => {
     const notifyCallEnded = vi.fn();
     const { orchestrator, buses } = makeOrchestrator({ notifyCallEnded });
-    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false });
+    await orchestrator.bindCall({ sessionId: 's-1', clientId: 'c-1', force: false, bindId: 'bind' });
+    orchestrator.connected({ sessionId: 's-1', clientId: 'c-1', bindId: 'bind' });
     await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
     // A late/duplicate deactivate must not re-notify.
     buses.get('s-1')!.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 's-1' });
@@ -207,10 +237,6 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
     let liveConfig = fakeConfig({
       voice: { speechmuxSignalUrl: 'wss://old/signal', speechmuxLlmWsUrl: 'ws://old/llm' },
     });
-    const slots = new Map<string, ManagedSlot>([
-      ['s-1', fakeSlot('s-1')],
-      ['s-2', fakeSlot('s-2')],
-    ]);
     const buses = new Map<string, ReturnType<typeof fakeBus>>([
       ['s-1', fakeBus()],
       ['s-2', fakeBus()],
@@ -218,9 +244,7 @@ describe('VoiceOrchestrator extension self-deactivation (H4)', () => {
     const orchestrator = new VoiceOrchestrator({
       config: liveConfig,
       configSupplier: () => liveConfig,
-      sessionManager: {} as unknown as PimoteSessionManager,
       busResolver: {
-        getSlot: (id) => slots.get(id) ?? null,
         getEventBus: (id) => buses.get(id) ?? null,
       },
     });
