@@ -21,6 +21,7 @@ if (values.help) {
 Defaults to Manager. Explicit homes replace the default. Rehearses on private copies unless --apply is given.
 Migrates local Granite personas to shared llama.cpp Granite. Stop pimote.service and other writers before applying.
 If unset, takes Agent chat from Pimote's defaultModel and uses the endpoint and api-key files in ~/.config/llama-embeddings.
+Retains prepared SOUL.md and .pimote/agent.json pairs, or seeds both from legacy AGENTS.md.
 Preserves AGENTS.md, .pi, old config keys and Pi transcripts.`);
   process.exit(0);
 }
@@ -48,26 +49,31 @@ function requireStopped() {
   assert.equal(state, 'inactive', 'Stop pimote.service before applying');
 }
 
-async function absent(path) {
+async function existing(path) {
   try {
-    await lstat(path);
+    return await lstat(path);
   } catch (error) {
     if (error.code === 'ENOENT') {
-      return;
+      return undefined;
     }
     throw error;
   }
-  throw new Error(`Refusing to overwrite ${path}`);
+}
+
+async function preparedHome(home) {
+  const soul = await existing(join(home, 'SOUL.md'));
+  const folder = join(home, '.pimote');
+  const settings = await existing(folder);
+  if (!soul && !settings) {
+    return false;
+  }
+  assert(soul?.isFile() && settings?.isDirectory() && (await existing(join(folder, 'agent.json')))?.isFile(), `Expected regular SOUL.md and .pimote/agent.json in ${home}`);
+  assert(!(await existing(join(folder, 'agent'))), `Refusing to overwrite Agent state in ${home}`);
+  return true;
 }
 
 async function inspect(home) {
-  await absent(join(home, '.pimote'));
-  await absent(join(home, 'SOUL.md'));
-  const instructions = await readFile(join(home, 'AGENTS.md'), 'utf8');
-  const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(instructions);
-  assert(match && match[2].trim(), `Expected persona instructions in ${home}`);
-  const { kind, name, description = '' } = parse(match[1]);
-  assert(kind === 'persona' && typeof name === 'string' && name.trim() && typeof description === 'string', `Invalid persona: ${home}`);
+  const prepared = await preparedHome(home);
   const { secondBrain } = JSON.parse(await readFile(join(home, '.pi/settings.json'), 'utf8'));
   const source = join(home, '.pi/private/brain.surreal');
   assert.equal(secondBrain?.dbPath, source, `Unexpected Second Brain path for ${home}`);
@@ -77,7 +83,7 @@ async function inspect(home) {
   for (const entry of await readdir(source, { recursive: true, withFileTypes: true })) {
     assert(entry.isDirectory() || entry.isFile(), `Unexpected file in ${source}: ${entry.name}`);
   }
-  return { home, source, name, description, soul: match[2].trim() + '\n' };
+  return { home, source, prepared };
 }
 
 // Even opening SurrealKV and reading through Second Brain can change indexes and access counters. Only open copies.
@@ -102,9 +108,20 @@ async function snapshot(path) {
 }
 
 async function rehearse(persona, stage, resources) {
-  const { home, source, name, description, soul } = persona;
+  const { home, source, prepared } = persona;
   await mkdir(stage);
-  await seedAgentFiles(stage, name, description, soul);
+  if (prepared) {
+    assert((await readFile(join(home, 'SOUL.md'), 'utf8')).trim(), `Empty SOUL.md in ${home}`);
+    await mkdir(join(stage, '.pimote'));
+    await cp(join(home, '.pimote/agent.json'), join(stage, '.pimote/agent.json'));
+  } else {
+    const instructions = await readFile(join(home, 'AGENTS.md'), 'utf8');
+    const match = /^---\r?\n([\s\S]*?)\r?\n---\r?\n([\s\S]*)$/.exec(instructions);
+    assert(match && match[2].trim(), `Expected persona instructions in ${home}`);
+    const { kind, name, description = '' } = parse(match[1]);
+    assert(kind === 'persona' && typeof name === 'string' && name.trim() && typeof description === 'string', `Invalid persona: ${home}`);
+    await seedAgentFiles(stage, name, description, match[2].trim() + '\n');
+  }
   const state = join(stage, '.pimote/agent');
   await mkdir(state);
   await writeFile(join(state, '.gitignore'), '*\n');
@@ -137,7 +154,7 @@ async function rehearse(persona, stage, resources) {
   await rename(pristine, dbPath);
   const edges = before.slice(3, 6).reduce((n, rows) => n + rows.length, 0);
   console.log(`${home}: articles=${before[0].length} entities=${before[1].length} edges=${edges}; ${before[0].length || before[1].length ? 'recall OK' : 'empty graph'}`);
-  return { home, stage };
+  return { home, stage, prepared };
 }
 
 async function publish(plans, original, updated) {
@@ -145,15 +162,19 @@ async function publish(plans, original, updated) {
   assert((await readFile(configPath, 'utf8')) === original, 'Pimote config changed during migration');
   const undo = [];
   try {
-    for (const { home, stage } of plans) {
-      const dest = join(home, '.pimote');
+    for (const { home, stage, prepared } of plans) {
+      assert.equal(await preparedHome(home), prepared, `Agent files changed in ${home}`);
+      const relative = prepared ? '.pimote/agent' : '.pimote';
+      const dest = join(home, relative);
       await mkdir(dest);
       undo.push(() => rm(dest, { recursive: true }));
-      for (const name of ['agent', 'agent.json']) {
-        await cp(join(stage, '.pimote', name), join(dest, name), { recursive: true, force: false, errorOnExist: true });
+      for (const name of await readdir(join(stage, relative))) {
+        await cp(join(stage, relative, name), join(dest, name), { recursive: true, force: false, errorOnExist: true });
       }
-      await writeFile(join(home, 'SOUL.md'), await readFile(join(stage, 'SOUL.md')), { flag: 'wx' });
-      undo.push(() => rm(join(home, 'SOUL.md')));
+      if (!prepared) {
+        await writeFile(join(home, 'SOUL.md'), await readFile(join(stage, 'SOUL.md')), { flag: 'wx' });
+        undo.push(() => rm(join(home, 'SOUL.md')));
+      }
     }
     if (updated !== original) {
       const backup = await mkdtemp(join(dirname(configPath), 'before-agents-'));
