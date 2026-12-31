@@ -12,6 +12,7 @@ import { runWorkspaceGit } from '../git-process.js';
 import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { guestConversationId } from './guest.js';
 import { AgentResources } from './models.js';
+import { AgentObserver } from './observer.js';
 import { agentProjection } from './projection.js';
 import { AgentService } from './runtime.js';
 import type { AgentChat } from './runtime.js';
@@ -241,6 +242,61 @@ it('enables native delegation on existing direct chats, retains child results an
   await reopened.submit('List');
   await listed;
   expect(JSON.parse(listing)).toMatchObject([{ name: 'editor', status: 'idle' }]);
+});
+
+it('switches the direct chat model and effort for all observers and restores them independently of guests and calls', async () => {
+  const alternate = fauxProvider({ provider: 'alternate', models: [{ id: 'smart', reasoning: true }] });
+  models.setProvider(alternate.provider);
+  const chat = await service.open(folder);
+  const sessionId = chat.id;
+  const projection = await agentProjection(chat);
+  const observer = new AgentObserver(
+    chat,
+    projection,
+    undefined,
+    () => {},
+    () => {},
+  );
+  const updates = vi.fn();
+  projection.subscribe(updates);
+  const model = { provider: 'alternate', id: 'smart' };
+  const catalog = await observer.dispatch({ type: 'get_available_models', sessionId, catalog: 'refresh' });
+  expect(catalog).toMatchObject({ models: expect.arrayContaining([expect.objectContaining(model)]) });
+  await observer.dispatch({ type: 'set_model', sessionId, provider: 'alternate', modelId: 'smart' });
+  const chosen = { model: expect.objectContaining(model), availableThinkingLevels: expect.arrayContaining(['low', 'high']) };
+  expect(projection.state()).toMatchObject(chosen);
+  await observer.dispatch({ type: 'set_thinking_level', sessionId, level: 'low' });
+  expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'session_settings_changed', sessionId, ...chosen, thinkingLevel: 'low' }));
+  await expect(observer.dispatch({ type: 'set_thinking_level', sessionId, level: 'invalid' })).rejects.toThrow(/thinking level/);
+  await expect(observer.dispatch({ type: 'set_model', sessionId, provider: 'alternate', modelId: 'missing' })).rejects.toThrow(/unavailable/);
+  observer.detach();
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  expect((await agentProjection(reopened)).state()).toMatchObject({ ...chosen, thinkingLevel: 'low' });
+
+  fake.setResponses([reply('Guest reply'), reply('Voice reply')]);
+  expect(await reopened.participate('other-chat', 'Check', 'guest')).toBe('Guest reply');
+  const call = new AbortController();
+  const original = fake.getModel();
+  await reopened.voice.prepare(call.signal, `${original.provider}/${original.id}`);
+  await reopened.runSettings.setThinkingLevel('medium');
+  const spoken = settled(reopened);
+  await reopened.submit('During call');
+  await spoken;
+  expect(reopened.latestReply()).toBe('Voice reply');
+  call.abort();
+  const efforts: Array<string | undefined> = [];
+  alternate.setResponses([
+    (_context, options) => {
+      efforts.push(options?.reasoning);
+      return reply('Direct reply');
+    },
+  ]);
+  const done = settled(reopened);
+  await reopened.submit('After call');
+  await done;
+  expect(reopened.latestReply()).toBe('Direct reply');
+  expect(efforts).toEqual(['medium']);
 });
 
 it('uses the bound voice model for a queue call, isolates guests and restores the resident after transport loss', async () => {

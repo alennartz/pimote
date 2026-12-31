@@ -15,6 +15,7 @@ import { agentVoice, voicePrompt } from './voice.js';
 import type { AgentVoice, VoiceAuthor } from './voice.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
+import { AgentRunSettings } from './run-settings.js';
 import { appendPost, humanMessage, queueNotice, submitNotice, voiceGreeting } from './posts.js';
 import { agentSessionId } from './id.js';
 import { AgentStream, replyText, watchAgent } from './stream.js';
@@ -74,15 +75,13 @@ export class AgentChat {
     private readonly stream: AgentStream,
     private readonly residentOnly: Array<Extension>,
     readonly voice: AgentVoice,
+    readonly runSettings: AgentRunSettings,
   ) {
     this.id = agentSessionId(folder);
   }
 
-  get model() {
-    return this.runtime.configuration.model;
-  }
-  get thinkingLevel() {
-    return this.runtime.configuration.thinkingLevel;
+  get settings() {
+    return this.runSettings.state;
   }
   get isStreaming() {
     return this.stream.isStreaming;
@@ -278,6 +277,7 @@ export class AgentService {
         }
       },
     };
+    let runSettings: AgentRunSettings | undefined;
     const runtime = await openAgent({
       ...host,
       directory,
@@ -292,12 +292,16 @@ export class AgentService {
       extensions: [...extras.extensions, ...managers, ...guestOnly],
       nonDelegatedExtensions: direct,
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: (harness, configuration, delegation) => {
+      beforeResume: async (harness, configuration, delegation) => {
+        runSettings = await AgentRunSettings.load(harness, models, configuration);
         const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
-        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly);
+        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection);
       },
     });
     resources.defer(() => runtime.close());
+    if (!runSettings) {
+      throw new Error('Agent did not initialize its direct chat settings');
+    }
     const thread = await runtime.harness.root(ctx);
     const watch = await watchAgent(thread);
     const stream = new AgentStream(thread, watch);
@@ -311,8 +315,8 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const voice = agentVoice(folder, runtime, thread, stream, prompt, models, this.options.voiceAuthor);
-    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice);
+    const voice = agentVoice(folder, runtime, thread, stream, prompt, runSettings, this.options.voiceAuthor);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings);
     resources.defer(bindResidentVoice(chat.voiceBus, voice));
     resources.defer(() => chat.notifyClosed());
     const live = resources.move();

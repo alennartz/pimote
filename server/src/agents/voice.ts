@@ -1,7 +1,6 @@
 import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from '@earendil-works/chord/context';
 import { defineExtension, ROOT_CONVERSATION_ID, section } from '@earendil-works/pi-durable';
 import type { ContextEdit, Conversation, EntryId, Submission } from '@earendil-works/pi-durable';
-import type { Models } from '@earendil-works/pi-ai/models';
 import type { AgentRuntime } from 'p-agents';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { resolveVoiceModel } from '../voice/model.js';
@@ -10,6 +9,7 @@ import { waitUnlessCancelled } from '../voice/wait-for-idle.js';
 import { humanMessage, voiceGreeting, withdraw } from './posts.js';
 import { validEntryId } from './stream.js';
 import type { AgentStream } from './stream.js';
+import type { AgentRunSettings } from './run-settings.js';
 
 export type AgentVoice = VoiceResident & { abortForeground(): Promise<void> };
 export type VoiceAuthor = (username: string) => Promise<ConversationMember>;
@@ -72,7 +72,7 @@ export function agentVoice(
   thread: Conversation,
   stream: AgentStream,
   prompt: ReturnType<typeof voicePrompt>,
-  models: Models,
+  settings: AgentRunSettings,
   resolve?: VoiceAuthor,
 ): AgentVoice {
   let stopping: Promise<void> | undefined;
@@ -121,22 +121,11 @@ export function agentVoice(
       if (!voiceModel || signal.aborted) {
         return;
       }
-      const { model, thinkingLevel } = runtime.configuration;
-      const override = await resolveVoiceModel(models, voiceModel, thinkingLevel ?? 'off', signal);
+      const override = await resolveVoiceModel(settings.models, voiceModel, settings.selection.thinkingLevel, signal);
       if (!override || signal.aborted) {
         return;
       }
-      // Queue restoration on the same Harness commit line even if the call
-      // disconnects while the first write is pending.
-      const change = thread.configure({ model: { provider: override.model.provider, modelId: override.model.id }, thinkingLevel: override.thinkingLevel }, ctx);
-      signal.addEventListener(
-        'abort',
-        () => {
-          void thread.configure({ model, thinkingLevel }, ctx).catch((error: unknown) => console.error('[voice] Cannot restore Agent model', error));
-        },
-        { once: true },
-      );
-      await change;
+      await settings.useVoiceModel({ model: { provider: override.model.provider, modelId: override.model.id }, thinkingLevel: override.thinkingLevel }, signal);
     },
     async submit({ username, greeting, id, text }, signal) {
       signal.throwIfAborted();

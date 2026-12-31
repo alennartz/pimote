@@ -1360,9 +1360,10 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
-        {#if !isMobileViewport() && !durable}
+        {#if !isMobileViewport() && !team}
           {#key activeSurfaceKey}
             <ComposerTools
+              allowContext={!durable}
               disabled={noSession}
               sessionId={activeSurfaceKey}
               commands={commandItems}

@@ -131,7 +131,7 @@
     </section>
   {/if}
 
-  {#if !desktop && !session?.durable}
+  {#if !desktop && !session?.team}
     <section aria-labelledby="{id}-settings">
       <h2 id="{id}-settings">Run settings</h2>
       {#if session}
@@ -193,7 +193,7 @@
             <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
           </div>
         {/if}
-        {#if session.durable && session.model}
+        {#if desktop && session.durable && session.model}
           <div>
             <dt>Model</dt>
             <dd>{session.model.provider}/{session.model.id}</dd>

@@ -15,6 +15,7 @@
   import ThinkingPicker from './ThinkingPicker.svelte';
 
   let {
+    allowContext,
     disabled,
     sessionId,
     commands,
@@ -23,6 +24,7 @@
     onfiles,
     oninsert,
   }: {
+    allowContext: boolean;
     disabled: boolean;
     sessionId: string;
     commands: CommandInfo[];
@@ -95,7 +97,7 @@
   }
 </script>
 
-<div class="flex max-w-full min-w-0 flex-[1_1_12rem] items-center gap-0.5">
+{#snippet addContext()}
   <input
     bind:this={picker}
     hidden
@@ -203,6 +205,10 @@
       {/if}
     </PopoverContent>
   </Popover>
+{/snippet}
+
+<div class="flex max-w-full min-w-0 flex-[1_1_12rem] items-center gap-0.5">
+  {#if allowContext}{@render addContext()}{/if}
   <ModelPicker />
   <ThinkingPicker />
 </div>

@@ -224,6 +224,22 @@ describe('composer files', () => {
 });
 
 describe('desktop composer controls', () => {
+  it('offers model and thinking controls in a direct Agent chat without enabling attachments or Team run settings', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.durable = true;
+    session.model = { provider: 'test', id: 'chat', name: 'Chat model' };
+    session.thinkingLevel = 'high';
+    const target = await render();
+    expect(target.textContent).toContain('Chat model');
+    expect(target.textContent).toContain('High');
+    expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
+    session.team = true;
+    await settle();
+    expect(target.textContent).not.toContain('Chat model');
+    expect(target.textContent).not.toContain('High');
+  });
+
   it('offers voice only on desktop when the server advertises it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
     setupSession();

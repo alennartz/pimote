@@ -2,6 +2,8 @@
 
 Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home. Select an Agent to open its direct chat, or a Team to open its board. To bring someone into a coding session instead, mention them right in the chat. The directory and mention picker are local to the server you're using.
 
+Change the model and thinking level in the desktop composer or under **Session actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
+
 You can [call an Agent](sessions.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
 
 ## Who replies?
