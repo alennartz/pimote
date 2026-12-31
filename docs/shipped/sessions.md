@@ -129,7 +129,7 @@ Check the scope before confirming an archive: accepting an entire task can remov
 
 To **call a session directly**, use the microphone in the desktop composer or **Session details** on mobile. You can call a local Pi coding session or an Agent’s direct chat. Calling Manager this way leaves queue monitoring unchanged.
 
-Connecting interrupts the resident’s current run. If another device holds the call, choose **Take over** in the browser or **Move call here** on the phone to transfer it. Android Auto never takes over. The conversation keeps its model, tools and transcript. Replies are spoken as they stream and you can pick up by typing after you hang up.
+Connecting interrupts the resident’s current run. If another device holds the call, choose **Take over** in the browser or **Move call here** on the phone to transfer it. Android Auto never takes over. The conversation keeps its tools and transcript. Calls use its model unless you set a [voice model](settings.md#native-config). Hanging up or losing the connection restores the conversation’s model and thinking level. Delegated work keeps its own model. Replies are spoken as they stream and you can pick up by typing after you hang up.
 
 During either kind of call, talking over the agent stops its speech, not its work. If it’s busy, your words steer it after the current turn and its tool calls. Use the abort control to stop the speaking agent’s work. On Android Auto, say “Pimote, hang up” on its own to disconnect.
 

@@ -1,7 +1,7 @@
 import { mkdir } from 'node:fs/promises';
 import { clampThinkingLevel } from '@earendil-works/pi-ai/models';
 import type { Models } from '@earendil-works/pi-ai/models';
-import type { ModelThinkingLevel } from '@earendil-works/pi-ai';
+import { chatReference, reference } from '../model-reference.js';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { AgentSettings } from 'p-agents';
 import type { Embedder } from 'p-agents/embedded';
@@ -49,18 +49,6 @@ export async function openProviderHost(modelRuntime: ModelRuntime) {
 const defaultModel = 'openai/gpt-6-luna:high';
 const defaultDecision = 'typesafe/jev-latest';
 
-function reference(value: string) {
-  const slash = value.indexOf('/');
-  if (slash < 1 || slash === value.length - 1) {
-    throw new Error('Agent models require provider/model[:thinkingLevel].');
-  }
-  return { provider: value.slice(0, slash), modelId: value.slice(slash + 1) };
-}
-
-function thinkingLevel(level: string): level is ModelThinkingLevel {
-  return ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'].includes(level);
-}
-
 async function resolveModels(models: Models, config: NonNullable<PimoteConfig['agents']>) {
   const catalogs = new Map<string, ReturnType<Models['getAllAvailable']>>();
   async function requireModel(provider: string, modelId: string, kind: 'chat' | 'classifier', field: string) {
@@ -86,17 +74,13 @@ async function resolveModels(models: Models, config: NonNullable<PimoteConfig['a
     }
   }
   async function chat(value: string, field: string) {
-    const { provider, modelId } = reference(value);
-    const colon = modelId.lastIndexOf(':');
-    const effort = modelId.slice(colon + 1);
-    const explicit = colon > 0 && thinkingLevel(effort) && !models.getModel(provider, modelId);
-    const id = explicit ? modelId.slice(0, colon) : modelId;
+    const { provider, modelId: id, effort } = chatReference(models, value);
     await requireModel(provider, id, 'chat', field);
     const model = models.getModel(provider, id);
     if (!model) {
       throw new Error(`Agent model ${value} is no longer registered.`);
     }
-    return { provider, model: id, thinkingLevel: clampThinkingLevel(model, explicit ? effort : 'high') };
+    return { provider, model: id, thinkingLevel: clampThinkingLevel(model, effort ?? 'high') };
   }
   const selected = await chat(config.model ?? defaultModel, 'model');
   const memory = await chat(config.memoryModel ?? defaultModel, 'memoryModel');

@@ -102,7 +102,7 @@ class VoiceCall {
 
   private async prepareResident(): Promise<void> {
     this.detach.push(this.resident.subscribe((event) => this.observe(event)));
-    await this.resident.prepare(this.lifetime.signal);
+    await this.resident.prepare(this.lifetime.signal, this.activation.voiceModel);
   }
 
   private async open(connect: SpeechmuxClientFactory): Promise<void> {

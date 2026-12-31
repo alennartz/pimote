@@ -44,6 +44,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `bufferSize`                                          | number                          | `1000`                           | Events retained per session replay buffer.                                                                                       |
 | `sessionDoneCriteria`                                 | nonempty string                 | see criteria above               | Replaces the session completion criteria in the root agent’s system prompt. Does not bypass archive checks.                      |
 | `recapModel`                                          | string or `{provider, modelId}` | current session model            | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the session model. |
+| `defaultVoiceModel`                                   | string or `{provider, modelId}` | current session model            | Temporary model for Pi and Agent calls, including Manager. For example, `provider/model:low`.                                    |
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Speechmux signalling and model endpoints.                                                                                        |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
@@ -51,6 +52,8 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
+
+Leave `defaultVoiceModel` empty to keep the conversation’s model. Without a thinking suffix, the voice model uses the conversation’s effort level where supported. An unknown or unavailable model at connection time leaves the original selection in place. The retired `defaultInterpreterModel` setting is ignored.
 
 To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
 
@@ -82,6 +85,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                            |
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                 |
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                |
+| `defaultVoiceModel`                               | On the next call, including in open sessions.                                                             |
 | `voice`                                           | Capabilities update at once. Active calls keep their URLs; new calls use the updated URLs.                |
 | `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior). |
 | `port`, `managerRoot`                             | Only at restart.                                                                                          |

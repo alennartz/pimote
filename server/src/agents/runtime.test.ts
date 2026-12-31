@@ -9,6 +9,7 @@ import { defineExtension, defineTool, section } from '@earendil-works/pi-durable
 import { obj } from '@earendil-works/pi-schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runWorkspaceGit } from '../git-process.js';
+import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { guestConversationId } from './guest.js';
 import { AgentResources } from './models.js';
 import { agentProjection } from './projection.js';
@@ -185,6 +186,10 @@ it('enables native delegation on existing direct chats, retains child results an
   await chat.submit('Start');
   await ready;
   expect(rootTools).toContain('subagent');
+  const phone = fauxProvider({ provider: 'phone', models: [{ id: 'fast' }] });
+  models.setProvider(phone.provider);
+  const call = new AbortController();
+  await chat.voice.prepare(call.signal, 'phone/fast');
   chat.voice.setVoicePrompt('Speak to the caller.');
   const child = Promise.withResolvers<TranscriptContext>();
   const finish = Promise.withResolvers<void>();
@@ -196,7 +201,8 @@ it('enables native delegation on existing direct chats, retains child results an
     }
     return reply(JSON.stringify(context).includes('Child-only findings') ? 'Shared result' : 'Working');
   };
-  fake.setResponses([reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', message: 'Check spelling' }), { stopReason: 'toolUse' }), route, route, route]);
+  fake.setResponses([route]);
+  phone.setResponses([reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', message: 'Check spelling' }), { stopReason: 'toolUse' }), route, route]);
   const heard: Array<string> = [];
   chat.voice.subscribe((event) => {
     if (event.type === 'message_end' && event.message.role === 'assistant') {
@@ -215,10 +221,12 @@ it('enables native delegation on existing direct chats, retains child results an
     expect(request).not.toContain('Only the caller');
     expect(request).not.toContain('Speak to the caller.');
     expect(heard).toEqual(['Working']);
+    expect(fake.getPendingResponseCount()).toBe(0);
   } finally {
     finish.resolve();
   }
   await vi.waitFor(() => expect(heard).toEqual(['Working', 'Shared result']));
+  call.abort();
   await service.unload(folder);
   const reopened = await service.open(folder);
   let listing = '';
@@ -233,6 +241,62 @@ it('enables native delegation on existing direct chats, retains child results an
   await reopened.submit('List');
   await listed;
   expect(JSON.parse(listing)).toMatchObject([{ name: 'editor', status: 'idle' }]);
+});
+
+it('uses the bound voice model for a queue call, isolates guests and restores the resident after transport loss', async () => {
+  const phone = fauxProvider({ provider: 'phone', models: [{ id: 'fast', reasoning: true }] });
+  models.setProvider(phone.provider);
+  const chat = await service.open(folder);
+  const efforts: Array<string | undefined> = [];
+  phone.setResponses([
+    (_context, options) => {
+      efforts.push(options?.reasoning);
+      return reply('Welcome');
+    },
+  ]);
+  fake.setResponses([reply('Guest reply'), reply('Typed reply')]);
+  let disconnect = () => {};
+  const config = {
+    roots: [folder],
+    managerRoot: folder,
+    idleTimeout: 1000,
+    bufferSize: 10,
+    port: 0,
+    voice: { speechmuxSignalUrl: 'wss://test', speechmuxLlmWsUrl: 'ws://test' },
+    defaultVoiceModel: 'phone/fast:low',
+  };
+  const calls = new VoiceOrchestrator({
+    config,
+    busResolver: { getEventBus: () => chat.voiceBus },
+    monitorQueue: async () => ({ snapshot: 'Waiting', release() {} }),
+    preconnect: async () => ({
+      onFrame: () => () => {},
+      onDisconnect(listener) {
+        disconnect = listener;
+        return () => {};
+      },
+      send() {},
+      close() {},
+    }),
+  });
+  const binding = { sessionId: chat.id, clientId: 'client', bindId: 'bind', username: 'Sam' };
+  try {
+    await calls.bindCall({ ...binding, queue: true, force: false });
+    config.defaultVoiceModel = 'phone/fast:high';
+    const greeting = settled(chat);
+    expect(calls.connected(binding)).toBe(true);
+    await greeting;
+    expect(efforts).toEqual(['low']);
+    expect(await chat.participate('other-chat', 'Check', 'guest')).toBe('Guest reply');
+    disconnect();
+    expect(calls.isCallActive(chat.id)).toBe(false);
+    const done = settled(chat);
+    await chat.submit('Continue');
+    await done;
+    expect(JSON.stringify(await chat.historyPage())).toContain('Typed reply');
+  } finally {
+    await calls.stop();
+  }
 });
 
 it('admits attributed speech on the same direct chat and reconciles heard blocks only in model context', async () => {

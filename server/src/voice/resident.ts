@@ -24,7 +24,7 @@ export interface VoiceResident {
   subscribe(listener: (event: ResidentEvent) => void): () => void;
   setVoicePrompt(prompt: string | undefined): void;
   /** Interrupt a prior foreground run and wait for settlement. */
-  prepare(signal: AbortSignal): Promise<void>;
+  prepare(signal: AbortSignal, voiceModel?: string): Promise<void>;
   /** Resolve at admission, not when the answer is complete. */
   submit(input: VoiceInput, signal: AbortSignal): Promise<void>;
   withdraw(id: string): void;

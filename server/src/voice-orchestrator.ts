@@ -56,6 +56,7 @@ interface Binding {
   bus: EventBusController;
   args: BindCallArgs;
   speechmuxWsUrl: string;
+  voiceModel?: string;
   timeout: NodeJS.Timeout;
   controller: AbortController;
   unsubscribe?: () => void;
@@ -101,7 +102,7 @@ export class VoiceOrchestrator {
     if (!bus) {
       throw new CallBindError('call_bind_failed_session_not_found');
     }
-    const voice = (this.opts.configSupplier?.() ?? this.opts.config).voice;
+    const { voice, defaultVoiceModel } = this.opts.configSupplier?.() ?? this.opts.config;
     if (this.stopped || !voice?.speechmuxSignalUrl || !voice.speechmuxLlmWsUrl) {
       throw new CallBindError('call_bind_failed_internal', 'Voice unavailable');
     }
@@ -125,7 +126,7 @@ export class VoiceOrchestrator {
         this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', sessionId, reason: 'error', bindId: args.bindId });
       }
     }, 60_000).unref();
-    const binding: Binding = { bus, args, timeout, speechmuxWsUrl: voice.speechmuxLlmWsUrl, controller: new AbortController() };
+    const binding: Binding = { bus, args, timeout, speechmuxWsUrl: voice.speechmuxLlmWsUrl, voiceModel: defaultVoiceModel, controller: new AbortController() };
     this.bindings.set(sessionId, binding);
     this.callHolder.set(sessionId, clientId);
     if (this.opts.preconnect) {
@@ -200,6 +201,7 @@ export class VoiceOrchestrator {
         sessionId,
         speechmuxWsUrl,
         username,
+        ...(binding.voiceModel && { voiceModel: binding.voiceModel }),
         ...(args.car && { car: true }),
         ...(queueSnapshot && { queueSnapshot }),
         ...(binding.socket && { socket: binding.socket }),

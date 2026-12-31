@@ -40,6 +40,7 @@ export interface PimoteConfig {
   appName?: string;
   /** Theme ID used by profiles that do not save an override. Defaults to `pimote/dark`. */
   defaultTheme?: string;
+  defaultVoiceModel?: string;
   recapModel?: string;
   /** Completion criteria in the root agent's system prompt. */
   sessionDoneCriteria?: string;
@@ -75,6 +76,7 @@ interface PimoteConfigInput {
   port?: unknown;
   appName?: unknown;
   defaultTheme?: unknown;
+  defaultVoiceModel?: unknown;
   recapModel?: unknown;
   sessionDoneCriteria?: unknown;
   voice?: unknown;
@@ -190,6 +192,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     port: typeof obj.port === 'number' ? obj.port : DEFAULTS.port,
     appName: typeof obj.appName === 'string' ? obj.appName : undefined,
     defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
+    defaultVoiceModel: normalizeModelRef(obj.defaultVoiceModel)?.trim() || undefined,
     recapModel: normalizeModelRef(obj.recapModel)?.trim() || undefined,
     sessionDoneCriteria: obj.sessionDoneCriteria?.trim(),
     voice: parseVoiceConfig(obj.voice),

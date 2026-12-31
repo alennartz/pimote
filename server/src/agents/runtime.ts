@@ -5,7 +5,8 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText } from '@earendil-works/pi-ai';
 import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { AgentRuntime } from 'p-agents';
-import type { Conversation, Extension } from '@earendil-works/pi-durable';
+import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
+import type { Conversation, Extension, HarnessOptions } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../session-change-history/git.js';
@@ -268,7 +269,17 @@ export class AgentService {
     const direct = [prompt.extension, ...(this.options.directExtensions?.(folder, agentSessionId(folder)) ?? [])];
     const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
+    // A task-owned conversation inherits its owner's *current* configuration.
+    // Children of the resident must never inherit a call's temporary selection.
+    const host: Pick<HarnessOptions, 'conversationCreated'> = {
+      async conversationCreated(tx, child) {
+        if (child.owner?.conversationId === ROOT_CONVERSATION_ID) {
+          await configure(tx, child.id, { model: settings.model, thinkingLevel: settings.thinkingLevel ?? null });
+        }
+      },
+    };
     const runtime = await openAgent({
+      ...host,
       directory,
       models,
       env: () => new NodeExecutionEnv({ cwd: folder }),
@@ -300,7 +311,7 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const voice = agentVoice(folder, runtime, thread, stream, prompt, this.options.voiceAuthor);
+    const voice = agentVoice(folder, runtime, thread, stream, prompt, models, this.options.voiceAuthor);
     const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice);
     resources.defer(bindResidentVoice(chat.voiceBus, voice));
     resources.defer(() => chat.notifyClosed());

@@ -1,12 +1,17 @@
 import type { AgentSession, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { VOICE_INTERRUPT_CUSTOM_TYPE } from '../../../shared/dist/index.js';
+import { resolveVoiceModel } from './model.js';
 import { VOICE_CALL_ENDED_PROMPT, VOICE_PROMPT_SECTION } from './prompt-section.js';
 import type { VoiceInput, VoiceResident } from './resident.js';
 import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
 import { VoiceContext } from './walk-back.js';
 
-export type VoiceSessionControl = Pick<AgentSession, 'isIdle' | 'isCompacting' | 'abort' | 'waitForIdle' | 'prompt' | 'recallUserMessage' | 'subscribe'> & {
-  sessionManager: Pick<AgentSession['sessionManager'], 'getCwd'>;
+export type VoiceSessionControl = Pick<
+  AgentSession,
+  'isIdle' | 'isCompacting' | 'abort' | 'waitForIdle' | 'prompt' | 'recallUserMessage' | 'subscribe' | 'modelRuntime' | 'model' | 'thinkingLevel'
+> & {
+  agent: Pick<AgentSession['agent'], 'prepareRequest'>;
+  sessionManager: Pick<AgentSession['sessionManager'], 'getCwd' | 'appendModelChange'>;
 };
 
 export function createPiResident(pi: ExtensionAPI, getSession: () => VoiceSessionControl): VoiceResident {
@@ -15,6 +20,21 @@ export function createPiResident(pi: ExtensionAPI, getSession: () => VoiceSessio
   let wasOnCall = false;
   let greeting: VoiceInput | undefined;
   let abortSettlement: Promise<void> | undefined;
+  let routed = false;
+
+  pi.on('turn_end', (event) => {
+    if (!routed) {
+      return;
+    }
+    routed = false;
+    // Pi resumes the last assistant's physical model, even if the request was routed.
+    const session = getSession();
+    const selected = session.model;
+    const message = event.message;
+    if (selected && message.role === 'assistant' && (message.provider !== selected.provider || message.model !== selected.id)) {
+      session.sessionManager.appendModelChange(selected.provider, selected.id);
+    }
+  });
 
   pi.on('before_agent_start', (event) => {
     if (prompt || wasOnCall) {
@@ -72,8 +92,34 @@ export function createPiResident(pi: ExtensionAPI, getSession: () => VoiceSessio
         abortSettlement = undefined;
       }
     },
-    async prepare(signal) {
-      await ensureIdleWithImplicitAbort(getSession(), signal);
+    async prepare(signal, voiceModel) {
+      const session = getSession();
+      if (!(await ensureIdleWithImplicitAbort(session, signal)) || !voiceModel) {
+        return;
+      }
+      const override = await resolveVoiceModel(session.modelRuntime, voiceModel, session.thinkingLevel, signal);
+      if (!override || signal.aborted) {
+        return;
+      }
+      // Route only conversational requests. A running tool loop can outlive the call
+      // and still hold this callback, so check the lifetime on each request.
+      const { agent } = session;
+      const previous = agent.prepareRequest;
+      const route: typeof previous = async (request, cancellation) => {
+        const prepared = await previous?.(request, cancellation);
+        routed = !signal.aborted;
+        return routed ? { ...prepared, ...override } : (prepared ?? {});
+      };
+      agent.prepareRequest = route;
+      signal.addEventListener(
+        'abort',
+        () => {
+          if (agent.prepareRequest === route) {
+            agent.prepareRequest = previous;
+          }
+        },
+        { once: true },
+      );
     },
     async submit(input, signal) {
       const session = getSession();

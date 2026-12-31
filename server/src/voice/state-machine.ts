@@ -7,6 +7,7 @@ export interface VoiceActivateMessage {
   speechmuxWsUrl: string;
   username?: string;
   car?: boolean;
+  voiceModel?: string;
   queueSnapshot?: Promise<string>;
   socket?: SpeechmuxClient;
 }
@@ -29,6 +30,7 @@ export function isVoiceActivateMessage(data: unknown): data is VoiceActivateMess
     typeof data.speechmuxWsUrl === 'string' &&
     (!('username' in data) || typeof data.username === 'string') &&
     (!('car' in data) || typeof data.car === 'boolean') &&
+    (!('voiceModel' in data) || typeof data.voiceModel === 'string') &&
     (!('queueSnapshot' in data) || data.queueSnapshot === undefined || isPromise(data.queueSnapshot))
   );
 }
