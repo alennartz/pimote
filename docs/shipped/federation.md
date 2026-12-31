@@ -93,7 +93,7 @@ For another hop, VPS must also allow Home to reshare. Every relay checks the ful
 **Ask Manager** always starts on the server you’re connected to. To also make the laptop Manager available from the VPS, add `"shareManager": true` beside `"share": "local"` on the laptop’s VPS entry above. Restart the laptop server. The VPS does not have to share its own Manager.
 
 - Search for **Manager** in the launcher on the VPS to start a conversation directly on the laptop, or open one of its previous Manager conversations.
-- Ask the VPS Manager to delegate a request to the laptop. Only Manager sessions can list remote Managers and target one with `pimote_ask_manager`. The laptop runs the new session with its own tools, instructions and memory.
+- Ask the VPS Manager to delegate a request to the laptop. Only Manager sessions can list remote Managers and target one with `pimote_ask_manager`. The request goes to the laptop Manager’s shared conversation, with its own tools, instructions and memory.
 - For Home to reach the laptop Manager through the VPS in the chain above, turn on `shareManager` on both the Laptop → VPS and VPS → Home offers. Each link must permit Manager access along the active route. If a fallback route doesn't, ordinary work remains available but Manager access goes away.
 
 Without Manager sharing, Pimote omits that Manager from remote search, rotation and session access. This is not a sandbox: paired deployments with workspace access are trusted to run commands, read files and operate agents on the machine.

@@ -1,6 +1,6 @@
-import { contentText } from '@earendil-works/pi-ai';
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
+import { rotationReady } from '../../shared/dist/index.js';
 import type { QuestionVote, RotationEvent, SessionMessageDetails } from '../../shared/dist/index.js';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import { RemoteQueue } from './federation/queue.js';
@@ -9,7 +9,7 @@ import { compareRotationRows } from './rotation.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { piConversationMessages, recentConversationMessages } from './conversation-history.js';
 import { createRecapAccess } from './session-recap.js';
 import type { SessionRecords } from './session-records.js';
 import { readTaskTranscript } from './task-runtime.js';
@@ -59,45 +59,6 @@ export function previewQueueRow(row: QueueRow) {
     truncated: !!(message && message.truncated) || omitQuestions,
   };
   return omitQuestions ? { ...preview, questions: [] } : preview;
-}
-
-interface ConversationMessage {
-  role: 'user' | 'assistant';
-  text: string;
-}
-
-function* liveMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
-  const branch = slot.session.sessionManager.getBranch();
-  const entries = projectChatEntries(branch, branch);
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
-    if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
-      continue;
-    }
-    const text = contentText(entry.message.content);
-    if (text) {
-      yield { role: entry.message.role, text };
-    }
-  }
-}
-
-function recentMessages(newestFirst: Iterable<ConversationMessage>, limit: number) {
-  const messages: Array<ConversationMessage> = [];
-  let remaining = 16 * 1024;
-  for (const { role, text } of newestFirst) {
-    if (messages.length >= limit || !remaining) {
-      return { messages, truncated: true };
-    }
-    const preview = truncateTail(text, { maxBytes: remaining, maxLines: remaining });
-    if (preview.content) {
-      messages.unshift({ role, text: preview.content });
-    }
-    if (preview.truncated) {
-      return { messages, truncated: true };
-    }
-    remaining -= preview.outputBytes;
-  }
-  return { messages, truncated: false };
 }
 
 /** A subscription belongs to a live root incarnation, not a saved session address. */
@@ -231,7 +192,7 @@ export class RotationSubscriptions {
     }
   }
 
-  async sent(root: Root, sessionId: string) {
+  async sent(root: Pick<Root, 'getSessionId'>, sessionId: string) {
     const subscription = this.subscriptions.get(root.getSessionId());
     if (subscription?.root !== root || !this.recipient(subscription)) {
       return;
@@ -290,7 +251,7 @@ export class RotationSubscriptions {
       if (current?.locked || (reason === 'dispatch' && current?.phase !== 'working')) {
         return;
       }
-      const next = rows.find((row) => row.sessionId !== id && !row.parked && row.phase !== 'working');
+      const next = rows.find((row) => row.sessionId !== id && !row.parked && rotationReady(row.phase));
       this.select(subscription, next ?? (current?.phase === 'working' ? undefined : current), true);
     };
     if (reason === 'unlock') {
@@ -332,7 +293,7 @@ export class RotationSubscriptions {
         .filter((pref) => pref.locked)
         .map((pref) => pref.sessionId),
     );
-    return this.rotation.workRows(username).flatMap(({ sessionId: id, workspacePath, phase, since, parked }) => {
+    return this.rotation.workRows(username).flatMap(({ sessionId: id, workspacePath, teamName, phase, since, parked }) => {
       if (this.subscriptions.has(id) || (visible && !visible(workspacePath))) {
         return [];
       }
@@ -341,7 +302,7 @@ export class RotationSubscriptions {
       return [
         {
           sessionId: qualifyId(this.serverId, id),
-          name: slot?.session.sessionName,
+          name: teamName ?? slot?.session.sessionName,
           workspacePath,
           phase,
           since,
@@ -362,7 +323,7 @@ export class RotationSubscriptions {
     const subscription = this.current(root, username);
     const rows = this.combined(subscription);
     const id = target && !target.includes('~') ? qualifyId(this.serverId, target) : target;
-    const ready = rows.filter((row) => !row.parked && row.phase !== 'working');
+    const ready = rows.filter((row) => !row.parked && rotationReady(row.phase));
     let row = rows.find((item) => item.sessionId === (id ?? subscription.focus));
     if (id && !row) {
       throw new Error('Expected another open root in this user’s work queue.');
@@ -397,7 +358,7 @@ export class RotationSubscriptions {
     if (!auto || current?.locked || current?.phase !== 'working') {
       clearTimeout(subscription.advance);
     }
-    const next = current ?? (auto ? rows.find((row) => !row.parked && row.phase !== 'working') : undefined);
+    const next = current ?? (auto ? rows.find((row) => !row.parked && rotationReady(row.phase)) : undefined);
     this.select(subscription, next, true);
     if (subscription.pendingAnswer && current?.phase === 'working') {
       subscription.pendingAnswer = undefined;
@@ -413,7 +374,7 @@ export class RotationSubscriptions {
       subscription.pendingAnswer = undefined;
     }
     const question = row?.questions.find((item) => !item.ownVote);
-    const key = row && !row.parked && row.phase !== 'working' ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
+    const key = row && !row.parked && rotationReady(row.phase) ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
     if (!changed && subscription.notice?.key === key) {
       return;
     }
@@ -477,7 +438,7 @@ export class RotationSubscriptions {
       if (slot.workspacePath !== workspacePath || !this.sessions.messageRecipient(id)) {
         throw new Error('This session is unavailable.');
       }
-      return { sessionId, ...recentMessages(liveMessagesNewestFirst(slot), limit) };
+      return { sessionId, ...recentConversationMessages(piConversationMessages(slot.session.sessionManager.getBranch(), 'newestFirst'), limit) };
     }
     const file = await this.records.resolveSessionPath(workspacePath, id);
     signal?.throwIfAborted();
@@ -489,7 +450,7 @@ export class RotationSubscriptions {
     if (this.target(subscription, target).workspacePath !== workspacePath) {
       throw new Error('The queue changed while reading this session.');
     }
-    return { sessionId, ...recentMessages(rows.reverse(), limit) };
+    return { sessionId, ...recentConversationMessages(rows.reverse(), limit) };
   }
 
   async answer(root: Root, username: string, target: string, requestId: string, vote: QuestionVote) {

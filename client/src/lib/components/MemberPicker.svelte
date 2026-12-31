@@ -53,7 +53,7 @@
   });
 
   function displayName(workspace: WorkspaceInfo): string {
-    return workspace.persona?.name ?? workspace.name;
+    return workspace.agent?.name ?? workspace.name;
   }
 </script>
 

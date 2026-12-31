@@ -1,10 +1,10 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, StaticObject } from '@earendil-works/pi-schema';
 import { raceSignal } from '../concurrency.js';
 import { qualifyId, qualifyPath } from '../federation/identity.js';
 import type { QueuePeers } from '../federation/queue-link.js';
-import { queueTarget, requestAction } from './queue-actions.js';
+import { phase, queueTarget, requestAction } from './queue-actions.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { ManagerToolContext } from './types.js';
@@ -15,7 +15,7 @@ const acceptFields = { sessionId, scope, reviewToken: str({ minLength: 1, descri
 const inspection = obj({
   sessionId: str(),
   workspacePath: str(),
-  phase: oneOf(['draft', 'working', 'waiting', 'done']),
+  phase,
   since: int(),
   task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool(), taskGoalComplete: opt(bool()) })),
   options: arr(union([obj({ scope, reviewToken: str() }), obj({ scope, blocked: str() })])),
@@ -32,7 +32,7 @@ export interface CompletionPort {
   unarchive(id: string, signal?: AbortSignal): Promise<Static<typeof unarchived>>;
 }
 
-export function registerCompletionTools(pi: ExtensionAPI, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
+export function registerCompletionTools(pi: ToolRegistry, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
   if (!completion) {
     return;
   }

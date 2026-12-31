@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
@@ -7,6 +7,7 @@ import type { openNewSession as OpenNewSession } from '#lib/stores/session-regis
 import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
+import { conversations } from '#lib/stores/conversations.svelte.js';
 import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
@@ -325,6 +326,166 @@ describe('desktop composer controls', () => {
     expect(usage?.textContent).toContain('1,500 tok');
     expect(usage?.textContent).toContain('$2.00');
     expect(composer(target).value).toBe('Draft');
+  });
+});
+
+describe('conversation mentions', () => {
+  const coding = { kind: 'coding', id: 's1', handle: 'coding', name: 'Coding agent' } as const;
+  const iris = { kind: 'agent', id: 'agent-1', handle: 'iris', name: 'Iris' } as const;
+  const sage = { kind: 'agent', id: 'agent-2', handle: 'sage', name: 'Sage' } as const;
+  const ren = { kind: 'human', id: 'Ren', handle: 'ren', name: 'Ren' } as const;
+  const tom = { kind: 'human', id: 'Tom', handle: 'tom', name: 'Tom' } as const;
+
+  beforeEach(() => {
+    setupSession();
+    conversations.conversationId = 's1';
+    conversations.members = [coding, ren];
+    conversations.agents = [iris, sage];
+    conversations.humans = [ren, tom];
+    conversations.affinity = [sage.id];
+  });
+
+  afterEach(() => {
+    conversations.conversationId = undefined;
+    conversations.members = [];
+    conversations.agents = [];
+    conversations.humans = [];
+    conversations.affinity = [];
+  });
+
+  it.each([false, true])('offers participants, workspace Agents and local humans without changing the draft until selected (mobile: %s)', async (mobile) => {
+    setMobile(mobile);
+    const target = await render();
+    const field = await enter(target, 'Review this');
+    field.setSelectionRange(0, 0);
+    target.querySelector<HTMLButtonElement>('[aria-label="Mention a person or Agent"]')!.click();
+    await settle();
+    const search = document.querySelector<HTMLInputElement>('[aria-label="Search people and Agents"]')!;
+    expect(field.value).toBe('Review this');
+    const options = Array.from(document.querySelectorAll('[role="option"]'), (option) => option.textContent);
+    expect(options).toEqual(['@coding', '@ren', '@sage', '@tom'].map((handle) => expect.stringContaining(handle)));
+    search.value = 'sage';
+    search.dispatchEvent(new Event('input', { bubbles: true }));
+    await settle();
+    keydown(search, 'Enter');
+    await vi.waitFor(() => expect(field.value).toBe('@sage Review this'));
+    expect(document.activeElement).toBe(field);
+    expect(field.selectionStart).toBe('@sage '.length);
+    expect(target.querySelector('mark')?.textContent).toBe('@sage');
+    expect(sessionRegistry.viewed?.draftText).toBe(field.value);
+  });
+
+  it('recognizes a typed non-affinity Agent without suggesting it or letting a matching file take over Enter', async () => {
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+      id: 'r',
+      success: true,
+      data: command.type === 'complete_file_refs' ? { items: [{ label: 'iris.ts', value: '@iris.ts' }] } : { outcome: 'handled' },
+    }));
+    const target = await render();
+    const field = await enter(target, 'Review this @ir');
+    expect(target.textContent).not.toContain('@iris');
+    await enter(target, 'Review this @Iris');
+    await vi.waitFor(() => expect(target.textContent).toContain('iris.ts'));
+    expect(target.querySelector('mark')?.textContent).toBe('@Iris');
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @Iris' })));
+    conversations.members = [coding, ren, iris];
+    await enter(target, 'Again @ir');
+    expect(target.textContent).toContain('@iris');
+  });
+
+  it('keeps a selected file distinct from an Agent with the same handle, including after a session reference', async () => {
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
+      id: 'r',
+      success: true,
+      data: command.type === 'complete_file_refs' ? { items: [{ label: 'iris', value: '@iris' }] } : { outcome: 'handled' },
+    }));
+    const target = await render();
+    const field = await enter(target, '[#Case](session:case) ask @ren');
+    keydown(field, 'Tab');
+    await settle();
+    await enter(target, field.value + 'about @iris');
+    await vi.waitFor(() => expect([...target.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'iris')).toBe(true));
+    keydown(field, 'ArrowDown');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('#Case ask @ren about @"iris"');
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@ren']);
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '[#Case](session:case) ask @ren about @"iris"' })));
+  });
+
+  it.each([{ ctrlKey: true }, { metaKey: true }])('queues a follow-up in a running Agent chat with modified Enter (%o)', async (modifier) => {
+    const session = sessionRegistry.sessions.s1;
+    session.durable = true;
+    session.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'queued' } });
+    const field = await enter(await render(), 'Check the results afterwards');
+    keydown(field, 'Enter', modifier);
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', delivery: 'followUp', message: 'Check the results afterwards' })),
+    );
+  });
+
+  it('ignores other Agents in a direct chat but supports humans and the resident', async () => {
+    const session = sessionRegistry.sessions.s1;
+    session.durable = true;
+    session.isStreaming = true;
+    conversations.members = [{ ...iris, id: 's1' }, ren];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, 'Review this @');
+    expect(target.textContent).toContain('@iris');
+    expect(target.textContent).toContain('@tom');
+    expect(target.textContent).not.toContain('@sage');
+    await enter(target, 'Review this @sage ');
+    expect(target.querySelector('mark')).toBeNull();
+    expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+    await enter(target, '@iris @tom @sage ');
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris', '@tom']);
+    expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+    await enter(target, '@sage @to');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('@sage @tom ');
+    expect(target.querySelector('[aria-label="Message delivery options"]')).toBeNull();
+    target.querySelector<HTMLButtonElement>('[aria-label="Send"]')!.click();
+    await settle();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '@sage @tom' }));
+    expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+  });
+
+  it('restricts a Team to its roster, posts without a model or a workspace and does not recall guest posts', async () => {
+    const session = sessionRegistry.sessions.s1;
+    session.team = session.durable = true;
+    session.sessionName = 'Review';
+    session.messages = [{ role: 'user', author: iris, content: [{ type: 'text', text: 'From Iris' }] }];
+    conversations.members = [ren, iris];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, 'What changed, @');
+    expect(field.placeholder).toBe('Message Review…');
+    keydown(field, 'Enter', { ctrlKey: true });
+    await settle();
+    expect(field.value).toBe('What changed, @');
+    expect(send).not.toHaveBeenCalled();
+    expect(target.textContent).toContain('@ren');
+    expect(target.textContent).toContain('@iris');
+    expect(target.textContent).not.toContain('@sage');
+    expect(target.textContent).not.toContain('@tom');
+    expect(target.querySelector('[aria-label="Context and token usage"]')).toBeNull();
+    await enter(target, '@sage @tom @iris ');
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris']);
+    await enter(target, 'What changed, @');
+    keydown(field, 'Tab');
+    await settle();
+    keydown(field, 'Enter');
+    await settle();
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'What changed, @ren' }));
+    expect(send).toHaveBeenCalledTimes(1);
+    keydown(field, 'ArrowUp');
+    await settle();
+    expect(field.value).toBe('');
   });
 });
 

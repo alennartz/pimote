@@ -1,0 +1,168 @@
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it } from 'vitest';
+import { conversationMentions, isTeamSessionId } from '../../../shared/dist/index.js';
+import { readAgentConfig } from '../agents/config.js';
+import { agentSessionId } from '../agents/id.js';
+import { ConversationDirectoryStore } from './directory.js';
+
+let root: string;
+let managerRoot: string;
+let agent: string;
+let store: ConversationDirectoryStore;
+const primary = join(homedir(), 'projects', 'pimote');
+const options = () => ({
+  stateDir: join(root, 'state'),
+  managerRoot,
+  users: () => ['Bob', 'Ada', 'Iris', 'coding'],
+  primary: (path: string) => (path === '/tasks/test' ? primary : path),
+  workspaces: async () => [
+    { name: 'iris', path: agent, nature: 'agent' as const },
+    { name: 'manager', path: managerRoot, nature: 'agent' as const },
+    { name: 'pimote', path: primary, nature: 'code' as const },
+  ],
+});
+
+beforeEach(async () => {
+  root = await mkdtemp(join(tmpdir(), 'conversations-'));
+  managerRoot = join(root, 'manager');
+  agent = join(root, 'iris');
+  await mkdir(managerRoot);
+  await mkdir(join(agent, '.pimote'), { recursive: true });
+  await writeFile(join(agent, '.pimote', 'agent.json'), JSON.stringify({ name: 'Iris', model: 'local/iris', description: 'Research' }));
+  store = new ConversationDirectoryStore(options());
+});
+
+afterEach(async () => {
+  store.close();
+  await rm(root, { recursive: true, force: true });
+});
+
+function restart() {
+  store.close();
+  store = new ConversationDirectoryStore(options());
+}
+
+it('resolves collisions across users, the coding agent and durable Agents, without listing code workspaces', async () => {
+  const { agents, members, humans } = await store.list('Ada', primary, 'session');
+  expect(agents.map((row) => row.name)).toEqual(['Manager', 'Iris']);
+  const people = [...agents, ...humans, members.find((member) => member.kind === 'coding')!];
+  for (const person of people) {
+    expect(conversationMentions(`@${person.handle}, hello`, people)).toEqual([person]);
+  }
+  expect(agents.find((member) => member.handle === 'manager')?.id).toBe(agentSessionId(managerRoot));
+});
+
+it('restores membership, attributed posts, and independent board sequences without trusting client identities', async () => {
+  const {
+    agents: [manager, iris],
+    humans: [ada, bob],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Research', members: [{ ...iris, name: 'Fake', workspacePath: '/other' }, bob, bob], workspaces: [] });
+  expect(isTeamSessionId(team.id)).toBe(true);
+  expect(team.members).toEqual([ada, iris, bob]);
+  const other = await store.saveTeam('Ada', { name: 'Ops', members: [manager], workspaces: [] });
+  const notifications: Array<string> = [];
+  const unsubscribe = store.subscribe((id, post) => notifications.push(`${id}/${post.sequence}`));
+  const [first, second, separate] = await Promise.all([
+    store.post(team.id, { ...ada, name: 'Bob' }, '@iris, results?', [iris, iris]),
+    store.post(team.id, iris, '@Bob ready', [bob]),
+    store.post(other.id, manager, 'done', []),
+  ]);
+  unsubscribe();
+  expect([first.sequence, second.sequence, separate.sequence]).toEqual([1, 2, 1]);
+  expect(notifications).toEqual([`${team.id}/1`, `${team.id}/2`, `${other.id}/1`]);
+  expect(first).toMatchObject({ author: ada, mentions: [iris] });
+  restart();
+  expect((await store.list('Bob', team.workspacePath, team.id)).teams).toEqual([team]);
+  expect((await store.list('Ada', agent, iris.id, iris.id)).teams).toEqual([team]);
+  expect(store.posts(team.id)).toEqual([first, second]);
+  expect(store.posts(team.id, 1)).toEqual([second]);
+  await store.saveTeam('Ada', { ...team, teamId: team.id, members: [iris], name: 'Lab' });
+  await expect(store.list('Bob', team.workspacePath, team.id)).rejects.toThrow(/Team not found/);
+  await expect(store.saveTeam('Bob', { ...team, teamId: team.id })).rejects.toThrow(/Team not found/);
+  await expect(store.post(team.id, bob, 'hello', [])).rejects.toThrow(/member/);
+  await expect(store.post(team.id, ada, '@bob', [bob])).rejects.toThrow(/member/);
+  const third = await store.post(team.id, ada, 'confirmed', []);
+  expect(third.sequence).toBe(3);
+  expect(store.recentPosts(team.id, 2)).toEqual([second, third]);
+});
+
+it('rejects a stale affinity edit rather than restoring a removed Team member', async () => {
+  const {
+    humans: [, bob, iris],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Ops', members: [bob, iris], workspaces: [] });
+  const [draft] = (await store.list('Bob')).teams;
+  const current = await store.saveTeam('Ada', { ...team, teamId: team.id, members: [bob] });
+  restart();
+  await expect(store.saveTeam('Bob', { ...draft, teamId: team.id, workspaces: ['**/app'] })).rejects.toThrow(/Team has changed/);
+  expect((await store.list(iris.id)).teams).toEqual([]);
+  expect(store.team(team.id)).toEqual(current);
+  const updated = await store.saveTeam('Bob', { ...current, teamId: team.id, workspaces: ['**/app'] });
+  expect(updated.workspaces).toEqual(['**/app']);
+});
+
+it('retains offline members when editing but never transfers their access to a new username', async () => {
+  const {
+    humans: [, bob],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Ops', members: [bob], workspaces: [] });
+  store.close();
+  store = new ConversationDirectoryStore({ ...options(), users: () => ['Ada', 'Robert'] });
+  const renamed = await store.saveTeam('Ada', { ...team, teamId: team.id, name: 'Support' });
+  expect(renamed.members).toContainEqual(bob);
+  expect((await store.list('Robert')).teams).toEqual([]);
+  expect((await store.list('Bob')).teams).toEqual([renamed]);
+  await expect(store.saveTeam('Ada', { ...team, name: 'Another' })).rejects.toThrow(/member/);
+});
+
+it('keeps invitations and delivery cursors independent per Agent and per conversation across restart', async () => {
+  const {
+    agents: [manager, iris],
+  } = await store.list('Ada');
+  await store.invite('session', [iris.id, manager.id, iris.id]);
+  await store.invite(iris.id, [manager.id]);
+  await store.markDelivered('session', manager.id, 'pi:1');
+  await store.markDelivered('session', iris.id, 'pi:2');
+  await store.markDelivered(iris.id, manager.id, 'direct:3');
+  await store.markDelivered('session', manager.id, 'pi:4');
+  restart();
+  expect(store.members('session')).toEqual([iris.id, manager.id]);
+  expect(store.delivered('session', manager.id)).toBe('pi:4');
+  expect(store.delivered('session', iris.id)).toBe('pi:2');
+  expect(store.delivered(iris.id, manager.id)).toBe('direct:3');
+  expect(store.delivered('other', iris.id)).toBeUndefined();
+  expect((await store.list('Ada', agent, iris.id)).members.filter((member) => member.kind === 'agent')).toEqual([iris]);
+  expect((await store.list('Ada', primary, 'other')).members.map((row) => row.kind)).toEqual(['coding', 'human']);
+});
+
+it('matches Team and Agent globs against the task primary without inviting anyone or exposing private Teams', async () => {
+  const {
+    agents: [manager, iris],
+  } = await store.list('Ada');
+  await expect(store.saveAgentAffinity(iris.id, ['\n'])).rejects.toThrow(/workspace/);
+  await expect(store.saveTeam('Ada', { name: 'Ops', members: [], workspaces: ['a\nb'] })).rejects.toThrow(/workspace/);
+  await store.saveAgentAffinity(iris.id, ['~/projects/pi*']);
+  expect(await readAgentConfig(agent)).toMatchObject({ model: 'local/iris', workspaces: ['~/projects/pi*'] });
+  await store.saveTeam('Ada', { name: 'Ops', members: [manager, iris], workspaces: ['**/pimote'] });
+  restart();
+  const directory = await store.list('Ada', '/tasks/test', 'session');
+  expect(directory.affinity.sort()).toEqual([manager.id, iris.id].sort());
+  expect(directory.members.some((member) => member.kind === 'agent')).toBe(false);
+  expect((await store.list('Bob', primary)).affinity).toEqual([iris.id]);
+  expect((await store.list('Ada', '/elsewhere')).affinity).toEqual([]);
+  await store.saveAgentAffinity(iris.id, []);
+  expect((await store.list('Bob', primary)).affinity).toEqual([]);
+});
+
+it('will not overwrite invalid settings or follow a linked settings directory when changing Agent affinity', async () => {
+  const path = join(agent, '.pimote', 'agent.json');
+  await writeFile(path, 'invalid');
+  await expect(store.saveAgentAffinity(agentSessionId(agent), ['**'])).rejects.toThrow(/Invalid JSON/);
+  await symlink(join(agent, '.pimote'), join(managerRoot, '.pimote'));
+  await expect(store.saveAgentAffinity(agentSessionId(managerRoot), ['**'])).rejects.toThrow(/Cannot read/);
+  expect(await readFile(path, 'utf8')).toBe('invalid');
+  await expect(store.saveAgentAffinity(agentSessionId(root), ['**'])).rejects.toThrow(/Agent not found/);
+});

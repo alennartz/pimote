@@ -41,7 +41,7 @@ export function worktreeHubIgnore(memberNames: Array<string>): string {
  * function — user sources never replicate it by hand. Callers that own a
  * different AGENTS.md layout (registry `createHub`) pass it as `agentsMd`.
  */
-export async function materializeHubWorkspace(entry: HubSourceEntry, agentsMd: string = agentsMarkdown(entry.name, entry.memberPaths), personaMemory?: string): Promise<string> {
+export async function materializeHubWorkspace(entry: HubSourceEntry, agentsMd: string = agentsMarkdown(entry.name, entry.memberPaths)): Promise<string> {
   await createHubDirectory(entry.path);
   try {
     for (const memberPath of entry.memberPaths) {
@@ -53,11 +53,7 @@ export async function materializeHubWorkspace(entry: HubSourceEntry, agentsMd: s
     await writeFile(join(entry.path, 'AGENTS.md'), agentsMd, { flag: 'wx' });
     await writeFile(join(entry.path, '.gitignore'), memberIgnore(entry.memberPaths), { flag: 'wx' });
     await gitInitDir(entry.path);
-    if (personaMemory !== undefined) {
-      await writeFile(join(entry.path, 'memory.md'), personaMemory, { flag: 'wx' });
-    } else {
-      await commitInitialHub(entry.path, entry.memberPaths);
-    }
+    await commitInitialHub(entry.path, entry.memberPaths);
     return await realpath(entry.path);
   } catch (error) {
     await rm(entry.path, { recursive: true, force: true }).catch(() => {});
@@ -83,7 +79,8 @@ export function agentsMarkdown(hubName: string, memberPaths: Array<string>): str
     '',
     '## Convention',
     '',
-    'Each member directory is an independent git repository with its own AGENTS.md. When working',
+    'For members with SOUL.md, use the Agent’s persistent Pimote conversation, not a sub-agent.',
+    'Each code member is an independent git repository with its own AGENTS.md. When working',
     'inside a member directory, that repository is a sub-project: its AGENTS.md takes precedence',
     "over this file, and keep each repository's work inside its own directory.",
     '',

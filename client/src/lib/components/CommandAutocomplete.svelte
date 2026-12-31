@@ -1,9 +1,12 @@
 <script lang="ts">
-  import type { LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { MentionChoice, LauncherSessionHit, CommandInfo, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
+  import Bot from '@lucide/svelte/icons/bot';
+  import User from '@lucide/svelte/icons/user';
+  import { matchingMentions } from '#lib/conversation-mentions.js';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { shortSessionId } from '#lib/session-summary.js';
@@ -11,19 +14,28 @@
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
+  interface Completion {
+    name: string;
+    value?: string;
+    description?: string;
+    mention?: MentionChoice;
+  }
+
   interface Props {
     items: CommandInfo[];
     query: string;
     visible: boolean;
-    mode: 'command' | 'args' | 'fileRefs' | 'sessions';
+    mode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions';
+    mentions?: MentionChoice[];
+    explicitHandle?: boolean;
     sessionId: string;
     commandName: string;
-    onselect: (item: { name: string; value?: string; label?: string; description?: string }) => void;
+    onselect: (item: Completion) => void;
     ondismiss?: () => void;
     pickerId?: string;
   }
 
-  let { items, query, visible, mode, sessionId, commandName, onselect, ondismiss, pickerId }: Props = $props();
+  let { items, query, visible, mode, sessionId, commandName, onselect, ondismiss, pickerId, mentions = [], explicitHandle = false }: Props = $props();
 
   let filteredCommands = $derived.by(() => {
     if (mode !== 'command') return [];
@@ -64,7 +76,7 @@
     const currentSessionId = sessionId;
 
     const signal = getAbortSignal();
-    if (pickerId) serverItems = [];
+    serverItems = [];
     loading = true;
     const timer = setTimeout(async () => {
       try {
@@ -96,7 +108,7 @@
     return () => clearTimeout(timer);
   });
 
-  let displayItems = $derived.by(() => {
+  let displayItems = $derived.by((): Completion[] => {
     if (mode === 'sessions') {
       if (!visible) return [];
       const path = sessionRegistry.sessions[sessionId]?.workspacePath;
@@ -139,22 +151,30 @@
         description: c.description,
       }));
     }
-    return serverItems.map((a) => ({
-      name: a.label,
-      value: a.value,
-      description: a.description,
-    }));
+    const results: Completion[] = [];
+    if (visible && (mode === 'mentions' || mode === 'fileRefs')) {
+      const matching = matchingMentions(mentions, query);
+      for (const mention of mode === 'fileRefs' ? matching.slice(0, 6) : matching) {
+        const name = `@${mention.member.handle}`;
+        results.push({ name, value: name, mention });
+      }
+    }
+    if (mode !== 'mentions') {
+      for (const item of serverItems) results.push({ name: item.label, value: item.value, description: item.description });
+    }
+    return results;
   });
 
   let highlightIndex = $state(0);
   $effect(() => {
-    if (mode === 'sessions') {
+    if (mode === 'sessions' || mode === 'fileRefs') {
       query;
       visible;
     } else {
       displayItems;
     }
-    highlightIndex = 0;
+    // Enter should send a fully typed, unsuggested address, not replace it with a file or partial match.
+    highlightIndex = explicitHandle ? -1 : 0;
   });
 
   let listEl: HTMLDivElement | undefined = $state();
@@ -185,7 +205,7 @@
   }
 
   export function dismiss(): boolean {
-    const wasVisible = visible && (mode === 'sessions' || displayItems.length > 0);
+    const wasVisible = visible && (mode === 'sessions' || mode === 'mentions' || displayItems.length > 0);
     ondismiss?.();
     return wasVisible;
   }
@@ -195,12 +215,24 @@
   }
 </script>
 
+{#snippet mentionRow({ member, scope }: MentionChoice)}
+  {@const Icon = member.kind === 'human' ? User : Bot}
+  <Icon class="text-primary size-4 shrink-0" aria-hidden="true" />
+  <span class="min-w-0 flex-1 truncate">
+    <span class="font-medium">{member.name}</span>
+    <span class="text-muted-foreground ml-1 text-xs">@{member.handle}</span>
+  </span>
+  <small class="text-muted-foreground shrink-0 text-xs">
+    {member.kind === 'human' ? 'Human' : member.kind === 'coding' ? 'Default' : 'Agent'}{scope === 'workspace' ? ' · Workspace' : scope === 'invite' ? ' · Invite' : ''}
+  </small>
+{/snippet}
+
 {#if pickerId}
   <div
     bind:this={listEl}
     id={pickerId}
     role="listbox"
-    aria-label={mode === 'command' ? 'Commands' : 'Workspace files'}
+    aria-label={mode === 'command' ? 'Commands' : mode === 'mentions' ? 'People and Agents' : 'Workspace files'}
     class="max-h-[min(312px,38vh)] min-h-0 overflow-y-auto overscroll-contain"
   >
     {#each displayItems as item, i (item.name + '-' + i)}
@@ -219,20 +251,24 @@
         onpointerdown={(event) => event.preventDefault()}
         onclick={() => onselect(item)}
       >
-        <Icon class="text-primary size-[17px] shrink-0" />
-        <span class="min-w-0">
-          <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
-          <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
-        </span>
+        {#if item.mention}
+          {@render mentionRow(item.mention)}
+        {:else}
+          <Icon class="text-primary size-[17px] shrink-0" />
+          <span class="min-w-0">
+            <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
+            <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
+          </span>
+        {/if}
       </button>
     {/each}
   </div>
   {#if !displayItems.length}
     <p role="status" class="text-foreground/80 px-2.5 py-4">{loading && mode === 'fileRefs' ? 'Searching…' : 'No matches'}</p>
   {/if}
-{:else if visible && mode === 'sessions' && !displayItems.length}
+{:else if visible && (mode === 'sessions' || mode === 'mentions') && !displayItems.length}
   <div role="status" class="bg-popover text-muted-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 rounded-lg border px-3 py-2 text-sm shadow-md">
-    {searchingSessions ? 'Searching sessions…' : 'No matching sessions'}
+    {mode === 'mentions' ? 'No matching people or Agents' : searchingSessions ? 'Searching sessions…' : 'No matching sessions'}
   </div>
 {:else if visible && displayItems.length > 0}
   <div
@@ -241,16 +277,24 @@
   >
     {#each displayItems as item, i (item.name + '-' + i)}
       <button
-        class="flex w-full items-baseline gap-2 px-3 py-2 text-left text-sm transition-colors {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
+        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors max-md:min-h-11 {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
         onpointerdown={(e) => e.preventDefault()}
         onclick={() => {
           highlightIndex = i;
           accept();
         }}
       >
-        <span class="font-medium {mode === 'command' ? 'min-w-0 wrap-anywhere' : 'max-w-2/3 truncate'}">{item.name}</span>
-        {#if item.description}
-          <span class="text-muted-foreground min-w-0 flex-1 truncate text-xs">{item.description}</span>
+        {#if item.mention}
+          {@render mentionRow(item.mention)}
+        {:else}
+          {#if mode === 'fileRefs' && mentions.length}
+            {@const Icon = item.value?.replace(/"$/, '').endsWith('/') ? Folder : FileText}
+            <Icon class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
+          {/if}
+          <span class="font-medium {mode === 'command' ? 'min-w-0 wrap-anywhere' : 'max-w-2/3 truncate'}">{item.name}</span>
+          {#if item.description}
+            <span class="text-muted-foreground min-w-0 flex-1 truncate text-xs">{item.description}</span>
+          {/if}
         {/if}
       </button>
     {/each}

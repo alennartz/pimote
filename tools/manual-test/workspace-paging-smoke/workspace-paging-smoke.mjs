@@ -6,7 +6,7 @@
 // Boots a real pimote in an isolated HOME against one scan root holding
 // ~250 fabricated repositories (so the browser walks >= 3 continuation
 // windows at the default 100-row window), fabricated pi sessions for
-// recency ordering and session-tier search, and one persona. Drives
+// recency ordering and session-tier search, and one Agent. Drives
 // the wire through WS probes (window continuity, pin contract, search
 // semantics, delta targeting) and the real PWA through agent-browser
 // (deep-scroll continuity, mid-scroll curation edits, query-match shrink,
@@ -26,7 +26,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { makeReporter } from '../lib/report.mjs';
-import { freePort, gitInit, writePersona, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
+import { freePort, gitInit, writeAgent, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
 import { WORKSPACE_INPUT as SEARCH_INPUT, makeBrowserHelpers } from '../lib/browser.mjs';
 
@@ -186,16 +186,16 @@ async function main() {
   const alphaAnchor = join(rootA, 'alpha-anchor');
   const midAnchor = join(rootA, 'mid-anchor');
   const archAnchor = join(rootA, 'arch-anchor');
-  const solarPersona = join(rootA, 'solar-persona');
+  const solarAgent = join(rootA, 'solar-agent');
   const pagerNew = join(rootA, 'pager-new');
 
-  // Fixture tree: three real anchor repos, one persona, N filler code
+  // Fixture tree: three real anchor repos, one Agent, N filler code
   //     workspaces (a bare .git dir is enough for code classification).
   log('fabricating fixture tree…');
   await gitInit(alphaAnchor, 'main');
   await gitInit(midAnchor, 'main');
   await gitInit(archAnchor, 'main');
-  await writePersona(solarPersona, 'Solar Sage', 'Fixture persona for display-name search');
+  await writeAgent(solarAgent, 'Solar Sage', 'Fixture Agent for display-name search');
   const fillerNumbers = Array.from({ length: N_FILLERS }, (_, i) => i + 1);
   await inBatches(fillerNumbers, 24, (n) => mkdir(join(pager(n), '.git'), { recursive: true }));
 
@@ -240,7 +240,7 @@ async function main() {
     section('W — window continuity over the full set');
     const complete = await probeA.listWorkspaces({ limit: 3 });
     const totalRows = complete.data.total;
-    assert(totalRows === N_FILLERS + 4, `complete listing carries every row (${totalRows} = fillers + 3 anchors + persona)`);
+    assert(totalRows === N_FILLERS + 4, `complete listing carries every row (${totalRows} = fillers + 3 anchors + Agent)`);
     assert(complete.data.workspaces.length === totalRows, 'tiny windows accumulate the complete listing');
     assert(complete.windowPaths.length === totalRows, 'window stream covers every row (no short stream)');
     assert(new Set(complete.windowPaths).size === totalRows, 'no duplicate rows across 3-row windows');
@@ -303,8 +303,8 @@ async function main() {
     assert(qName.data.workspaces[0]?.matchedSessionIds === undefined, 'workspace-tier matches omit matchedSessionIds');
     const qTag = await probeA.listWorkspaces({ limit: 3, query: 'pinned-edit' });
     assert(qTag.data.total === 1 && qTag.data.workspaces[0]?.path === pager(7), 'tag tier matches');
-    const qPersona = await probeA.listWorkspaces({ limit: 3, query: 'Solar Sage' });
-    assert(qPersona.data.total === 1 && qPersona.data.workspaces[0]?.path === solarPersona, 'persona display-name tier matches');
+    const qAgent = await probeA.listWorkspaces({ limit: 3, query: 'Solar Sage' });
+    assert(qAgent.data.total === 1 && qAgent.data.workspaces[0]?.path === solarAgent, 'Agent display-name tier matches');
     const qScuba = await probeA.listWorkspaces({ limit: 25, query: 'scuba' });
     assert(qScuba.data.total === SCUBA_COUNT, `session tier matches across the full set (${qScuba.data.total})`);
     const qDeep = await probeA.listWorkspaces({ limit: 3, query: `scuba drill ${pad3(SCUBA_COUNT)}` });
@@ -330,16 +330,13 @@ async function main() {
     );
     assert(JSON.stringify(qArchOn.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([archId]), 'archived match carries its session id');
 
-    section('W — file_put → AGENTS.md delta targeting');
-    // AGENTS.md edits re-walk discovery before the delta can resolve its row
-    // (classification can change), so deltas can take seconds on a large
-    // fixture — the waits below are generous.
-    await probeA.send({ type: 'file_put', path: join(pager(2), 'AGENTS.md'), content: '# pager-002 notes\n' });
-    const d1 = await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === pager(2)), 25_000).catch(() => null);
-    assert(Boolean(d1), 'top-level AGENTS.md edit deltas its workspace row');
-    await probeA.send({ type: 'file_put', path: join(pager(3), 'nested', 'deep', 'AGENTS.md'), content: '# nested notes\n' });
-    const d2 = await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === pager(3)), 25_000).catch(() => null);
-    assert(Boolean(d2), 'nested AGENTS.md edit deltas the deepest owning row');
+    section('W — file_put refreshes Agent discovery');
+    await probeA.send({ type: 'file_put', path: join(solarAgent, 'SOUL.md'), content: 'Study the sun.\n' });
+    const instructions = await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === solarAgent && r.nature === 'agent'), 25_000);
+    assert(Boolean(instructions), 'SOUL.md edits refresh the Agent row');
+    await probeA.send({ type: 'file_put', path: join(solarAgent, '.pimote', 'agent.json'), content: JSON.stringify({ name: 'Solar Scholar' }) });
+    const renamed = await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === solarAgent && r.agent?.name === 'Solar Scholar'), 25_000);
+    assert(Boolean(renamed), 'Agent configuration edits publish the new display name');
     await wait(2000); // let any late rebuild-driven delta drain before the global probe
     const tGlobal = Date.now();
     await probeA.send({ type: 'file_put', path: join(sandboxHome, '.pi', 'agent', 'AGENTS.md'), content: '# global instructions\n' });
@@ -408,9 +405,10 @@ async function main() {
     await browser(['wait', 'button[aria-label="New session in alpha-anchor"]']);
     const alphaText = await rowBlockText(alphaAnchor);
     assert(alphaText.includes('zebra migration checklist') && alphaText.includes('routine standup notes'), 'workspace-tier match keeps all its sessions');
-    await fillSelector(SEARCH_INPUT, 'Solar Sage');
-    await wait(1400);
-    assert((await rowText(solarPersona)).includes('Solar Sage'), 'persona display name is searchable');
+    await browser(['find', 'role', 'button', 'click', '--name', 'Agents', '--exact']);
+    await fillSelector('[aria-label="Search agents"]', 'Solar Scholar');
+    await browser(['wait', 'section[aria-label="Agents"] button[data-home-result]:has-text("Solar Scholar")']);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Workspaces', '--exact']);
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
     await markSent();

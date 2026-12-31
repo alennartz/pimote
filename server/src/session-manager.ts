@@ -1,7 +1,11 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { existsSync } from 'node:fs';
 import type { browserShell } from './browser/shell.js';
-import { stat } from 'node:fs/promises';
+import { lstat, realpath, stat } from 'node:fs/promises';
+import { AgentActivity } from './agents/activity.js';
+import { agentSessionId, isAgentSessionId } from './agents/id.js';
+import type { AgentChat, AgentService } from './agents/runtime.js';
+import { agentProjection } from './agents/projection.js';
 import { resolve, sep } from 'node:path';
 import {
   createAgentSessionRuntime,
@@ -28,10 +32,10 @@ import type {
 import type { PimoteConfig } from './config.js';
 import { prepareTaskRecord, taskContextFiles, withWorkspaceOpen } from './task-sessions.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
-import { attachmentPreview } from '../../shared/dist/index.js';
+import { firstPrompt } from './conversation-history.js';
+import { notifyDownloadOffer } from './file-download/notification.js';
 import { createSessionDoneExtension, createTaskGoalExtension } from './task-runtime.js';
 import type { RotationFacts } from './rotation-facts.js';
-import { classifyWorkspace, nodeWorkspaceFs } from './workspace-model/index.js';
 import { EventBuffer } from './event-buffer.js';
 import { extractMessageEntryIds, rendererRegisteredVisibility } from './message-mapper.js';
 import type {
@@ -75,14 +79,6 @@ import { createSessionSurface, createSessionInteractionState } from './session-s
 import type { SessionInteractionState, SessionSurface, SessionSurfaceSnapshot } from './session-surface.js';
 import { CHAT_POST_REWOUND, projectChatEntries, stagedChatPosts } from './session-chat-posts.js';
 
-export async function resolveSessionExtensionPaths(cwd: string, config: Pick<PimoteConfig, 'personaExtensions'>): Promise<Array<string>> {
-  const { personaExtensions } = config;
-  if (!personaExtensions?.length || (await classifyWorkspace(nodeWorkspaceFs, cwd)).nature !== 'persona') {
-    return [];
-  }
-  return [...personaExtensions];
-}
-
 /** Narrow interface for the WebSocket used for event routing.
  *  Avoids importing the `ws` package type in session-manager. */
 export interface EventSocket {
@@ -91,6 +87,8 @@ export interface EventSocket {
 }
 
 export interface SessionManagerOptions {
+  agents?: AgentService | ((manager: PimoteSessionManager) => AgentService);
+  agentFolders?: () => Promise<ReadonlyArray<string>>;
   /** Supplies the current effective configuration for new consumers. */
   configSupplier?: () => PimoteConfig;
   browserShell?: typeof browserShell;
@@ -198,6 +196,7 @@ export interface ManagedSlot {
   sessionState: SessionState;
   /** Shared root session surface used by root and child routing. */
   sessionSurface?: SessionSurface;
+  guestActive?: () => boolean;
   sessionSurfaceUnsubscribe?: () => void;
   /** Root-scoped provider host. Children never become managed slots. */
   subagentHost?: SubagentHost;
@@ -388,6 +387,10 @@ export async function runSlotLifecycle<T>(slot: ManagedSlot, kind: SlotLifecycle
   let parent: SlotLifecycleFrame | undefined;
 
   if (!active) {
+    // Aborting Pi cannot stop a guest's independent durable thread.
+    if (slot.guestActive?.()) {
+      throw new Error('Wait for the guest Agent to finish before closing or changing this session.');
+    }
     owner = Symbol('slot-lifecycle');
     state.active = {
       kind,
@@ -660,30 +663,8 @@ export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, optio
   options.retainDownloads?.(update.sessionId, new Set(update.downloads.map((download) => download.id)));
   options.send(update);
 
-  if (update.cause !== 'offered') {
-    return;
-  }
-  const offered = update.downloads.find((download) => download.id === update.offeredDownloadId);
-  if (!offered) {
-    return;
-  }
-
-  const workspaceName = options.workspacePath.split('/').filter(Boolean).at(-1) ?? 'Unknown';
-  try {
-    await options.notify({
-      workspaceName,
-      workspacePath: options.workspacePath,
-      sessionId: options.sessionId,
-      sessionName: options.sessionName,
-      reason: 'download',
-      download: {
-        downloadId: offered.id,
-        filename: offered.filename,
-        sizeBytes: offered.sizeBytes,
-      },
-    });
-  } catch (error) {
-    console.error('[SessionManager] Download push notification error:', error);
+  if (update.cause === 'offered') {
+    await notifyDownloadOffer(update, options.workspacePath, options.sessionName, (payload) => options.notify(payload));
   }
 }
 
@@ -1065,6 +1046,13 @@ export class PimoteSessionManager {
   private readonly managerRuntimeBuses = new WeakSet<EventBusController>();
   private readonly askManagerFactory?: ExtensionFactory;
   readonly delivery: SessionDelivery;
+  readonly agentActivity: AgentActivity;
+  private readonly agents?: AgentService;
+  private readonly agentFolders?: SessionManagerOptions['agentFolders'];
+  guestBusy?: (sessionId: string) => boolean;
+  onAgentActivity?: (sessionId: string, folder: string) => void;
+  onBeforePrompt?: (slot: ManagedSlot) => Promise<void>;
+  onCodingReply?: (slot: ManagedSlot, message: string, id: string) => void;
   private readonly topology?: Topology;
   private readonly taskWorkspaces?: SessionManagerOptions['taskWorkspaces'];
   private readonly rotationFacts?: RotationFacts;
@@ -1097,6 +1085,9 @@ export class PimoteSessionManager {
     this.pimoteDocsFactory = options.pimoteDocsFactory;
     this.isVoiceModeActive = options.isVoiceModeActive;
     this.configSupplier = options.configSupplier ?? (() => this.config);
+    this.agentActivity = new AgentActivity(this.rotationFacts, (id, folder) => this.onAgentActivity?.(id, folder));
+    this.agentFolders = options.agentFolders;
+    this.agents = typeof options.agents === 'function' ? options.agents(this) : options.agents;
   }
 
   /** Return the effective configuration for a new session or extension. */
@@ -1125,6 +1116,70 @@ export class PimoteSessionManager {
     return new PimoteSessionManager(config, pushNotificationService, modelRuntime, options);
   }
 
+  getAgent(id: string): AgentChat | undefined {
+    return this.agentActivity.get(id)?.chat;
+  }
+
+  getAgents(): Array<AgentChat> {
+    return this.agentActivity.listLiveSessions().map(({ chat }) => chat);
+  }
+
+  async resolveAgentFolder(id: string): Promise<string | undefined> {
+    if (!isAgentSessionId(id)) {
+      return undefined;
+    }
+    const live = this.getAgent(id);
+    if (live) {
+      return live.folder;
+    }
+    if (agentSessionId(this.config.managerRoot) === id) {
+      return this.config.managerRoot;
+    }
+    return (await this.agentFolders?.())?.find((folder) => agentSessionId(folder) === id);
+  }
+
+  async agentFolder(path: string): Promise<string | undefined> {
+    const marker = await lstat(resolve(path, 'SOUL.md')).catch((error: unknown) => {
+      if (!(error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR'))) {
+        throw error;
+      }
+      return undefined;
+    });
+    if (marker?.isFile()) {
+      return realpath(path);
+    }
+    if (this.agents) {
+      const canonical = await realpath(path).catch((error: unknown) => {
+        if (error instanceof Error && 'code' in error && (error.code === 'ENOENT' || error.code === 'ENOTDIR')) {
+          return resolve(path);
+        }
+        throw error;
+      });
+      if (canonical === this.config.managerRoot || this.getAgent(agentSessionId(canonical))) {
+        throw new Error('Agent SOUL.md is missing');
+      }
+    }
+    return undefined;
+  }
+
+  async openAgent(folder: string): Promise<AgentChat | undefined> {
+    const canonical = await this.agentFolder(folder);
+    if (!canonical) {
+      return undefined;
+    }
+    return this.loadAgent(canonical);
+  }
+
+  private async loadAgent(canonical: string): Promise<AgentChat> {
+    if (!this.agents || this.runtimeTeardown) {
+      throw new Error('Agent service unavailable');
+    }
+    const chat = await this.agents.open(canonical);
+    const projection = await agentProjection(chat);
+    this.agentActivity.track(chat, projection.state().messageCount);
+    return chat;
+  }
+
   private assertTaskOwner(requested: string, actual: string): void {
     if (requested !== actual && (this.taskWorkspaces?.primaryFor(requested) || this.taskWorkspaces?.primaryFor(actual))) {
       throw new Error('The session does not belong to this task workspace.');
@@ -1146,6 +1201,13 @@ export class PimoteSessionManager {
    */
   async openSession(workspacePath: string, sessionFilePath?: string, draftId?: string): Promise<string> {
     return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
+      const folder = await this.agentFolder(workspacePath);
+      if (folder) {
+        if (sessionFilePath || draftId) {
+          throw new Error('Agent workspaces have one pinned conversation');
+        }
+        return this.withSessionOperation(agentSessionId(folder), async () => (await this.loadAgent(folder)).id);
+      }
       if (!sessionFilePath) {
         return this.openSessionRuntime(workspacePath, PiSessionManager.create(workspacePath, undefined, { id: draftId }));
       }
@@ -1175,6 +1237,9 @@ export class PimoteSessionManager {
   }
 
   private async forkInto(slot: ManagedSlot, entryId: string, workspacePath: string): Promise<{ cancelled: true } | { cancelled: false; sessionId: string; selectedText?: string }> {
+    if (await this.agentFolder(workspacePath)) {
+      throw new Error('Agent workspaces have one pinned conversation');
+    }
     const source = slot.session;
     const assertStableHistory = () => {
       if (source.isCompacting || slot.sessionState.treeNavigationInProgress) {
@@ -1286,6 +1351,8 @@ export class PimoteSessionManager {
         return fact?.phase === 'done' ? fact.revision : undefined;
       },
       connectedUsers: () => connectedSlotUsers(slot),
+      onBeforePrompt: async () => this.onBeforePrompt?.(slot),
+      onCodingReply: (message, id) => this.onCodingReply?.(slot, message, id),
       beforeAbort: () => {
         slot.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
         resolveAllSlotPendingUi(slot);
@@ -1528,6 +1595,9 @@ export class PimoteSessionManager {
     const eventBusRef: CurrentRef<EventBusController | null> = { current: null };
     const sharedModelRuntime = this.modelRuntime;
     const effectiveWorkspacePath = sessionManager.getCwd();
+    if (await this.agentFolder(effectiveWorkspacePath)) {
+      throw new Error('Agent workspaces have one pinned conversation');
+    }
     if (this.taskWorkspaces && effectiveWorkspacePath !== requestedPath) {
       this.assertTaskOwner(requestedPath, effectiveWorkspacePath);
       await this.taskWorkspaces.verify(effectiveWorkspacePath);
@@ -1634,7 +1704,6 @@ export class PimoteSessionManager {
         const resourceLoaderOptions: NonNullable<CreateAgentSessionServicesOptions['resourceLoaderOptions']> = {
           eventBus,
           extensionFactories,
-          additionalExtensionPaths: taskPrimary ? [] : await resolveSessionExtensionPaths(cwd, this.currentConfig()),
           agentsFilesOverride: taskPrimary ? ({ agentsFiles }) => taskContextFiles(taskPrimary, cwd, agentDir, agentsFiles) : undefined,
         };
         if (changeHistoryRuntime) {
@@ -1743,6 +1812,7 @@ export class PimoteSessionManager {
         );
 
         const slot: ManagedSlot = {
+          guestActive: () => !this.runtimeTeardown && !!this.guestBusy?.(slot.sessionState.id),
           runtime: guardSlotRuntime(
             () => slot,
             runtime,
@@ -1841,7 +1911,7 @@ export class PimoteSessionManager {
   private notifyIdle(sessionId: string, slot: ManagedSlot): void {
     const workspacePath = slot.workspacePath;
     const workspaceName = workspacePath.split('/').pop() ?? 'Unknown';
-    const firstMessage = this.extractFirstMessage(slot);
+    const firstMessage = firstPrompt(slot.session)?.slice(0, 100);
     const lastAgentMessage = this.extractLastAgentMessage(slot);
     this.pushNotificationService
       .notify({
@@ -1875,29 +1945,12 @@ export class PimoteSessionManager {
     return undefined;
   }
 
-  private extractFirstMessage(slot: ManagedSlot): string | undefined {
-    const messages = slot.session.messages ?? [];
-    for (const msg of messages) {
-      if (msg.role !== 'user') {
-        continue;
-      }
-      const { content } = msg;
-      if (typeof content === 'string') {
-        return attachmentPreview(content).slice(0, 100);
-      }
-      if (Array.isArray(content)) {
-        for (const c of content) {
-          if (c.type === 'text') {
-            return attachmentPreview(c.text).slice(0, 100);
-          }
-        }
-      }
-      break;
-    }
-    return undefined;
-  }
-
   async closeSession(sessionId: string): Promise<void> {
+    const agent = this.getAgent(sessionId);
+    if (agent) {
+      await this.agents?.unload(agent.folder);
+      return;
+    }
     const slot = this.sessions.get(sessionId);
     if (!slot) {
       return;
@@ -2218,6 +2271,16 @@ export class PimoteSessionManager {
 
     this.idleCheckHandle = setInterval(() => {
       const effectiveIdleTimeout = readIdleTimeout();
+      for (const chat of this.getAgents()) {
+        const idle = () => !this.runtimeTeardown && !keepDraft?.(chat.id) && this.agentActivity.idle(chat, effectiveIdleTimeout);
+        if (idle()) {
+          void this.withSessionOperation(chat.id, async () => {
+            if (idle() && (await chat.canUnload()) && idle()) {
+              await this.closeSession(chat.id);
+            }
+          }).catch((error: unknown) => console.warn('[pimote] Agent idle check failed', error));
+        }
+      }
       for (const [sessionId, candidate] of this.sessions) {
         this.withSessionOperation(sessionId, async () => {
           const slot = this.sessions.get(sessionId);
@@ -2317,6 +2380,7 @@ export class PimoteSessionManager {
   private hasActiveWork(slot: ManagedSlot, isCallActive: boolean): boolean {
     return (
       isCallActive ||
+      slot.guestActive?.() === true ||
       this.isVoiceModeActive?.(slot) === true ||
       slot.sessionState.pendingUiResponses.size > 0 ||
       slot.session.isIdle === false ||
@@ -2360,7 +2424,11 @@ export class PimoteSessionManager {
   async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
     const bases = paths.map((path) => resolve(path));
     const hosted = (workspacePath: string) => bases.some((base) => isWithin(resolve(workspacePath), base));
-    const stillHosted = new Set<string>();
+    const stillHosted = new Set(
+      this.getAgents()
+        .filter((chat) => !except?.has(chat.id) && hosted(chat.folder))
+        .map((chat) => chat.folder),
+    );
     const snapshot = [...this.sessions];
     await Promise.all(
       snapshot.map(async ([sessionId, candidate]) => {
@@ -2426,7 +2494,7 @@ export class PimoteSessionManager {
     this.runtimeTeardown = true;
     this.stopIdleCheck();
     const sessionIds = Array.from(this.sessions.keys());
-    await Promise.all(sessionIds.map((id) => this.closeSession(id)));
+    await Promise.all([this.agents?.close(), ...sessionIds.map((id) => this.closeSession(id))]);
     await this.rotationFacts?.flush();
   }
 }

@@ -8,7 +8,7 @@ import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsMana
 import type { Model } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 
-const persona = 'Persona identity for this session.';
+const customPreamble = 'Custom identity for this session.';
 const explicitPrompt = 'Explicit system identity.';
 const voiceSection = 'Voice input is enabled.';
 const model: Model<'preamble-regression'> = {
@@ -52,7 +52,7 @@ export default function (pi) {
   let after;
   pi.on('before_agent_start', (event) => {
     before = event.systemPrompt;
-    event.systemPromptOptions.sections.preamble = ${JSON.stringify(scenario.preamble ?? persona)};
+    event.systemPromptOptions.sections.preamble = ${JSON.stringify(scenario.preamble ?? customPreamble)};
     event.systemPromptOptions.sections.voice = ${JSON.stringify(voiceSection)};
     ${scenario.invalidSection ? "event.systemPromptOptions.sections['invalid name'] = 'Invalid section';" : ''}
   });
@@ -182,9 +182,9 @@ describe.each([
 ] as const)('installed Pi %s preamble', (_name, run) => {
   it('lets an extension replace the default preamble without losing other sections', async () => {
     const { after, provider, providerPreamble } = await run();
-    expect(providerPreamble).toBe(persona);
+    expect(providerPreamble).toBe(customPreamble);
     for (const prompt of [after, provider]) {
-      expect(prompt.startsWith(persona)).toBe(true);
+      expect(prompt.startsWith(customPreamble)).toBe(true);
       expect(prompt).toContain(voiceSection);
     }
   }, 20_000);
@@ -202,7 +202,7 @@ describe.each([
     expect(before.startsWith(explicitPrompt)).toBe(true);
     for (const prompt of [after, provider]) {
       expect(prompt.startsWith(explicitPrompt)).toBe(true);
-      expect(prompt).not.toContain(persona);
+      expect(prompt).not.toContain(customPreamble);
       expect(prompt).toContain(voiceSection);
     }
   }, 20_000);

@@ -5,18 +5,10 @@
 
   export type WizardKind = WorkspaceIconKind;
 
-  const KIND_ROW = Object.keys(workspaceKindLabels) as WizardKind[];
-
-  export function isHubKind(kind: WizardKind): boolean {
-    return kind === 'hub' || kind === 'team';
-  }
-
-  export function isPersonaKind(kind: WizardKind): boolean {
-    return kind === 'persona' || kind === 'team';
-  }
+  const KIND_ROW = ['repository', 'hub'] as const;
 
   function displayName(workspace: WorkspaceInfo): string {
-    return workspace.persona?.name ?? workspace.name;
+    return workspace.agent?.name ?? workspace.name;
   }
 
   export function validateWorkspaceName(name: string): string | null {
@@ -26,32 +18,18 @@
     return null;
   }
 
-  /** The one creation command per kind, with the trimmed text step body. Persona
-   *  kinds always carry `description` and `personaText`, possibly empty. */
   export function creationCommand(input: { kind: WizardKind; root: string; name: string; description: string; text: string; memberPaths: string[] }): PimoteCommand {
     const { kind, root, name, description, text, memberPaths } = input;
+    if (kind === 'agent') {
+      return { type: 'create_agent_workspace', root, name, description: description.trim(), prompt: text };
+    }
     const body = text.trim();
-    if (kind === 'persona') {
-      return { type: 'create_persona_workspace', root, name, description: description.trim(), personaText: body };
-    }
-    if (kind === 'hub') {
-      return { type: 'create_hub', root, name, memberPaths, body };
-    }
-    if (kind === 'team') {
-      return {
-        type: 'create_hub',
-        root,
-        name,
-        memberPaths,
-        description: description.trim(),
-        personaText: body,
-      };
-    }
-    return { type: 'create_workspace', root, name, body };
+    return kind === 'hub' ? { type: 'create_hub', root, name, memberPaths, body } : { type: 'create_workspace', root, name, body };
   }
 </script>
 
 <script lang="ts">
+  import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession } from '#lib/stores/session-registry.svelte.js';
   import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
@@ -61,20 +39,13 @@
   import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
 
-  /**
-   * Four-kind workspace creation wizard:
-   * kind icon row plus composable steps — identity (name, parent) always, a
-   * member picker for the hub variants, and a skippable text step titled
-   * "Vision" (repositories and hubs) or "Persona" (personas and teams). Every flow ends in
-   * `open_session` in the new workspace. Creation and session-opening failures
-   * display the server error; a failed creation never opens a session.
-   */
-  let { onDone }: { onDone?: () => void } = $props();
+  let { kind: fixedKind, onDone }: { kind?: 'agent'; onDone?: () => void } = $props();
 
   type WizardStep = 'identity' | 'members' | 'text';
 
   const textId = $props.id();
-  let kind: WizardKind | null = $state(null);
+  let codeKind = $state<(typeof KIND_ROW)[number] | null>(null);
+  const kind = $derived(fixedKind ?? codeKind);
   let step: WizardStep = $state('identity');
   let name = $state('');
   let description = $state('');
@@ -90,6 +61,10 @@
    *  retry only re-opens the session (re-sending creation would answer
    *  `Directory already exists`). */
   let createdWorkspacePath = $state('');
+
+  onMount(() => {
+    if (fixedKind) void loadParents();
+  });
 
   async function loadParents(): Promise<void> {
     if (loadingParents) return;
@@ -115,8 +90,8 @@
   const searchMembers = (query: string) => workspaceStore.searchCandidates(query).then((rows) => rows.sort(byDisplayName));
 
   /** Selecting a kind resets the flow to its identity step. */
-  function selectKind(next: WizardKind): void {
-    kind = next;
+  function selectKind(next: (typeof KIND_ROW)[number]): void {
+    codeKind = next;
     step = 'identity';
     name = '';
     description = '';
@@ -141,7 +116,7 @@
         error = failure;
         return;
       }
-      step = isHubKind(kind) ? 'members' : 'text';
+      step = kind === 'hub' ? 'members' : 'text';
       error = '';
       return;
     }
@@ -156,7 +131,7 @@
   }
 
   function stepBack(): void {
-    if (step === 'text') step = kind !== null && isHubKind(kind) ? 'members' : 'identity';
+    if (step === 'text') step = kind === 'hub' ? 'members' : 'identity';
     else if (step === 'members') step = 'identity';
     error = '';
   }
@@ -202,29 +177,30 @@
 
 {#if workspaceStore.roots.length > 0}
   <div class="flex flex-col gap-4">
-    <!-- Kind icon row: visible on every step, selected kind highlighted. -->
-    <div class="flex flex-wrap gap-2">
-      {#each KIND_ROW as entry (entry)}
-        <button
-          type="button"
-          class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
-            ? 'bg-accent text-accent-foreground'
-            : ''}"
-          aria-label="New {entry}"
-          title="New {entry}"
-          onclick={() => selectKind(entry)}
-        >
-          <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
-          <span class="text-xs">{workspaceKindLabels[entry]}</span>
-        </button>
-      {/each}
-    </div>
+    {#if !fixedKind}
+      <div class="flex flex-wrap gap-2">
+        {#each KIND_ROW as entry (entry)}
+          <button
+            type="button"
+            class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
+              ? 'bg-accent text-accent-foreground'
+              : ''}"
+            aria-label="New {workspaceKindLabels[entry].toLowerCase()}"
+            title="New {workspaceKindLabels[entry].toLowerCase()}"
+            onclick={() => selectKind(entry)}
+          >
+            <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
+            <span class="text-xs">{workspaceKindLabels[entry]}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     {#if kind !== null}
       {#if step === 'identity'}
         <div class="flex flex-col gap-1.5">
-          <Input bind:value={name} placeholder="Workspace name" autocapitalize="none" />
-          {#if isPersonaKind(kind)}
+          <Input bind:value={name} placeholder={kind === 'agent' ? 'Agent name' : 'Workspace name'} autocapitalize="none" />
+          {#if kind === 'agent'}
             <Input bind:value={description} placeholder="Description (optional)" />
           {/if}
           {#if loadingParents}
@@ -255,7 +231,7 @@
       {:else}
         <div class="flex flex-col gap-1.5">
           <div class="text-sm wrap-anywhere">{selectedParent.replace(/\/$/, '')}/{name.trim()}</div>
-          <label for={textId} class="text-muted-foreground text-xs font-medium">{isPersonaKind(kind) ? 'Persona' : 'Vision'}</label>
+          <label for={textId} class="text-muted-foreground text-xs font-medium">{kind === 'agent' ? 'SOUL.md' : 'Vision'}</label>
           <textarea
             id={textId}
             bind:value={text}

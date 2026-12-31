@@ -40,7 +40,6 @@ const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: WorkspaceList } = await import('./WorkspaceList.svelte');
 const { WorkspaceStore, workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
-const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 
 function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
@@ -82,20 +81,7 @@ const hub = makeWorkspace({ path: '/w/stack', name: 'stack', shortcutCount: 2, r
 // Generic shortcut-bearing workspace: hub icon, no registry membership.
 const shortcutHub = makeWorkspace({ path: '/w/links', name: 'links', shortcutCount: 1 });
 
-const persona = makeWorkspace({
-  path: '/w/personas/ada-dir',
-  name: 'ada-dir',
-  nature: 'persona',
-  persona: { name: 'Ada', description: 'Research assistant' },
-});
-
-const team = makeWorkspace({
-  path: '/w/personas/team',
-  name: 'team',
-  nature: 'persona',
-  persona: { name: 'Team personas' },
-  shortcutCount: 3,
-});
+const agent = makeWorkspace({ path: '/w/agents/ada-dir', name: 'ada-dir', nature: 'agent', agent: { name: 'Ada', description: 'Research assistant' } });
 
 let target: HTMLDivElement;
 
@@ -160,7 +146,6 @@ let destroy: (() => void) | null = null;
 afterEach(async () => {
   destroy?.();
   destroy = null;
-  fileEditorStore.close();
   sessionRegistry.removeSession(activeSession.id);
   vi.mocked(connection.send).mockImplementation(async () => ({ id: '1', success: true, data: {} }));
   document.body.innerHTML = '';
@@ -168,15 +153,13 @@ afterEach(async () => {
 });
 
 describe('workspace row icons', () => {
-  it('distinguishes repositories, hubs, personas and teams', async () => {
-    workspaceStore.workspaces = [alpha, hub, persona, team];
+  it('distinguishes repositories and hubs', async () => {
+    workspaceStore.workspaces = [alpha, hub];
     destroy = render();
     await tick();
 
     expect(iconKind(alpha.path)).toBe('repository');
     expect(iconKind(hub.path)).toBe('hub');
-    expect(iconKind(persona.path)).toBe('persona');
-    expect(iconKind(team.path)).toBe('team');
   });
 
   it('a shortcut-bearing workspace shows the hub icon even without registry membership', async () => {
@@ -192,7 +175,7 @@ describe('workspace row identity', () => {
   it('collapses a nested folder independently and preserves the expansion of its descendants', async () => {
     workspaceStore.workspaces = [
       { ...alpha, folderPath: ['/w', 'tools'] },
-      { ...team, folderPath: ['/w', 'personas'] },
+      { ...hub, folderPath: ['/w', 'services'] },
     ];
     destroy = render();
     await tick();
@@ -205,7 +188,7 @@ describe('workspace row identity', () => {
     tools.click();
     await tick();
     expect(shows('alpha')).toBe(false);
-    expect(shows('Team personas')).toBe(true);
+    expect(shows('stack')).toBe(true);
     tools.click();
     await tick();
     expect(shows('Idle session')).toBe(true);
@@ -216,32 +199,24 @@ describe('workspace row identity', () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
       success: true,
-      data: command.type === 'list_workspaces' ? listWorkspacesData(command.query === team.path ? [team] : [alpha]) : {},
+      data: command.type === 'list_workspaces' ? listWorkspacesData(command.query === hub.path ? [hub] : [alpha]) : {},
     }));
-    destroy = render({ target: { kind: 'primary', path: team.path, action: 'manage' }, onHandled: handled });
+    destroy = render({ target: { kind: 'primary', path: hub.path, action: 'manage' }, onHandled: handled });
     await vi.waitFor(() => expect(handled).toHaveBeenCalledTimes(1));
-    expect(nameButton(team.path).getAttribute('aria-expanded')).toBe('true');
+    expect(nameButton(hub.path).getAttribute('aria-expanded')).toBe('true');
     expect(menuItem('Manage members…')).not.toBeNull();
     expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
   });
 
-  it('persona rows show the persona name with the description as subtitle', async () => {
-    workspaceStore.workspaces = [persona];
+  it('keeps agents out of the workspace tree even when they have shortcuts or no display metadata', async () => {
+    workspaceStore.workspaces = [alpha, agent, { ...hub, nature: 'agent' }];
     destroy = render();
     await tick();
 
-    expect(shows('Ada')).toBe(true);
-    expect(shows('Research assistant')).toBe(true);
-    // The row name is the persona display name, not the workspace basename.
+    expect(shows('alpha')).toBe(true);
+    expect(shows('Ada')).toBe(false);
     expect(shows('ada-dir')).toBe(false);
-  });
-
-  it('persona rows without a description show no subtitle line', async () => {
-    workspaceStore.workspaces = [team];
-    destroy = render();
-    await tick();
-
-    expect(shows('Team personas')).toBe(true);
+    expect(shows('stack')).toBe(false);
   });
 
   it('repository rows keep the basename', async () => {
@@ -269,31 +244,25 @@ describe('workspace search', () => {
       success: true,
       data:
         command.type === 'list_workspaces'
-          ? listWorkspacesData(command.query === 'ada' ? [persona] : [persona, { ...alpha, matchedSessionIds: [idleSession.id] }])
+          ? listWorkspacesData(command.query === 'sta' ? [hub] : [hub, { ...alpha, matchedSessionIds: [idleSession.id] }])
           : { sessions: [idleSession] },
     }));
     destroy = render({ search: 'a' });
     await vi.waitFor(() => expect(shows('Idle session')).toBe(true));
-    await workspaceStore.search('ada');
+    await workspaceStore.search('sta');
     await tick();
     expect(shows('Idle session')).toBe(false);
-    expect(shows('Ada')).toBe(true);
+    expect(shows('stack')).toBe(true);
   });
 
-  it('persona display names are discoverable in the homepage search', async () => {
-    workspaceStore.workspaces = [persona, alpha];
-    workspaceStore.sessions.set(persona.path, [idleSession]);
-    vi.mocked(connection.send).mockImplementation(async (command) => ({
-      id: '1',
-      success: true,
-      data: command.type === 'list_workspaces' ? listWorkspacesData([persona], { orderToken: 'search-ada' }) : command.type === 'list_sessions' ? { sessions: [idleSession] } : {},
-    }));
-    destroy = render({ search: 'ada' });
+  it('excludes agent hits from workspace search results and counts', async () => {
+    vi.mocked(connection.send).mockResolvedValue({ id: '1', success: true, data: listWorkspacesData([agent], { orderToken: 'search-ada' }) });
+    const report = vi.fn();
+    destroy = render({ search: 'ada', onSearchState: report });
 
-    await vi.waitFor(() => {
-      expect(shows('Ada')).toBe(true);
-      expect(shows('alpha')).toBe(false);
-    });
+    await vi.waitFor(() => expect(report).toHaveBeenLastCalledWith({ count: 0, loading: false }));
+    expect(shows('Ada')).toBe(false);
+    expect(shows('ada-dir')).toBe(false);
   });
 
   it('preserves the server search ranking over favorite and live rows that match by path', async () => {
@@ -592,31 +561,6 @@ describe('hub menu eligibility', () => {
     openMenu(shortcutHub.path);
     await tick();
     expect(menuItem('Disband hub')).toBeNull();
-  });
-});
-
-describe('workspace instructions entry', () => {
-  it('opens the selected persona AGENTS.md', async () => {
-    workspaceStore.workspaces = [persona];
-    vi.mocked(connection.send).mockImplementation(async (command) => {
-      if (command.type === 'file_get') {
-        return { id: '1', success: true, data: { path: command.path, exists: false, content: '' } };
-      }
-      return { id: '1', success: true, data: {} };
-    });
-    destroy = render();
-    await tick();
-
-    openMenu(persona.path);
-    await tick();
-    const item = menuItem('Edit AGENTS.md…');
-    expect(item).not.toBeNull();
-    item!.click();
-
-    await vi.waitFor(() => expect(fileEditorStore.open).toBe(true));
-    expect(fileEditorStore.path).toBe('/w/personas/ada-dir/AGENTS.md');
-    expect(fileEditorStore.title).toBe('AGENTS.md — Ada');
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'file_get', path: '/w/personas/ada-dir/AGENTS.md' }));
   });
 });
 

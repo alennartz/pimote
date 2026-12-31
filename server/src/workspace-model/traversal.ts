@@ -152,7 +152,7 @@ async function discoverWorkspace(ctx: ScanContext, walk: Walk, keepEmpty = false
   }
 
   let listing: Array<Dirent> | undefined;
-  let classification: WorkspaceClassification = null;
+  let classification: WorkspaceClassification | null = null;
   let excluded = false;
   let newState: EntryState | undefined;
 
@@ -165,7 +165,7 @@ async function discoverWorkspace(ctx: ScanContext, walk: Walk, keepEmpty = false
         ctx.warn({ path: walk.reach, operation: 'readdir', error });
         return null;
       }
-      const classified = await classifyListing(ctx.fs, walk.reach, entries, (markerPath, error) => ctx.warn({ path: markerPath, operation: 'readFile', error }));
+      const classified = await classifyListing(ctx.fs, walk.reach, entries, (path, error) => ctx.warn({ path, operation: 'readFile', error }));
       return { entries, classified };
     });
     if (!result) {
@@ -181,11 +181,8 @@ async function discoverWorkspace(ctx: ScanContext, walk: Walk, keepEmpty = false
       const entry = {
         path: walk.canonical,
         name: basename(walk.canonical) || walk.canonical,
-        nature: classification.nature,
-      } as WorkspaceEntry;
-      if (classification.nature === 'persona') {
-        entry.persona = classification.persona;
-      }
+        ...classification,
+      };
       // Deliberate mutation point: register in-progress before shortcut
       // recursion so cycles close on this entry as leaf back-references.
       newState = { entry, children: [], done: false };
@@ -209,7 +206,9 @@ async function discoverWorkspace(ctx: ScanContext, walk: Walk, keepEmpty = false
   }
   if (newState) {
     const occurrence: WorkspaceOccurrence = { kind: 'workspace', path: walk.reach, via: walk.via, entry: newState.entry, children: newState.children };
-    newState.children.push(...(await shortcutOccurrences(ctx, walk, listing)));
+    if (newState.entry.nature === 'code') {
+      newState.children.push(...(await shortcutOccurrences(ctx, walk, listing)));
+    }
     newState.done = true;
     return occurrence;
   }

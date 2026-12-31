@@ -2,11 +2,14 @@ import CircleCheck from '@lucide/svelte/icons/circle-check';
 import Clock from '@lucide/svelte/icons/clock';
 import FilePen from '@lucide/svelte/icons/file-pen';
 import LoaderCircle from '@lucide/svelte/icons/loader-circle';
+import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
+import { isTeamSessionId } from '@pimote/shared';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
 import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
 import { connection } from '#lib/stores/connection.svelte.js';
+import { conversations } from '#lib/stores/conversations.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -16,6 +19,7 @@ import type { MenuAnchor } from './rotation-gesture.js';
 export const queuePhases = ['done', 'waiting', 'draft'] as const;
 export type Group = RotationPhase | 'parked';
 export const groupColor: Record<Group, string> = {
+  active: 'text-status-active',
   waiting: 'text-status-reconnecting',
   done: 'text-status-connected',
   working: 'text-status-active',
@@ -23,6 +27,7 @@ export const groupColor: Record<Group, string> = {
   draft: 'text-muted-foreground',
 };
 export const groupStatus = {
+  active: { title: 'Active', icon: MessagesSquare, color: groupColor.active },
   waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
   done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
   working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
@@ -89,6 +94,9 @@ function needsAbort(row: RotationRow, session: PerSessionState) {
 }
 
 export function archiveChoices(row: RotationRow, session: PerSessionState): Entry['archives'] {
+  if (session.durable || row.durable) {
+    return [];
+  }
   const { sessionId, revision, task } = row;
   const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
   if (needsAbort(row, session)) {
@@ -112,13 +120,15 @@ export function rotationView() {
   const pending = new Set(archives.flatMap((archive) => archive.sessionIds));
   const sessions = new Map(sessionRegistry.activeSessions.map((session) => [session.sessionId, session]));
   const taskNames = new Map(tasks.map((task) => [task.id, task.name]));
-  const groups: Record<Group, Array<Entry>> = { waiting: [], done: [], working: [], parked: [], draft: [] };
+  const groups: Record<Group, Array<Entry>> = { waiting: [], done: [], working: [], active: [], parked: [], draft: [] };
   const entries = new Map<string, Entry>();
   function add(session: PerSessionState, row?: RotationRow) {
     const id = session.sessionId;
     const park = row?.park;
+    const team = isTeamSessionId(id);
     const workspace = connection.managerLabel(session.workspacePath) ?? session.workspaceName;
-    let subtitle = row?.task?.name ?? workspace;
+    const teamName = team ? conversations.teams.find((item) => item.id === id || item.workspacePath === session.workspacePath)?.name : undefined;
+    let subtitle = team ? 'Team' : (row?.task?.name ?? workspace);
     if (park?.kind === 'manual') {
       subtitle = 'Until I unpark';
     }
@@ -137,12 +147,12 @@ export function rotationView() {
     const entry: Entry = {
       id,
       session,
-      name: row?.followUp ?? getSessionDisplayName(session) ?? workspace,
+      name: row?.followUp ?? teamName ?? row?.teamName ?? getSessionDisplayName(session) ?? (team ? 'Team' : workspace),
       subtitle,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row, session) : [],
     };
-    groups[park ? 'parked' : (row?.phase ?? 'draft')].push(entry);
+    groups[park ? 'parked' : (row?.phase ?? (team ? 'active' : 'draft'))].push(entry);
     entries.set(id, entry);
   }
   for (const row of rows) {

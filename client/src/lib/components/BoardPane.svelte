@@ -60,17 +60,17 @@
       {:else if remaining < 500}
         {remaining} characters left
       {:else}
-        <span class="sr-only">Visible to this team. Mention to notify.</span>
+        <span class="sr-only">Visible to everyone on this board. Mention to notify.</span>
       {/if}
     </p>
     <div class="flex items-center justify-between gap-2">
-      <div class="flex min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Mention a team member">
+      <div class="flex min-w-0 overflow-x-auto overscroll-x-contain" role="group" aria-label="Mention a board member">
         {#each ['all', ...board.members] as member (member)}
           <button
             type="button"
             class="hover:bg-surface-hover focus-visible:ring-ring focus-visible:-ring-offset-2 min-h-7 shrink-0 rounded-lg px-1.5 py-1 text-xs font-medium whitespace-nowrap text-(--link) outline-none focus-visible:ring-2"
             aria-label={`Mention ${member}`}
-            title={member === 'all' ? 'Notify everyone on this team' : member === 'parent' ? `Notify the owner of ${board.label}` : `Notify ${member}`}
+            title={member === 'all' ? 'Notify everyone on this board' : member === 'parent' ? `Notify the owner of ${board.label}` : `Notify ${member}`}
             onclick={() => mention(member)}
           >
             @{member}

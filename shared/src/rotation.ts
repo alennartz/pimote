@@ -1,4 +1,8 @@
-export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done';
+export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done' | 'active';
+
+export function rotationReady(phase: RotationPhase): boolean {
+  return phase === 'waiting' || phase === 'done' || phase === 'draft';
+}
 export type RotationPark =
   | { kind: 'manual' }
   | { kind: 'until'; at: number }
@@ -22,6 +26,9 @@ export interface RotationFact {
   revision: string;
 }
 export interface RotationRow extends RotationFact {
+  durable?: true;
+  mentioned?: true;
+  teamName?: string;
   sessionId: string;
   requiresAbort?: boolean;
   workspacePath: string;

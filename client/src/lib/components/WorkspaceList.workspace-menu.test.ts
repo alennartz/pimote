@@ -151,20 +151,6 @@ describe('row context menu — hub membership', () => {
     });
   });
 
-  it('describes team membership when managing a team', async () => {
-    const team = makeWorkspace({ ...hub, nature: 'persona', persona: { name: 'Design' } });
-    workspaceStore.workspaces = [team];
-    destroy = render();
-    await tick();
-    openMenu(team.path);
-    await tick();
-    requireMenuItem('Manage members…').click();
-    await tick();
-    const dialog = document.querySelector('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Manage members of Design');
-    expect(dialog?.textContent).toContain('Team basics');
-  });
-
   it('selecting "Manage members…" opens the hub members dialog', async () => {
     workspaceStore.workspaces = [hub];
     destroy = render();

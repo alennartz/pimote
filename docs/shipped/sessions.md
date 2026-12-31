@@ -1,10 +1,10 @@
 # Sessions
 
-A session is one conversation with pi. Pimote groups records by workspace, holds open sessions in server slots, and lets several browsers observe the same slot. Read this page before you start, resume, or archive a session.
+A session can be a Pi coding chat, an Agent's direct chat or a Team board. Several people can share the same conversation. See [Agents and Teams](agents.md) for inviting guests and choosing who replies.
 
-## Records and slots
+## Pi records and slots
 
-A saved session has a pi JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working directory path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
+A saved Pi session has a JSONL file containing its history, display name, and usage. Pi stores the file under its agent directory, grouped by the encoded working directory path. The default location is `~/.pi/agent/sessions/`. Pimote stores the archive flag separately. Saved records survive a restart.
 
 A session file normally starts with the first user or assistant message or the first post from Pimote chat. Task sessions are saved on opening, even if still empty.
 
@@ -22,13 +22,14 @@ In a new desktop session, open **Work queue** at the bottom left. Once the conve
 
 Press **←** at the start of the composer to focus the browser preview. From there, press **↑** for the bottom queue row or **→** to return to the composer. Without a preview, **←** goes straight to the current session in the queue. Use **↑** and **↓** to move between rows, wrapping at either end. Press **Enter** to open a session, **→** for its options, or **Tab** to return to the composer without switching.
 
-On desktop, choose **Expand navigation** to show the workspace tree or **Collapse navigation** to return to the icon rail. The pane starts collapsed by default. This browser remembers your choice across Home, sessions, Live overview and reloads. The right pane is for the [team board](#team-boards) and its subagents. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening the team pane collapses navigation to the rail, and expanding navigation closes the team pane.
+On desktop, choose **Expand navigation** to show the workspace tree or **Collapse navigation** to return to the icon rail. The pane starts collapsed by default. This browser remembers your choice across Home, sessions, Live overview and reloads. The right pane is for [subagent boards](#subagent-boards) and the subagent tree. Drag either pane’s inner edge to resize it, or focus the edge and use **←** and **→**. Reopening a pane restores its width when space permits. If both panes won’t fit beside the conversation, opening the subagent pane collapses navigation to the rail, and expanding navigation closes the subagent pane.
 
 The Manager draft stays put when work arrives. Next up is the oldest **Done** session, followed by **Waiting**, then **Drafts**, oldest first within each group. The highest priority appears at the bottom of the desktop queue and each mobile list. To put it at the top instead, enable **Settings → User → Work queue → Highest priority at top**. This changes only the display order. Choose **Until I unpark** to save a draft without returning to it automatically. Reading a question does not resolve it.
 
 The web client removes unused drafts from your open list after about 5 minutes away from the conversation. It skips saved sessions, parked or locked drafts, drafts open in another tab, and drafts with unsent text or attachments. Running Bash commands, including `!!` commands, keep the draft open. Removing a draft does not stop its runtime or delete a session file.
 
-- **Waiting** includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. The root agent calls `pimote_session_done` when the assignment meets the [completion criteria](settings.md). The session becomes **Done** when the run settles. Choose **Review changes** to open the workspace’s recorded Git changes when available. Type a message and send it to reopen the session. Typing hides the immediate actions. On desktop, arriving at a Done session focuses **Archive session** when available. Press **Enter** to archive just that session. Press **Tab** to move through the actions to the composer, or **↓** to jump there from any action.
+- A [mention](agents.md#who-replies) brings a conversation into **Waiting** for you, even if you'd closed it. Reading it doesn’t clear the mention. Reply, park it for later or close it. Team boards otherwise stay **Active**, outside the automatic rotation.
+- **Waiting** also includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. The root agent calls `pimote_session_done` when the assignment meets the [completion criteria](settings.md). The session becomes **Done** when the run settles. Choose **Review changes** to open the workspace’s recorded Git changes when available. Type a message and send it to reopen the session. Typing hides the immediate actions. On desktop, arriving at a Done session focuses **Archive session** when available. Press **Enter** to archive just that session. Press **Tab** to move through the actions to the composer, or **↓** to jump there from any action.
 - Choose **Compact and continue** or send `/compact` to summarize the context without starting another turn. The session shows as **Working** during compaction. If Auto-advance is on and the session is unlocked, the usual countdown to the next session or Live overview starts immediately. After successful compaction it returns to **Waiting** for your next message, even if it was Done or parked.
 - With **Settings → User → Auto-advance** on (the default), a countdown starts when the agent receives your message or answer. Steers and follow-ups start the countdown as soon as Pi queues them, even if the agent is still working. The default is 0 seconds (immediate); choose 0–60 seconds in User settings. Select **Lock here** to stay. If the agent replies or needs input before you leave, you stay in the current session. A shared countdown or unresolved vote does not advance you. Other people's replies do not move you. **Lock** keeps you here; unlocking advances only after you contributed while locked. Press **Mod+L** to lock or unlock the current session.
 - After an automatic switch, a reminder appears only if your last message or answer in that session is more than 60 seconds old. It shows the workspace, its primary if applicable, the session name and your last interaction. It fades over five seconds or disappears as soon as you type. Questions take precedence.
@@ -45,7 +46,7 @@ With auto-advance on, sending a message, closing, archiving or parking the curre
 
 **You’re caught up** shows one tile per working session, including sessions where only subagents are still active. On narrow screens, tiles stack and the grid scrolls once they reach their minimum height. Task tiles show the primary workspace beside the task name. Running and waiting subagents get priority inside their parent’s tile. If the same space can show more tiles without losing detail, Live adds errored subagents first, then recently idle ones. The header counts active subagents. The total on a session tile includes nested and idle subagents. Each tile pins your latest message or the subagent’s assignment above the live reply. On mobile, You and Agent previews show a few lines of plain text, with an ellipsis when the text is cut off. Larger desktop tiles also show earlier steps from the same reply, fading at the top. When space allows, you also see the working directory, model, context window and usage breakdown. The file counts under the Git branch show recorded session changes, not the current staging area. Select a tile to open its conversation.
 
-When an agent mentions a teammate on a [team board](#team-boards), a dot travels through the gaps between their tiles and the receiving tile briefly glows. Both tiles must be visible. Live overview skips old posts when reconnecting and respects your device’s reduced motion setting.
+When an agent mentions a teammate on a [subagent board](#subagent-boards), a dot travels through the gaps between their tiles and the receiving tile briefly glows. Both tiles must be visible. Live overview skips old posts when reconnecting and respects your device’s reduced motion setting.
 
 The large number is the session or subagent’s total cost. The average below it uses the last three completed assistant rows, including matching tool-result costs. Rows without reported usage do not count. The default tiers are Low (under $1), Typical ($1 to under $3), Elevated ($3 to under $10), High ($10 to under $30) and Very high ($30 or more). Change the four USD thresholds in **Settings → User → Live overview · Cost colors**. These are color cues, not spending limits. Context colors change above 70% and 90% of the model’s window.
 
@@ -88,9 +89,11 @@ A source-listed workspace can be marked `missing: true`. Pimote attempts to crea
 
 The WebSocket `open_session` command can also open a directory outside the listing, such as the manager root. Managed task storage accepts only available task roots, not arbitrary nested paths.
 
-Archiving a workspace from the tree leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. A persona or team session runs in its own workspace, with persona instructions from its `AGENTS.md`.
+Archiving a workspace from the tree leaves session archive flags alone. **Archive entire task** from a session also archives the remaining conversations. An [Agent's direct chat or a Team board](agents.md) cannot be archived, forked or reset like a coding session. Close it to remove it from your queue.
 
 ## Edit workspace instructions
+
+For an Agent, edit `SOUL.md`. The following `AGENTS.md` actions apply to coding workspaces.
 
 Choose **Session actions** (…) → **Edit AGENTS.md**. If the workspace root contains variants such as `AGENTS.local.md`, each opens in a separate tab. This includes files ignored by Git, but not files in subdirectories.
 
@@ -165,35 +168,37 @@ For example, a Chrome machine policy for the host above is:
 
 Check the policy at `chrome://policy`. Machine policy worked with Chrome for Testing 161.0.8219.4 on Linux. Some builds, including 160.0.8195.19, additionally require an enterprise-affiliated profile even when the policy is loaded. A normal unconfigured browser cannot forward a key.
 
-## Team boards
+## Subagent boards
 
-When a session has subagents, choose **Team board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
+For a persistent group of people and Agents, use [Teams](agents.md#create-a-team). The **Subagent board** pane belongs to my-pi's subagents. When a session has subagents, choose **Subagent board** in the chat header. It opens beside chat on desktop and full screen on mobile. New agents and posts never open it for you. It stays available while agents are idle and closes when the last one is removed.
 
-Choose **Agents** to see who delegated each assignment. If the provider doesn’t support boards, **All subagents** opens the tree directly. Each row shows status, cost and context usage. Model and working directory appear when they differ from the parent’s. A directory under the parent’s appears as a relative path, using the shortcut name if the subagent was spawned through one. Fold a branch to see a summary of its descendants. The controls next to the root chat let you **Collapse all**, **Expand all**, or **Interrupt all**. In the maximized pane, these controls are in the **Agents** header.
+Choose **Subagents** to see who delegated each assignment. If the provider doesn’t support boards, **All subagents** opens the tree directly. Each row shows status, cost and context usage. Model and working directory appear when they differ from the parent’s. A directory under the parent’s appears as a relative path, using the shortcut name if the subagent was spawned through one. Fold a branch to see a summary of its descendants. The controls next to the root chat let you **Collapse all**, **Expand all**, or **Interrupt all**. In the maximized pane, these controls are in the **Subagents** header.
 
 Select a row to open its chat. In a subagent’s chat, **Hold results** lets you continue the conversation without notifying the parent each time the agent goes idle. On mobile, expand the session controls to find it. Release the hold to send any held results and resume notifications.
 
-**Interrupt** stops one agent’s current work. **Interrupt all** immediately stops all active subagents, including those in collapsed branches. The root session keeps running. Right-click or long-press a row for **Copy session ID** and **Remove agent**.
+**Interrupt** stops one agent’s current work. **Interrupt all** immediately stops all active subagents, including those in collapsed branches. The root session keeps running. Right-click or long-press a row for **Copy session ID** and **Remove subagent**.
 
 With a provider that supports [child extensions](../../packages/sdk/docs/subagents.md#child-extension-factory), subagents see the root conversation’s current task goal, when set. They can manage durable Apps if Apps are enabled and their tool policy allows it. The Manager can also delegate task, session, and workspace operations to its agents. Live work-queue subscriptions, theme previews, and contacting remote Managers stay in the Manager conversation.
 
-On desktop, **Maximize pane** puts the board and its composer in the chat area with **Agents** pinned on the right. Choose **Restore right pane** or press **Escape** to return to chat. On mobile, switch between **Team board** and **Agents** at the top.
+On desktop, **Maximize pane** puts the board and its composer in the chat area with **Subagents** pinned on the right. Choose **Restore right pane** or press **Escape** to return to chat. On mobile, switch between **Subagent board** and **Subagents** at the top.
 
-Choose the team name to switch between boards, including nested teams. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
+Choose the board name to switch between boards, including those of nested subagents. You can follow assignments and replies, load earlier posts and check unread counts without opening a child chat. Pimote catches up when you reconnect.
 
-Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root team has `parent`, `review` and `build`. The review team has `parent` (the reviewer) and `audit`. For the reviewer, the first board is local and the second is downstream. Posts do not cross between them automatically.
+Each board belongs to one parent and its immediate children. For example, if the root delegates to `review` and `build`, and `review` delegates to `audit`, the root board has `parent`, `review` and `build`. The review board has `parent` (the reviewer) and `audit`. For the reviewer, the first board is local and the second is downstream. Posts do not cross between them automatically.
 
-Choose the team, write a message, then select **Post** or press **Ctrl/⌘+Enter**. Each team keeps its own draft. Everyone on that team can read it, and anyone with the root session open can see it. Human posts appear as **User**. Use a mention to notify someone:
+Choose the board, write a message, then select **Post** or press **Ctrl/⌘+Enter**. Each board keeps its own draft. Everyone on that board and anyone with the root session open can read posted messages. Human posts appear as **User**. Use a mention to notify someone:
 
-- `@parent` addresses the selected team's parent.
+- `@parent` addresses the selected board's parent.
 - `@name` addresses one child by its local ID, such as `@audit`.
 - `@all` addresses the parent and every child on that board except the author.
 
 ## Shared chat
 
+In a coding session, [mention someone](agents.md#who-replies) to address them in the chat itself. A message directed only to a guest or another person stays visible as context without starting Pi. To include Pi, add `@coding`. The delivery options below apply when addressing Pi.
+
 Opening a session from a browser adds it only to that user's open sessions. To invite someone, choose **Invite to chat** and select a connected user who does not already have the chat open. The invitation appears as a banner in their web client. **Join** opens the same conversation. **Dismiss** keeps their current view.
 
-**Session actions** (…) shows who’s connected with the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Chat shows message authors only when two or more users have it open. Author names remain saved on messages. In the composer, **↑** and **↓** recall your own prompts and older messages without author information. **Alt+↑** jumps back through everyone’s prompts without changing your draft. Usernames are display names, not proof of identity.
+**Session actions** (…) shows who’s connected with the chat open. Switching chats does not remove a person. Open tabs with the same username count once. Guest replies are attributed in the transcript. Author names remain saved on messages. In the composer, **↑** and **↓** recall your own prompts and older messages without author information. **Alt+↑** jumps back through everyone’s prompts without changing your draft. Usernames are display names, not proof of identity.
 
 Pi sees the current participants in every chat, including solo chats. When membership changes, the new list replaces the previous one on Pi’s next request. If everyone disconnects, Pi keeps the last nonempty list. Reconnecting with the same participants sends no update. Multiple tabs with the same username count once. Messages sent while two or more users are present carry a model-only `<author name="alice"/>` header. Solo messages have no header. Joining or leaving does not start a run or change stored message text.
 
@@ -268,7 +273,11 @@ Session cost updates as Pi records usage, even while the conversation is idle. I
 
 ## Transcript
 
-Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response for usage details. For a subagent, select its row in **Agents** and expand **Details**.
+Your messages sit on the right; teammates and the agent appear on the left. Select the cost next to a response for usage details. For a subagent, select its row in **Subagents** and expand **Details**.
+
+Press **Ctrl/⌘+F** to find text in the conversation. In Agent chats and Team boards, if the recent messages have no match, Pimote searches earlier messages until it finds one or reaches the beginning. A **+** after the match count means there’s more history to search. Choose **Find earlier** to continue.
+
+Opening an older result or quoted passage shows the surrounding messages. Use **Load earlier messages** or **Load later messages** to keep reading, or **Jump to latest** to return to the live conversation.
 
 On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 
@@ -292,17 +301,19 @@ After a session reopens from its file, the call summaries remain. The individual
 
 ## Message another session
 
-Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. Any root session, including the Manager, can use `pimote_send_message { sessionId, message }`. The Manager and the Voice Interpreter can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
+Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. A root agent, including Manager, can use `pimote_send_message { sessionId, message }`. The Manager and the Voice Interpreter can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session if it is shared with you. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 
-If a saved session was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived session fails. A discarded draft with no saved record cannot be resumed.
+A member Agent can also use `pimote_send_message` with a local Team ID. That adds an authored board post; include a member's `@handle` if you want to call them. Sending to a Team does not start a resident turn.
+
+If a saved chat was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent at the next opportunity without waiting for the run to finish. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived session fails. A discarded draft with no saved record cannot be resumed.
 
 ## Ask the Manager
 
-Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to a new Manager session. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` even after the original session has closed. Replies are not automatic. The Manager session follows the usual rotation and archive rules.
+Explicitly ask your agent to contact the Manager. In a non-Manager session, `pimote_ask_manager` sends one self-contained message to the shared Manager conversation. Choose **Open Manager session** in the tool result to follow the conversation. The request includes the originating session ID so the Manager can reply with `pimote_send_message` even after the original session has closed. Replies are not automatic. The request and reply can be seen by everyone with Manager access.
 
-A Manager can also delegate to a [shared remote Manager](federation.md#share-manager-access). `pimote_list_managers` lists available deployments; `pimote_ask_manager { serverId, message }` starts a new conversation on the selected deployment. Use `pimote_send_message` with the returned session ID for follow-ups.
+A Manager can also delegate to a [shared remote Manager](federation.md#share-manager-access). `pimote_list_managers` lists available deployments; `pimote_ask_manager { serverId, message }` contacts Manager on the selected deployment. Use `pimote_send_message` with the returned session ID for follow-ups.
 
 ### Manage a work queue
 
@@ -315,20 +326,7 @@ Ask the Manager “What’s waiting for me?” or “Park my review until the mi
 - `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
 - `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
 
-### Follow the queue from one Manager
-
-Try “Watch Alice’s work queue and bring me replies and questions here.” Only Alice can have this Manager conversation open.
-
-`pimote_subscribe_work_queue { username }` follows one local session at a time, excluding other subscribers. It returns the total session count and the first ready session in rotation order, or no row if nothing is ready. Subscribing again returns the current focus. Only focused updates wake or steer the Manager, which can use model credits even while you’re away.
-
-- `pimote_peek_session { username }` checks the current session’s status, latest live reply and pending questions. Include `sessionId` to check another session without changing focus.
-- `pimote_switch_session { username }` moves to the next ready session. Include `sessionId` to focus a specific unparked session, even one still working. Neither action changes the session selected in your browser.
-- `pimote_read_session { username, sessionId, limit }` reads recent user and assistant text without waking the session. The default is 10 messages, up to 30 and 16 KiB of text.
-- With auto-advance on, dispatching work advances the subscription unless the session is locked. Parking or removing the focused session also moves you on. With auto-advance off, switch manually.
-- Say “Choose the second option for the migration, with a note to keep the backup.” `pimote_answer_question { username, sessionId, requestId, vote }` accepts `vote: { optionIndex: 1, annotation: "Keep the backup" }` (zero-based) or `vote: { customAnswer: "…" }`. Notes and custom answers require `allowCustomAnswer`. The question must still be pending in that user’s queue. Normal voting and unparking apply, including a shared countdown when another user is connected to the target. Ordinary dialogs aren’t supported.
-- For [interactive Markdown](markdown.md#interactive-blocks), the Manager sees the text but cannot operate the controls. Ask it to reply in words with `pimote_send_message`.
-
-Say “Stop watching” (`pimote_unsubscribe_work_queue {}`). The subscription also ends if this Manager leaves your queue, another user opens it, you navigate its session tree, or its runtime closes, resets or restarts. It’s not restored automatically. Updates already received remain in the Manager transcript, so anyone you later share it with can read them.
+Manager does not subscribe to a user's private work queue in its shared conversation.
 
 ## Start, resume, archive
 

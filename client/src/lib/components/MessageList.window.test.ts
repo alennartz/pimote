@@ -2,6 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { connection } from '#lib/stores/connection.svelte.js';
+import { encodeReply, passageChip } from '#lib/rich/interactive/replies.js';
 
 vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
@@ -415,6 +417,118 @@ describe('MessageList find across the window', () => {
     flushSync();
 
     expect(rowKeys()).toContain('m5');
+  });
+});
+
+describe('durable conversation history', () => {
+  function openTail(team: boolean, text = 'Live message') {
+    seedSession('durable', 1, () => text);
+    sessionRegistry.switchTo('durable');
+    const session = sessionRegistry.viewed!;
+    session.durable = true;
+    if (team) {
+      session.team = true;
+    }
+    session.hasOlder = true;
+    session.messages[0].entryId = 'tail';
+    mountList();
+    flushSync();
+    Element.prototype.scrollIntoView = vi.fn();
+    vi.mocked(connection.send).mockClear();
+    return session;
+  }
+
+  function find(text: string) {
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true }));
+    flushSync();
+    const input = target.querySelector<HTMLInputElement>('input[aria-label="Find in conversation"]')!;
+    input.value = text;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+  }
+
+  function page(id: string, text: string, hasOlder = true, deferred = false) {
+    const message = { role: 'assistant', entryId: id, content: [{ type: 'text', text }], deferred };
+    return { id, success: true, data: { entries: [{ message }], hasOlder, hasNewer: true } };
+  }
+
+  it('searches beyond the Agent tail, hydrates previews and leaves the live conversation intact', async () => {
+    const session = openTail(false);
+    const send = vi.mocked(connection.send);
+    send
+      .mockResolvedValueOnce(page('middle', 'Intervening message'))
+      .mockResolvedValueOnce(page('old', 'Long preview…', true, true))
+      .mockResolvedValueOnce(page('old', 'Long preview with a needle'));
+    find('needle');
+    expect(target.textContent).not.toContain('No matches');
+    await vi.waitFor(() => expect(target.querySelector('.find-active')?.textContent).toContain('needle'));
+    expect(send).toHaveBeenCalledTimes(3);
+    expect(send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'get_transcript_window', query: expect.objectContaining({ anchor: { kind: 'before', entryId: 'middle' } }) }),
+    );
+    expect(session.messages).toHaveLength(1);
+    expect(container.textContent).not.toContain('Intervening message');
+    session.messages = [...session.messages, { role: 'user', entryId: 'new', content: [{ type: 'text', text: 'New arrival' }] }];
+    session.messageKeys = [...session.messageKeys, 'new'];
+    flushSync();
+    expect(container.textContent).not.toContain('New arrival');
+    expect(send).toHaveBeenCalledTimes(3);
+    target.querySelector<HTMLButtonElement>('[aria-label="Jump to latest"]')!.click();
+    flushSync();
+    expect(container.textContent).toContain('New arrival');
+  });
+
+  it('can keep searching earlier Team posts after a recent match and navigate back to it', async () => {
+    openTail(true, 'Recent needle');
+    find('needle');
+    await vi.waitFor(() => expect(target.querySelector('.find-active')?.textContent).toContain('Recent needle'));
+    expect(connection.send).not.toHaveBeenCalled();
+    vi.mocked(connection.send).mockResolvedValueOnce(page('old', 'Earlier needle', false));
+    [...target.querySelectorAll('button')].find((button) => button.textContent === 'Find earlier')!.click();
+    await vi.waitFor(() => expect(target.querySelector('.find-active')?.textContent).toContain('Earlier needle'));
+    target.querySelector<HTMLButtonElement>('[aria-label="Next match"]')!.click();
+    await vi.waitFor(() => expect(target.querySelector('.find-active')?.textContent).toContain('Recent needle'));
+  });
+
+  it('stops paging and ignores a late result when Find is closed', async () => {
+    openTail(false);
+    const reply = Promise.withResolvers<ReturnType<typeof page>>();
+    vi.mocked(connection.send).mockReturnValueOnce(reply.promise);
+    find('needle');
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledOnce());
+    target.querySelector<HTMLButtonElement>('[aria-label="Close find"]')!.click();
+    flushSync();
+    reply.resolve(page('old', 'Needle'));
+    await settle();
+    expect(container.textContent).toContain('Live message');
+    expect(container.textContent).not.toContain('Needle');
+    expect(connection.send).toHaveBeenCalledOnce();
+  });
+
+  it('distinguishes failed history from an exhausted search and allows retry', async () => {
+    openTail(true);
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: 'failed', success: false, error: 'Offline' });
+    find('needle');
+    await vi.waitFor(() => expect(target.querySelector('[role="alert"]')?.textContent).toContain('Offline'));
+    expect(target.textContent).not.toContain('No matches');
+    vi.mocked(connection.send).mockResolvedValueOnce(page('first', 'Unrelated', false));
+    [...target.querySelectorAll('button')].find((button) => button.textContent === 'Find earlier')!.click();
+    await vi.waitFor(() => expect(target.textContent).toContain('No matches'));
+  });
+
+  it('opens a saved Team reply directly around the quoted post and highlights the passage', async () => {
+    Range.prototype.getBoundingClientRect ??= () => new DOMRect();
+    const session = openTail(true);
+    const passage = passageChip({ sessionId: session.sessionId, message: 'entry:original', block: 'text:0', start: 4, end: 11, excerpt: 'passage' });
+    session.messages[0] = { role: 'user', entryId: 'tail', content: [{ type: 'text', text: encodeReply([passage], 'Reply') }] };
+    flushSync();
+    vi.mocked(connection.send).mockResolvedValueOnce(page('original', 'The **passage** I quoted'));
+    target.querySelector<HTMLButtonElement>('button[aria-label="passage"]')!.click();
+    await vi.waitFor(() => expect(window.getSelection()?.toString()).toBe('passage'));
+    expect(connection.send).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ type: 'get_transcript_window', sessionId: 'durable', query: expect.objectContaining({ anchor: { kind: 'around', entryId: 'original' } }) }),
+    );
+    expect(session.messages[0].entryId).toBe('tail');
   });
 });
 

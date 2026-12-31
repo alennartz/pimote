@@ -25,7 +25,7 @@ describe('task workspace lifecycle', () => {
   let root: string, primary: string, other: string, service: TaskWorkspaces, occupied: boolean;
   const start = () =>
     TaskWorkspaces.load(join(root, 'state'), {
-      discover: async () => [primary, other, join(root, 'hub')].map((path) => ({ path, nature: 'code' as const })),
+      discover: async () => [...[primary, other, join(root, 'hub')].map((path) => ({ path, nature: 'code' as const })), { path: join(root, 'ada'), nature: 'agent' }],
       closeIdle: async () => (occupied ? ['busy'] : []),
       sessions: async (path) => [{ id: 'history', name: basename(path), updatedAt: 1, archived: false }],
       transcript: async () => [{ role: 'user' as const, text: 'original conversation' }],
@@ -61,6 +61,25 @@ describe('task workspace lifecycle', () => {
     await expect(service.request({ op: 'create', primary: other, name: 'Cross', basedOn: a.id, overrides: [] })).rejects.toThrow();
     await expect(create('outside', join(root, 'unknown'))).rejects.toThrow();
   });
+  it('shares Agent homes without offering isolation and reopens older task records without rewriting them', async () => {
+    const hub = await repo(join(root, 'hub'), { '.gitignore': '/ada\n' });
+    const home = join(root, 'ada');
+    await mkdir(home);
+    await writeFile(join(home, 'SOUL.md'), 'Design.');
+    await symlink(home, join(hub, 'ada'));
+    const task = await create('Design', hub);
+    expect(task.checkouts).toMatchObject([{ mode: 'worktree' }, { mode: 'agent', source: home }]);
+    expect(await realpath(join(task.path, 'ada'))).toBe(home);
+    const record = join(root, 'state', 'records', task.id + '.json');
+    const previous = JSON.stringify({ ...task, checkouts: [task.checkouts[0], { ...task.checkouts[1], mode: 'persona' }] });
+    await writeFile(record, previous);
+    const reopened = await start();
+    await reopened.verify(task.path);
+    expect(reopened.getByPath(task.path)?.checkouts).toEqual(task.checkouts);
+    await expect(reopened.request({ op: 'isolate', id: task.id, name: 'ada', branch: 'main' })).rejects.toThrow();
+    expect(await readFile(record, 'utf8')).toBe(previous);
+  });
+
   it('keeps a multiline goal across restarts without copying it to a stacked task', async () => {
     const goal = 'Add saved searches.\nRetain existing bookmarks.';
     const task = (await service.request({ op: 'create', primary, name: 'Search', goal: `  ${goal}\n`, overrides: [] })).task!;

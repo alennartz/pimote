@@ -1,5 +1,5 @@
 import { dirname, resolve, sep } from 'node:path';
-import type { HubSourceEntry, RepoSourceEntry, SourceEntry } from './index.js';
+import type { AgentSourceEntry, HubSourceEntry, RepoSourceEntry, SourceEntry } from './index.js';
 
 export interface SourceTree {
   id: string;
@@ -27,7 +27,7 @@ export function sourceTree(id: string, entries: Array<SourceEntry>, excluded: Re
         }
       } else {
         // Untyped extensions can return a bare repo without a kind.
-        kept.push(node.kind === 'hub' ? node : { ...node, kind: 'repo' });
+        kept.push(node.kind === 'hub' || node.kind === 'agent' ? node : { ...node, kind: 'repo' });
       }
     }
     return kept;
@@ -35,7 +35,7 @@ export function sourceTree(id: string, entries: Array<SourceEntry>, excluded: Re
   return { id, roots: retain(entries) };
 }
 
-export function* sourceWorkspaces(nodes: Array<SourceEntry>): Generator<RepoSourceEntry | HubSourceEntry> {
+export function* sourceWorkspaces(nodes: Array<SourceEntry>): Generator<RepoSourceEntry | AgentSourceEntry | HubSourceEntry> {
   for (const node of nodes) {
     if (node.kind === 'folder') {
       yield* sourceWorkspaces(node.children);

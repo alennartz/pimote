@@ -28,6 +28,7 @@ import type {
   SessionChatSnapshot,
   ChatPendingMessage,
   SessionMeta,
+  TeamInfo,
   GitScope,
   OpenSessionResponseData,
   SessionOpenedEvent,
@@ -53,9 +54,10 @@ import type {
   UserOpenViewRef,
   AssistantRowUsage,
   ToolResultUsageIndex,
+  TranscriptQuery,
 } from '@pimote/shared';
 
-import { attachmentPreview, isPimoteCommandEnvelope, summarizeAssistantRowUsage } from '@pimote/shared';
+import { attachmentPreview, isPimoteCommandEnvelope, isTeamSessionId, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
@@ -65,6 +67,7 @@ import { commandStore } from './command-store.svelte.js';
 import { setEditorText } from './input-bar.svelte.js';
 import { panelStore } from './panel-store.svelte.js';
 import { TeamBoards } from './team-boards.svelte.js';
+import { userIdentity } from './user-identity.svelte.js';
 import { downloadUi } from './download-ui.svelte.js';
 import { coordinateDownloadUpdate } from '../download-coordinator.js';
 import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta } from '../wire-guards.js';
@@ -205,6 +208,48 @@ function isAgentMessageArray(value: unknown): value is Array<PimoteAgentMessage>
     Array.isArray(value) &&
     value.every((message) => isObject(message) && 'role' in message && typeof message.role === 'string' && 'content' in message && isContentBlockArray(message.content))
   );
+}
+
+function historyPage(response: PimoteResponse) {
+  const page = response.data;
+  if (!response.success || !isObject(page) || !('entries' in page) || !Array.isArray(page.entries) || !('hasOlder' in page) || typeof page.hasOlder !== 'boolean') {
+    throw new Error(response.error || 'Could not load earlier messages.');
+  }
+  const messages = page.entries.flatMap((entry: unknown) => (isObject(entry) && 'message' in entry && entry.message ? [entry.message] : []));
+  if (!isAgentMessageArray(messages) || (page.hasOlder && !messages[0]?.entryId)) {
+    throw new Error('Invalid conversation history.');
+  }
+  return {
+    messages,
+    hasOlder: page.hasOlder,
+    hasNewer: 'hasNewer' in page && page.hasNewer === true,
+    firstId: ('firstId' in page && stringField(page.firstId)) || messages[0]?.entryId,
+    lastId: ('lastId' in page && stringField(page.lastId)) || messages.at(-1)?.entryId,
+  };
+}
+
+export async function loadHistoryPage(sessionId: string, anchor: TranscriptQuery['anchor'], signal?: AbortSignal) {
+  const page = historyPage(await connection.send({ type: 'get_transcript_window', sessionId, query: { anchor, count: 40 } }));
+  if (anchor.kind === 'before' && page.hasOlder && page.firstId === anchor.entryId) {
+    throw new Error('Could not advance conversation history.');
+  }
+  const deferred = page.messages.filter((message) => message.deferred);
+  // The content endpoint accepts at most 32 IDs per request, including tool results.
+  for (let i = 0; i < deferred.length; i += 32) {
+    signal?.throwIfAborted();
+    const entryIds = deferred.slice(i, i + 32).flatMap((message) => (message.entryId ? [message.entryId] : []));
+    const content = historyPage(await connection.send({ type: 'get_entry_content', sessionId, entryIds }));
+    for (const message of content.messages) {
+      const index = page.messages.findIndex((preview) => preview.entryId === message.entryId);
+      if (index >= 0) {
+        page.messages[index] = message;
+      }
+    }
+  }
+  if (page.messages.some((message) => message.deferred)) {
+    throw new Error('Could not retrieve complete conversation history.');
+  }
+  return page;
 }
 
 function isFullResyncEvent(value: unknown): value is FullResyncEvent {
@@ -809,6 +854,11 @@ export interface BashExecutionState {
 }
 
 export interface PerSessionState {
+  durable?: true;
+  team?: true;
+  hasOlder?: boolean;
+  loadingOlder?: boolean;
+  historyError?: string;
   sessionId: string;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
@@ -874,6 +924,7 @@ export interface PerSessionState {
   contextUsage: { percent: number | null; contextWindow: number } | null;
   /** Complete session cost in USD, or null until the first metadata snapshot. */
   lifetimeCostUsd: number | null;
+  backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries, when supplied by the server. */
   usageBreakdown?: PimoteUsageBreakdown;
   /** Client-owned composer text, persisted per tab across reloads. */
@@ -1488,14 +1539,17 @@ export class SessionRegistry {
   }
 
   private createSessionState(sessionId: string, workspacePath: string, workspaceName: string): PerSessionState {
+    const team = isTeamSessionId(sessionId);
     return {
       sessionId,
+      durable: team || undefined,
+      team: team || undefined,
       sessionFile: undefined,
       restorable: true,
       cwd: null,
       cwdRevision: 0,
       workspacePath,
-      workspaceName,
+      workspaceName: team ? 'Team' : workspaceName,
       workspace: null,
       firstMessage: undefined,
       messages: [],
@@ -2107,7 +2161,7 @@ export class SessionRegistry {
       case 'queue_update':
         // The SDK publishes this snapshot before consumed-message events and
         // after clearQueue. Abort responses restore drafts, not live queues.
-        session.pendingSteeringMessages = [...event.steering];
+        session.pendingSteeringMessages = session.durable ? [...event.steering, ...event.followUp] : [...event.steering];
         break;
 
       case 'queued_drafts_restored':
@@ -2288,7 +2342,9 @@ export class SessionRegistry {
         const message: PimoteAgentMessage = end.message;
         const partialUsage = session.lastPositiveStreamingUsage ?? session.pendingAssistantUsage?.usage;
         let insertedKey: string | null = null;
-        const independentUserRow = message.role === 'user' && (message.submissionId !== undefined || (Boolean(session.chat) && session.streamingMessage?.role !== 'user'));
+        const independentRow =
+          session.team ||
+          (message.role === 'user' && (message.author !== undefined || message.submissionId !== undefined || (Boolean(session.chat) && session.streamingMessage?.role !== 'user')));
         if (message.submissionId !== undefined) {
           const submissionIndex = session.messages.findIndex((row) => row.submissionId === message.submissionId);
           if (submissionIndex !== -1) {
@@ -2331,9 +2387,9 @@ export class SessionRegistry {
           // poison this session — every subsequent optimistic-user reconcile
           // would resolve to the wrong index, clobbering the previous
           // assistant message and duplicating the user message in the UI.
-          const key = (independentUserRow ? null : session.streamingKey) ?? 'msg-' + this._nextMessageKey++;
+          const key = (independentRow ? null : session.streamingKey) ?? 'msg-' + this._nextMessageKey++;
           insertedKey = key;
-          if (!independentUserRow && !session.streamingKey) {
+          if (!independentRow && !session.streamingKey) {
             console.error('[session-desync] message_end without streamingKey', {
               sessionId,
               cursor: end.cursor,
@@ -2343,7 +2399,7 @@ export class SessionRegistry {
             });
           }
           session.messageKeys = [...session.messageKeys.slice(0, insertIdx), key, ...session.messageKeys.slice(insertIdx)];
-          if (!independentUserRow) {
+          if (!independentRow) {
             session.streamingMessage = null;
             session.streamingKey = null;
           }
@@ -2358,6 +2414,13 @@ export class SessionRegistry {
           }
           session.lastPositiveStreamingUsage = null;
           session.pendingAssistantUsage = null;
+        }
+        // Teams have no agent_settled event. A post can also echo from another tab without a clientMessageId.
+        if (session.team && !ownEntry && !this.userIsLookingAt(sessionId)) {
+          const mine = message.role === 'user' && (message.author?.id ?? message.username) === userIdentity.connectionName;
+          if (!mine) {
+            session.needsAttention = true;
+          }
         }
         session.messageCount++;
         // Capture firstMessage from first user message
@@ -2499,8 +2562,14 @@ export class SessionRegistry {
         rebuilt.restoreMode = session.restoreMode;
         rebuilt.isRestoring = session.isRestoring;
         rebuilt.workspace = session.workspace;
+        rebuilt.durable = session.durable;
+        rebuilt.team = session.team;
+        if (session.team) {
+          rebuilt.needsAttention = session.needsAttention;
+        }
         rebuilt.contextUsage = session.contextUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
+        rebuilt.backgroundCostUsd = session.backgroundCostUsd;
         if (session.usageBreakdown !== undefined) {
           rebuilt.usageBreakdown = session.usageBreakdown;
         }
@@ -2527,6 +2596,7 @@ export class SessionRegistry {
         rebuilt.cwd = state.cwd || null;
         rebuilt.sessionName = state.sessionName ?? null;
         rebuilt.messages = [...messages];
+        rebuilt.hasOlder = resync.hasOlder;
         rebuilt.branchEntryIds = resync.branchEntryIds !== undefined ? [...resync.branchEntryIds] : undefined;
         rebuilt.firstMessage = this.firstUserMessage(messages);
         rebuilt.status = state.isStreaming ? 'working' : 'idle';
@@ -2692,12 +2762,15 @@ export class SessionRegistry {
 
   /** Record the workspace path resolved by the server for a session deep link. */
   setSessionWorkspace(sessionId: string, workspacePath: string): void {
+    if (!Object.hasOwn(this.sessions, sessionId)) {
+      return;
+    }
     const session = this.sessions[sessionId];
     if (!session || session.workspacePath === workspacePath) {
       return;
     }
     session.workspacePath = workspacePath;
-    session.workspaceName = workspacePath.split('/').pop() || 'Unknown';
+    session.workspaceName = session.team ? 'Team' : workspacePath.split('/').pop() || 'Unknown';
   }
 
   /** Point a session at its workspace object — the workspace model's canonical
@@ -2705,12 +2778,15 @@ export class SessionRegistry {
    *  wire moment a session identity is created (session_opened,
    *  session_replaced). */
   bindSessionWorkspace(sessionId: string, workspace: WorkspaceInfo): void {
-    const session = this.sessions[sessionId];
-    if (!session) {
+    if (!Object.hasOwn(this.sessions, sessionId)) {
       return;
     }
+    const session = this.sessions[sessionId];
     session.workspace = this.workspaceObjectResolver ? this.workspaceObjectResolver(workspace) : workspace;
-    session.workspaceName = session.workspace.name;
+    session.workspaceName = session.workspace.agent?.name ?? session.workspace.name;
+    if (workspace.nature === 'agent') {
+      session.durable = true;
+    }
   }
 
   private removeSessionEntry(sessionId: string): boolean {
@@ -2906,10 +2982,17 @@ export class SessionRegistry {
   }
 
   private applyMeta(session: PerSessionState, meta: SessionMeta): void {
+    if (meta.durable) {
+      session.durable = true;
+    }
+    if (meta.team) {
+      session.team = true;
+    }
     session.gitBranch = meta.gitBranch;
     session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
-    session.lifetimeCostUsd = meta.lifetimeCostUsd;
+    session.lifetimeCostUsd = session.team ? null : meta.lifetimeCostUsd;
+    session.backgroundCostUsd = meta.backgroundCostUsd;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
     } else {
@@ -2924,6 +3007,32 @@ export class SessionRegistry {
         candidate.gitBranch = meta.gitBranch;
         candidate.gitScope = meta.gitScope ?? null;
       }
+    }
+  }
+
+  async loadOlderMessages(sessionId: string): Promise<void> {
+    const session = this.sessions[sessionId];
+    const entryId = session?.messages[0]?.entryId;
+    if (!session?.durable || !session.hasOlder || !entryId || session.loadingOlder) {
+      return;
+    }
+    session.loadingOlder = true;
+    session.historyError = undefined;
+    try {
+      const { messages, hasOlder } = await loadHistoryPage(sessionId, { kind: 'before', entryId });
+      if (this.sessions[sessionId] !== session || session.messages[0]?.entryId !== entryId) {
+        return;
+      }
+      const keys = this.generateMessageKeys(messages.length);
+      session.messages = [...messages, ...session.messages];
+      session.messageKeys = [...keys, ...session.messageKeys];
+      session.toolExecutions = { ...projectToolExecutions(messages, keys), ...session.toolExecutions };
+      session.firstMessage = this.firstUserMessage(session.messages);
+      session.hasOlder = hasOlder;
+    } catch (error) {
+      session.historyError = error instanceof Error ? error.message : 'Could not load earlier messages.';
+    } finally {
+      session.loadingOlder = false;
     }
   }
 
@@ -3498,6 +3607,9 @@ export class SessionRegistry {
       this.clearBash(sessionId);
       this.clearAssistantUsageTracking(sessionId);
       session.messages = [...data.messages];
+      if ('hasOlder' in data && typeof data.hasOlder === 'boolean') {
+        session.hasOlder = data.hasOlder;
+      }
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);
@@ -3626,6 +3738,17 @@ function removeSessionLocally(sessionId: string, passive = false): void {
  *  (`session_not_found`) so no orphan lingers. */
 function dropSession(sessionId: string, passive = false): void {
   removeSessionLocally(sessionId, passive);
+}
+
+export async function openTeam(team: TeamInfo): Promise<void> {
+  const sessionId = connection.publicSessionId(team.id);
+  if (sessionRegistry.isActiveSession(sessionId)) {
+    switchToSession(sessionId);
+    return;
+  }
+  if (!(await openExistingSession(sessionId, team.workspacePath))) {
+    throw new Error('Could not open the Team board.');
+  }
 }
 
 /** Open a session by id. `workspacePath` may be unknown for a deep link — the
@@ -3791,6 +3914,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
   // open, so close the real session after the response instead of sending a
   // meaningless close_session for pending-*.
   if (request.cancelled) {
+    if (data.meta?.durable || data.workspace?.nature === 'agent') {
+      return { ...response, success: false, error: 'session_open_cancelled' };
+    }
     cancelledNewSessionIds.add(realId);
     if (sessionRegistry.sessions[realId]) {
       removeSessionLocally(realId);
@@ -3809,7 +3935,9 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
       sessionRegistry.sessions[realId].draftFiles = placeholder.draftFiles;
     }
     if (placeholder.draftText) {
-      sessionRegistry.setDraftText(realId, placeholder.draftText, { notify: false });
+      const { durable, draftText } = sessionRegistry.sessions[realId];
+      const previous = durable && draftText && draftText !== placeholder.draftText ? `${draftText}\n\n` : '';
+      sessionRegistry.setDraftText(realId, previous + placeholder.draftText, { notify: false });
     }
     sessionRegistry.removeSessionQuietly(tempId);
   }
@@ -4154,7 +4282,7 @@ export function closeSession(sessionId: string): void {
 /** Open a new session in the same workspace as the given session. */
 export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
-  if (!session) {
+  if (!session || session.durable) {
     return Promise.resolve(undefined);
   }
   return openNewSession(session.workspacePath);
@@ -4177,7 +4305,7 @@ export async function replaceSessionWithFresh(sessionId: string): Promise<Pimote
   }
   const replacement = (async () => {
     const session = sessionRegistry.sessions[sessionId];
-    if (!session) {
+    if (!session || session.durable) {
       return undefined;
     }
     const response = await openNewSession(session.workspacePath);

@@ -82,6 +82,12 @@
       </div>
     </section>
   {/if}
+{:else if session?.durable && pending.length}
+  <section aria-label="Pending messages" class="text-muted-foreground max-h-36 shrink-0 overflow-y-auto px-4 py-2 text-xs">
+    {#each pending as message, index (index)}
+      <p class="truncate" title={replyPreview(message)}>Queued · {replyPreview(message)}</p>
+    {/each}
+  </section>
 {:else if pending.length > 0}
   <button
     class="border-border bg-background hover:bg-accent/50 active:bg-accent w-full transition-colors max-md:border-t md:max-h-36 md:overflow-y-auto"

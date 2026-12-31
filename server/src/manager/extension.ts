@@ -1,4 +1,5 @@
-import type { ExtensionFactory, ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { realpath } from 'node:fs/promises';
 import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
@@ -12,7 +13,7 @@ import type { JsonToolResult } from '../tool-result.js';
 import { omitBlank } from './arguments.js';
 import { rowResult } from './row-result.js';
 import type { WorkspaceInfo } from '../../../shared/dist/index.js';
-import { MEMORY_MAINTENANCE_INSTRUCTION, seedPersonaWorkspace } from './seed.js';
+import { seedAgentWorkspace } from './seed.js';
 import type { ManagerToolContext } from './types.js';
 import { registerManagerSetTheme, registerManagerThemeDemo } from './theme-tools.js';
 import { enableToolSearch } from './tool-search.js';
@@ -27,8 +28,8 @@ const FIRST_MESSAGE_EXCERPT_LENGTH = 200;
 /** One-line structural hint, embedded at the error sites where the workspace
  *  model's leaf rule decides between a retry and a different shape. */
 const NESTING_HINT =
-  'Included workspaces (code or persona) are leaves — nested directories inside them stay undiscovered. ' +
-  'Hub members join by canonical path (kind "hub"/"team") as symlinks, never nested inline.';
+  'Included workspaces (code or Agent) are leaves — nested directories inside them stay undiscovered. ' +
+  'Hub members join by canonical path (kind "hub") as symlinks, never nested inline.';
 
 /** Collapse whitespace and truncate to `maxLength` with an ellipsis. */
 function excerpt(text: string, maxLength = FIRST_MESSAGE_EXCERPT_LENGTH): string {
@@ -73,10 +74,7 @@ const RepoInfoSchema = obj({
   tags: opt(arr(str())),
 });
 
-/** Persona metadata on a persona's entry. `name` is optional: a
- *  nameless marker parses to `{}` (see parsePersonaFrontMatter), matching the
- *  `WorkspaceInfo['persona']` wire shape. */
-const PersonaInfoSchema = obj({
+const AgentInfoSchema = obj({
   name: opt(str()),
   description: opt(str()),
 });
@@ -88,16 +86,17 @@ const PersonaInfoSchema = obj({
 const WorkspaceMemberInfoSchema = obj({
   path: str({ description: 'Canonical source/member identity used by add and remove commands; the symlink target or worktree source checkout.' }),
   name: str({ description: 'Hub-side member basename.' }),
-  nature: oneOf(['code', 'persona']),
+  nature: oneOf(['code', 'agent']),
   representation: oneOf(['symlink', 'worktree'], { description: 'How this member is materialized inside the hub.' }),
   worktreePath: opt(str({ description: 'Present for code worktree members: the checkout inside the hub.' })),
 });
 
 const WorkspaceInfoSchema = obj({
+  folderPath: opt(arr(str())),
   path: str({ description: 'Canonical path — the workspace identity and curation key.' }),
-  name: str({ description: 'Workspace basename; personas carry the basename here, never the persona name.' }),
-  nature: oneOf(['code', 'persona']),
-  persona: opt(PersonaInfoSchema),
+  name: str({ description: 'Workspace basename; Agents carry the basename here, not their display name.' }),
+  nature: oneOf(['code', 'agent']),
+  agent: opt(AgentInfoSchema),
   shortcutCount: int({ description: 'Immediate shortcut occurrences. Hub identity is reported by `hub`.' }),
   hub: opt(
     obj({
@@ -197,21 +196,6 @@ const MemberOutcomeSchema = obj({
 
 type MemberOutcome = Static<typeof MemberOutcomeSchema>;
 
-/** The fixed persona prompt template: the shipped persona prompt with the
- *  maintain-`memory.md` instruction, no tool listing. */
-const PERSONA_PROMPT_TEMPLATE = `You are a persona agent. This workspace is your identity and home.
-
-${MEMORY_MAINTENANCE_INSTRUCTION}`;
-
-/** Compose the new persona's AGENTS.md body: the fixed template with the
- *  optional caller prompt folded in ahead of it. Pure: input in, text out.
- *  The front matter and the file writes belong to the seeding seam
- *  (`seedPersonaWorkspace`). */
-function composePersonaBody(prompt?: string): string {
-  const trimmed = prompt?.trim();
-  return trimmed ? `${trimmed}\n\n${PERSONA_PROMPT_TEMPLATE}` : PERSONA_PROMPT_TEMPLATE;
-}
-
 /** Canonical containment: `path` is `root` itself or a true descendant. A
  *  sibling sharing only the root's string prefix is outside. */
 function isCanonicalWithin(path: string, root: string): boolean {
@@ -235,11 +219,11 @@ async function resolveParentInRoot(parentPath: string, roots: ReadonlyArray<stri
   return { parentPath: canonicalParent };
 }
 
-/** Workspace-text match: persona display name, name, path, tags. Session content
+/** Workspace-text match: Agent display name, name, path, tags. Session content
  *  never matches here — `pimote_find_sessions` owns it (revising the DR-074
  *  two-tier fold). */
 function filterByQuery(rows: Array<WorkspaceInfo>, query: string): Array<WorkspaceInfo> {
-  return rows.filter((row) => [row.persona?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
+  return rows.filter((row) => [row.agent?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
 }
 
 async function listWorkspaceRows(context: ManagerToolContext, signal?: AbortSignal): Promise<Array<WorkspaceInfo>> {
@@ -282,12 +266,17 @@ export function createInterpreterExtension(context: ManagerToolContext, username
   if (!username?.trim()) {
     throw new Error('The interpreter requires a caller.');
   }
-  return orchestrationExtension(context, { boundUsername: username, includeSubscriptions: true });
+  return (pi) => {
+    orchestrationExtension(context, username)(pi);
+    if (context.queue) {
+      registerSubscriptionTools(pi, context.queue, username);
+    }
+  };
 }
 
-function orchestrationExtension(context: ManagerToolContext, { boundUsername, includeSubscriptions }: { boundUsername?: string; includeSubscriptions: boolean }) {
+function orchestrationExtension(context: ManagerToolContext, boundUsername?: string) {
   const { serverId = '' } = context;
-  return (pi: ExtensionAPI) => {
+  return (pi: ToolRegistry) => {
     pi.registerTool({
       name: 'pimote_find_workspaces',
       label: 'Find workspaces',
@@ -298,8 +287,8 @@ function orchestrationExtension(context: ManagerToolContext, { boundUsername, in
         'Returns workspaces with known identities, curation, git facts, hub membership, and live session counts. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
       parameters: toolObject({
-        query: opt(str({ description: 'Case-insensitive substring of workspace name, path, tags, or persona name, default no text filter, with blank equivalent to omission.' })),
-        nature: opt(oneOf(['code', 'persona'], { description: 'Base nature filter for all workspace shapes, default code and persona.' })),
+        query: opt(str({ description: 'Case-insensitive substring of workspace name, path, tags, or Agent name, default no text filter, with blank equivalent to omission.' })),
+        nature: opt(oneOf(['code', 'agent'], { description: 'Filter by code or agent, default both.' })),
         hub: opt(bool({ description: 'true selects hubs, false excludes hubs, omission includes both.' })),
         includeArchived: opt(bool({ description: 'Include archived workspaces, default false.' })),
       }),
@@ -441,9 +430,9 @@ function orchestrationExtension(context: ManagerToolContext, { boundUsername, in
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Begin a new conversation instead of reopening saved history.',
+      promptSnippet: 'Start a conversation or reach an Agent in its pinned chat.',
       description:
-        'Creates a session in a primary workspace or an active task, returning sessionId, workspacePath, and firstMessageSent. ' +
+        'Opens the pinned chat for an Agent or creates a session in a workspace or active task, returning sessionId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
       parameters: toolObject({
         workspacePath: str({
@@ -559,9 +548,6 @@ function orchestrationExtension(context: ManagerToolContext, { boundUsername, in
     if (context.taskWorkspaces) {
       registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
     }
-    if (includeSubscriptions && context.queue) {
-      registerSubscriptionTools(pi, context.queue, boundUsername);
-    }
     registerRotationTools(pi, context, boundUsername);
     registerCompletionTools(pi, context, boundUsername);
   };
@@ -576,9 +562,18 @@ export function createManagerChildExtension(context: ManagerToolContext): Extens
 }
 
 function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'): ExtensionFactory {
-  const registerOrchestration = orchestrationExtension(context, { includeSubscriptions: scope === 'root' });
   return (pi) => {
-    registerOrchestration(pi);
+    registerManagerTools(context, scope)(pi);
+    if (scope === 'root' && context.queue) {
+      registerSubscriptionTools(pi, context.queue);
+    }
+    enableToolSearch(pi);
+  };
+}
+
+export function registerManagerTools(context: ManagerToolContext, scope: 'root' | 'child') {
+  return (pi: ToolRegistry) => {
+    orchestrationExtension(context)(pi);
 
     pi.registerTool({
       name: 'pimote_touch_workspace',
@@ -615,14 +610,14 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Create a primary repository, persona, hub, or team.',
-      promptGuidelines: ['Before creating a hub or team with pimote_create_workspace, find its members with pimote_find_workspaces.'],
+      promptSnippet: 'Create a primary repository, Agent, or hub.',
+      promptGuidelines: ['Before creating a hub with pimote_create_workspace, find its members with pimote_find_workspaces.'],
       description:
         'Creates the selected workspace kind, returning canonical workspacePath, invalidating discovery, and broadcasting the change. ' +
-        'It seeds AGENTS.md, initializes repositories and hubs with git, and adds memory.md for persona kinds. ' +
-        'Hubs and teams link to their members with symlinks, so edits change the original workspaces.',
+        'It initializes Git and seeds SOUL.md for Agents or AGENTS.md for code. ' +
+        'Hubs link to their members with symlinks, so edits change the original workspaces.',
       parameters: toolObject({
-        kind: oneOf(['repository', 'persona', 'hub', 'team'], { description: 'Workspace shape to create.' }),
+        kind: oneOf(['repository', 'agent', 'hub'], { description: 'Workspace shape to create.' }),
         name: str({ minLength: 1, description: 'New workspace basename: one nonempty segment other than "." or "..", with no existing destination.' }),
         parentPath: str({
           minLength: 1,
@@ -630,13 +625,13 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
         }),
         memberPaths: opt(
           arr(str(), {
-            description: 'Canonical paths of known members for hubs or teams, required and nonempty, with unique basenames and no containment with the hub.',
+            description: 'Canonical paths of known members for hubs only, required and nonempty, with unique basenames and no containment with the hub.',
           }),
         ),
-        description: opt(str({ description: 'Persona-only nonblank description written to AGENTS.md front matter, required for both persona kinds.' })),
+        description: opt(str({ description: 'Nonblank display description required for Agents.' })),
         prompt: opt(
           str({
-            description: 'Persona-only prompt, prepended to the shipped template for personas and used directly for teams, with omission or blank adding no caller text.',
+            description: 'Agent instructions written verbatim to SOUL.md, empty by default.',
           }),
         ),
         body: opt(str({ description: 'Code-only AGENTS.md text, default empty, with a stub written even when omitted or blank.' })),
@@ -648,14 +643,17 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
         if (!isValidWorkspaceName(params.name)) {
           return errorToolResult(`invalid name ${JSON.stringify(params.name)} — use one nonempty basename segment (not "." or "..")`);
         }
-        const isPersonaKind = kind === 'persona' || kind === 'team';
-        const description = params.description;
-        if (isPersonaKind && !description?.trim()) {
-          return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
+        const { description = '', memberPaths = [] } = params;
+        if (kind === 'agent' && !description.trim()) {
+          return errorToolResult('description is required for kind "agent"');
         }
-        const isHubKind = kind === 'hub' || kind === 'team';
-        const memberPaths = params.memberPaths;
-        if (isHubKind && (!memberPaths || memberPaths.length === 0)) {
+        if (kind !== 'hub' && memberPaths.length) {
+          return errorToolResult('Only hubs accept memberPaths');
+        }
+        if (kind === 'hub' && (description.trim() || params.prompt?.trim())) {
+          return errorToolResult('Only Agents accept description and prompt');
+        }
+        if (kind === 'hub' && !memberPaths.length) {
           return errorToolResult(`memberPaths is required for kind ${JSON.stringify(kind)} — pass the canonical paths of discovered member workspaces`);
         }
         const parent = await resolveParentInRoot(params.parentPath, context.config.roots);
@@ -680,41 +678,34 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
           return jsonToolResult({ workspacePath: created.workspacePath });
         }
 
-        if (kind === 'persona') {
+        if (kind === 'agent') {
           let workspacePath: string;
           try {
-            if (description === undefined) {
-              return errorToolResult(`description is required for kind ${JSON.stringify(kind)}`);
-            }
-            workspacePath = await seedPersonaWorkspace(parent.parentPath, params.name, description, composePersonaBody(params.prompt));
+            workspacePath = await seedAgentWorkspace(parent.parentPath, params.name, description, params.prompt ?? '');
           } catch (error) {
-            return errorToolResult(`failed to create persona: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`);
+            return errorToolResult(`failed to create Agent: ${errorMessage(error)}${isCollision(error) ? ` — pick another name or remove it first. ${NESTING_HINT}` : ''}`);
           }
           // Publish only after successful materialization: discovery
           // invalidation plus the workspaces_changed broadcast reflect the new
-          // persona together. Failed creations do neither.
+          // Agent together. Failed creations do neither.
           context.repos.invalidateListing();
           context.notifyWorkspacesChanged([workspacePath]);
           return jsonToolResult({ workspacePath });
         }
 
-        // Hub kinds: the registry materializes the hub, broadcasts its own
+        // The registry materializes the hub, broadcasts its own
         // delta, and rolls back partial builds. Listing invalidation mirrors
         // the ws-handler create_hub command twin.
-        if (kind !== 'hub' && kind !== 'team') {
-          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "repository", "persona", "hub", or "team"`);
+        if (kind !== 'hub') {
+          return errorToolResult(`unknown kind ${JSON.stringify(kind)} — use "repository", "agent", or "hub"`);
         }
         try {
           const createRequest: Parameters<typeof context.workspaces.createHub>[0] = {
             name: params.name,
             root: parent.parentPath,
-            memberPaths: memberPaths ?? [],
+            memberPaths,
           };
-          if (kind === 'team') {
-            createRequest.description = description ?? '';
-            createRequest.personaText = params.prompt ?? '';
-          }
-          if (kind === 'hub' && params.body !== undefined) {
+          if (params.body !== undefined) {
             createRequest.body = params.body;
           }
           const created = await context.workspaces.createHub(createRequest);
@@ -865,6 +856,5 @@ function managerExtension(context: ManagerToolContext, scope: 'root' | 'child'):
     if (scope === 'root') {
       registerManagerThemeDemo(pi, context);
     }
-    enableToolSearch(pi);
   };
 }

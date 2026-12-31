@@ -69,21 +69,23 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ## Usage
 
-### Workspaces and the Manager
+### Workspaces, Agents and Teams
 
 On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#session-rotation) floats beside the composer. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
 
-On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Nothing is created on the server until you send.
+On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Manager is a persistent [Agent](docs/shipped/agents.md): everyone with access returns to the same conversation. [Configure memory and models](docs/shipped/settings.md#agents) before first use.
 
-Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories, hubs, personas, and teams. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories and hubs. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
+
+Switch from **Workspaces** to **Agents** for direct chats and [Teams](docs/shipped/agents.md). In a coding chat, try `@ada can you review this change?` to bring Ada into the conversation. Only Ada is asked to reply. A message without a mention goes to Pi. For an ongoing group, create a Team, choose the humans and Agents, and use its shared board. A post without a mention doesn't wake anyone.
 
 Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before sessions. Select a workspace and press **Enter** for a new session in that checkout or **→** for actions such as **New task** or **Stack task**.
 
-The manager persona can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
+The Manager Agent can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 
 ### Sessions
 
-Each conversation with pi is a **session**, tied to a workspace. You can:
+In a Pi coding session tied to a workspace, you can:
 
 - **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — review completed work, unblock waiting agents, then return to drafts
 - **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
@@ -96,15 +98,15 @@ Each conversation with pi is a **session**, tied to a workspace. You can:
 - **Start fresh** with a new session in the same project at any time
 - **Review session changes in the web client** from the changed-file count in the chat header. Saved and archived sessions also offer **View session changes** without reopening the session.
 
-When my-pi's subagents extension runs, use [Team boards](docs/shipped/sessions.md#team-boards) to follow assignments and post to any team without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
+When my-pi's subagents extension runs, use [subagent boards](docs/shipped/sessions.md#subagent-boards) to follow assignments and post to a parent and its children without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
 
-Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs and session details. Change run settings in the desktop composer or in **Session actions** on mobile. Choose **Team board** → **Agents** for the full subagent tree.
+Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs and session details. Change run settings in the desktop composer or in **Session actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
 
 Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
 
 ### Conversation
 
-Once in a session, you can:
+In a Pi coding chat, you can:
 
 - **Send prompts** with text and pasted/attached images
 - **Run shell commands directly** with a leading `!` (for example, `!git status`); use `!!` to show the result without adding it to the agent's context. Commands stream output in their own conversation item and can be cancelled independently of an agent turn.
@@ -135,7 +137,7 @@ Custom UI components are not supported, and several terminal-specific methods ar
 
 The Pimote SDK also supports structured cards in **Session actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
 
-Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pimote session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
+Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in Pi coding sessions. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pi session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
 
 Agents can [use Markdown in chat](docs/shipped/markdown.md) to show data, diagrams and patches or let readers explore scenarios and send structured replies.
 
@@ -158,10 +160,12 @@ The server buffers recent events per session. On reconnect, Pimote replays avail
 ```bash
 git clone https://github.com/alennartz/pimote.git
 cd pimote
-npm install
+npm ci
 npm run build
 npm start
 ```
+
+The npm package and source checkout include the Agent runtime and embedded Second Brain. No separate service or sibling checkout is required. Only local Granite embeddings need npm on first use: Pimote installs the locked CPU runtime under `~/.cache/second-brain/granite-onnx/` with lifecycle scripts disabled. The first embedding downloads the model from Hugging Face to `~/.cache/second-brain/models/` unless a different model cache is configured. External embeddings need neither download.
 
 ## Configuration
 

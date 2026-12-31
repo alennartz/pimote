@@ -64,11 +64,11 @@ class BoardHistory {
       }
       const data = response.data;
       if (!isObject(data) || !('posts' in data) || !Array.isArray(data.posts) || !data.posts.every((post): post is SubagentBoardPost => isPost(post, boardId))) {
-        throw new Error('Could not read the posts for this team.');
+        throw new Error('Could not read the posts for this board.');
       }
       const page = data.posts;
       if (!page.length || (before === undefined && (page.at(-1)?.sequence ?? 0) < latest)) {
-        throw new Error('This team’s history is not up to date.');
+        throw new Error('This board’s history is not up to date.');
       }
       const merged = [...this.posts, ...page, ...this.arrivals].sort((a, b) => a.sequence - b.sequence);
       this.posts = merged.filter((post, index) => post.sequence !== merged[index - 1]?.sequence);
@@ -104,7 +104,7 @@ export class TeamBoard {
     this.sessionId = sessionId;
     this.boardId = board.boardId;
     this.parentPath = board.parentPath;
-    this.label = board.parentPath.length ? board.parentPath.join(' / ') + ' team' : 'Root team';
+    this.label = board.parentPath.length ? board.parentPath.join(' / ') + ' board' : 'Root board';
     this.seen = Math.min(board.latest, getBoardReadPosition(sessionId, board.boardId));
     this.update(board);
   }
@@ -172,7 +172,7 @@ export class TeamBoard {
     try {
       const response = await connection.send({ type: 'subagent_board_post', sessionId: this.sessionId, boardId: this.boardId, message });
       if (!response.success) {
-        throw new Error(response.error ?? 'Could not post to this team.');
+        throw new Error(response.error ?? 'Could not post to this board.');
       }
       const data = response.data;
       if (!isObject(data) || !('post' in data) || !isPost(data.post, this.boardId)) {

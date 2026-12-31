@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { AttributedQueuedInputDisposition, NextTurnUserMessage, SessionEntry, UserMessageSubmission } from '@earendil-works/pi-coding-agent';
-import type { ChatKickoff, ChatPendingMessage, PimoteAgentMessage, SessionChatSnapshot, SubmitChatMessageCommand } from '../../shared/dist/index.js';
+import type { ChatKickoff, ChatPendingMessage, ConversationMember, PimoteAgentMessage, SessionChatSnapshot, SubmitChatMessageCommand } from '../../shared/dist/index.js';
 import { resolveImageInputs } from './image-registry.js';
 import { mapAgentMessage } from './message-mapper.js';
 import type { OwnedEntry } from './queue-ownership.js';
-import { stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
+import { readChatPost, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
 import type { ChatPost } from './session-chat-posts.js';
 import { MAX_CHAT_CONTENT_BYTES } from './session-prompt-admission.js';
 import { contributionDeadline, contributionWords } from './shared-countdown.js';
@@ -29,6 +29,7 @@ type RunningOutcome = AttributedQueuedInputDisposition;
 
 interface ChatOptions {
   connectedUsers: () => ReadonlyArray<string>;
+  hasGuests?: () => boolean;
   busy: () => boolean;
   streaming: () => boolean;
   admit: <T>(action: () => Promise<T>) => Promise<T>;
@@ -91,7 +92,7 @@ export class SessionChat {
   }
 
   get blocksReap(): boolean {
-    return this.committing || this.staged.length > 0;
+    return this.committing || !!this.kickoff || this.staged.some((post) => !post.author);
   }
 
   snapshot(): SessionChatSnapshot {
@@ -117,15 +118,31 @@ export class SessionChat {
     }
   }
 
-  async submit(command: Omit<SubmitChatMessageCommand, 'sessionId'>, sender: { username: string; clientId?: string }, assertAttached: () => void): Promise<string | undefined> {
-    const { username, clientId } = sender;
+  async submit(
+    command: Omit<SubmitChatMessageCommand, 'sessionId'>,
+    sender: { username: string; clientId?: string; author?: ConversationMember; requestId?: string },
+    assertAttached: () => void,
+  ): Promise<string | undefined> {
+    const { username, clientId, author, requestId } = sender;
+    if (author && command.delivery !== 'nextTurn' && (author.kind !== 'agent' || command.delivery !== 'followUp')) {
+      throw new Error('Directed posts must not start a run');
+    }
+    const id = requestId ?? randomUUID();
+    if (requestId) {
+      const existing = this.options.readBranch().find((entry) => entry.type === 'custom' && readChatPost(entry)?.submission.id === id);
+      if (existing) {
+        return existing.id;
+      }
+    }
+    const shared = !author && this.snapshot().participants.length > 1;
     const post: ChatPost = {
-      submission: { id: randomUUID(), username },
+      submission: { id, username },
+      author: author && { kind: author.kind, id: author.id, handle: author.handle, name: author.name },
       message: command.message,
       delivery: command.delivery,
       timestamp: Date.now(),
       images: await resolveImageInputs(command.images, MAX_CHAT_CONTENT_BYTES - Buffer.byteLength(command.message)),
-      shared: this.snapshot().participants.length > 1,
+      shared: shared || !!author || !!this.options.hasGuests?.(),
     };
     if (this.closed) {
       throw new Error('session surface is closed');
@@ -135,7 +152,7 @@ export class SessionChat {
       throw new Error('Chat message is too large');
     }
     const { delivery, clientMessageId } = command;
-    if (delivery !== 'nextTurn' && this.options.streaming()) {
+    if (!author && delivery !== 'nextTurn' && this.options.streaming()) {
       const outcome = await this.queue(post, delivery, clientId, clientMessageId);
       if (outcome === 'aborted') {
         throw new Error('The run stopped before the chat message was queued');
@@ -149,8 +166,10 @@ export class SessionChat {
     }
     const archiveAfterReply = !!command.archiveAfterReplyRevision && command.archiveAfterReplyRevision === this.options.doneRevision?.();
     const entryId = this.post(post, delivery === 'nextTurn' && !this.kickoff, clientMessageId);
+    if (author && delivery === 'nextTurn') {
+      return entryId;
+    }
     const now = Date.now();
-    const shared = post.shared;
     const kickoff = this.kickoff;
     const replaceRestored = kickoff?.kind === 'restored' && !kickoff.frozenBatch && !shared;
     if (delivery !== 'nextTurn' && (!kickoff || replaceRestored)) {
@@ -306,9 +325,11 @@ export class SessionChat {
     const users = new Set<string>(directSender ? [directSender] : []);
     for (const post of posts) {
       this.postedInRun.set(post.submission.id, post);
-      users.add(post.submission.username);
+      if (!post.author) {
+        users.add(post.submission.username);
+      }
     }
-    if (archiveAfterReply && posts.length === 1) {
+    if (archiveAfterReply && posts.filter((post) => !post.author).length === 1) {
       this.options.rotationDispatch?.([...users], true);
     } else {
       this.options.rotationDispatch?.([...users]);
@@ -317,9 +338,9 @@ export class SessionChat {
 
   resetBranch(): void {
     this.cancelTimer();
-    const hadPosts = this.staged.length > 0;
+    const hadPosts = this.staged.some((post) => !post.author);
     this.staged = stagedChatPosts(this.options.readBranch());
-    if (this.staged.length) {
+    if (this.staged.some((post) => !post.author)) {
       this.options.rotationPending?.(true);
     } else if (hadPosts) {
       this.clearPendingIfEmpty();
@@ -393,12 +414,17 @@ export class SessionChat {
   private post(post: ChatPost, reserveStarter: boolean, clientMessageId?: string): string {
     const postLimit = MAX_STAGED_POSTS - (reserveStarter ? 1 : 0);
     const byteLimit = MAX_STAGED_BYTES - (reserveStarter ? MAX_CHAT_CONTENT_BYTES : 0);
-    if (this.staged.length >= postLimit || this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit) {
+    if (
+      (!post.author && this.staged.filter((item) => !item.author).length >= postLimit) ||
+      this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit
+    ) {
       throw new Error('Next-run chat batch is full');
     }
     const entryId = this.options.savePost(post);
     this.staged = [...this.staged, post];
-    this.options.rotationPending?.(true);
+    if (!post.author) {
+      this.options.rotationPending?.(true);
+    }
     this.options.publishMessage(postedRow(post, entryId), clientMessageId);
     return entryId;
   }
@@ -409,7 +435,7 @@ export class SessionChat {
   }
 
   private clearPendingIfEmpty(): void {
-    if (!this.staged.length && !this.queueSize) {
+    if (!this.staged.some((post) => !post.author) && !this.queueSize) {
       this.options.rotationPending?.(false);
     }
   }

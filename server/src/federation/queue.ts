@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import { Value } from 'typebox/value';
-import { isPimoteCommandEnvelope } from '../../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTeamSessionId } from '../../../shared/dist/index.js';
 import type { QuestionVote } from '../../../shared/dist/index.js';
 import { serveQueueAction } from '../manager/queue-actions.js';
 import type { ManagerToolContext } from '../manager/types.js';
@@ -24,7 +24,7 @@ const commandSchema = T.Union([
   T.Object({ type: T.Literal('answer'), sessionId: text, requestId: text, vote }),
   T.Object({ type: T.Literal('message'), sessionId: text, message: text }),
 ]);
-const phase = T.Union([T.Literal('working'), T.Literal('waiting'), T.Literal('done'), T.Literal('draft')]);
+const phase = T.Union([T.Literal('working'), T.Literal('waiting'), T.Literal('done'), T.Literal('draft'), T.Literal('active')]);
 const question = T.Object({ requestId: text, title: T.String(), options: T.Array(T.String()), voteCount: T.Integer(), ownVote: T.Optional(vote) });
 const rows = T.Array(
   T.Object({
@@ -60,10 +60,10 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
     const privacy = shareManager ? undefined : new ManagerPrivacy(context.config.managerRoot, () => undefined);
     const lifetime = new AbortController();
     const { signal } = lifetime;
-    const shared = (path: string) => !signal.aborted && (!privacy || privacy.allows(path));
+    const shared = (path: string) => !signal.aborted && !path.startsWith('team:') && (!privacy || privacy.allows(path));
     function visible(id: string) {
       const path = subscriptions.openPath(user, id);
-      return !!path && shared(path);
+      return !isTeamSessionId(id) && !!path && shared(path);
     }
     let previous = new Map<string, Entry>();
     let focused = false;
@@ -202,7 +202,7 @@ export class RemoteQueue {
         return;
       }
       if (event.type === 'unlock') {
-        if (originOf(event.sessionId) === origin) {
+        if (originOf(event.sessionId) === origin && !isTeamSessionId(event.sessionId)) {
           unlocked(event.sessionId);
         }
         return;
@@ -221,7 +221,7 @@ export class RemoteQueue {
         entries.delete(key);
       }
       for (const row of event.rows) {
-        if (originOf(row.sessionId) === origin) {
+        if (originOf(row.sessionId) === origin && !isTeamSessionId(row.sessionId)) {
           entries.set(row.sessionId, row);
         }
       }
@@ -264,7 +264,7 @@ export class RemoteQueue {
         throw new Error('Invalid queue snapshot.');
       }
       if (this.loading.get(origin) === request) {
-        this.entries.set(origin, new Map(data.filter((row) => originOf(row.sessionId) === origin).map((row) => [row.sessionId, row])));
+        this.entries.set(origin, new Map(data.filter((row) => originOf(row.sessionId) === origin && !isTeamSessionId(row.sessionId)).map((row) => [row.sessionId, row])));
         this.changed();
       }
     } catch (error) {

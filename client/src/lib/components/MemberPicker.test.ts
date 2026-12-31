@@ -28,7 +28,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 }
 
 const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha' });
-const beta = makeWorkspace({ path: '/w/beta', name: 'beta', nature: 'persona' });
+const beta = makeWorkspace({ path: '/w/beta', name: 'beta', nature: 'agent' });
 
 function row(name: string): HTMLElement {
   const found = [...document.querySelectorAll<HTMLElement>('button, label')].find((el) => el.textContent?.includes(name));
@@ -67,7 +67,7 @@ afterEach(() => {
 });
 
 describe('MemberPicker', () => {
-  it('renders code and persona candidates as checkbox rows', () => {
+  it('renders code and agent candidates as checkbox rows', () => {
     ({ destroy } = render([alpha, beta]));
 
     expect(document.body.querySelectorAll('input[type="checkbox"]')).toHaveLength(2);

@@ -271,7 +271,7 @@ export class ConnectionStore {
   ready: boolean = $state(false);
   freshProfile = $state(false);
   notificationState = $state.raw<NotificationStateEvent | null>(null);
-  /** Canonical manager persona path supplied by ordinary workspace responses. */
+  /** Canonical Manager path supplied by ordinary workspace responses. */
   managerRoot: string | null = $state(null);
   remoteManagers = $state.raw<ReadonlyArray<RemoteManager>>([]);
   readonly managers = $derived([
@@ -890,6 +890,7 @@ export class ConnectionStore {
     }
     const event: FullResyncEvent = {
       ...eventHead,
+      ...(start.hasOlder !== undefined && { hasOlder: start.hasOlder }),
       state: start.state,
       messages,
       ...(start.branchEntryIds !== undefined

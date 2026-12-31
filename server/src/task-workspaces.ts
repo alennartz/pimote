@@ -97,7 +97,7 @@ function verifyRecord(t: TaskWorkspace, root: string, id: string) {
   const names = new Set<string>();
   for (const c of t.checkouts) {
     childName(c.name);
-    if (!isAbsolute(c.source) || names.has(c.name) || !['worktree', 'shared', 'persona'].includes(c.mode)) {
+    if (!isAbsolute(c.source) || names.has(c.name) || !['worktree', 'shared', 'agent'].includes(c.mode)) {
       throw new Error(`Invalid checkout: ${c.name}`);
     }
     names.add(c.name);
@@ -157,6 +157,15 @@ export class TaskWorkspaces {
         continue;
       }
       const t: unknown = JSON.parse(await readFile(join(records, file), 'utf8'));
+      // Older task records use the same non-isolatable symlink mode under its former name.
+      if (t && typeof t === 'object' && 'checkouts' in t && Array.isArray(t.checkouts)) {
+        const checkouts: Array<unknown> = t.checkouts;
+        for (const checkout of checkouts) {
+          if (checkout && typeof checkout === 'object' && 'mode' in checkout && checkout.mode === 'persona') {
+            checkout.mode = 'agent';
+          }
+        }
+      }
       const prepared = typeof t === 'object' && t !== null && 'preparingArchive' in t && t.preparingArchive === true;
       if (prepared) {
         Reflect.deleteProperty(t, 'preparingArchive');
@@ -294,7 +303,7 @@ export class TaskWorkspaces {
     const all = await this.primary(task.primary);
     for (const c of task.checkouts) {
       const source = all.get(c.source);
-      if (!source || source.missing || this.managed(c.source) || (source.nature === 'persona') !== (c.mode === 'persona') || (await realpath(c.source)) !== c.source) {
+      if (!source || source.missing || this.managed(c.source) || (source.nature === 'agent') !== (c.mode === 'agent') || (await realpath(c.source)) !== c.source) {
         throw new Error(`Unavailable source for ${c.name}`);
       }
       if (c.mode === 'shared') {
@@ -338,8 +347,8 @@ export class TaskWorkspaces {
         throw new Error(`Unknown member: ${name}`);
       }
       const sharing = this.env.sharing(source, hubsBySource.get(source) ?? new Set());
-      if (row.nature === 'persona') {
-        choices.push({ name, source, sharing, persona: true, branches: [], defaultBranch: '', inherited: '' });
+      if (row.nature === 'agent') {
+        choices.push({ name, source, sharing, agent: true, branches: [], defaultBranch: '', inherited: '' });
         continue;
       }
       const { branches, defaultBranch } = name === rootName ? rootRepo : await inspectRepo(source);
@@ -352,7 +361,7 @@ export class TaskWorkspaces {
         }
         inherited = branch ?? ((await resolveBranch(source, defaultBranch)) === commit ? defaultBranch : commit);
       }
-      choices.push({ name, source, sharing, persona: false, branches, defaultBranch, inherited });
+      choices.push({ name, source, sharing, agent: false, branches, defaultBranch, inherited });
     }
     return { choices, commits };
   }
@@ -552,11 +561,11 @@ export class TaskWorkspaces {
       const { name, source } = choice;
       const custom = overrides.get(name);
       overrides.delete(name);
-      if (choice.persona || custom?.mode === 'shared') {
-        if (!checkouts.length || (choice.persona && custom?.mode === 'worktree')) {
+      if (choice.agent || custom?.mode === 'shared') {
+        if (!checkouts.length || (choice.agent && custom?.mode === 'worktree')) {
           throw new Error(`Invalid checkout selection for ${name}`);
         }
-        checkouts.push({ name, source, mode: choice.persona ? 'persona' : 'shared' });
+        checkouts.push({ name, source, mode: choice.agent ? 'agent' : 'shared' });
         continue;
       }
       const ref = custom?.branch ?? choice.inherited;

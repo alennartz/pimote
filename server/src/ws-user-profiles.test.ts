@@ -261,6 +261,7 @@ function createTestHandler(
     userProfiles: UserProfiles;
     acceptsSessionInvites?: boolean;
     rotation?: WsServerDependencies['rotation'];
+    peer?: { shareManager: boolean };
     sessions?: Map<string, ManagedSlot>;
     sessionManager?: PimoteSessionManager;
     clientRegistry?: ClientRegistry;
@@ -296,6 +297,7 @@ function createTestHandler(
     undefined,
     undefined,
     opts.acceptsSessionInvites,
+    opts.peer,
   );
   clientRegistry.set(clientId, handler);
   return { handler, ws, sent, user: opts.user, sessionManager };
@@ -958,6 +960,30 @@ describe('user profile wire flows', () => {
 });
 
 describe('chip order wire flows', () => {
+  it.each([true, false])('keeps Team membership, selection and rotation private on peer sockets (shareManager: %s)', async (shareManager) => {
+    const userProfiles = aliceTeam();
+    const team = { sessionId: 'team-beb33a7a-fee3-43f5-8f16-351239078855', workspacePath: 'team:beb33a7a-fee3-43f5-8f16-351239078855' };
+    await userProfiles.link('alice', S1);
+    await userProfiles.link('alice', team);
+    await userProfiles.select('alice', team.sessionId);
+    const rows = [S1, team].map((ref) => ({ ...ref, phase: 'waiting' as const, since: 1, revision: 'r' }));
+    const rotation = { snapshot: async () => ({ rows, autoAdvance: true, archives: [], tasks: [] }), action: vi.fn(), messageSent: vi.fn() };
+    const clientRegistry: ClientRegistry = new Map();
+    const opts = { user: 'alice', clientRegistry, userProfiles, rotation };
+    const peer = createTestHandler('peer', { ...opts, peer: { shareManager } });
+    const local = createTestHandler('local', opts);
+    peer.handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, 'alice'));
+    WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, 'alice');
+    const projected = { sessions: [S1], order: [S1.sessionId], selectedSessionId: null };
+    expect(profileEvents(peer.sent)).toMatchObject([projected, projected]);
+    expect(profileEvents(local.sent)).toMatchObject([{ sessions: [S1, team], order: [S1.sessionId, team.sessionId], selectedSessionId: team.sessionId }]);
+    expect(await peer.handler.readContribution({ type: 'get_rotation' }, 'alice')).toMatchObject({ rows: [rows[0]] });
+    expect(await local.handler.readContribution({ type: 'get_rotation' })).toMatchObject({ rows });
+    await peer.handler.handleMessage(JSON.stringify({ id: 'park', type: 'rotation_action', action: { op: 'park', sessionId: team.sessionId, park: { kind: 'manual' } } }));
+    expect(findResponse(peer.sent, 'park')).toMatchObject({ success: false });
+    expect(rotation.action).not.toHaveBeenCalled();
+  });
+
   it('routes rotation operations by the connected user and distinguishes automatic selection from deliberate navigation', async () => {
     const profiles = aliceTeam();
     const snapshot = { rows: [], autoAdvance: false, archives: [], tasks: [] };

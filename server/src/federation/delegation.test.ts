@@ -103,6 +103,20 @@ async function pair(allowReplies: boolean) {
   return { front, laptop, local, remote, faux };
 }
 
+it('routes a message without a live sending slot and preserves the local return address across servers', async () => {
+  const { front, laptop, local, remote, faux } = await pair(true);
+  const sender = { sessionId: randomUUID(), sessionName: 'Designer', workspacePath: '/designer' };
+  const id = await laptop.openWorkspace();
+  const target = `${remote}~${id}`;
+  faux.setResponses([fauxAssistantMessage('Received.')]);
+
+  await expect(front.sessions.delivery.sendFrom(sender, target, 'Review the mockup.')).resolves.toEqual({ sessionId: target, outcome: 'started' });
+  const recipient = laptop.sessions.getSlot(id)!.session;
+  await recipient.waitForIdle();
+  expect(recipient.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: { ...sender, sessionId: `${local}~${sender.sessionId}` } }));
+  expect(front.sessions.getAllSessions()).toHaveLength(0);
+});
+
 it.each([true, false])(
   'delegates to a shared Manager and respects blind replies without reverse sharing (allowMessages: %s)',
   async (replies) => {

@@ -4,6 +4,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { UserProfiles, resolveUserName } from './user-profiles.js';
+import { agentSessionId } from './agents/id.js';
 import type { SessionRef, ViewRef } from './user-profiles.js';
 
 let tempDir: string;
@@ -327,6 +328,21 @@ describe('UserProfiles — gc', () => {
 
     expect(profiles.get('alice')).toEqual([S1]);
     expect(profiles.get('bob')).toEqual([S1]);
+  });
+
+  it('retires old Pi links at a pinned Agent without deleting the disk inventory or the pin', async () => {
+    const path = storePath();
+    const profiles = new UserProfiles(path);
+    await profiles.load();
+    const agent = { sessionId: agentSessionId(S1.workspacePath), workspacePath: S1.workspacePath };
+    await profiles.link('alice', agent);
+    await profiles.link('alice', S1);
+    await profiles.select('alice', S1.sessionId);
+    const records = new Set([S1.sessionId, agent.sessionId]);
+    await profiles.gc(records);
+    expect(records.has(S1.sessionId)).toBe(true);
+    await profiles.load();
+    expect(profiles.get('alice')).toEqual([agent]);
   });
 
   it('keeps the user key when gc empties their session list', async () => {

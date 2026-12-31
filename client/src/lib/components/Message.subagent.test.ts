@@ -340,14 +340,14 @@ describe('subagent cards on tool calls', () => {
   });
 });
 
-describe('team board cards', () => {
+describe('subagent board cards', () => {
   it('links resolved local mentions to the parent and siblings, not the worker’s children', async () => {
     attachMessageViews(['lead']);
     const { target, update } = await renderToolCard(
       presentation({ operation: 'board_post', parameters: { message: '@all **Ready**' }, result: {} }, 'active', ['lead', 'worker']),
       { rootSessionId: messageRoot },
     );
-    expect(card(target, 'board_post').textContent).toContain('Posting to team board…');
+    expect(card(target, 'board_post').textContent).toContain('Posting to subagent board…');
     await update(
       presentation(
         {
@@ -564,7 +564,7 @@ describe('subagent card content', () => {
       { rootSessionId: 'root-session' },
     );
     const spawnCard = card(target, 'delegation');
-    expect(spawnCard.textContent).toContain('Delegating to one agent');
+    expect(spawnCard.textContent).toContain('Delegating to one subagent');
     expect(statusText(spawnCard)).toContain('starting');
     expect(spawnCard.querySelector('.subagent-text-section')?.textContent).toContain('confi');
     expect(spawnCard.querySelector<HTMLElement>('[data-agent-path="team/worker"]')?.getAttribute('aria-label')).toBe('scout:worker');

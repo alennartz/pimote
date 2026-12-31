@@ -98,7 +98,7 @@ export function isTaskWorkspaceCommand(value: unknown): boolean {
 const checkout: Fields<TaskCheckout> = {
   name: text,
   source: text,
-  mode: (mode) => mode === 'worktree' || mode === 'shared' || mode === 'persona',
+  mode: (mode) => mode === 'worktree' || mode === 'shared' || mode === 'agent',
   checkoutId: optionalText,
   startBranch: optionalText,
   startCommit: optionalText,
@@ -150,7 +150,7 @@ const index: Fields<TaskIndex> = {
   total: count,
   primaries: listOf((primary) => matches(primary, { path: text, name: text })),
 };
-const choice: Fields<TaskChoice> = { name: text, source: text, persona: boolean, branches: listOf(text), defaultBranch: string, inherited: string, sharing: listOf(string) };
+const choice: Fields<TaskChoice> = { name: text, source: text, agent: boolean, branches: listOf(text), defaultBranch: string, inherited: string, sharing: listOf(string) };
 
 const gitStatus: Fields<TaskGitStatus> = {
   name: text,

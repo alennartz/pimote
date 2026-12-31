@@ -10,8 +10,6 @@ import { RepoIndex } from './repo-index.js';
 import { scanWorkspaceModel } from './workspace-model/index.js';
 import type { WorkspaceModelPort } from './manager/types.js';
 import { injectMemberLine, seededMemberLine } from './hub-agents-md.js';
-import { parsePersonaFrontMatter } from './workspace-model/marker.js';
-import { MEMORY_STUB } from './workspace-seeding.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -52,10 +50,9 @@ async function initRepo(repoPath: string): Promise<void> {
   await execFileAsync('git', [...gitArgs, 'commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, env });
 }
 
-/** A persona: marker front matter in AGENTS.md. */
-async function makePersona(path: string): Promise<string> {
+async function makeAgent(path: string): Promise<string> {
   await mkdir(path, { recursive: true });
-  await writeFile(join(path, 'AGENTS.md'), `---\nkind: persona\nname: Friendly\ndescription: Greets everyone\n---\n\nBody.\n`, 'utf8');
+  await writeFile(join(path, 'SOUL.md'), 'Body.');
   return path;
 }
 
@@ -145,31 +142,34 @@ describe('WorkspaceRegistry history membership', () => {
 });
 
 describe('WorkspaceRegistry.addMember', () => {
-  it('treats a hand-built team as first-class from its symlink shape', async () => {
-    const hubPath = join(rootDir, 'danny-ocean');
-    await mkdir(hubPath, { recursive: true });
-    await writeFile(join(hubPath, 'AGENTS.md'), "---\nkind: persona\nname: Danny\ndescription: crew lead\n---\n\n- repo-a: Danny's original note.\n", 'utf8');
-    await writeFile(join(hubPath, 'memory.md'), '# Danny memory\n', 'utf8');
-    await symlink(repoA, join(hubPath, 'repo-a'));
-
+  it('never manages links or worktree markers in an Agent home as a hub', async () => {
+    const path = await makeAgent(join(rootDir, 'danny'));
+    await writeFile(join(path, '.pimote-hub.json'), JSON.stringify({ memberRepresentation: 'worktree' }));
+    await symlink(repoA, join(path, 'repo-a'));
     const registry = makeRegistry();
-    const hub = await findRow(registry, hubPath);
-    expect(hub).toMatchObject({ nature: 'persona', shortcutCount: 1 });
-    expect(hub?.members).toEqual([{ path: repoA, name: 'repo-a', nature: 'code', representation: 'symlink' }]);
-    expect(hub?.repos?.map((repo) => repo.path)).toEqual([repoA]);
 
-    await registry.addMember(hubPath, repoB);
-    expect(await findSymlinkTo(hubPath, repoB)).toBeDefined();
-    expect(await readHubAgents(hubPath)).toContain(seededMemberLine('repo-b', 'code'));
-
-    // Exact seeded text is removable; custom prose stays untouched.
-    await registry.removeMember(hubPath, repoB);
-    expect(await findSymlinkTo(hubPath, repoB)).toBeUndefined();
-    expect(await readHubAgents(hubPath)).toContain("- repo-a: Danny's original note.");
-    expect(await readHubAgents(hubPath)).not.toContain(seededMemberLine('repo-b', 'code'));
-    // Membership operations need no creator receipt in registry.json.
-    await expect(readFile(join(storeDir, 'registry.json'), 'utf8')).rejects.toThrow();
+    const row = await findRow(registry, path);
+    expect(row?.nature).toBe('agent');
+    expect(row?.hub).toBeUndefined();
+    expect(row?.members).toBeUndefined();
+    expect(row?.repos).toBeUndefined();
+    await expect(registry.addMember(path, repoB)).rejects.toThrow(/not a hub/i);
+    await expect(registry.removeMember(path, repoA)).rejects.toThrow(/not a hub/i);
+    await expect(registry.disbandHub(path)).rejects.toThrow(/not a worktree hub/i);
+    expect(await readlink(join(path, 'repo-a'))).toBe(repoA);
+    expect(await findSymlinkTo(path, repoB)).toBeUndefined();
   });
+
+  it('checks for a new SOUL.md before mutating a cached code hub', async () => {
+    const index = makeIndex();
+    const registry = new WorkspaceRegistry(index, storeDir, index);
+    const path = await makeHub(registry);
+    expect((await registry.listLazy()).find((row) => row.path === path)?.hub).toBeDefined();
+    await writeFile(join(path, 'SOUL.md'), '');
+    await expect(registry.removeMember(path, repoA)).rejects.toThrow(/not a hub/i);
+    expect(await readlink(join(path, 'repo-a'))).toBe(repoA);
+  });
+
   it('adds a discovered repository as a hub member via a hub-side symlink', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
@@ -179,14 +179,14 @@ describe('WorkspaceRegistry.addMember', () => {
     expect(await findSymlinkTo(hubPath, repoB)).toBeDefined();
   });
 
-  it('adds a discovered persona as a hub member — members are unrestricted by kind', async () => {
+  it('adds a discovered agent as a hub member — members are unrestricted by kind', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
 
-    await registry.addMember(hubPath, personaPath);
+    await registry.addMember(hubPath, agentPath);
 
-    expect(await findSymlinkTo(hubPath, personaPath)).toBeDefined();
+    expect(await findSymlinkTo(hubPath, agentPath)).toBeDefined();
   });
 
   it('rejects a path that is not a discovered workspace-model entry, with a user-presentable message', async () => {
@@ -227,7 +227,7 @@ describe('WorkspaceRegistry.addMember', () => {
     const hubPath = await makeHub(registry);
     // A valid add proves the seam is live before the rejection contract.
     await registry.addMember(hubPath, repoB);
-    const sameBasename = await makePersona(join(secondRoot, 'repo-a'));
+    const sameBasename = await makeAgent(join(secondRoot, 'repo-a'));
 
     const error = await registry.addMember(hubPath, sameBasename).then(
       () => null,
@@ -241,36 +241,36 @@ describe('WorkspaceRegistry.addMember', () => {
   it("seeds the member's exact link line inside the hub AGENTS.md managed block", async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
 
-    await registry.addMember(hubPath, personaPath);
+    await registry.addMember(hubPath, agentPath);
 
     const content = await readHubAgents(hubPath);
     const inner = content.slice(content.indexOf(OPEN) + OPEN.length, content.indexOf(CLOSE));
-    expect(inner).toContain(seededMemberLine('ada', 'persona'));
+    expect(inner).toContain(seededMemberLine('ada', 'agent'));
   });
 
-  it('seeds a nature-specific line — code and persona members get different wording', async () => {
+  it('seeds a nature-specific line — code and agent members get different wording', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
 
     await registry.addMember(hubPath, repoB);
-    await registry.addMember(hubPath, personaPath);
+    await registry.addMember(hubPath, agentPath);
 
     const content = await readHubAgents(hubPath);
     expect(content).toContain(seededMemberLine('repo-b', 'code'));
-    expect(content).toContain(seededMemberLine('ada', 'persona'));
+    expect(content).toContain(seededMemberLine('ada', 'agent'));
   });
 
   it('broadcasts a workspaces_changed delta like the other mutations', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
     const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     const unsubscribe = registry.onChange((change) => changes.push(change));
 
-    await registry.addMember(hubPath, personaPath);
+    await registry.addMember(hubPath, agentPath);
     unsubscribe();
 
     expect(changes.some((change) => change.changedPaths.includes(hubPath))).toBe(true);
@@ -304,19 +304,19 @@ describe('WorkspaceRegistry.removeMember', () => {
   it("removes the hub-side symlink and the seeded line, leaving the document's other bytes untouched", async () => {
     const registry = makeRegistry();
     const hubPath = await makeLegacyHub();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
 
     // User prose lands after the seeding — it must survive removal byte-exact.
     const seeded = await readHubAgents(hubPath);
     const userEdited = `${seeded}\nUser notes.\n`;
     await writeFile(join(hubPath, 'AGENTS.md'), userEdited, 'utf8');
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
 
     const after = await readHubAgents(hubPath);
-    expect(await findSymlinkTo(hubPath, personaPath)).toBeUndefined();
-    expect(after).not.toContain(seededMemberLine('ada', 'persona'));
+    expect(await findSymlinkTo(hubPath, agentPath)).toBeUndefined();
+    expect(after).not.toContain(seededMemberLine('ada', 'agent'));
     expect(after).toContain('User notes.');
     expect(after.slice(0, after.indexOf(OPEN) + OPEN.length)).toBe(userEdited.slice(0, userEdited.indexOf(OPEN) + OPEN.length));
     expect(after.slice(after.indexOf(CLOSE))).toBe(userEdited.slice(userEdited.indexOf(CLOSE)));
@@ -325,69 +325,71 @@ describe('WorkspaceRegistry.removeMember', () => {
   it('never touches the member workspace', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
 
-    expect(await readFile(join(personaPath, 'AGENTS.md'), 'utf8')).toContain('Body.');
+    expect(await readFile(join(agentPath, 'SOUL.md'), 'utf8')).toContain('Body.');
   });
 
-  it('keeps an established persona member when its target becomes dangling and removes it', async () => {
+  it('keeps an established agent member when its target becomes dangling and removes it', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
-    await rm(personaPath, { recursive: true, force: true });
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
+    await rm(agentPath, { recursive: true, force: true });
 
     const row = await findRow(registry, hubPath);
     expect(row?.members).toEqual([
-      { path: personaPath, name: 'ada', nature: 'persona', representation: 'symlink' },
+      { path: agentPath, name: 'ada', nature: 'agent', representation: 'symlink' },
       { path: repoA, name: 'repo-a', nature: 'code', representation: 'symlink' },
     ]);
-    expect(await readHubAgents(hubPath)).toContain(seededMemberLine('ada', 'persona'));
+    expect(await readHubAgents(hubPath)).toContain(seededMemberLine('ada', 'agent'));
 
-    await registry.removeMember(hubPath, personaPath);
-    expect(await findSymlinkTo(hubPath, personaPath)).toBeUndefined();
-    expect(await readHubAgents(hubPath)).not.toContain(seededMemberLine('ada', 'persona'));
+    await registry.removeMember(hubPath, agentPath);
+    expect(await findSymlinkTo(hubPath, agentPath)).toBeUndefined();
+    expect(await readHubAgents(hubPath)).not.toContain(seededMemberLine('ada', 'agent'));
   });
 
-  it('uses an exact managed line to retain an otherwise unknown dangling member', async () => {
+  it('recognizes an obsolete managed line for a dangling member and removes it', async () => {
     const registry = makeRegistry();
     const hubPath = await makeLegacyHub();
-    const ghost = join(tempDir, 'ghost-persona');
-    await symlink(ghost, join(hubPath, 'ghost-persona'));
+    const ghost = join(tempDir, 'ghost-agent');
+    await symlink(ghost, join(hubPath, 'ghost-agent'));
     const agentsPath = join(hubPath, 'AGENTS.md');
     const agents = await readHubAgents(hubPath);
-    await writeFile(agentsPath, injectMemberLine(agents, seededMemberLine('ghost-persona', 'persona')), 'utf8');
+    const oldLine = '- ghost-agent (persona): always spin a sub-agent in this workspace to interact with it.';
+    await writeFile(agentsPath, injectMemberLine(agents, oldLine), 'utf8');
 
     const row = await findRow(registry, hubPath);
-    expect(row?.members).toContainEqual({ path: ghost, name: 'ghost-persona', nature: 'persona', representation: 'symlink' });
+    expect(row?.members).toContainEqual({ path: ghost, name: 'ghost-agent', nature: 'agent', representation: 'symlink' });
 
     await registry.removeMember(hubPath, ghost);
     expect(await findSymlinkTo(hubPath, ghost)).toBeUndefined();
+    expect(await readHubAgents(hubPath)).toBe(agents);
   });
 
   it('probes a hub when every established member target dangles, then removes the last member', async () => {
     const registry = makeRegistry();
     const hubPath = await makeLegacyHub();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
     await rm(repoA, { recursive: true, force: true });
-    await rm(personaPath, { recursive: true, force: true });
+    await rm(agentPath, { recursive: true, force: true });
 
     const before = await findRow(registry, hubPath);
     expect(before?.members).toEqual([
-      { path: personaPath, name: 'ada', nature: 'persona', representation: 'symlink' },
+      { path: agentPath, name: 'ada', nature: 'agent', representation: 'symlink' },
       { path: repoA, name: 'repo-a', nature: 'code', representation: 'symlink' },
     ]);
     expect(before?.repos).toContainEqual(expect.objectContaining({ path: repoA, missing: true }));
 
     await registry.removeMember(hubPath, repoA);
     const afterCode = await findRow(registry, hubPath);
-    expect(afterCode?.members).toEqual([{ path: personaPath, name: 'ada', nature: 'persona', representation: 'symlink' }]);
+    expect(afterCode?.members).toEqual([{ path: agentPath, name: 'ada', nature: 'agent', representation: 'symlink' }]);
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
     const afterLast = await findRow(registry, hubPath);
     expect(afterLast?.members).toBeUndefined();
   });
@@ -395,14 +397,14 @@ describe('WorkspaceRegistry.removeMember', () => {
   it('leaves a seeded line the user rewrote alone — mangled user files are not regenerated', async () => {
     const registry = makeRegistry();
     const hubPath = await makeLegacyHub();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
 
-    const line = seededMemberLine('ada', 'persona');
+    const line = seededMemberLine('ada', 'agent');
     const rewritten = (await readHubAgents(hubPath)).replace(line, '- the user rewrote this member line');
     await writeFile(join(hubPath, 'AGENTS.md'), rewritten, 'utf8');
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
 
     expect(await readHubAgents(hubPath)).toBe(rewritten);
   });
@@ -410,13 +412,13 @@ describe('WorkspaceRegistry.removeMember', () => {
   it('does nothing to AGENTS.md when the block markers are gone', async () => {
     const registry = makeRegistry();
     const hubPath = await makeLegacyHub();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
 
     const stripped = (await readHubAgents(hubPath)).replaceAll(OPEN, '').replaceAll(CLOSE, '');
     await writeFile(join(hubPath, 'AGENTS.md'), stripped, 'utf8');
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
 
     expect(await readHubAgents(hubPath)).toBe(stripped);
   });
@@ -424,12 +426,12 @@ describe('WorkspaceRegistry.removeMember', () => {
   it('broadcasts a workspaces_changed delta like the other mutations', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
     const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     const unsubscribe = registry.onChange((change) => changes.push(change));
 
-    await registry.removeMember(hubPath, personaPath);
+    await registry.removeMember(hubPath, agentPath);
     unsubscribe();
 
     expect(changes.some((change) => change.changedPaths.includes(hubPath))).toBe(true);
@@ -440,13 +442,13 @@ describe('WorkspaceInfo.members — hub rows', () => {
   it('lists the hub symlink inventory with path, name, and nature', async () => {
     const registry = makeRegistry();
     const hubPath = await makeHub(registry);
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    await registry.addMember(hubPath, personaPath);
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    await registry.addMember(hubPath, agentPath);
 
     const row = await findRow(registry, hubPath);
     expect(row?.members).toHaveLength(2);
     expect(row?.members).toContainEqual({ path: repoA, name: basename(repoA), nature: 'code', representation: 'symlink' });
-    expect(row?.members).toContainEqual({ path: personaPath, name: basename(personaPath), nature: 'persona', representation: 'symlink' });
+    expect(row?.members).toContainEqual({ path: agentPath, name: basename(agentPath), nature: 'agent', representation: 'symlink' });
   });
 
   it('keeps a valid hand-built external workspace member discovered through the hub', async () => {
@@ -533,7 +535,7 @@ describe('WorkspaceInfo.members — hub rows', () => {
   });
 });
 
-describe('WorkspaceRegistry.createHub — widened membership and persona variant', () => {
+describe('WorkspaceRegistry.createHub — mixed membership', () => {
   it('rejects unknown missing and regular-file member paths', async () => {
     const registry = makeRegistry();
     const missing = join(tempDir, 'not-discovered');
@@ -574,13 +576,13 @@ describe('WorkspaceRegistry.createHub — widened membership and persona variant
     expect(await findSymlinkTo(row.path, missing)).toBeDefined();
   });
 
-  it('accepts personas as members — any discovered workspace-model entry', async () => {
+  it('accepts agents as members — any discovered workspace-model entry', async () => {
     const registry = makeRegistry();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
 
-    const row = await registry.createHub({ name: 'hub', root: rootDir, memberPaths: [personaPath] });
+    const row = await registry.createHub({ name: 'hub', root: rootDir, memberPaths: [agentPath] });
 
-    expect(await findSymlinkTo(row.path, personaPath)).toBeDefined();
+    expect(await findSymlinkTo(row.path, agentPath)).toBeDefined();
   });
 
   it('seeds the AGENTS.md body from the text step (hub variant)', async () => {
@@ -593,27 +595,25 @@ describe('WorkspaceRegistry.createHub — widened membership and persona variant
 
   it('seeds exact nature-specific member links at creation', async () => {
     const registry = makeRegistry();
-    const personaPath = await makePersona(join(rootDir, 'ada'));
-    const row = await registry.createHub({ name: 'mixed', root: rootDir, memberPaths: [repoA, personaPath] });
+    const agentPath = await makeAgent(join(rootDir, 'ada'));
+    const row = await registry.createHub({ name: 'mixed', root: rootDir, memberPaths: [repoA, agentPath] });
     const content = await readHubAgents(row.path);
     const inner = content.slice(content.indexOf(OPEN) + OPEN.length, content.indexOf(CLOSE));
     expect(inner).toContain(seededMemberLine('repo-a', 'code'));
-    expect(inner).toContain(seededMemberLine('ada', 'persona'));
+    expect(inner).toContain(seededMemberLine('ada', 'agent'));
   });
 
-  it('seeds the nonempty team text body', async () => {
+  it('recognizes an empty SOUL.md before Git and legacy instructions, and shares the Agent by link', async () => {
     const registry = makeRegistry();
-    const row = await registry.createHub({ name: 'team', root: rootDir, memberPaths: [repoA], description: 'Team', personaText: 'Coordinate the team.' });
-    expect(await readHubAgents(row.path)).toContain('Coordinate the team.');
-  });
-
-  it('seeds a persona marker and memory.md for the team variant', async () => {
-    const registry = makeRegistry();
-
-    const row = await registry.createHub({ name: 'team', root: rootDir, memberPaths: [repoA], description: 'Team of agents', personaText: '' });
-
-    const content = await readHubAgents(row.path);
-    expect(parsePersonaFrontMatter(content)).toEqual({ name: 'team', description: 'Team of agents' });
-    expect(await readFile(join(row.path, 'memory.md'), 'utf8')).toBe(MEMORY_STUB);
+    await writeFile(join(repoB, 'AGENTS.md'), '---\nkind: persona\nname: Old\n---\n');
+    await writeFile(join(repoB, 'SOUL.md'), '');
+    expect(await findRow(registry, repoB)).toMatchObject({ nature: 'agent', agent: {} });
+    const { path } = await registry.createHub({ name: 'product', root: rootDir, memberPaths: [repoA, repoB] });
+    expect(await readlink(join(path, 'repo-b'))).toBe(repoB);
+    expect(await readHubAgents(path)).toContain('repo-b (Agent)');
+    expect((await findRow(registry, path))?.repos?.map((repo) => repo.path)).toEqual([repoA]);
+    await registry.removeMember(path, repoB);
+    expect(await readHubAgents(path)).not.toContain('repo-b');
+    expect(await readFile(join(repoB, 'SOUL.md'), 'utf8')).toBe('');
   });
 });

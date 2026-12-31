@@ -69,10 +69,8 @@ export interface SessionManagerPort {
    *  any shared cache fill completes for the next reader (DR-072). */
   listDiskSessions(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
 
-  /** Start a new session in the workspace — the same path the open_session WS
-   *  command uses. A firstMessage, when given, is sent to the new session
-   *  immediately (the agent run continues in the background); resolves to the
-   *  new session id. */
+  /** Open the Agent's pinned chat or a new code session, dispatching any
+   *  firstMessage without waiting for the background run to complete. */
   openSession(workspacePath: string, firstMessage?: string): Promise<string>;
 
   /** Archive sessions on disk using the canonical archive flow; a session
@@ -108,7 +106,7 @@ export interface WorkspaceUpdatePatch {
 
 /**
  * Workspace-registry seam for manager tools (narrow DI port per DR-039):
- * curation over all included entries, code and persona alike, plus hub
+ * curation over all included entries, code workspaces and Agents alike, plus hub
  * materialization and membership mutations. Structural mutations invalidate
  * discovery before broadcasting; curation emits its delta through `onChange`.
  */
@@ -122,7 +120,7 @@ export interface WorkspaceRegistryPort {
   /** Deliver requested git facts later through the workspace delta channel. */
   requestStatusRefresh?(rows: ReadonlyArray<WorkspaceInfo>): Promise<void>;
   update(patch: WorkspaceUpdatePatch): Promise<void>;
-  createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }>;
+  createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string }): Promise<{ path: string }>;
   addMember(hubPath: string, memberPath: string): Promise<void>;
   removeMember(hubPath: string, memberPath: string): Promise<void>;
   /** Disband a worktree hub: remove its nested worktrees and delete the hub
@@ -192,7 +190,7 @@ export interface ManagerThemePort {
  * Everything the manager extension's pimote toolset may act through. Tools
  * act only via these ports — never raw fs, never the real server internals.
  * One deliberate exception: `pimote_create_workspace` (kinds `code` and
- * `persona`) materializes its workspace on disk (its documented tool contract
+ * `agent`) materializes its workspace on disk (its documented tool contract
  * owns those files), then signals discovery invalidation through
  * `repos.invalidateListing()` and fans the `workspaces_changed` delta out
  * through `notifyWorkspacesChanged()`.
@@ -217,7 +215,7 @@ export interface ManagerToolContext {
   /** Broadcast a `workspaces_changed` delta to every connected client — the same
    *  channel the ws-handler `create_workspace` flow uses. Paired with
    *  `repos.invalidateListing()` after a creation that bypasses the registry
-   *  (repositories, plain personas): registry-routed mutations broadcast
+   *  (repositories, Agents): registry-routed mutations broadcast
    *  through the registry's own onChange channel. */
   notifyWorkspacesChanged(changedPaths: Array<string>): void;
   config: PimoteConfig;
@@ -225,4 +223,4 @@ export interface ManagerToolContext {
 
 /** Workspace kinds `pimote_create_workspace` creates (DR-062): the four wizard
  *  shapes in one parameterized tool. */
-export type CreateWorkspaceKind = 'repository' | 'persona' | 'hub' | 'team';
+export type CreateWorkspaceKind = 'repository' | 'agent' | 'hub';

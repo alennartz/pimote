@@ -5,6 +5,7 @@ import {
   routeNotificationIntent,
   sessionRegistry,
   openExistingSession,
+  openTeam,
   openNewSession,
   newSessionInWorkspace,
   closeSession,
@@ -13,6 +14,7 @@ import {
   MAX_BASH_LIVE_OUTPUT_BYTES,
 } from './session-registry.svelte.js';
 import { connection } from './connection.svelte.js';
+import { userIdentity } from './user-identity.svelte.js';
 import { commandStore } from './command-store.svelte.js';
 import { editorTextRequest } from './input-bar.svelte.js';
 import { createFakeWebSocket } from '../../test/fake-websocket.js';
@@ -133,6 +135,49 @@ describe('SessionRegistry', () => {
       registry.addSession('s2', '/path/b', 'b');
       registry.switchTo('s2');
       expect(registry.viewed).toBe(registry.sessions['s2']);
+    });
+
+    it('keeps new Team posts unread until the board is viewed, without waiting for an agent run', () => {
+      const sessionId = 'local~team-12345678-abcd-4321-bcda-432112345678';
+      registry.addSession(sessionId, 'team:12345678-abcd-4321-bcda-432112345678', 'Release');
+      registry.addSession('other', '/project', 'Project');
+      registry.switchTo('other');
+      const sam = { kind: 'human' as const, id: 'Sam', name: 'Sam', handle: 'sam' };
+      const post = { ...makeUserMessage('Ready?'), author: sam, username: sam.id };
+      const reply = { ...makeAssistantMessage('Yes'), author: { kind: 'agent' as const, id: 'ada', name: 'Ada', handle: 'ada' } };
+      const snapshot = { type: 'full_resync' as const, sessionId, state: { ...makeRuntimeState(sessionId), messageCount: 1 }, messages: [post] };
+      registry.handleEvent(snapshot);
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 2, message: reply });
+      expect(registry.sessions[sessionId]).toMatchObject({ needsAttention: true, status: 'idle' });
+      registry.handleEvent({ ...snapshot, state: { ...snapshot.state, messageCount: 2 }, messages: [post, reply] });
+      expect(registry.sessions[sessionId].needsAttention).toBe(true);
+      registry.switchTo(sessionId);
+      expect(registry.viewed?.needsAttention).toBe(false);
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 3, message: post });
+      expect(registry.viewed?.needsAttention).toBe(false);
+
+      registry.switchTo('other');
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 4, message: { ...makeUserMessage('@me thoughts?'), author: sam, username: sam.id } });
+      expect(registry.sessions[sessionId].needsAttention).toBe(true);
+      registry.applyUserSessionFacts({ order: ['other', sessionId], selectedSessionId: sessionId, orderVersion: 1, automatic: true });
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 5, message: reply });
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+    });
+
+    it('does not flag my own Team posts when I have switched away before the echo', () => {
+      const sessionId = 'local~team-12345678-abcd-4321-bcda-432112345678';
+      registry.addSession(sessionId, 'team:12345678-abcd-4321-bcda-432112345678', 'Release');
+      registry.addSession('other', '/project', 'Project');
+      registry.switchTo(sessionId);
+      registry.addOptimisticUserMessage(sessionId, 'Hi', 'local');
+      registry.switchTo('other');
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 1, clientMessageId: 'local', message: makeUserMessage('Hi') });
+      const author = { kind: 'human' as const, id: userIdentity.connectionName, name: 'Me', handle: 'me' };
+      registry.handleEvent({ type: 'message_end', sessionId, cursor: 2, message: { ...makeUserMessage('Update'), author, username: author.id } });
+      expect(registry.sessions[sessionId].needsAttention).toBe(false);
+      expect(registry.sessions[sessionId].messages).toHaveLength(2);
     });
 
     it('agent_settled with aborted does not mark a background session as needing attention', () => {
@@ -961,7 +1006,7 @@ describe('SessionRegistry', () => {
       const workspaceRow: WorkspaceInfo = {
         path: '/path',
         name: 'proj',
-        nature: 'persona',
+        nature: 'agent',
         shortcutCount: 2,
         favorite: false,
         archived: false,
@@ -2954,6 +2999,87 @@ describe('parallel new sessions', () => {
     expect(send.mock.calls.some(([command]) => ['get_state', 'get_messages', 'get_session_meta', 'get_commands'].includes(command.type))).toBe(false);
   });
 
+  it('opens one Team board by id, restores the draft and authored posts, and closes only this user’s view', async () => {
+    const uuid = '12345678-abcd-4321-bcda-432112345678';
+    const team = { id: `team-${uuid}`, workspacePath: `team:${uuid}`, name: 'Release crew', members: [], workspaces: [], revision: 1 };
+    const sessionId = connection.publicSessionId(team.id);
+    const meta = { durable: true as const, team: true as const, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+    const snapshot = { type: 'full_resync' as const, sessionId, state: { ...makeRuntimeState(sessionId), sessionName: team.name }, messages: [] };
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_session') {
+        expect(command).toMatchObject({ sessionId, workspacePath: team.workspacePath });
+        sessionRegistry.handleEvent(snapshot);
+        return { id: 'open', success: true, data: { sessionId, workspacePath: team.workspacePath, meta } };
+      }
+      return { id: 'ok', success: true };
+    });
+    await openTeam(team);
+    expect(sessionRegistry.viewed).toMatchObject({ sessionId, sessionName: team.name, team: true, durable: true, model: null, workspace: null });
+    const post = { ...makeAssistantMessage('Ready!'), entryId: 'post', author: { kind: 'agent' as const, name: 'Ada', id: 'ada', handle: 'ada' } };
+    sessionRegistry.handleEvent({ type: 'message_end', sessionId, cursor: 1, message: post });
+    expect(sessionRegistry.viewed?.messages).toEqual([post]);
+    sessionRegistry.setDraftText(sessionId, 'Ship it');
+    sessionRegistry.handleEvent({ ...snapshot, messages: [post] });
+    connection.onSessionRestored!(sessionId, { sessionId, workspacePath: team.workspacePath, meta });
+    expect(sessionRegistry.viewed).toMatchObject({ draftText: 'Ship it', team: true, messages: [post], isStreaming: false });
+    await replaceSessionWithFresh(sessionId);
+    expect(send.mock.calls.filter(([command]) => command.type === 'open_session')).toHaveLength(1);
+    closeSession(sessionId);
+    expect(send).toHaveBeenCalledWith({ type: 'detach_session', sessionId });
+    expect(sessionRegistry.isActiveSession(sessionId)).toBe(false);
+  });
+
+  it('keeps the pinned Agent, history and in-flight answer across a reconnect', async () => {
+    const sessionId = 'parallel-agent';
+    const workspacePath = '/repos/ada';
+    const meta = { durable: true as const, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+    const initialSnapshot = {
+      type: 'full_resync' as const,
+      sessionId,
+      cursor: 3,
+      replayId: 'agent',
+      state: makeRuntimeState(sessionId),
+      hasOlder: true,
+      messages: [{ ...makeUserMessage('First question'), entryId: 'agent-entry-2' }, makeAssistantMessage('First answer')],
+    };
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: true, data: { sessionId, workspacePath, meta, initialSnapshot } });
+    await openNewSession(workspacePath);
+    expect(sessionRegistry.viewed?.durable).toBe(true);
+    expect(sessionRegistry.viewed?.messages).toEqual(initialSnapshot.messages);
+    sessionRegistry.setDraftText(sessionId, 'My draft');
+
+    connection.onSessionRestored!(sessionId, { sessionId, workspacePath, meta });
+    sessionRegistry.handleEvent({
+      ...initialSnapshot,
+      state: { ...initialSnapshot.state, isStreaming: true },
+      messages: [...initialSnapshot.messages, makeUserMessage('Second question')],
+      streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'Second' }] },
+    });
+    const earlier = { ...makeUserMessage('Earlier'), entryId: 'agent-entry-1' };
+    vi.mocked(connection.send)
+      .mockResolvedValueOnce({
+        id: 'before',
+        success: true,
+        data: { entries: [{ message: { ...makeUserMessage('Ear…'), entryId: earlier.entryId, deferred: true } }], hasOlder: false },
+      })
+      .mockResolvedValueOnce({ id: 'content', success: true, data: { entries: [{ message: earlier }], hasOlder: false } });
+    const page = sessionRegistry.loadOlderMessages(sessionId);
+    sessionRegistry.handleEvent(makeSessionEvent('message_update', sessionId, { contentIndex: 0, subtype: 'delta', content: { type: 'text', text: ' answer' } }));
+    await page;
+    expect(connection.send).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'get_transcript_window', sessionId, query: expect.objectContaining({ anchor: { kind: 'before', entryId: 'agent-entry-2' } }) }),
+    );
+    expect(sessionRegistry.viewed?.messages).toEqual([earlier, ...initialSnapshot.messages, makeUserMessage('Second question')]);
+    expect(sessionRegistry.viewed?.hasOlder).toBe(false);
+    expect(sessionRegistry.viewed).toMatchObject({
+      sessionId,
+      durable: true,
+      draftText: 'My draft',
+      isStreaming: true,
+      streamingMessage: { content: [{ type: 'text', text: 'Second answer' }] },
+    });
+  });
+
   it('does not apply an initial snapshot for another session', async () => {
     sessionRegistry.addSession('parallel-other', '/repos/other', 'other');
     sessionRegistry.sessions['parallel-other'].messages = [makeUserMessage('original')];
@@ -3301,7 +3427,7 @@ describe('openExistingSession (workspace binding)', () => {
     const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
       favorite: false,
       archived: false,
@@ -3326,9 +3452,10 @@ describe('openExistingSession (workspace binding)', () => {
     expect(opened).toBe(true);
     expect(sessionRegistry.sessions['s-bind'].workspace).toMatchObject({
       path: '/repos/agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
     });
+    expect(sessionRegistry.sessions['s-bind'].durable).toBe(true);
     expect(sessionRegistry.sessions['s-bind'].cwd).toBe('/actual/reopened');
   });
 });
@@ -3354,7 +3481,7 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
     const workspaceRow: WorkspaceInfo = {
       path: '/repos/agent',
       name: 'agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
       favorite: false,
       archived: false,
@@ -3365,9 +3492,10 @@ describe('reconnect restore (connection.onSessionRestored)', () => {
     };
     connection.onSessionRestored!('s-hydrate', { sessionId: 's-hydrate', workspacePath: '/repos/agent', workspace: workspaceRow });
 
+    expect(sessionRegistry.sessions['s-hydrate'].durable).toBe(true);
     expect(sessionRegistry.sessions['s-hydrate'].workspace).toMatchObject({
       path: '/repos/agent',
-      nature: 'persona',
+      nature: 'agent',
       shortcutCount: 2,
     });
   });

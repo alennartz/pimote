@@ -95,6 +95,18 @@ afterEach(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe('composer-owned /new', () => {
+  it('keeps an Agent conversation pinned and leaves the unsupported command editable', async () => {
+    setupSession();
+    sessionRegistry.sessions.s1.durable = true;
+    const sent = sendSpy();
+    const textarea = await submit('/new');
+
+    expect(textarea.value).toBe('/new');
+    expect(document.querySelector('[role="alert"]')?.textContent).toContain('Agent conversations');
+    expect(flowVerbs(sent)).toEqual([]);
+    expect(sent.some((command) => command.type === 'submit_chat_message')).toBe(false);
+  });
+
   it('opens a fresh session in the workspace, then detaches the old id, in order', async () => {
     setupSession();
     const sent = sendSpy();

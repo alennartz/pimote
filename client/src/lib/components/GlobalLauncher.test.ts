@@ -276,8 +276,8 @@ describe('GlobalLauncher contract', () => {
     const workspaces = [
       makeWorkspace('/w/app', 'app'),
       { ...makeWorkspace('/w/stack', 'stack'), hub: { representation: 'worktree' } },
-      { ...makeWorkspace('/w/ada', 'ada'), nature: 'persona' },
-      { ...makeWorkspace('/w/team', 'team'), nature: 'persona', shortcutCount: 1 },
+      { ...makeWorkspace('/w/ada', 'ada'), nature: 'agent' },
+      { ...makeWorkspace('/agents/kay', 'kay'), nature: 'agent', agent: { name: 'Kay' } },
     ] satisfies Array<WorkspaceInfo>;
     renderLauncher({ transport: { search: async () => ({ workspaces, sessions: [] }) } });
 
@@ -297,13 +297,13 @@ describe('GlobalLauncher contract', () => {
         ?.getAttribute('data-workspace-icon');
     expect(iconFor('/w/app')).toBe('repository');
     expect(iconFor('/w/stack')).toBe('hub');
-    expect(iconFor('/w/ada')).toBe('persona');
-    expect(iconFor('/w/team')).toBe('team');
+    expect(options.some((option) => option.textContent?.includes('/w/ada') || option.textContent?.includes('/agents/kay'))).toBe(false);
   });
 
   it('shows workspace icons, open state and other users even when a session search has no workspace results', async () => {
     const sessions: Array<LauncherSessionHit> = [
-      { ...makeSession('a', 'Review'), workspace: { nature: 'persona', shortcutCount: 1 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
+      { ...makeSession('agent', 'Agent conversation'), workspace: { nature: 'agent', shortcutCount: 0 } },
+      { ...makeSession('a', 'Review'), workspace: { nature: 'code', shortcutCount: 0 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
       { ...makeSession('b', 'Build'), taskId: 't', open: { phase: 'working', otherUsers: [] } },
       { ...makeSession('c', 'History'), workspace: { nature: 'code', shortcutCount: 0, hub: { representation: 'worktree' } } },
     ];
@@ -315,9 +315,10 @@ describe('GlobalLauncher contract', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await settle();
 
-    const [team, task, history] = document.querySelectorAll('[role="option"]');
-    expect(team.querySelector('[data-workspace-icon="team"]')?.classList.contains(groupColor.waiting)).toBe(true);
-    expect(team.textContent).toContain('Lee, Sam');
+    const [review, task, history] = document.querySelectorAll('[role="option"]');
+    expect(document.body.textContent).not.toContain('Agent conversation');
+    expect(review.querySelector('[data-workspace-icon="repository"]')?.classList.contains(groupColor.waiting)).toBe(true);
+    expect(review.textContent).toContain('Lee, Sam');
     expect(task.querySelector('svg')?.classList.contains(groupColor.working)).toBe(true);
     expect(task.textContent).not.toContain('Open by');
     expect(history.querySelector('[data-workspace-icon="hub"]')?.classList.contains('text-muted-foreground')).toBe(true);

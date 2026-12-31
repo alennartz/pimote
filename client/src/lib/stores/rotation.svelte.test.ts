@@ -503,6 +503,29 @@ describe('personal session rotation', () => {
     expect(browser.page.route.id).toBe('/');
   });
 
+  it('opens a Team board for a mention, never as a draft or live work', async () => {
+    sessionRegistry.goHome();
+    const board = { ...row('b', 'active'), durable: true as const };
+    snapshot.rows = [board];
+    rotation.launching = true;
+    await rotation.refresh();
+    expect(browser.page.route.id).toBe('/');
+
+    rotation.openOverview();
+    await settle();
+    expect(rotation.idle).toBe(true);
+    snapshot.rows = [{ ...board, phase: 'waiting', mentioned: true }];
+    await rotation.refresh();
+    expect(sessionRegistry.viewedSessionId).toBe('b');
+
+    snapshot.rows = [board, row('a', 'working')];
+    rotation.select('a');
+    await rotation.refresh();
+    dispatchHere();
+    await settle();
+    expect(rotation.idle).toBe(true);
+  });
+
   it('opens Live on launch when only unparked work is running', async () => {
     sessionRegistry.goHome();
     rotation.launching = true;

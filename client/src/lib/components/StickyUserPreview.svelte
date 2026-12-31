@@ -2,6 +2,7 @@
   import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ArrowUp from '@lucide/svelte/icons/arrow-up';
 
@@ -38,7 +39,10 @@
   let anchor = $state<HTMLDivElement>();
   let authorButton = $state<HTMLButtonElement>();
 
-  const author = $derived(showUsernames && 'username' in message ? message.username : undefined);
+  const author = $derived.by(() => {
+    if ('author' in message && message.author) return message.author.name;
+    if ('username' in message && (showUsernames || message.username !== userIdentity.connectionName)) return message.username;
+  });
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(
     message.content

@@ -85,7 +85,7 @@ class CallDialerTest {
             onSessionOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
-            workspaces = listOf(WorkspaceMeta("/work/persona", "persona", personaName = "Coach")),
+            workspaces = listOf(WorkspaceMeta("/work/agent", "agent", agentName = "Coach")),
             openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
             voiceSupported = true, profileLoaded = true, workspacesLoaded = true,
         ))
@@ -277,13 +277,13 @@ class CallDialerTest {
         assertTrue(calls.peer.disconnected)
         assertEquals(0, calls.controls.disconnects)
         calls.projected = true
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:${PhoneAccountRules.workspaceHandleId("/work/persona")}"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:${PhoneAccountRules.workspaceHandleId("/work/agent")}"))
         calls.controls.currentCallEndpoint.value = calls.controls.speaker
         runCurrent()
         assertEquals("Coach", calls.names.last())
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertSame(calls.controls.car, calls.controls.requested.single())
-        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/agent", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         old.setHeld(true)
         old.disconnectedByTelecom()
         assertFalse(calls.controller.isHeld.value)
@@ -321,7 +321,7 @@ class CallDialerTest {
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
         assertTrue(calls.dialer.currentCall!!.launchScreenFromService)
-        assertEquals("/work/persona", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/agent", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()
     }

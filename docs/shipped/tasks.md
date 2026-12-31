@@ -4,7 +4,7 @@ On mobile Home or in the desktop left pane, choose **+ → New task** and pick a
 
 For example, if a refactor is underway and you need a separate bug fix, start a new task from the default branch. It won't copy your uncommitted refactor. If you want a second opinion on those uncommitted edits, start a new session in the same checkout instead.
 
-Each task belongs to one primary, never to its members. Personas, teams, and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
+Each task belongs to one primary, never to its members. Agent homes and legacy worktree hubs cannot have tasks. Sources must be discoverable and repositories need an initial commit.
 
 ## Start a task
 
@@ -26,7 +26,7 @@ Expand a task in the workspace tree to read its goal. Use **… → Add task goa
 
 ## Shared or isolated members
 
-Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Persona members are always shared. To isolate a repository later, close the task’s sessions, choose **Isolate** for that member in the task’s **…** menu and pick a branch. Only this task switches; edits stay in the shared checkout.
+Repository members get their own worktrees by default. **Shared** links directly to the primary checkout: edits affect everyone using it. Agent homes are always shared, even when they contain a Git repository. Sharing a directory does not invite an Agent to a chat. To isolate a repository later, close the task’s sessions, choose **Isolate** for that member in the task’s **…** menu and pick a branch. Only this task switches; edits stay in the shared checkout.
 
 ## Sessions and manager tools
 
@@ -38,7 +38,7 @@ pimote_create_task { primary: "/srv/repos/platform", name: "Saved searches", goa
 pimote_find_tasks { primary: "/srv/repos/platform" }
 ```
 
-Use checkout names from `pimote_task_choices`. Pass `basedOn` with a task ID to preview or create a stack. If the first session fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_session`, or a saved `sessionId` to `pimote_resume_session`.
+Use checkout names from `pimote_task_choices`. Skip overrides for members with `agent: true`; their checkout mode is always `agent`. Pass `basedOn` with a task ID to preview or create a stack. If the first session fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_session`, or a saved `sessionId` to `pimote_resume_session`.
 
 Use `pimote_search_tasks` across primaries. Filter with `query`, `primary`, or `tab` (`active` includes ready tasks, `ready` shows cleanup candidates, `archived` shows retired tasks). Set `includeArchived: true` to include archived results in a general search. If `truncated` is true, pass `nextOffset` as `offset` for the next page.
 

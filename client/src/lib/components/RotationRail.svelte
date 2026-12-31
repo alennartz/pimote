@@ -1,6 +1,7 @@
 <script lang="ts">
   import { getAppName } from '#lib/branding.js';
-  import { showManager } from '#lib/home/navigation.svelte.js';
+  import Users from '@lucide/svelte/icons/users';
+  import { showManager, showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import CallInterpreterButton from './CallInterpreterButton.svelte';
   import PaneToggle from './PaneToggle.svelte';
@@ -49,6 +50,11 @@
       >
         <Settings />
       </Button>
+      {#if compact}
+        <Button variant="ghost" size="icon" class="text-muted-foreground size-10" aria-label="Agents" title="Agents" onclick={() => showWorkspaces({ kind: 'agents' })}>
+          <Users />
+        </Button>
+      {/if}
     </div>
   </div>
   <div class="tree flex min-h-0 flex-1 flex-col" inert={compact} aria-hidden={compact ? 'true' : undefined}>

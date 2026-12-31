@@ -2,21 +2,13 @@
   import Settings from '@lucide/svelte/icons/settings';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import { getAppName } from '#lib/branding.js';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
+  import { managerDraft } from '#lib/home/manager-draft.svelte.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { globalSettingsStore } from '#lib/stores/global-settings.svelte.js';
-  import * as Dialog from './ui/dialog/index.js';
+
   import ManagerApps from './ManagerApps.svelte';
-  import ManagerDraft from './ManagerDraft.svelte';
+
   import NewMenu from './NewMenu.svelte';
-
-  let managerOpen = $state(false);
-
-  $effect(() => {
-    if (homeNavigation.focusManager) {
-      homeNavigation.focusManager = false;
-      managerOpen = true;
-    }
-  });
 
   const appName = getAppName();
   const button =
@@ -28,15 +20,15 @@
     <Settings class="size-5" />
   </button>
   <span class="min-w-0 flex-1 truncate text-sm font-semibold">{appName}</span>
-  <Dialog.Root bind:open={managerOpen}>
-    <Dialog.Trigger class="{button} w-auto gap-1.5 px-2 text-sm font-medium" aria-label="Ask Manager">
-      <Sparkles class="size-4" />Ask Manager
-    </Dialog.Trigger>
-    <Dialog.Content class="top-auto bottom-0 w-full max-w-full translate-y-0 gap-0 rounded-b-none px-0 pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-full">
-      <Dialog.Title class="px-4">Ask Manager</Dialog.Title>
-      <ManagerDraft />
-    </Dialog.Content>
-  </Dialog.Root>
+  <button
+    type="button"
+    class="{button} w-auto gap-1.5 px-2 text-sm font-medium"
+    disabled={!connection.ready || !connection.managerRoot || managerDraft.busy}
+    onclick={() => void managerDraft.open()}
+  >
+    <Sparkles class="size-4" />Ask Manager
+  </button>
   <ManagerApps />
   <NewMenu />
 </header>
+{#if managerDraft.error}<p class="text-destructive p-2 text-sm" role="alert">{managerDraft.error}</p>{/if}

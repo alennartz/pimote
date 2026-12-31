@@ -1,4 +1,4 @@
-import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
+import type { ToolRegistry } from './registry.js';
 import { arr, bool, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { TaskRequest } from '../../../shared/dist/index.js';
 import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
@@ -20,7 +20,7 @@ const checkoutName = str({ minLength: 1, description: 'Exact checkout name from 
 const checkout = obj({
   name: str(),
   source: str(),
-  mode: oneOf(['worktree', 'shared', 'persona']),
+  mode: oneOf(['worktree', 'shared', 'agent']),
   checkoutId: opt(str()),
   startCommit: opt(str()),
   startBranch: opt(str()),
@@ -52,7 +52,7 @@ const indexedTask = obj({
 const choice = obj({
   name: str(),
   source: str(),
-  persona: bool(),
+  agent: bool(),
   branches: arr(str()),
   defaultBranch: str(),
   inherited: str(),
@@ -104,7 +104,7 @@ function previewText(text: string): string {
 }
 
 export function registerManagerTaskTools(
-  pi: ExtensionAPI,
+  pi: ToolRegistry,
   tasks: TaskPort,
   sessions: Pick<SessionManagerPort, 'openSession'>,
   taskIndex?: ManagerToolContext['taskIndex'],
@@ -220,7 +220,7 @@ export function registerManagerTaskTools(
     exposure: 'direct',
     promptSnippet: 'Inspect starting revisions and sharing before creating a task workspace.',
     description:
-      'Returns choices for the root and each member: names, branches, inherited starting revisions, persona flags and sharing activity. Oversized results include a JSONL spill or warning.',
+      'Returns choices for the root and each member: names, branches, inherited starting revisions, Agent flags and sharing activity. Oversized results include a JSONL spill or warning.',
     parameters: toolObject({ primary, basedOn, rootBranch: opt(str({ description: 'Root branch to preview hub membership from, default inherited revision.' })) }),
     annotations: { readOnlyHint: true },
     outputSchema: obj({ choices: arr(choice) }),
@@ -246,7 +246,7 @@ export function registerManagerTaskTools(
       basedOn,
       name: str({ minLength: 1, maxLength: 160, description: 'Display name for the task.' }),
       goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all sessions in the task, default no goal.' })),
-      overrides: opt(arr(override, { description: 'One choice per changed checkout, default isolated code and shared personas; only hub members may be shared.' })),
+      overrides: opt(arr(override, { description: 'One choice per changed checkout; code is isolated by default, hub members may be shared, and Agents are always shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
     }),
     prepareArguments: omitBlank('goal'),

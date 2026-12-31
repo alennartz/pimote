@@ -1,3 +1,4 @@
+import { isTeamSessionId } from '../../../shared/dist/index.js';
 import type {
   PimoteCommand,
   PimoteEvent,
@@ -36,10 +37,26 @@ function qualifySession(origin: Origin, { sessionId, workspacePath }: SessionRef
   return { sessionId: qualifyId(origin, sessionId), workspacePath: qualifyPath(origin, workspacePath) };
 }
 
-function qualifyProfile(origin: Origin, profile: UserSessionsChangedEvent): UserSessionsChangedEvent {
+/** Team boards have no peer attachment protocol. Project only at the server boundary, never on the host's own contribution. */
+export function peerProfile(profile: UserSessionsChangedEvent): UserSessionsChangedEvent {
+  return {
+    ...profile,
+    sessions: profile.sessions.filter(({ sessionId }) => !isTeamSessionId(sessionId)),
+    views: profile.views.filter(({ rootSessionId, sessionId }) => !isTeamSessionId(rootSessionId) && !isTeamSessionId(sessionId)),
+    order: profile.order.filter((id) => !isTeamSessionId(id)),
+    selectedSessionId: profile.selectedSessionId && isTeamSessionId(profile.selectedSessionId) ? null : profile.selectedSessionId,
+  };
+}
+
+export function peerRotation(snapshot: RotationSnapshot): RotationSnapshot {
+  return { ...snapshot, rows: snapshot.rows.filter(({ sessionId }) => !isTeamSessionId(sessionId)) };
+}
+
+function qualifyProfile(origin: Origin, contribution: UserSessionsChangedEvent): UserSessionsChangedEvent {
   if (!origin) {
-    return profile;
+    return contribution;
   }
+  const profile = peerProfile(contribution);
   const id = (value: string) => qualifyId(origin, value);
   return {
     ...profile,
@@ -67,10 +84,11 @@ function mapPark(park: RotationPark, id: (value: string) => string): RotationPar
   }
 }
 
-function qualifyRotation(origin: Origin, snapshot: RotationSnapshot): RotationSnapshot {
+function qualifyRotation(origin: Origin, contribution: RotationSnapshot): RotationSnapshot {
   if (!origin) {
-    return snapshot;
+    return contribution;
   }
+  const snapshot = peerRotation(contribution);
   const id = (value: string) => qualifyId(origin, value);
   return {
     ...snapshot,
@@ -281,6 +299,9 @@ export class Profile {
     const origin = originOf(action.sessionId);
     const native = (id: string) => unqualify(origin, id);
     const sessionId = native(action.sessionId);
+    if (origin && isTeamSessionId(sessionId)) {
+      return Promise.resolve({ success: false, error: 'Team boards are local to their server' });
+    }
     if (action.op === 'park' && action.park) {
       const { park } = action;
       const foreign = (id: string) => originOf(id) !== origin;

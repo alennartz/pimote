@@ -89,7 +89,7 @@
       title: 'Composer',
       rows: [
         { keys: 'Enter', label: 'While idle: send' },
-        { keys: 'Mod+Enter', label: 'While idle: with next message' },
+        { keys: 'Mod+Enter', label: 'While Pi is idle: with next message' },
         { keys: 'Enter', label: 'While running: steer' },
         { keys: 'Mod+Enter', label: 'While running: follow up' },
         { keys: 'Shift+Enter', label: 'New line' },

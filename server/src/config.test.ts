@@ -197,23 +197,16 @@ describe('loadConfig — roots behavior is unchanged', () => {
   });
 });
 
-describe('personaExtensions', () => {
-  it('resolves paths from the config directory or home and preserves absolute paths', () => {
-    const configPath = '/config/pimote/config.json';
-    const paths = ['extensions/notes.ts', '~/tools/report.ts', '/opt/pi/review.ts'];
-
-    expect(parseConfig(configJson({ personaExtensions: paths }), configPath, '/home/user').personaExtensions).toEqual([
-      '/config/pimote/extensions/notes.ts',
-      '/home/user/tools/report.ts',
-      '/opt/pi/review.ts',
-    ]);
+describe('Agent settings', () => {
+  it('resolves endpoint and key files outside workspaces and rejects inline secrets', () => {
+    const embedding = { model: 'llama', dimensions: 384, apiKeyFile: '~/secret', endpointFile: 'service/url' };
+    const config = parseConfig(configJson({ agents: { embedding } }), '/config/pimote/config.json', '/home/user');
+    expect(config.agents?.embedding).toEqual({ ...embedding, apiKeyFile: '/home/user/secret', endpointFile: '/config/pimote/service/url' });
+    expect(() => parseConfig(configJson({ agents: { embedding: { ...embedding, apiKey: 'not-allowed' } } }))).toThrow(/agents/);
+    expect(() => parseConfig(configJson({ agents: { memoryModel: 'without-provider' } }))).toThrow(/memoryModel/);
   });
 });
 
-// A manager root that is or contains the home directory
-// fails boot — the seeded manager persona AGENTS.md would leak into every pi
-// session below it as ancestor context. A manager root inside or equal to a
-// scan root is legal: the listing assembly drops its row.
 describe('managerRootPlacementError', () => {
   const home = '/home/user';
 

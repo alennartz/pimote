@@ -56,7 +56,7 @@ export function boardPostLabel({ data, state }: PimoteSubagentPresentation): str
   if (data.operation !== 'board_post') {
     return '';
   }
-  const board = `${data.parameters.board ?? 'team'} board`;
+  const board = `${data.parameters.board ?? 'subagent'} board`;
   if (state === 'active') {
     return `Posting to ${board}…`;
   }
@@ -79,22 +79,22 @@ export function subagentRowTitle(presentation: PimoteSubagentPresentation, agent
       if (!count || subagentCardFailed(presentation) || subagentCardInterrupted(presentation)) {
         return 'Delegate tasks';
       }
-      return `${active ? 'Delegating' : 'Delegated'} to ${number} ${count === 1 ? 'agent' : 'agents'}`;
+      return `${active ? 'Delegating' : 'Delegated'} to ${number} ${count === 1 ? 'subagent' : 'subagents'}`;
     }
     case 'completion':
       return 'Reported back';
     case 'board_read':
-      return active ? 'Reading team board' : 'Read team board';
+      return active ? 'Reading subagent board' : 'Read subagent board';
     case 'board_wait':
-      return active ? 'Waiting for team updates' : 'Waited for team updates';
+      return active ? 'Waiting for subagent board updates' : 'Waited for subagent board updates';
     case 'await':
-      return `${active ? 'Waiting' : 'Waited'} for${agentCount === 0 ? ' agents' : agentCount === 1 ? '' : ` ${agentCount} agents`}`;
+      return `${active ? 'Waiting' : 'Waited'} for${agentCount === 0 ? ' subagents' : agentCount === 1 ? '' : ` ${agentCount} subagents`}`;
     case 'interrupt':
-      return 'Interrupt agents';
+      return 'Interrupt subagents';
     case 'teardown':
-      return 'Remove agents';
+      return 'Remove subagents';
     case 'resurrect':
-      return 'Restore agents';
+      return 'Restore subagents';
     default:
       return subagentCardTitle(presentation);
   }

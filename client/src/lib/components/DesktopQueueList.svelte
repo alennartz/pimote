@@ -50,7 +50,7 @@
   class:flex-col-reverse={!highestAtTop}
 >
   <div class="min-w-0 shrink-0">
-    <RotationGroups {view} groups={[...queuePhases, 'working', 'parked']} {dismiss} menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
+    <RotationGroups {view} groups={[...queuePhases, 'working', 'active', 'parked']} {dismiss} menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
   </div>
 </div>
 <RotationPanel {view} bind:panel queueBottomInset={bottomInset} />

@@ -21,7 +21,6 @@
   import SessionItem from './SessionItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
   import PrimaryWorkspaceHeader from './PrimaryWorkspaceHeader.svelte';
-  import { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Folder from '@lucide/svelte/icons/folder';
   import Layers from '@lucide/svelte/icons/layers';
@@ -58,7 +57,7 @@
     'text-primary hover:bg-accent inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50 max-md:min-h-11';
   const query = $derived(search.trim());
   const searching = $derived(query.length > 0);
-  const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces);
+  const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces.filter((workspace) => workspace.nature === 'code'));
   const tab = $derived(tasks?.tab ?? 'all');
   function expansion(): { choices: SvelteMap<string, boolean>; all?: boolean } {
     return { choices: new SvelteMap<string, boolean>() };
@@ -96,10 +95,6 @@
   let directory = $state<HTMLElement>();
   let rowsEl = $state<HTMLDivElement>();
   let searchPending = $state(false);
-
-  function displayName(workspace: WorkspaceInfo) {
-    return workspace.persona?.name ?? workspace.name;
-  }
 
   function toggle(value: string) {
     if (api.expandedValue.includes(value)) api.collapse([value]);
@@ -411,7 +406,7 @@
         label: 'Edit AGENTS.md…',
         icon: FilePen,
         disabled: connection.status !== 'connected' || workspace.missing,
-        run: () => void fileEditorStore.openWorkspaceInstructions(workspace.path, displayName(workspace)),
+        run: () => void fileEditorStore.openWorkspaceInstructions(workspace.path, workspace.name),
       },
     ];
     if (workspace.taskCount !== undefined && !workspace.archived)
@@ -420,7 +415,7 @@
       items.push({ label: 'Manage members…', icon: Network, run: () => (membersHubPath = workspace.path) });
     }
     if (workspace.hub?.representation === 'worktree') {
-      items.push({ label: 'Disband worktree ' + workspaceIconKind(workspace) + '…', icon: Trash2, destructive: true, separator: true, run: () => openDisband(workspace) });
+      items.push({ label: 'Disband worktree hub…', icon: Trash2, destructive: true, separator: true, run: () => openDisband(workspace) });
     }
     items.push({
       label: workspace.archived ? 'Restore workspace' : 'Archive workspace',
@@ -445,7 +440,7 @@
     if (!actionsMenuOpen && !showArchiveAllDialog) return [];
     return workspaceStore.workspaces.flatMap(({ path }) => {
       const sessions = workspaceStore.sessions.get(path) ?? [];
-      const ids = sessions.filter((s) => !s.archived && !s.liveStatus && !isOpenSession(s)).map((s) => s.id);
+      const ids = sessions.filter((s) => !s.durable && !s.archived && !s.liveStatus && !isOpenSession(s)).map((s) => s.id);
       return ids.length ? [{ workspacePath: path, sessionIds: ids }] : [];
     });
   });
@@ -562,9 +557,9 @@
         Connecting to server…
       {:else if workspaceStore.more}
         Loading workspaces…
-      {:else if workspaceStore.hideMissing && workspaceStore.workspaces.some((row) => row.missing && (workspaceStore.showArchived || !row.archived))}
+      {:else if workspaceStore.hideMissing && workspaceStore.workspaces.some((row) => row.nature === 'code' && row.missing && (workspaceStore.showArchived || !row.archived))}
         <button class={link} onclick={() => workspaceStore.setHideMissing(false)}>Show missing workspaces</button>
-      {:else if workspaceStore.workspaces.length && !workspaceStore.showArchived}
+      {:else if !workspaceStore.showArchived && workspaceStore.workspaces.some((row) => row.nature === 'code' && row.archived)}
         No workspaces yet. Archived workspaces are hidden.
       {:else}
         No workspaces configured
@@ -665,7 +660,7 @@
   <Dialog.Content class="sm:max-w-sm">
     <Dialog.Header>
       <Dialog.Title>Add tag</Dialog.Title>
-      <Dialog.Description>Tag the workspace <code class="bg-muted rounded px-1 py-0.5 text-xs">{tagTarget ? displayName(tagTarget) : ''}</code></Dialog.Description>
+      <Dialog.Description>Tag the workspace <code class="bg-muted rounded px-1 py-0.5 text-xs">{tagTarget?.name ?? ''}</code></Dialog.Description>
     </Dialog.Header>
     <div class="flex flex-col gap-1.5">
       <Input
@@ -707,7 +702,7 @@
 >
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
-      <Dialog.Title>Manage members of {membersHub ? displayName(membersHub) : ''}</Dialog.Title>
+      <Dialog.Title>Manage members of {membersHub?.name ?? ''}</Dialog.Title>
     </Dialog.Header>
     {#if membersHub}
       <HubMembersDialog hub={membersHub} />
@@ -723,10 +718,8 @@
 >
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
-      <Dialog.Title>Disband {disbandHub ? displayName(disbandHub) : ''}?</Dialog.Title>
-      <Dialog.Description>
-        This removes the nested worktrees and the {disbandHub ? workspaceIconKind(disbandHub) : 'hub'} directory. It does not merge or delete branches.
-      </Dialog.Description>
+      <Dialog.Title>Disband {disbandHub?.name ?? ''}?</Dialog.Title>
+      <Dialog.Description>This removes the nested worktrees and the hub directory. It does not merge or delete branches.</Dialog.Description>
     </Dialog.Header>
     <div class="border-warning/30 bg-warning/10 text-foreground rounded-md border-l-4 px-3 py-2 text-sm">
       Every worktree must have no staged, unstaged, or untracked changes. A detached <code class="bg-muted rounded px-1 py-0.5 text-xs">HEAD</code> must be reachable from a local or

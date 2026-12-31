@@ -9,8 +9,8 @@ export const dir = (children: FsDirectoryEntries = {}): FsNode => ({ kind: 'dir'
 export const file = (content = ''): FsNode => ({ kind: 'file', content });
 export const link = (target: string): FsNode => ({ kind: 'symlink', target });
 export const repo = (): FsNode => dir({ '.git': dir() });
-export const marker = (name: string, description?: string): FsNode =>
-  file(['---', 'kind: persona', `name: ${name}`, ...(description ? [`description: ${description}`] : []), '---', 'prompt body'].join('\n'));
+export const agent = (name: string, description?: string): FsNode =>
+  dir({ 'SOUL.md': file('Instructions'), '.pimote': dir({ 'agent.json': file(JSON.stringify({ name, description })) }) });
 
 export function memFs(tree: FsDirectoryEntries): WorkspaceFs & { calls: { readdir: Array<string>; readFile: Array<string> } } {
   const nodes = new Map<string, FsNode>();

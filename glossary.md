@@ -1,6 +1,6 @@
 # Pimote Glossary
 
-Pimote provides remote access to pi through a Node.js server, a PWA, and native Android phone and Wear OS clients. Folders organize workspaces; workspaces group sessions.
+Pimote provides remote access to pi through a Node.js server, a PWA, and native Android phone and Wear OS clients. Workspaces group coding sessions. People and Agents collaborate in chats and Teams.
 
 ## Language
 
@@ -9,43 +9,53 @@ A directory shown for navigation in the sparse tree. It leads to workspaces or r
 _Avoid_: branch, group
 
 **Workspace**:
-An environment in which sessions take place. A workspace is a repository, hub, persona or team; its identity can outlive its working directory.
+A directory or declared destination for work. Repositories, hubs and Agent homes have workspace identities; a Team does not.
 _Avoid_: folder, project, worktree
 
 **Repository**:
-A code workspace for a single Git checkout. A Git-backed persona is still a persona, not a repository workspace.
+A code workspace for a single Git checkout. An Agent home with Git is still an Agent home.
 _Avoid_: code folder, repo folder
 
-**Persona**:
-A primary workspace for a persistent agent, identified by its persona marker.
-_Avoid_: persona folder, agent folder
+**Agent**:
+A persistent participant with one long-term memory and a separate working context for each conversation. Its **Agent home** is the directory containing its `SOUL.md` instructions.
+_Avoid_: persona, subagent
+
+**Resident**:
+The default recipient of an unaddressed human message: Pi in a coding session or the Agent in its own direct chat. A Team has no resident.
+
+**Guest**:
+An Agent participating outside its own direct chat. It replies in the conversation where it was addressed.
+_Avoid_: subagent
 
 **Team**:
-A primary workspace for a persistent agent with a set of member workspaces. It combines a persona definition with the member structure of a hub.
-_Avoid_: persona hub
+A persistent group of humans and Agents with an explicit roster and a shared board of attributed posts.
+_Avoid_: hub, persona, subagent tree
 
-**Persona marker**:
-The YAML front matter at the start of a persona's `AGENTS.md` that carries `kind: persona`; optional string `name` and `description`; the file body is the persona prompt.
-_Avoid_: front matter indicator
+**Workspace affinity**:
+An association between an Agent or Team and a set of primary workspaces. It informs suggestions and which Agents can invite one another, not who has access.
+
+**Mention**:
+An `@handle` in conversation text that addresses a participant. A mention asks an agent to respond or brings the conversation to a human’s attention in their queue.
+_Avoid_: private message
 
 **Scan root**:
 A directory in the Pimote server config where sparse discovery starts; discovery runs nowhere else.
 _Avoid_: root (ambiguous)
 
 **Manager root**:
-The persona configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `AGENTS.md` and `memory.md` when absent, without overwriting user files. It can sit inside a scan root, but discovery excludes its entry from workspace listings and trees. It must not be or contain the home directory.
+The Agent home configured by `managerRoot` (default `~/.local/state/pimote/manager`). Boot seeds `SOUL.md` without overwriting user files. Discovery excludes its entry from listings and trees. It must not be or contain the home directory.
 _Avoid_: manager working directory
 
 **Manager session**:
-An ordinary persisted Pimote session whose working directory is the manager root. It uses the manager toolset and follows normal conversation navigation and reconnect behavior.
+The shared direct chat at the Manager root. Manager’s management tools belong to that chat, not to its guest appearances.
 _Avoid_: ephemeral manager session
 
 **Session**:
-A persisted conversation with pi, tied to a workspace. Multiple connected clients can observe and send commands in the same live session.
+A conversation that multiple clients can open and observe. A session can be a Pi coding chat, an Agent’s direct chat or a Team board.
 _Avoid_: session owner
 
 **Session rotation**:
-A user's open root sessions, with three queues for action: **Done**, then **Waiting**, then **Drafts**, oldest first in each. A session awaiting a human decision or idle after work is Waiting unless it has declared completion. Drafts are sessions where work has not started. Working and parked sessions stay outside those queues.
+A user's open root sessions, with three queues for action: **Done**, then **Waiting**, then **Drafts**, oldest first in each. Working sessions, **Active** Team boards and parked sessions stay outside those queues.
 
 **Queue focus**:
 The one session a Manager subscription or Voice Interpreter call follows in a user’s rotation. Each subscription has its own focus, independent of browser selection; locks and parking belong to the user.
@@ -60,7 +70,7 @@ Leave a session open but out of one user's rotation until that user returns it, 
 Keep one user on a session after sending. Explicitly unlocking releases a deferred advance only if that user's contribution reached the agent during the lock. Leaving the session clears the lock and discards any deferred advance.
 
 **Session identity**:
-The Pi session UUID that identifies one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
+The origin-local identifier of one persisted conversation, independent of its display name. A different conversation, such as a fork, has a different identity.
 _Avoid_: session name, workspace path
 
 **Session change history**:
@@ -71,19 +81,18 @@ The saved entry ID for one user's progress in one session. Participation and **M
 
 **Subagent**:
 A Pi conversation created and lifecycle-managed as another session's child by my-pi's subagents extension. It has its own transcript and live runtime but is not an independent root session.
-_Avoid_: agent (ambiguous with persona), independent session
+_Avoid_: Agent, guest, independent session
 
 **Subagent view**:
 A full interactive Pimote chat attached to an existing live subagent session. Opening or closing the view does not create or dispose the runtime.
 _Avoid_: observer-only view, promoted session
 
-**Team board**:
-A shared conversation for one parent and its immediate subagents. A subagent's **local board** belongs to its parent; its **downstream board** belongs to the team it leads.
-_Avoid_: channel, direct message
+**Subagent board**:
+A my-pi conversation for one parent and its immediate subagents. A subagent's **local board** belongs to its parent; its **downstream board** belongs to the group it leads.
+_Avoid_: Team (a persistent group)
 
 **Board post**:
-A message or assignment on one team board. A mention notifies a local recipient without making the post private.
-_Avoid_: posted message (reserved for chat)
+An authored message visible to the board’s members. A mention addresses a recipient without making the post private.
 
 **Session settings**:
 The internal runtime state for one session's model, thinking level, and auto-compaction behavior.
@@ -148,7 +157,7 @@ _Avoid_: account
 The Pimote server that owns a workspace or runs a session, independent of the route used to reach it.
 
 **Pimote session ID**:
-The same address for a session on every deployment, combining the origin server’s stable ID with the Pi session ID. Knowing the address does not imply access to the conversation.
+The same address for a session on every deployment, combining the origin server’s stable ID with the local session identity. Knowing the address does not imply access to the conversation.
 
 **Manager access**:
 A sharing choice that lets a peer discover and open Manager sessions and lets its Manager delegate to the origin’s Manager.
@@ -231,7 +240,7 @@ A persisted session marked as archived. Archiving closes its live runtime and ob
 _Avoid_: deleted session
 
 **Voice Interpreter**:
-The persistent switchboard persona that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to the caller’s work queue across connected servers during a call.
+The persistent switchboard that coordinates root sessions for a caller. Each username has a separate conversation outside session rotation, subscribed to the caller’s work queue across connected servers during a call.
 _Avoid_: voice mode, Manager
 
 **Direct call**:
@@ -245,7 +254,7 @@ _Avoid_: session owner, call owner
 The hierarchy of folders and workspace occurrences reached from scan roots or supplied by workspace sources.
 
 **Skipped directory**:
-A directory without a code or persona marker. Discovery descends through it, retaining it as a folder only when needed for navigation.
+A directory with neither a Git marker nor a regular `SOUL.md` file. Discovery descends through it, retaining it as a folder only when needed for navigation.
 
 **Workspace entry**:
 A discovered workspace keyed by its canonical path. One entry can appear at multiple occurrences.
@@ -256,11 +265,11 @@ One appearance of a workspace entry in the sparse tree — its reach path and ho
 _Avoid_: node, copy
 
 **Shortcut**:
-An occurrence reached through a top-level symlink in a workspace that points outside that workspace; discovery restarts at the target.
+An occurrence reached through a top-level symlink in a code workspace that points outside that workspace; discovery restarts at the target.
 _Avoid_: reference, link
 
 **Primary workspace**:
-A stable workspace where work can happen directly. Primary repositories and hubs can have task workspaces; personas and teams are always primary and have no task variants.
+A stable workspace where work can happen directly. Only repositories and hubs can have task workspaces.
 _Avoid_: home, template
 
 **Task workspace**:
@@ -292,11 +301,11 @@ A Pimote extension registration that contributes workspace entries and optional 
 _Avoid_: project source
 
 **Hub member**:
-A workspace joined to a hub or team. Its source identity remains distinct from any dedicated checkout in a task hub.
+A workspace joined to a hub. Its source identity remains distinct from any dedicated checkout in a task hub.
 _Avoid_: repo-only member
 
 **Managed member block**:
-The exact-string region in a hub’s or team’s `AGENTS.md` that Pimote owns for member link lines. Pimote adds or removes only its seeded lines within the marked block.
+The exact-string region in a hub’s `AGENTS.md` that Pimote owns for member link lines. Pimote adds or removes only its seeded lines within the marked block.
 _Avoid_: generated AGENTS.md content
 
 **Pinned order**:
@@ -372,17 +381,17 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - Starting a **task workspace** from another task’s commits does not change its **primary workspace**. A task started from a hub belongs to that hub, not to its member repositories.
 
 - A **scan root** anchors discovery. **Folders** organize **workspaces** by path; a **primary workspace** groups its **task workspaces** by ownership, independent of path.
-- A **persona** or **team** has an agent definition in `AGENTS.md` — **persona marker** front matter plus persona prompt body
+- An **Agent** has one shared direct chat and can be a **guest** in many chats and **Teams**. Membership alone does not wake a guest.
 - A **shortcut** adds **occurrences** of an entry, never new entries; identity is the canonical path
-- **Primary hubs** and **teams** have only **shared members**. In a **task hub**, member isolation is independent of root isolation.
+- **Primary hubs** have only **shared members**. In a **task hub**, member isolation is independent of root isolation.
 - The **workspace registry** curates discovered workspaces by canonical path; **workspace sources** can contribute additional entries
-- A **persona** persists by leaving artifacts in its own directory; persona conferrals are ephemeral, **manager sessions** are not
+- Each **Agent** stores its transcripts and memory under `.pimote/agent/`. Symlinks share state; full directory copies diverge.
 - The **manager root** is distinct from scan roots; when nested inside one, its entry is excluded from the sparse tree
-- A **manager session** is an ordinary persisted session rooted at the **manager root**
+- A **manager session** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A **session** can have multiple **session observers**, but at most one **voice call holder**
 - Each **session observer** keeps its own **replay cursor** into the session's shared event buffer
-- A **session observer** can read and post to nested **team boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.
+- A **session observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.
 - A **presentation annotator** calls one provider's **presenters**; each **subagent card** sits on the native block it describes
 - One **assistant message row** renders one assistant message; matching tool results contribute to that row's cost, while the later assistant response has its own row
 - Only a `started` **prompt outcome** echoes a stamped user message that settles an **optimistic entry**; a `queued` outcome yields a **queued message** instead
@@ -395,6 +404,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 
 ## Flagged ambiguities
 
+- A **Team board** belongs to a persistent **Team**. A **subagent board** belongs to a parent and its immediate children in a coding session.
 - "root" was used for both the scan root and the manager working directory — resolved: distinct config settings as **scan root** and **manager root**; the manager root is never scanned.
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
 - **Chip order** is the profile's saved manual order, not the web session rotation. Workspace-row indicators are qualified (repo chips, tag chips, warning chip).

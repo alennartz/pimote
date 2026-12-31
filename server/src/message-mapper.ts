@@ -392,7 +392,7 @@ export function toolOutputText(value: unknown): string {
   return parts.join('\n');
 }
 
-export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
+export function mapAgentMessage(msg: AgentMessage & Pick<PimoteAgentMessage, 'author'>): PimoteAgentMessage {
   switch (msg.role) {
     case 'toolResult': {
       // Join every text block. Tools may split one result across blocks
@@ -475,8 +475,16 @@ export function mapAgentMessage(msg: AgentMessage): PimoteAgentMessage {
       return mapped;
     }
 
-    case 'user':
-      return { role: 'user', content: mapContentBlocks(msg.content), createdAtMs: msg.timestamp };
+    case 'user': {
+      const mapped: PimoteAgentMessage = { role: 'user', content: mapContentBlocks(msg.content), createdAtMs: msg.timestamp };
+      if (msg.author) {
+        mapped.author = msg.author;
+        if (msg.author.kind === 'human') {
+          mapped.username = msg.author.id;
+        }
+      }
+      return mapped;
+    }
 
     case 'bashExecution': {
       // Keep the display text for clients that only know the generic message

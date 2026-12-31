@@ -6,7 +6,7 @@ export interface SessionView {
 export type ManagerComposerAction = { action: 'continue'; sessionId: string } | { action: 'open-new' };
 
 /** Continue the viewed Manager session, including when retrying a failed send.
- * From the dashboard or a code session, open a new Manager session instead. */
+ * From the dashboard or a code session, open the pinned Manager conversation. */
 export function managerComposerAction(viewed: SessionView | undefined, viewedIsManager: boolean): ManagerComposerAction {
   if (viewed !== undefined && viewedIsManager) {
     return { action: 'continue', sessionId: viewed.sessionId };
@@ -39,7 +39,7 @@ export interface ManagerSubmitPorts {
 /** One submit at a time across all manager-area entry controls. */
 let submitInFlight = false;
 
-/** Send to the viewed Manager session or open a new one.
+/** Send to Manager, opening the pinned conversation if needed.
  * If the send fails, select the confirmed session so a retry can reuse it.
  * Return true only when the server accepts the message. */
 export async function submitManagerMessage(

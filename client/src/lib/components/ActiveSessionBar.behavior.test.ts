@@ -580,6 +580,18 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
+  it('offers Close and Park without destructive session actions for an Agent', async () => {
+    add('Ada', 'working', 2, { durable: true });
+    sessionRegistry.switchTo('Ada');
+    await render();
+    await swipe('New session', 0, -50);
+    await click('Current session actions');
+    expect(document.body.textContent).not.toMatch(/archive|Delete session|Invite to chat/i);
+    expect(button('Park session…')).toBeDefined();
+    await click('Close session');
+    expect(rotation.close).toHaveBeenCalledWith('Ada');
+  });
+
   it('offers abort and archive for a session waiting on a tool dialog', async () => {
     add('Question', 'waiting', 2);
     sessionRegistry.sessions.Question.isStreaming = true;
@@ -1241,8 +1253,14 @@ describe('session rotation', () => {
     expect(document.querySelector('[aria-label="Search workspaces"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Navigation view"], [aria-label="Expand navigation"], [aria-label="Message Manager"]')).toBeNull();
     expect(button('Next: Review')).toBeDefined();
+    connection.managerRoot = '/manager';
+    connection.ready = true;
+    await tick();
+    vi.mocked(connection.send).mockImplementation(async (command) => ({ id: 'test', success: true, data: command.type === 'open_session' ? { sessionId: 'manager' } : {} }));
     await click('Ask Manager');
-    await vi.waitFor(() => expect(document.querySelector('[aria-label="Message Manager"]')).not.toBeNull());
+    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('manager'));
+    connection.managerRoot = null;
+    connection.ready = false;
   });
 
   it('shows the full mobile queue on Home without a current session or lock', async () => {

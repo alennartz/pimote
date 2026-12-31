@@ -93,7 +93,7 @@ function respond(request: TaskRequest): TaskResult {
     case 'list':
       return { tasks: tasks.filter((row) => row.primary === request.primary && (!request.id || row.id === request.id)) };
     case 'choices': {
-      const choice: TaskChoice = { name: 'stack', source: primary, persona: false, branches: ['main', 'next'], defaultBranch: 'main', inherited: 'main', sharing: [] };
+      const choice: TaskChoice = { name: 'stack', source: primary, agent: false, branches: ['main', 'next'], defaultBranch: 'main', inherited: 'main', sharing: [] };
       return { choices: [choice, { ...choice, name: 'one', source: '/w/one' }] };
     }
     case 'archive_review':

@@ -1,6 +1,7 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { on, once } from 'node:events';
+import { createServer } from 'node:http';
 import { mkdir, mkdtemp, readFile, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -25,6 +26,7 @@ import { originOf, qualifyId, qualifyPath } from './identity.js';
 
 let directory: string;
 let workspace: string;
+let embeddingUrl: string;
 const sockets: Array<WebSocket> = [];
 const stops: Array<() => Promise<void>> = [];
 const eventual = { timeout: 10_000, interval: 100 };
@@ -57,9 +59,11 @@ async function launch(name: NodeName, config: FederationConfig, port = 0) {
   const state = join(home, '.local', 'state', 'pimote');
   await mkdir(state, { recursive: true });
   await writeFile(join(state, 'federation-id'), ids[name]);
+  await writeFile(join(configDir, 'embedding-key'), 'fixture');
+  const agents = { embedding: { model: 'openai:fixture', dimensions: 3, apiKeyFile: 'embedding-key', baseUrl: embeddingUrl } };
   await writeFile(
     join(configDir, 'config.json'),
-    JSON.stringify({ appName: `Machine ${name}`, roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }),
+    JSON.stringify({ agents, appName: `Machine ${name}`, roots: [join(directory, 'repos')], managerRoot: join(home, 'manager'), updateCheck: false }),
   );
   await writeFile(federation, JSON.stringify({ ...config, retryMs: 100 }));
   const boot = `
@@ -71,7 +75,15 @@ async function launch(name: NodeName, config: FederationConfig, port = 0) {
     await main({ loopback: true, portOverride: ${port} });`;
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', boot], {
     cwd: join(import.meta.dirname, '../..'),
-    env: { PATH: process.env.PATH, HOME: home, PI_OFFLINE: '1', AWS_EC2_METADATA_DISABLED: 'true', TEST_ACCESS_SECRET: 'proxy-secret' },
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      OPENAI_API_KEY: 'fixture',
+      TYPESAFE_API_KEY: 'fixture',
+      PI_OFFLINE: '1',
+      AWS_EC2_METADATA_DISABLED: 'true',
+      TEST_ACCESS_SECRET: 'proxy-secret',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(child, 'close');
@@ -134,7 +146,7 @@ async function connect(server: Server, user: string) {
   }
   async function send<T = unknown>(command: PimoteCommand) {
     const response = await request(command);
-    expect(response, command.type).toMatchObject({ success: true });
+    expect(response, `${command.type}: ${response.error ?? ''}`).toMatchObject({ success: true });
     return response.data as T;
   }
   return {
@@ -167,6 +179,20 @@ async function leafRoute() {
 }
 
 beforeAll(async () => {
+  const embeddings = createServer((_request, response) => {
+    response.setHeader('Content-Type', 'application/json');
+    response.end(JSON.stringify({ data: [{ index: 0, embedding: [1, 0, 0] }] }));
+  });
+  embeddings.listen(0, '127.0.0.1');
+  await once(embeddings, 'listening');
+  const address = embeddings.address();
+  if (!address || typeof address === 'string') {
+    throw new Error('No embedding fixture port');
+  }
+  embeddingUrl = `http://127.0.0.1:${address.port}/v1`;
+  stops.push(async () => {
+    embeddings.close();
+  });
   directory = await mkdtemp(join(await realpath(tmpdir()), 'pimote-diamond-'));
   const cwd = join(directory, 'right', 'manager');
   const sessions = sessionDirFor(cwd, join(directory, 'right', '.pi', 'agent'));
@@ -180,7 +206,7 @@ beforeAll(async () => {
   execFileSync('git', ['init', '-q', workspace]);
   [root, leaf] = await Promise.all([
     launch('root', { peers: [pairing('root', 'left'), pairing('root', 'right')] }),
-    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice' } } }),
+    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice', 'team-member': 'team-member' } } }),
   ]);
   remotePath = qualifyPath(leaf.id, workspace);
   [left, right] = await Promise.all([branch('left'), branch('right')]);
@@ -276,6 +302,25 @@ it('maps a user once at the origin, merges rotation, and routes session events, 
   await client.send({ type: 'close_session', sessionId: local.sessionId });
 }, 40_000);
 
+it('restores a Team only on its host while still sharing that user’s coding queue', async () => {
+  const user = 'team-member';
+  const owner = await connect(leaf, user);
+  const team = await owner.send<{ id: string; workspacePath: string }>({ type: 'save_team', name: 'Platform', members: [], workspaces: [] });
+  const board = await owner.send<OpenSessionResponseData>({ type: 'open_session', sessionId: team.id });
+  await owner.send({ type: 'view_session', sessionId: board.sessionId, workspacePath: team.workspacePath });
+  const returning = await connect(leaf, user);
+  expect(returning.profile()).toMatchObject({ order: [board.sessionId], selectedSessionId: board.sessionId });
+  expect(await returning.rotation()).toMatchObject([{ sessionId: board.sessionId, phase: 'active' }]);
+  const client = await connect(root, user);
+  expect(client.profile()).toMatchObject({ sessions: [], order: [], selectedSessionId: null });
+  const coding = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: workspace });
+  await expect.poll(client.profile, eventual).toMatchObject({ sessions: [{ sessionId: coding.sessionId }], order: [coding.sessionId], selectedSessionId: null });
+  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
+  await returning.send({ type: 'rotation_action', action: { op: 'park', sessionId: board.sessionId, park: { kind: 'manual' } } });
+  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
+  expect(client.events).not.toContainEqual(expect.objectContaining({ type: 'rotation_advance', sourceId: board.sessionId }));
+}, 20_000);
+
 it('keeps a private Manager out of search, membership and live events even with a known public ID or path alias', async () => {
   const [client, owner] = await Promise.all([connect(root, 'private'), connect(right, 'private')]);
   const localRoot = join(directory, 'right', 'manager');
@@ -283,15 +328,17 @@ it('keeps a private Manager out of search, membership and live events even with 
   const alias = join(directory, 'alias');
   await symlink(localRoot, alias);
   const { sessionId } = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: localRoot });
-  await owner.send({ type: 'set_session_name', sessionId, name: 'private manager' });
+  expect(await owner.request({ type: 'set_session_name', sessionId, name: 'private manager' })).toMatchObject({ success: false });
+  expect(await owner.send({ type: 'open_session', workspacePath: alias })).toMatchObject({ sessionId });
   const { remoteManagers } = await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' });
   expect(remoteManagers?.map(({ id }) => id).sort()).toEqual([left.id, leaf.id].sort());
   const savedId = qualifyId(right.id, savedManagerId);
   const query = { type: 'search_launcher', query: 'manager' } as const;
-  expect((await owner.send<SearchLauncherResponseData>(query)).sessions).toContainEqual(expect.objectContaining({ sessionId: savedId }));
+  const ownerHits = (await owner.send<SearchLauncherResponseData>(query)).sessions.filter((hit) => hit.workspacePath === localRoot);
+  expect(ownerHits).toMatchObject([{ sessionId }]);
   const search = await client.send<SearchLauncherResponseData>(query);
   expect(search.workspaces.map(({ path }) => path)).not.toContain(manager);
-  expect(search.sessions).toEqual([]);
+  expect(search.sessions.some((hit) => hit.workspacePath === manager || hit.sessionId === sessionId || hit.sessionId === savedId)).toBe(false);
   expect(await client.rotation()).toEqual([]);
   for (const command of [
     { type: 'open_session', sessionId: savedId },
@@ -300,7 +347,7 @@ it('keeps a private Manager out of search, membership and live events even with 
     { type: 'open_session', workspacePath: qualifyPath(right.id, alias) },
     { type: 'open_session', workspacePath: manager + '/.' },
     { type: 'list_sessions', workspacePath: manager },
-    { type: 'file_get', path: join(manager, 'AGENTS.md') },
+    { type: 'file_get', path: join(manager, 'SOUL.md') },
     { type: 'open_session', sessionId },
     { type: 'open_session', sessionId, workspacePath: qualifyPath(right.id, workspace) },
     { type: 'get_state', sessionId },

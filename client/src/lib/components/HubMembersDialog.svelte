@@ -2,7 +2,7 @@
   import type { WorkspaceInfo, WorkspaceMemberInfo } from '@pimote/shared';
   import { SvelteSet } from 'svelte/reactivity';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
-  import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
+  import WorkspaceNatureIcon, { workspaceIconKind } from './WorkspaceNatureIcon.svelte';
   import MemberPicker from './MemberPicker.svelte';
   import X from '@lucide/svelte/icons/x';
 
@@ -25,11 +25,10 @@
   const worktreeHub = $derived(hub.hub?.representation === 'worktree');
   /** Intro wording follows the hub layout: symlinks describe the shortcut
    *  shape, worktrees name the nested checkouts. */
-  const kind = $derived(hub.nature === 'persona' ? 'team' : 'hub');
   const intro = $derived(
     worktreeHub
-      ? `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of members. Code members use detached worktrees here; persona members use symlinks.`
-      : `${workspaceKindLabels[kind]} basics: a ${kind} is a workspace composed of shortcuts to its members.`,
+      ? 'Hub basics: a hub is a workspace composed of members. Code members use detached worktrees here; Agents use symlinks.'
+      : 'Hub basics: a hub is a workspace composed of shortcuts to its members.',
   );
   /** What a newly added code member becomes in this hub. */
   const addNote = $derived(worktreeHub ? 'Code members join as detached worktrees.' : 'Code members join as symlinks.');
@@ -61,7 +60,7 @@
     try {
       await workspaceStore.addHubMember(hub.path, path);
     } catch (reason) {
-      error = errorMessage(reason, `Failed to add ${kind} member`);
+      error = errorMessage(reason, 'Failed to add hub member');
     } finally {
       addingPaths.delete(path);
     }
@@ -74,7 +73,7 @@
     try {
       await workspaceStore.removeHubMember(hub.path, member.path);
     } catch (reason) {
-      error = errorMessage(reason, `Failed to remove ${kind} member`);
+      error = errorMessage(reason, 'Failed to remove hub member');
     } finally {
       removingPaths.delete(member.path);
     }

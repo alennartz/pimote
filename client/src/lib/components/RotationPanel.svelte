@@ -120,7 +120,7 @@
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
-    <RotationGroups {view} groups={queuePhases} {menu} {dismiss} />
+    <RotationGroups {view} groups={[...queuePhases, 'active']} {menu} {dismiss} />
   {:else if panel?.kind === 'parked'}
     <RotationGroups {view} groups={[panel.kind]} {menu} {dismiss} />
   {:else if target}

@@ -194,7 +194,6 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     );
   }
 
-  /** Row icon variant: repository | hub | persona | team. */
   async function rowIcon(path) {
     await revealWorkspace(path);
     return await evalBrowser(`(() => {

@@ -1,9 +1,11 @@
 <script lang="ts">
   import type { AgentPath } from '@pimote/shared';
   import Archive from '@lucide/svelte/icons/archive';
+  import AtSign from '@lucide/svelte/icons/at-sign';
   import Bot from '@lucide/svelte/icons/bot';
   import Ellipsis from '@lucide/svelte/icons/ellipsis';
   import Lock from '@lucide/svelte/icons/lock';
+  import Users from '@lucide/svelte/icons/users';
   import X from '@lucide/svelte/icons/x';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -76,7 +78,9 @@
     <span class="flex w-full items-center gap-2">
       {#if desktop}
         <span class="mt-0.5 size-4 shrink-0 self-start">
-          {#if entry.session.workspace}
+          {#if entry.session.team}
+            <Users class="size-4 {status.color}" />
+          {:else if entry.session.workspace}
             {@const kind = workspaceIconKind(entry.session.workspace)}
             <span title={`${workspaceKindLabels[kind]} · ${entry.session.workspaceName}`}>
               <WorkspaceNatureIcon {kind} class="size-4 {status.color}" />
@@ -88,6 +92,9 @@
         <span class="block truncate font-medium">{entry.name}</span>
         <span class="text-muted-foreground mt-0.5 block text-xs {!desktop && group === 'parked' ? 'wrap-anywhere' : 'truncate'}">{entry.subtitle}</span>
       </span>
+      {#if entry.row?.mentioned}
+        <span title="Mentioned you"><AtSign class="text-status-reconnecting size-4" /><span class="sr-only">Mentioned you</span></span>
+      {/if}
       {#if entry.row?.locked}<Lock class="text-muted-foreground size-3.5" />{/if}
       {#if entry.row}
         <time

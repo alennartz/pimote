@@ -48,7 +48,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                          | none                             | Voice signalling and interpreter endpoints.                                                                                      |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                          | none                             | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).           |
 | `settingsFiles`                                       | string[]                        | none                             | Extra files in the global Settings catalog.                                                                                      |
-| `personaExtensions`                                   | string[]                        | none                             | Extra Pi extensions for persona and team sessions.                                                                               |
+| `agents`                                              | object                          | none                             | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                       |
 | `updateCheck`                                         | boolean                         | `true`                           | Check npm for newer releases.                                                                                                    |
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                          | generated at startup if missing  | Web push key pair. If either key is missing, Pimote generates both.                                                              |
 | `vapidEmail`                                          | string                          | `pimote@localhost`               | Web push contact email.                                                                                                          |
@@ -66,8 +66,7 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - `managerRoot` is set and is not a non-empty string;
 - `sessionDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
-- `settingsFiles` is not an array of strings;
-- `personaExtensions` is not an array of non-blank path strings.
+- `settingsFiles` is not an array of strings.
 
 A field with the wrong type falls back to its default. Only the cases above fail the write.
 
@@ -86,7 +85,6 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 | `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
 | `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
 | `bufferSize`                                      | Snapshotted per session (new sessions, resets, forks, and subagent hosts).                                     |
-| `personaExtensions`                               | When Pimote creates a session runtime, including when it reopens, resets, or forks a session.                  |
 | `defaultInterpreterModel`                         | Applies when the Voice Interpreter runtime is next created.                                                    |
 | `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new sessions attach it. |
 | `apps`                                            | Gateway changes at once; new sessions attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
@@ -94,26 +92,48 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
 
-### Persona-only Pi extensions
+### Agents
 
-Add paths to `personaExtensions` in the native config:
+Configure `agents` in the server's `config.json` before opening an [Agent](agents.md), including Manager. For local embeddings:
 
 ```json
 {
-  "roots": ["/srv/repos"],
-  "personaExtensions": ["./persona-tools/notes.ts", "~/pi-tools/report.ts"]
+  "agents": {
+    "model": "openai/gpt-6-luna:high",
+    "memoryModel": "openai/gpt-6-luna:high",
+    "decision": "typesafe/jev-latest",
+    "embedding": { "model": "local", "dimensions": 384 }
+  }
 }
 ```
 
-Use absolute paths, `~/` paths, or paths relative to the native config file's directory. Pi loads those paths as extensions for Pimote sessions whose workspace has `kind: persona` in its own `AGENTS.md`. The seeded manager root has this marker. A marker in a parent directory does not qualify.
+These model names are the defaults. Sign in to the providers in Pi or select other available models. `model` controls chat, `memoryModel` controls ingestion, and `dreamModel` defaults to `memoryModel`. Use `provider/model[:thinkingLevel]` for each. `decision` must be a classifier, not a chat model. It evaluates discussion boundaries, tool arguments and results, and recall candidates. The selected services may receive private conversation and tool data. Missing credentials block Agents, not ordinary coding sessions.
 
-This list does not change Pi's normal extension discovery or affect standalone Pi sessions. To keep an extension persona-only, leave it out of Pi's regular settings and auto-discovery locations.
+Choose one server-wide `embedding` configuration:
 
-Load only extensions you trust. They run with Pimote's permissions and can change shared state, such as the model catalog.
+- `{"model":"local","dimensions":384}` installs Granite CPU inference on first use using npm, then downloads weights from Hugging Face. Optional `cacheDir` selects the model cache; `threads` limits inference threads.
+- `{"model":"llama","dimensions":384,"endpointFile":"~/.config/llama-embeddings/endpoint","apiKeyFile":"~/.config/llama-embeddings/api-key"}` uses a llama.cpp service running Granite Small English R2 with CLS pooling. Supply the server root, not its `/v1` path.
+- `{"model":"openai:text-embedding-3-small","dimensions":1536,"baseUrl":"https://api.openai.com/v1","apiKeyFile":"~/keys/embeddings"}` uses an OpenAI-compatible service. Choose its model and output dimension.
+
+Both external options accept either `baseUrl` or `endpointFile`, plus a key file. Pimote sends a test input on initialization and shares one embedder across Agents. Restart after changing it. The two Granite configurations can reuse the same vectors; rankings may differ. A different embedding model requires re-embedding the database first.
+
+Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. These changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+
+Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge the `workspaces` array with any existing settings:
+
+```json
+{
+  "workspaces": ["/srv/repos/api", "/srv/repos/web-*"]
+}
+```
+
+Add `extensions` (JavaScript or TypeScript files), `skills` (files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
+
+Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. For local extras, review the configuration, files and dependencies before adding the canonical path and digest shown in the approval error to `agents.trustedExtras` in the server config. The digest covers settings, **not** the contents of referenced files.
 
 ### Manager root placement
 
-The manager root must not be the home directory or contain it. Pimote seeds a persona `AGENTS.md` there, and pi loads every ancestor `AGENTS.md` into a session, so a manager root above the home directory would steer every pi session on the machine.
+The Manager root must not be the home directory or contain it. Pimote seeds `SOUL.md` there and keeps the Manager out of workspace listings. Existing files are not overwritten.
 
 Pimote refuses to boot in that case. A manager root inside a scan root is legal, because the listing drops its row.
 
@@ -147,7 +167,7 @@ A missing file stays listed. A successful save creates it, including parent dire
 
 Saving writes the file atomically through a temporary file and a rename, and follows a symlink to its target. The server validates only the native config. Other catalog files are written exactly as submitted.
 
-An `AGENTS.md` save invalidates workspace discovery and broadcasts the change.
+Saving a workspace’s `SOUL.md` or `.pimote/agent.json` refreshes discovery and broadcasts the updated workspace row.
 
 ## Extension files
 

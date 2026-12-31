@@ -1,4 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { AgentChat, AgentService } from './agents/runtime.js';
+import { agentSessionId } from './agents/id.js';
 
 const modelRuntimeCreate = vi.hoisted(() => vi.fn(async () => ({ getAvailable: vi.fn(async () => []) })));
 
@@ -552,6 +557,64 @@ describe('PimoteSessionManager — idle reaper', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('keeps the pinned Agent through observers and pending memory work, then unloads without losing its identity', async ({ onTestFinished }) => {
+    const folder = await mkdtemp(join(tmpdir(), 'pimote-session-agent-'));
+    onTestFinished(() => rm(folder, { recursive: true, force: true }));
+    await writeFile(join(folder, 'SOUL.md'), 'Agent');
+    const alias = join(folder, 'alias');
+    await symlink(folder, alias);
+    const id = agentSessionId(folder);
+    const usage = { models: {}, tools: {} };
+    const canUnload = vi.fn(async () => false);
+    const closing = new Set<() => void>();
+    const chat: AgentChat = Object.assign(Object.create(Object.prototype), {
+      folder,
+      id,
+      usage,
+      isStreaming: false,
+      model: { provider: 'test', modelId: 'test' },
+      historyPage: async () => ({ entries: [] }),
+      totalUsage: async () => usage,
+      subscribe: () => () => {},
+      onClose: (callback: () => void) => {
+        closing.add(callback);
+        return () => closing.delete(callback);
+      },
+      canUnload,
+    });
+    const agents: AgentService = Object.assign(Object.create(Object.prototype), {
+      open: async () => chat,
+      unload: async () => {
+        for (const close of closing) {
+          close();
+        }
+      },
+      close: async () => {},
+    });
+    const manager = await PimoteSessionManager.create({ ...createTestConfig(), managerRoot: folder }, createMockPushService(), { agents, agentFolders: async () => [folder] });
+    onTestFinished(() => manager.dispose());
+    await rm(join(folder, 'SOUL.md'));
+    await expect(manager.openSession(alias)).rejects.toThrow(/SOUL.md is missing/);
+    await writeFile(join(folder, 'SOUL.md'), 'Agent');
+    await expect(manager.openSession(alias)).resolves.toBe(id);
+    await expect(manager.openSession(folder, join(folder, 'old.jsonl'))).rejects.toThrow(/pinned conversation/);
+    const detach = manager.agentActivity.observe(id);
+    manager.startIdleCheck(90_000);
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(canUnload).not.toHaveBeenCalled();
+    detach();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(canUnload).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(canUnload).toHaveBeenCalled();
+    expect(manager.getAgent(id)).toBe(chat);
+    canUnload.mockResolvedValue(true);
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(manager.getAgent(id)).toBeUndefined();
+    await expect(manager.resolveAgentFolder(id)).resolves.toBe(folder);
+    await expect(manager.openSession(folder)).resolves.toBe(id);
   });
 
   const changes = ['observer', 'working', 'navigation', 'bash', 'dispatch', 'chat', 'fresh', 'call', 'scheduled', 'extension', 'replacement', 'eligible'];

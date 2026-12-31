@@ -71,17 +71,31 @@ describe('primary hub history', () => {
     expect(await readFile(notes, 'utf8')).toBe('unstaged');
   });
 
-  it('retains the hub after removing its last member and can add a persona again', async () => {
-    const persona = join(root, 'designer');
-    await mkdir(persona);
-    await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\n---\n');
+  it('retains the hub after removing its last member and can add an Agent', async () => {
+    const agent = join(root, 'designer');
+    await mkdir(agent);
+    await writeFile(join(agent, 'SOUL.md'), 'Design.');
     const hub = await create();
     await registry.removeMember(hub, api);
     expect((await registry.listLazy()).find((row) => row.path === hub)?.hub?.representation).toBe('symlink');
-    await registry.addMember(hub, persona);
-    expect(await readlink(join(hub, 'designer'))).toBe(persona);
-    expect(await git(hub, 'show', 'HEAD:AGENTS.md')).toContain('designer (persona)');
+    await registry.addMember(hub, agent);
+    expect(await readlink(join(hub, 'designer'))).toBe(agent);
+    expect(await git(hub, 'show', 'HEAD:AGENTS.md')).toContain('designer (Agent)');
     expect(await git(hub, 'status', '--porcelain')).toBe('');
+  });
+
+  it('removes only the obsolete managed line when a former member is now a code repository', async () => {
+    const hub = await create();
+    const file = join(hub, 'AGENTS.md');
+    const obsolete = '- api (persona): always spin a sub-agent in this workspace to interact with it.';
+    const edited = obsolete + ' Keep this note.';
+    const markdown = (await readFile(file, 'utf8')).replace(/^- api .*$/m, obsolete + '\n' + edited) + obsolete + '\n';
+    await writeFile(file, markdown);
+    await git(hub, 'commit', '-am', 'Existing instructions');
+    await writeFile(join(api, 'AGENTS.md'), '---\nkind: persona\n---\n');
+    await registry.removeMember(hub, api);
+    expect(await readFile(file, 'utf8')).toBe(markdown.replace(obsolete + '\n', ''));
+    expect(await readFile(join(api, 'AGENTS.md'), 'utf8')).toContain('kind: persona');
   });
 
   it.each(generated)('refuses to overwrite or commit user edits to %s before touching links', async (file) => {

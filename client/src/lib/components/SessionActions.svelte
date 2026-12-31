@@ -1,8 +1,10 @@
 <script lang="ts">
-  import { tick } from 'svelte';
+  import { tick, untrack } from 'svelte';
   import { Download, File, Pencil } from '@lucide/svelte';
+  import ParticipantDetails from '#lib/agents/ParticipantDetails.svelte';
   import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
   import { gitLabel } from '#lib/change-history/git-label.js';
+  import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { formatDownloadSize } from '#lib/download-presentation.js';
   import { getRestoreModeLabel } from '#lib/restore-status.js';
   import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
@@ -31,8 +33,17 @@
   const child = $derived(sessionRegistry.viewedSubagentAttachment);
   const session = $derived(selectedPath ? child : root);
   const workspace = $derived(
-    connection.managerLabel(session?.workspacePath) ?? session?.workspace?.name ?? (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
+    connection.managerLabel(session?.workspacePath) ??
+      session?.workspace?.agent?.name ??
+      session?.workspace?.name ??
+      (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
   );
+  $effect(() => {
+    if (!connection.ready || !session?.durable || session.team) return;
+    const id = session.sessionId;
+    untrack(() => void sessionRegistry.sendSurfaceCommand(id, { type: 'get_session_meta' }).catch(() => {}));
+  });
+
   const branch = $derived(gitLabel(session?.gitBranch, session?.gitScope));
   const update = $derived(updateStore.showMarker ? updateStore.status : null);
 
@@ -60,11 +71,12 @@
   const canEditInstructions = $derived(connection.status === 'connected' && !!session?.workspacePath && !session.isRestoring && !session.sessionId.startsWith('pending-'));
 
   async function openWorkspaceInstructions(): Promise<void> {
-    const workspacePath = session?.workspacePath;
-    if (!canEditInstructions || !workspacePath) return;
+    const current = session;
+    if (!canEditInstructions || !current?.workspacePath) return;
     onClose();
     await tick();
-    await fileEditorStore.openWorkspaceInstructions(workspacePath);
+    if (current.durable) await fileEditorStore.openWorkspaceInstructions(current.workspacePath, current.workspace?.agent?.name, true);
+    else await fileEditorStore.openWorkspaceInstructions(current.workspacePath);
   }
 </script>
 
@@ -81,7 +93,7 @@
 {#snippet editInstructions()}
   <button
     type="button"
-    aria-label="Edit workspace AGENTS.md"
+    aria-label="Edit workspace {session?.durable ? 'SOUL.md' : 'AGENTS.md'}"
     class={desktop
       ? 'hover:bg-accent focus-visible:ring-ring flex w-full items-center gap-2.5 rounded-md px-2.5 py-2 font-medium outline-none focus-visible:ring-2 disabled:opacity-50'
       : undefined}
@@ -89,12 +101,12 @@
     onclick={() => void openWorkspaceInstructions()}
   >
     <Pencil class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-    Edit AGENTS.md
+    Edit {session?.durable ? 'SOUL.md' : 'AGENTS.md'}
   </button>
 {/snippet}
 
 <div class="text-foreground divide-border min-h-0 min-w-0 flex-auto divide-y overflow-y-auto overscroll-contain px-[19px] text-sm md:px-4">
-  {#if desktop && session}
+  {#if desktop && session && !session.team}
     <div class="-mx-2.5 py-1.5">{@render editInstructions()}</div>
   {/if}
   {#if panelStore.cards.length || downloads.length}
@@ -119,7 +131,7 @@
     </section>
   {/if}
 
-  {#if !desktop}
+  {#if !desktop && !session?.durable}
     <section aria-labelledby="{id}-settings">
       <h2 id="{id}-settings">Run settings</h2>
       {#if session}
@@ -136,16 +148,19 @@
     </section>
   {/if}
 
+  {#if session && !selectedPath}
+    <ParticipantDetails {onClose} {desktop} />
+  {/if}
   <section aria-labelledby="{id}-details">
     <h2 id="{id}-details">Session details</h2>
     <dl>
-      {#if participants.length}
+      {#if selectedPath && participants.length}
         <div>
           <dt>In this session</dt>
           <dd>{participants.join(' · ')}</dd>
         </div>
       {/if}
-      {#if !desktop && workspace}
+      {#if !desktop && !session?.team && workspace}
         <div>
           <dt>Workspace</dt>
           <dd title={session?.workspacePath}>{workspace}</dd>
@@ -158,9 +173,9 @@
         </div>
       {/if}
     </dl>
-    {#if !desktop && session}
+    {#if !desktop && session && !session.team}
       <div class="quick flex gap-2.5 pt-2.5 pb-3.5">
-        {#if !child && serverCapabilities.voice}
+        {#if !session.durable && !child && serverCapabilities.voice}
           <CallButton sessionId={session.sessionId} variant="pane-row" onAction={onClose} />
         {/if}
         {@render editInstructions()}
@@ -172,11 +187,25 @@
         <dd class={connectionColor}>{connection.phaseLabel}</dd>
       </div>
       {#if session}
-        <div>
-          <dt>Runtime</dt>
-          <dd>{runtime}</dd>
-        </div>
-        {@render identityRow('Session ID', session.sessionId)}
+        {#if !session.team}
+          <div>
+            <dt>Runtime</dt>
+            <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
+          </div>
+        {/if}
+        {#if session.durable && session.model}
+          <div>
+            <dt>Model</dt>
+            <dd>{session.model.provider}/{session.model.id}</dd>
+          </div>
+        {/if}
+        {#if session.durable && session.backgroundCostUsd !== undefined}
+          <div>
+            <dt>Background cost</dt>
+            <dd>{formatCostUsd(session.backgroundCostUsd)}</dd>
+          </div>
+        {/if}
+        {@render identityRow(session.durable ? 'Conversation ID' : 'Session ID', session.sessionId)}
         {#if session.cwd}{@render identityRow('Working directory', session.cwd)}{/if}
         {#if session.sessionFile}{@render identityRow('Session file', session.sessionFile)}{/if}
       {/if}

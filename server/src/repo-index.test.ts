@@ -154,31 +154,31 @@ describe('RepoIndex.list() — workspace-model discovery', () => {
     expect(paths).toContain(member);
   });
 
-  it('excludes personas even when they contain git', async () => {
-    const persona = join(tempDir, 'persona');
-    await initRepo(persona);
-    await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\nname: Ada\ndescription: helper\n---\n\n# Ada\n');
+  it('excludes agents even when they contain git', async () => {
+    const agent = join(tempDir, 'agent');
+    await initRepo(agent);
+    await writeFile(join(agent, 'SOUL.md'), 'Instructions.');
     const code = join(tempDir, 'code');
     await initRepo(code);
 
     const index = makeIndex();
     const paths = (await index.list()).map((r) => r.path);
     expect(paths).toContain(code);
-    expect(paths).not.toContain(persona);
+    expect(paths).not.toContain(agent);
   });
 
-  it('excludes persona targets reached through shortcuts', async () => {
+  it('excludes agent targets reached through shortcuts', async () => {
     const hub = join(tempDir, 'hub');
     await initRepo(hub);
-    const persona = join(externalDir, 'persona');
-    await initRepo(persona);
-    await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\nname: Ada\n---\n');
-    await symlink(persona, join(hub, 'persona-link'));
+    const agent = join(externalDir, 'agent');
+    await initRepo(agent);
+    await writeFile(join(agent, 'SOUL.md'), 'Instructions.');
+    await symlink(agent, join(hub, 'agent-link'));
 
     const index = makeIndex();
     const paths = (await index.list()).map((r) => r.path);
     expect(paths).toContain(hub);
-    expect(paths).not.toContain(persona);
+    expect(paths).not.toContain(agent);
   });
 
   it('lists a newly materialized hub as a repo alongside its members', async () => {
@@ -259,7 +259,7 @@ describe('Workspace creation parents', () => {
     const empty = join(externalDir, 'empty');
     await mkdir(join(code, '.git'), { recursive: true });
     await mkdir(join(nested, 'ada'), { recursive: true });
-    await writeFile(join(nested, 'ada', 'AGENTS.md'), '---\nkind: persona\n---\n');
+    await writeFile(join(nested, 'ada', 'SOUL.md'), 'Instructions.');
     await mkdir(join(manager, '.git'), { recursive: true });
     await mkdir(join(outside, 'project', '.git'), { recursive: true });
     await mkdir(empty);
@@ -431,33 +431,34 @@ describe('RepoIndex.list() — registered sources', () => {
     expect(listed?.name).toBe('repo-a');
   });
 
-  it('excludes an in-tree persona path that only a source lists', async () => {
-    const personaHome = join(tempDir, 'ada');
-    await mkdir(personaHome, { recursive: true });
-    await writeFile(join(personaHome, 'AGENTS.md'), '---\nkind: persona\nname: Ada\n---\nprompt body', 'utf8');
+  it('excludes an in-tree agent path that only a source lists', async () => {
+    const agentHome = join(tempDir, 'ada');
+    await mkdir(agentHome, { recursive: true });
+    await writeFile(join(agentHome, 'SOUL.md'), 'Instructions.');
 
     const index = makeIndex();
     index.registerSource({
       id: 'test-source',
-      list: async () => [{ kind: 'repo', path: personaHome, name: 'ada', branch: null, dirty: false, ahead: 0, behind: 0 }],
+      list: async () => [{ kind: 'repo', path: agentHome, name: 'ada', branch: null, dirty: false, ahead: 0, behind: 0 }],
     });
 
-    expect((await index.list()).map((r) => r.path)).not.toContain(personaHome);
+    expect((await index.list()).map((r) => r.path)).not.toContain(agentHome);
   });
 
-  it('routes persona source entries to listSourcePersonas with their classification and tags', async () => {
-    const personaHome = join(externalDir, 'ada');
-    await mkdir(personaHome, { recursive: true });
-    await writeFile(join(personaHome, 'AGENTS.md'), '---\nkind: persona\nname: Ada\n---\nprompt body', 'utf8');
+  it('routes agent source entries to listSourceAgents with their classification and tags', async () => {
+    const agentHome = join(externalDir, 'ada');
+    await mkdir(join(agentHome, '.pimote'), { recursive: true });
+    await writeFile(join(agentHome, '.pimote', 'agent.json'), JSON.stringify({ name: 'Ada' }));
+    await writeFile(join(agentHome, 'SOUL.md'), 'Instructions.');
 
     const index = makeIndex();
     index.registerSource({
       id: 'test-source',
-      list: async () => [{ kind: 'repo', path: personaHome, name: 'ada', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['voice'] }],
+      list: async () => [{ kind: 'repo', path: agentHome, name: 'ada', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['voice'] }],
     });
 
-    expect((await index.list()).map((r) => r.path)).not.toContain(personaHome);
-    expect(await index.listSourcePersonas()).toEqual([{ path: personaHome, persona: { name: 'Ada' }, tags: ['voice'] }]);
+    expect((await index.list()).map((r) => r.path)).not.toContain(agentHome);
+    expect(await index.listSourceAgents()).toEqual([{ path: agentHome, agent: { name: 'Ada' }, tags: ['voice'] }]);
   });
 
   it('normalizes bare repo shapes without a kind as repo entries', async () => {
@@ -1269,7 +1270,7 @@ describe('RepoIndex — excluded entry paths (post-detection listing exclusion)'
   it('keeps an excluded entry out of list() and tree() while a control index surfaces it', async () => {
     const managerDir = join(tempDir, 'nested', 'manager');
     await mkdir(managerDir, { recursive: true });
-    await writeFile(join(managerDir, 'AGENTS.md'), '---\nkind: persona\nname: manager\ndescription: manager persona\n---\n\nYou are the manager.\n', 'utf8');
+    await writeFile(join(managerDir, 'SOUL.md'), 'Instructions.');
     const repoDir = join(tempDir, 'repo');
     await initRepo(repoDir);
 
@@ -1295,7 +1296,7 @@ describe('RepoIndex — excluded entry paths (post-detection listing exclusion)'
     });
 
     expect((await index.list()).map((entry) => entry.path)).not.toContain(managerDir);
-    expect((await index.listSourcePersonas()).map((entry) => entry.path)).not.toContain(managerDir);
+    expect((await index.listSourceAgents()).map((entry) => entry.path)).not.toContain(managerDir);
   });
 });
 

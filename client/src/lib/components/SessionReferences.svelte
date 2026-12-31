@@ -27,5 +27,5 @@
         title={part.id}
       >
         {part.text}
-      </a>{:else}{part.text}{/if}{/each}
+      </a>{:else if part.mention}<mark class="rounded bg-(--link)/15 text-(--link)" title={part.mention.name}>{part.text}</mark>{:else}{part.text}{/if}{/each}
 </span>

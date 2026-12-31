@@ -68,7 +68,7 @@
         {#if displayPersonaIcon}
           {displayPersonaIcon}
         {:else}
-          <WorkspaceNatureIcon kind="persona" class="size-3" />
+          <WorkspaceNatureIcon kind="agent" class="size-3" />
         {/if}
       </span>
     {:else}

@@ -1,11 +1,14 @@
 import type { AgentSession, ModelRuntime, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
+import { contentText } from '@earendil-works/pi-ai';
 import type { TextContent } from '@earendil-works/pi-ai';
 import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type {
   AutocompleteResponseItem,
   ChatCommand,
   CommandInfo,
+  ConversationDirectory,
+  ConversationMember,
   FullResyncEvent,
   PimoteAgentMessage,
   PimoteSessionEvent,
@@ -44,7 +47,8 @@ import { mapTreeNodes } from './session-tree.js';
 import { createPresentationAnnotator } from './presentation-annotator.js';
 import type { PresentationAnnotator } from './presentation-annotator.js';
 import { SessionChat } from './session-chat.js';
-import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, projectChatEntries, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, projectChatEntries, recentConversation, stagedChatPosts, userMessageForPost } from './session-chat-posts.js';
+import type { ConversationLine } from './session-chat-posts.js';
 import { SessionChatPresence } from './session-chat-presence.js';
 import { PromptAdmission, promptInputBytes } from './session-prompt-admission.js';
 
@@ -141,6 +145,8 @@ export type SessionSurfaceKind = 'root' | 'child';
 export interface SessionSurfaceCallerContext {
   clientId?: string;
   username?: string;
+  chatAuthor?: ConversationMember;
+  chatRequestId?: string;
   isAttached?: () => boolean;
   promptWireBytes?: number;
   archiving?: boolean;
@@ -241,6 +247,8 @@ export interface SessionSurfaceOptions {
   capabilities?: SessionSurfaceCapabilities;
   interaction?: SessionInteractionState;
   connectedUsers?: () => ReadonlyArray<string>;
+  onBeforePrompt?: () => Promise<void>;
+  onCodingReply?: (message: string, id: string) => void;
   rotationDispatch?: (users: ReadonlyArray<string>, archiveAfterReply?: boolean) => void;
   doneRevision?: () => string | undefined;
   rotationPending?: (pending: boolean) => void;
@@ -277,6 +285,9 @@ export interface SessionSurface {
   readonly isBashDispatching: boolean;
   readonly hasUncommittedChat: boolean;
   refreshChatPresence(): void;
+  setConversationDirectory(directory: ConversationDirectory): void;
+  recentConversation(): Array<ConversationLine>;
+  appendContext(text: string, author: ConversationMember, requestId: string, wake?: boolean): Promise<void>;
   /** Subscribe to native Pi events and sync queue state without building a snapshot. */
   ensureInitialized(): Promise<void>;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
@@ -757,6 +768,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     options.kind === 'root' && typeof manager?.getBranch === 'function' && appendCustomEntry && recall && nativeQueueIds && native.clearQueuedUserMessages
       ? new SessionChat({
           connectedUsers: options.connectedUsers ?? (() => []),
+          hasGuests: () => chatPresence?.hasGuests ?? false,
           rotationDispatch: options.rotationDispatch,
           doneRevision: options.doneRevision,
           rotationPending: options.rotationPending,
@@ -768,16 +780,18 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
           markHandled: (id) => {
             appendCustomEntry(CHAT_POST_HANDLED, id, { persist: true });
           },
-          start: (starter, nextTurnMessages, onStarted) =>
-            dispatchPrompt(
-              native,
-              starter.message.trimStart().startsWith('/') ? starter.message.trimStart() : starter.message,
-              { images: starter.images, submission: starter.submission, nextTurnMessages },
-              onStarted,
-            ),
+          start: (starter, nextTurnMessages, onStarted) => {
+            const prompt: PromptOptions = { images: starter.images, submission: starter.submission, nextTurnMessages };
+            if (starter.author) {
+              prompt.expandPromptTemplates = false;
+              prompt.source = 'extension';
+            }
+            const text = !starter.author && starter.message.trimStart().startsWith('/') ? starter.message.trimStart() : starter.message;
+            return dispatchPrompt(native, text, prompt, onStarted);
+          },
           nextTurnMessage: (post) => {
             const text = post.message.trimStart();
-            if (post.delivery !== 'nextTurn' && text.startsWith('/')) {
+            if (!post.author && post.delivery !== 'nextTurn' && text.startsWith('/')) {
               const name = text.slice(1).split(/\s+/, 1)[0];
               const command = getSessionCommands(native).find((entry) => entry.name === name);
               if (command?.source === 'prompt' || command?.source === 'skill') {
@@ -797,7 +811,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         })
       : undefined;
 
-  const chatPresence =
+  const chatPresence: SessionChatPresence | undefined =
     chat && native.setUserMessageAuthors && appendCustomEntry
       ? new SessionChatPresence(manager.getEntries(), native.messages, (mode) => appendCustomEntry(CHAT_SHARED, mode), native.setUserMessageAuthors.bind(native))
       : undefined;
@@ -808,6 +822,23 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   }
   refreshChatPresence();
+
+  async function appendContext(message: string, author: ConversationMember, requestId: string, wake = false): Promise<void> {
+    if (!chat || author.kind === 'coding') {
+      throw new Error('Only human and guest posts can be added to a root chat');
+    }
+    await admit(async () => {
+      if (wake) {
+        await options.onBeforePrompt?.();
+        assertOpen();
+      }
+      await chat.submit(
+        { type: 'submit_chat_message', delivery: wake ? 'followUp' : 'nextTurn', message },
+        { username: author.kind === 'human' ? author.id : author.handle, author, requestId },
+        assertOpen,
+      );
+    }, Buffer.byteLength(message));
+  }
 
   const codemode = new CodemodeCalls(
     (toolCallId) => codemodeEntryId(options.session, toolCallId),
@@ -880,6 +911,19 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         (entry?.type === 'custom_message' && source.message.role === 'custom' && entry.content === source.message.content)
       ) {
         event = { ...event, message: { ...event.message, entryId: entry.id } };
+        if (
+          options.onCodingReply &&
+          source.message.role === 'assistant' &&
+          source.message.stopReason === 'stop' &&
+          !source.message.content.some((block) => block.type === 'toolCall')
+        ) {
+          const text = contentText(source.message.content);
+          if (text.trim()) {
+            void Promise.resolve()
+              .then(() => options.onCodingReply?.(text, entry.id))
+              .catch((error: unknown) => console.error('[SessionSurface] Could not route assistant reply:', error));
+          }
+        }
       }
     }
     if (!annotator) {
@@ -1244,6 +1288,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
       return admit(async () => {
         const images = await resolveImageInputs(input.images);
+        await options.onBeforePrompt?.();
         assertOpen();
         assertCurrentView();
         ensurePrompt();
@@ -1298,7 +1343,12 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       return admit(async () => {
         assertAttached();
         const before = participation ? session.sessionManager.getLeafId() : null;
-        const entryId = (await chat.submit(command, { username, clientId: caller?.clientId }, assertAttached)) ?? before;
+        if (command.delivery !== 'nextTurn') {
+          await options.onBeforePrompt?.();
+          assertOpen();
+        }
+        const sender = { username, clientId: caller?.clientId, author: caller?.chatAuthor, requestId: caller?.chatRequestId };
+        const entryId = (await chat.submit(command, sender, assertAttached)) ?? before;
         if (participation && entryId) {
           await participation.participate(session, entryId);
         }
@@ -1692,6 +1742,11 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     refreshSettings,
     refreshMeta: scheduleMetaUpdate,
     refreshChatPresence,
+    setConversationDirectory(directory) {
+      chatPresence?.setConversationDirectory(directory);
+    },
+    recentConversation: () => recentConversation(manager.getBranch()),
+    appendContext,
     get hasUncommittedChat() {
       return chat?.blocksReap ?? false;
     },

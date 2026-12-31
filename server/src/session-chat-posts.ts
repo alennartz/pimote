@@ -1,6 +1,7 @@
+import { contentText } from '@earendil-works/pi-ai';
 import type { ImageContent } from '@earendil-works/pi-ai';
 import type { NextTurnUserMessage, SessionEntry, UserMessageSubmission } from '@earendil-works/pi-coding-agent';
-import type { ChatDelivery } from '../../shared/dist/index.js';
+import type { ChatDelivery, ConversationMember } from '../../shared/dist/index.js';
 
 export const CHAT_POST = 'pimote:chat-post';
 export const CHAT_POST_HANDLED = 'pimote:chat-post-handled';
@@ -9,6 +10,8 @@ export const CHAT_SHARED = 'pimote:shared-chat';
 
 export interface ChatPost {
   submission: UserMessageSubmission;
+  /** Directed conversation posts provide context, not pending work for Pi. */
+  author?: ConversationMember;
   shared?: boolean;
   message: string;
   delivery: ChatDelivery;
@@ -30,6 +33,24 @@ function isImage(value: unknown): value is ImageContent {
     'data' in value &&
     typeof value.data === 'string'
   );
+}
+
+function postAuthor(value: unknown): ConversationMember | undefined {
+  if (
+    !value ||
+    typeof value !== 'object' ||
+    !('kind' in value) ||
+    (value.kind !== 'agent' && value.kind !== 'human') ||
+    !('id' in value) ||
+    typeof value.id !== 'string' ||
+    !('handle' in value) ||
+    typeof value.handle !== 'string' ||
+    !('name' in value) ||
+    typeof value.name !== 'string'
+  ) {
+    return;
+  }
+  return { kind: value.kind, id: value.id, handle: value.handle, name: value.name };
 }
 
 export function readChatPost(entry: CustomEntry): ChatPost | undefined {
@@ -62,13 +83,14 @@ export function readChatPost(entry: CustomEntry): ChatPost | undefined {
   }
   const images = 'images' in data && Array.isArray(data.images) && data.images.every(isImage) ? data.images : undefined;
   const shared = 'shared' in data && typeof data.shared === 'boolean' ? data.shared : undefined;
-  return { submission: { id: submission.id, username: submission.username }, shared, message, delivery, timestamp, images };
+  const author = 'author' in data ? postAuthor(data.author) : undefined;
+  return { submission: { id: submission.id, username: submission.username }, author, shared, message, delivery, timestamp, images };
 }
 
-export function userMessageForPost(post: ChatPost): NextTurnUserMessage {
+export function userMessageForPost(post: ChatPost): NextTurnUserMessage & { author?: ConversationMember } {
   const { message, images, submission, timestamp } = post;
   const content = images?.length ? [{ type: 'text' as const, text: message }, ...images] : message;
-  return { role: 'user', content, timestamp, submission };
+  return { role: 'user', content, timestamp, submission, author: post.author };
 }
 
 export function rewoundPostIds(branch: ReadonlyArray<SessionEntry>): Set<string> {
@@ -104,6 +126,36 @@ function chatBranch(branch: ReadonlyArray<SessionEntry>) {
 export function stagedChatPosts(branch: ReadonlyArray<SessionEntry>): Array<ChatPost> {
   const { posts, received, handled } = chatBranch(branch);
   return [...posts.values()].flatMap(({ post }) => (received.has(post.submission.id) || handled.has(post.submission.id) ? [] : [post]));
+}
+
+export interface ConversationLine {
+  id: string;
+  author: string;
+  message: string;
+}
+
+/** Use the original post's position and cursor even after Pi consumes it. */
+export function recentConversation(branch: ReadonlyArray<SessionEntry>): Array<ConversationLine> {
+  const { posts } = chatBranch(branch);
+  const lines: Array<ConversationLine> = [];
+  for (let index = branch.length - 1; index >= 0 && lines.length < 50; index--) {
+    const entry = branch[index];
+    if (entry.type === 'custom') {
+      const post = readChatPost(entry);
+      if (post && posts.has(post.submission.id)) {
+        lines.push({ id: post.submission.id, author: post.author?.handle ?? post.submission.username, message: post.message });
+      }
+    } else if (entry.type === 'message' && (entry.message.role === 'user' || entry.message.role === 'assistant')) {
+      if (entry.submission && posts.has(entry.submission.id)) {
+        continue;
+      }
+      const message = contentText(entry.message.content);
+      if (message.trim()) {
+        lines.push({ id: entry.id, author: entry.message.role === 'assistant' ? 'coding' : (entry.submission?.username ?? 'user'), message });
+      }
+    }
+  }
+  return lines.reverse();
 }
 
 function displayEntry(entry: CustomEntry | UserEntry, post: ChatPost, id = entry.id): UserEntry {

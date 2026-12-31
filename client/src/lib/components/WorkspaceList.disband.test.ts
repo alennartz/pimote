@@ -156,18 +156,6 @@ afterEach(async () => {
 });
 
 describe('row context menu — guarded worktree disband', () => {
-  it('names the team when disbanding a team with nested worktrees', async () => {
-    workspaceStore.workspaces = [{ ...worktreeHub, nature: 'persona', persona: { name: 'Design' } }];
-    destroy = render();
-    await tick();
-    expect(target.textContent).toContain('worktree team');
-    openMenu('Design');
-    await tick();
-    requireMenuItem('Disband worktree team…').click();
-    await tick();
-    expect(dialog().textContent).toContain('team directory');
-  });
-
   it('does not offer disband on symlink hubs', async () => {
     workspaceStore.workspaces = [symlinkHub];
     destroy = render();

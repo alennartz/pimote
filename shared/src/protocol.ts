@@ -1,3 +1,4 @@
+import type { ConversationMember, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
@@ -10,7 +11,7 @@ import type {
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
 import type { Card as SdkCard } from '@pimote/sdk/panels';
-import type { RepoInfo as SdkRepoInfo } from '@pimote/sdk/workspaces';
+import type { AgentInfo, WorkspaceNature, RepoInfo as SdkRepoInfo } from '@pimote/sdk/workspaces';
 import type { ThemeCatalogSnapshot } from './themes.js';
 import type { TaskRequest } from './task-workspaces.js';
 
@@ -66,6 +67,7 @@ export type {
 export type { BodySection, BodySectionStyle, CardColor } from '@pimote/sdk/panels';
 export type { QuestionTranscript } from '@pimote/sdk';
 
+export type { AgentInfo, WorkspaceNature } from '@pimote/sdk/workspaces';
 export type Card = SdkCard;
 
 /** How a hub materializes its code members on disk. */
@@ -86,7 +88,7 @@ export interface WorkspaceMemberInfo {
   path: string;
   /** Basename inside the hub. */
   name: string;
-  nature: 'code' | 'persona';
+  nature: WorkspaceNature;
   /** How this member is materialized inside the hub. */
   representation: HubMemberRepresentation;
   /** Present for code worktree members: the checkout inside the hub. */
@@ -106,8 +108,8 @@ export interface WorkspaceInfo {
   folderPath?: Array<string>;
   /** Basename. */
   name: string;
-  nature: 'code' | 'persona';
-  persona?: { name?: string; description?: string };
+  nature: WorkspaceNature;
+  agent?: AgentInfo;
   /** Number of symlink shortcuts. Hub identity is reported by `hub`. */
   shortcutCount: number;
   favorite: boolean;
@@ -116,7 +118,7 @@ export interface WorkspaceInfo {
   /** True when a source-listed repo/hub is absent on disk. */
   missing: boolean;
   /** Hub fact — present for every discovered or promised hub, including a
-   *  worktree hub with only persona symlinks. */
+   *  worktree hub with only Agent symlinks. */
   hub?: HubInfo;
   /** Code member repos with git facts; derived from hub shape or a source promise. */
   repos?: Array<RepoInfo>;
@@ -125,7 +127,7 @@ export interface WorkspaceInfo {
   members?: Array<WorkspaceMemberInfo>;
   /** This row's own repo facts — copied from the repo index's cache for plain
    *  code rows it knows. Distinct from hub `repos` (the member list with git
-   *  facts). Persona rows and hub rows omit it. */
+   *  facts). Agent rows and hub rows omit it. */
   repo?: RepoInfo;
   /** Own-path user tags — the subset of `tags` that is user-removable. */
   userTags?: Array<string>;
@@ -148,6 +150,7 @@ export interface WorkspaceInfo {
 }
 
 export interface SessionInfo {
+  durable?: true;
   id: string;
   openUsers?: Array<string>;
   name?: string;
@@ -294,6 +297,7 @@ export interface SessionMessageDetails {
 }
 
 export interface PimoteAgentMessage {
+  author?: ConversationMember;
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;
   role: string;
@@ -599,6 +603,8 @@ export interface GetSessionMetaCommand extends CommandBase {
 export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
 
 export interface SessionMeta {
+  team?: true;
+  durable?: true;
   gitBranch: string | null;
   gitScope?: GitScope;
   contextUsage: {
@@ -607,6 +613,8 @@ export interface SessionMeta {
   } | null;
   /** Total USD cost from Pi's complete session statistics. */
   lifetimeCostUsd: number;
+  /** Agent memory and other background work, excluded from the conversation cost. */
+  backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
 }
@@ -905,18 +913,17 @@ export interface CreateWorkspaceCommand extends CommandBase {
   body?: string;
 }
 
-/** Create a persona: mkdir + seeded AGENTS.md (persona marker front
- *  matter with the text body) + memory.md stub. resp: CreatePersonaWorkspaceResponseData */
-export interface CreatePersonaWorkspaceCommand extends CommandBase {
-  type: 'create_persona_workspace';
+/** Create an Agent home with SOUL.md and .pimote/agent.json. resp: CreateAgentWorkspaceResponseData */
+export interface CreateAgentWorkspaceCommand extends CommandBase {
+  type: 'create_agent_workspace';
   /** Parent path from list_workspace_parents. */
   root: string;
   /** Workspace name — no slashes, non-empty */
   name: string;
-  /** Persona description; persona-marker front matter value. */
+  /** Agent description in .pimote/agent.json. */
   description: string;
-  /** Persona prompt body; may be empty — the seeded files are always written. */
-  personaText: string;
+  /** Initial SOUL.md instructions. */
+  prompt: string;
 }
 
 /** Disband a worktree hub: remove its nested worktrees and delete the hub
@@ -979,7 +986,7 @@ export interface LauncherSessionHit {
   workspacePath: string;
   workspaceName: string;
   /** Primary workspace identity; task hits carry taskId instead. */
-  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub'>;
+  workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub' | 'agent'>;
   name?: string;
   firstMessage: string;
   /** Ranking context for empty searches, including the viewer's current or parked session. */
@@ -1038,7 +1045,7 @@ export interface UpdateWorkspaceCommand extends CommandBase {
   removeTags?: Array<string>;
 }
 
-/** Create a hub or team with member symlinks and generated AGENTS.md. resp: CreateHubResponseData */
+/** Create a hub with member symlinks and generated AGENTS.md. resp: CreateHubResponseData */
 export interface CreateHubCommand extends CommandBase {
   type: 'create_hub';
   name: string;
@@ -1048,10 +1055,6 @@ export interface CreateHubCommand extends CommandBase {
   memberPaths: Array<string>;
   /** Seeded as the AGENTS.md body (hub variant); stub even when empty. */
   body?: string;
-  /** Persona-hub variant fields; the variant is marked by `personaText !== undefined`
-   *  (present-but-empty = persona with skipped text step). */
-  description?: string;
-  personaText?: string;
 }
 
 export interface RemoteManager {
@@ -1098,7 +1101,7 @@ export interface DisbandHubResponseData {
   removedWorktreePaths: Array<string>;
 }
 
-export interface CreatePersonaWorkspaceResponseData {
+export interface CreateAgentWorkspaceResponseData {
   workspacePath: string;
 }
 
@@ -1810,6 +1813,9 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 >;
 
 export type PimoteCommand =
+  | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
+  | (CommandBase & { type: 'save_team' } & SaveTeamInput)
+  | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; sessionId: string; query: TranscriptQuery })
   | (CommandBase & { type: 'get_entry_content'; sessionId: string; entryIds: Array<string>; leafId?: string })
   | (CommandBase & { type: 'get_session_browsers'; sessionId: string })
@@ -1833,7 +1839,7 @@ export type PimoteCommand =
   | SearchLauncherCommand
   | ListReposCommand
   | UpdateWorkspaceCommand
-  | CreatePersonaWorkspaceCommand
+  | CreateAgentWorkspaceCommand
   | CreateHubCommand
   | AddHubMemberCommand
   | RemoveHubMemberCommand
@@ -2413,6 +2419,7 @@ export interface EventBatchEvent {
 }
 
 export interface FullResyncEvent {
+  hasOlder?: boolean;
   type: 'full_resync';
   sessionId: string;
   cursor?: number;
@@ -2437,6 +2444,7 @@ export interface FullResyncEvent {
 /** Start of a chunked full transcript resync. Clients emit one ordinary
  *  `full_resync` only after all chunks arrive. */
 export interface FullResyncStartEvent {
+  hasOlder?: boolean;
   type: 'full_resync_start';
   sessionId: string;
   cursor?: number;
@@ -2779,6 +2787,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
+  | { type: 'conversations_changed' }
   | TranscriptSyncEvent
   | RotationEvent
   | PimoteSessionEvent

@@ -67,7 +67,7 @@
         if (!next.length) throw new Error('No checkouts are available for this workspace.');
         overrides = overrides.filter((pick) => {
           const member = next.find((row) => row.name === pick.name);
-          if (!member || member.persona || member.source !== choices.find((row) => row.name === pick.name)?.source) return false;
+          if (!member || member.agent || member.source !== choices.find((row) => row.name === pick.name)?.source) return false;
           return pick.mode === 'shared' ? member !== next[0] : member.inherited !== pick.branch && member.branches.includes(pick.branch);
         });
         choices = next;
@@ -165,8 +165,8 @@
                 {/if}
               {/if}
             </div>
-            {#if member.persona}
-              <span class="persona"><WorkspaceNatureIcon kind="persona" class="size-3.5 shrink-0" />Shared persona</span>
+            {#if member.agent}
+              <span class="agent"><WorkspaceNatureIcon kind="agent" class="size-3.5 shrink-0" />Shared Agent</span>
             {:else}
               <TaskPicker
                 checkout
@@ -262,7 +262,7 @@
   p,
   small,
   details,
-  .persona {
+  .agent {
     color: var(--muted-foreground);
   }
   p {
@@ -304,7 +304,7 @@
     color: var(--checkout-icon);
     font-style: normal;
   }
-  .persona {
+  .agent {
     display: flex;
     align-items: center;
     justify-self: end;
@@ -382,7 +382,7 @@
     .member:has(details) {
       padding-top: 6px;
     }
-    .persona {
+    .agent {
       padding-right: 20px;
     }
     button[type='submit'] {

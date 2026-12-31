@@ -80,7 +80,7 @@
       {@render choice('New session', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
       {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View sessions and details')}
     {:else if hit.kind === 'manager'}
-      {@render choice('New session', MessageSquare, () => onStart(hit.manager.managerRoot), hit.manager.label)}
+      {@render choice('Open conversation', MessageSquare, () => onStart(hit.manager.managerRoot), hit.manager.label)}
       {@render choice('Show Manager sessions', List, () => perform(() => showWorkspaces({ kind: 'search', query: hit.manager.label })))}
     {:else}
       {@const { path, taskCount } = hit.workspace}

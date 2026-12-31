@@ -1,14 +1,14 @@
-# Hubs and teams
+# Hubs
 
-A **hub** is a code [workspace](workspaces.md) with members. You can work in the hub itself as well as in each member. A **team** combines members with a persona's prompt and `memory.md`. A team has no task workspaces.
+A **hub** is a code [workspace](workspaces.md) with members. You can work in the hub itself as well as in each member.
 
-For a change spanning an API and its web client, put both repositories in a hub so one session can work across them. If you also want standing instructions and shared notes for that group, choose a team instead. Choose a hub if you'll need isolated [tasks](tasks.md).
+For a change spanning an API and its web client, put both repositories in a hub so one session can work across them. To bring people and Agents together on a shared board, create a [Team](agents.md) instead.
 
 ## Create a hub
 
-Use `pimote_create_workspace` with `kind: "hub"` or `kind: "team"`. Choose member paths from `pimote_find_workspaces`. They must have unique basenames, must not collide with generated files, and must neither contain nor live inside the hub. See [Creation recipes](recipes.md).
+Use `pimote_create_workspace` with `kind: "hub"`. Choose member paths from `pimote_find_workspaces`. They must have unique basenames, must not collide with generated files, and must neither contain nor live inside the hub. See [Creation recipes](recipes.md).
 
-Primary hubs and teams share all members through symlinks. Editing a file through a link edits the original. For isolated work, create a [task workspace](tasks.md) under a hub instead.
+Primary hubs share all members through symlinks. Editing a file through a link edits the original. For isolated work, create a [task workspace](tasks.md) under a hub instead.
 
 ```text
 /srv/repos/
@@ -50,7 +50,7 @@ Removal leaves edited lines alone. If the markers are gone, adding a member appe
 
 ## Legacy worktree hubs
 
-Older hubs and teams may still use nested worktrees. These workspaces are not tasks and cannot be used as task sources. Each repository member is a nested detached worktree starting at its source `HEAD`; personas remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
+Older hubs may still use nested worktrees. These workspaces are not tasks and cannot be used as task sources. Each repository member is a nested detached worktree starting at its source `HEAD`; Agent homes remain symlinks. The hub's `.gitignore` excludes the member names and the untracked `.pimote-hub.json` marker, `{"memberRepresentation":"worktree"}`. This marker keeps the layout even when the last worktree leaves. A verified nested Git worktree also identifies the layout, but does not by itself authorize disbanding.
 
 A member's `path` identifies its source; `worktreePath` is the nested checkout. Git facts describe that checkout. Membership and inherited tags use the source identity.
 
@@ -70,7 +70,7 @@ Before removal, Pimote checks:
 
 1. **Use.** It closes idle sessions without observers in the hub and its checkouts. A remaining active session or external Pi process blocks disband.
 2. **Content.** Every child must be generated content, a member symlink, or a verified checkout.
-3. **Generated files.** `AGENTS.md`, `.gitignore`, `memory.md`, `.pimote-hub.json`, and `.git` must keep their expected types and contents, including a seeded line for each member. Pimote checks generated content even when Git ignores it.
+3. **Generated files.** `AGENTS.md`, `.gitignore`, `.pimote-hub.json`, and `.git` must keep their expected types and contents, including a seeded line for each member. Pimote checks generated content even when Git ignores it.
 4. **Git state.** The hub and all checkouts must be clean. Every detached `HEAD` must be reachable from a local or remote-tracking branch.
 
-A failed check leaves the hub on disk but can close idle sessions. A later removal failure can leave some worktrees already removed. Inspect the hub before retrying. Success returns `removedWorktreePaths`; persona targets survive.
+A failed check leaves the hub on disk but can close idle sessions. A later removal failure can leave some worktrees already removed. Inspect the hub before retrying. Success returns `removedWorktreePaths`; symlink targets survive.

@@ -36,7 +36,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/workspaces.md',
-    purpose: 'Search the workspace tree, ask Manager, find missing workspaces, set scan roots, organize shortcuts and tags.',
+    purpose: 'Search workspaces, ask Manager, configure roots, shortcuts and tags.',
   },
   {
     path: 'docs/shipped/tasks.md',
@@ -44,15 +44,19 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/hubs.md',
-    purpose: 'Group repositories in hubs or teams, change members, disband worktree hubs.',
+    purpose: 'Group repositories, edit hubs or disband worktree hubs.',
+  },
+  {
+    path: 'docs/shipped/agents.md',
+    purpose: 'Agents, Team membership, mentions, workspace affinity and guest context.',
   },
   {
     path: 'docs/shipped/sessions.md',
-    purpose: 'Start, fork, archive or resume sessions; auto-advance, lock, park, review changes, share a browser or chat, catch up, team boards, push alerts and interrupted runs.',
+    purpose: 'Session lifecycle, queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
   },
   {
     path: 'docs/shipped/recipes.md',
-    purpose: 'Read before creating or restructuring repositories, hubs, personas, or teams.',
+    purpose: 'Read before creating repositories, hubs or Agent homes.',
   },
   {
     path: 'docs/shipped/settings.md',

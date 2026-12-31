@@ -9,9 +9,9 @@ function previewCall(block: Partial<Extract<PimoteMessageContent, { type: 'tool_
 }
 
 /** Project before replay byte accounting, without changing the shared event buffer. */
-export function transcriptEvent(event: PimoteSessionEvent, history: SessionSurface['history']): PimoteSessionEvent;
-export function transcriptEvent(event: PimoteEvent, history: SessionSurface['history']): PimoteEvent;
-export function transcriptEvent(event: PimoteEvent, history: SessionSurface['history']): PimoteEvent {
+export function transcriptEvent(event: PimoteSessionEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteSessionEvent;
+export function transcriptEvent(event: PimoteEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteEvent;
+export function transcriptEvent(event: PimoteEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteEvent {
   switch (event.type) {
     case 'agent_end':
       return { ...event, messageEntryIds: undefined };

@@ -1,0 +1,205 @@
+import { randomUUID } from 'node:crypto';
+import { homedir } from 'node:os';
+import { basename, matchesGlob } from 'node:path';
+import { isTeamSessionId } from '../../../shared/dist/index.js';
+import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
+import { readAgentConfig, workspacePatterns, writeAgentWorkspaces } from '../agents/config.js';
+import { agentSessionId, isAgentSessionId } from '../agents/id.js';
+import { mapWithConcurrency } from '../concurrency.js';
+import { expandHomePath } from '../config.js';
+import { ConversationRecords } from './records.js';
+
+type Workspace = Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'agent'>;
+type DirectoryOptions = {
+  stateDir: string;
+  managerRoot: string;
+  workspaces: () => Promise<ReadonlyArray<Workspace>>;
+  users: () => ReadonlyArray<string>;
+  primary: (path: string) => string;
+};
+
+function handles(reserved: Array<string> = []) {
+  const taken = new Set(['coding', ...reserved]);
+  return (name: string) => {
+    const stem =
+      name
+        .toLowerCase()
+        .replaceAll(/[^\p{L}\p{N}_.-]+/gu, '-')
+        .replaceAll(/\.{2,}/g, '.')
+        .replaceAll(/^[.-]+|[.-]+$/g, '') || 'member';
+    let handle = stem;
+    for (let suffix = 2; taken.has(handle); suffix++) {
+      handle = `${stem}-${suffix}`;
+    }
+    taken.add(handle);
+    return handle;
+  };
+}
+
+function matches(primary: string, globs: Array<string> = []): boolean {
+  return globs.some((glob) => matchesGlob(primary, expandHomePath(glob, homedir())));
+}
+
+function rosterMember(members: Array<ConversationMember>, requested: ConversationMember): ConversationMember {
+  const member = members.find((candidate) => candidate.id === requested?.id && candidate.kind === requested.kind);
+  if (!member) {
+    throw new Error('Unknown Team member.');
+  }
+  return member;
+}
+
+type PostListener = (teamId: string, post: TeamPost) => void;
+
+export class ConversationDirectoryStore extends ConversationRecords {
+  private readonly listeners = new Set<PostListener>();
+
+  constructor(private readonly options: DirectoryOptions) {
+    super(options.stateDir);
+  }
+
+  private async folders(): Promise<Array<Workspace>> {
+    const { managerRoot } = this.options;
+    const rows = (await this.options.workspaces()).filter((row) => row.nature === 'agent' && row.path !== managerRoot);
+    rows.sort((a, b) => a.path.localeCompare(b.path));
+    return [{ path: managerRoot, name: 'Manager', nature: 'agent' }, ...rows];
+  }
+
+  private async people(user: string) {
+    const folders = await this.folders();
+    const settings = await mapWithConcurrency(folders, 8, (row) => readAgentConfig(row.path).catch(() => undefined));
+    const handle = handles();
+    const agents: Array<ConversationMember> = folders.map((row, index) => {
+      const local = settings[index];
+      const name = row.path === this.options.managerRoot ? 'Manager' : local?.name?.trim() || row.agent?.name?.trim() || row.name || basename(row.path);
+      return {
+        kind: 'agent',
+        id: agentSessionId(row.path),
+        name,
+        handle: handle(name),
+        workspacePath: row.path,
+        description: local?.description ?? row.agent?.description,
+        workspaces: local?.workspaces ?? [],
+      };
+    });
+    const users = [...new Set([...this.options.users(), user])].filter(Boolean).sort();
+    const humans: Array<ConversationMember> = users.map((name) => ({ kind: 'human', id: name, name, handle: handle(name) }));
+    return { agents, humans };
+  }
+
+  async list(user: string, workspacePath?: string, conversationId?: string, actingAgentId?: string): Promise<ConversationDirectory> {
+    const { agents, humans } = await this.people(user);
+    const teams = this.teams().filter((team) => team.members.some((member) => member.kind === (actingAgentId ? 'agent' : 'human') && member.id === (actingAgentId ?? user)));
+    const members: Array<ConversationMember> = [];
+    const affinity = new Set<string>();
+    if (conversationId && isTeamSessionId(conversationId)) {
+      const team = teams.find((candidate) => candidate.id === conversationId);
+      if (!team) {
+        throw new Error('Team not found.');
+      }
+      members.push(...team.members);
+    } else {
+      if (conversationId) {
+        const ids = new Set(this.members(conversationId));
+        if (isAgentSessionId(conversationId)) {
+          ids.add(conversationId);
+        } else {
+          members.push({ kind: 'coding', name: 'Coding agent', handle: 'coding', id: conversationId });
+        }
+        members.push(...agents.filter((agent) => ids.has(agent.id)), ...humans.filter((human) => human.id === user));
+      }
+      if (workspacePath) {
+        const primary = this.options.primary(workspacePath);
+        for (const agent of agents) {
+          if (matches(primary, agent.workspaces)) {
+            affinity.add(agent.id);
+          }
+        }
+        for (const team of teams) {
+          if (matches(primary, team.workspaces)) {
+            for (const member of team.members) {
+              if (member.kind === 'agent') {
+                affinity.add(member.id);
+              }
+            }
+          }
+        }
+      }
+    }
+    return { agents, humans, teams, members, affinity: [...affinity] };
+  }
+
+  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+    const agent = (await this.folders()).find((row) => agentSessionId(row.path) === agentId);
+    if (!agent) {
+      throw new Error('Agent not found.');
+    }
+    await writeAgentWorkspaces(agent.path, workspaces);
+  }
+
+  async saveTeam(user: string, input: SaveTeamInput): Promise<TeamInfo> {
+    if (typeof input.name !== 'string' || !input.name.trim() || !Array.isArray(input.members)) {
+      throw new Error('A Team needs a name and a roster.');
+    }
+    const { humans, agents } = await this.people(user);
+    const creator = humans.find((member) => member.id === user);
+    const existing = input.teamId === undefined ? undefined : this.team(input.teamId);
+    if (!creator || (input.teamId !== undefined && !existing?.members.some((member) => member.kind === 'human' && member.id === user))) {
+      throw new Error('Team not found.');
+    }
+    if (input.teamId !== undefined && input.revision !== existing?.revision) {
+      throw new Error('This Team has changed. Reopen the editor to review the latest members and settings.');
+    }
+    const available = [...humans, ...agents];
+    if (existing) {
+      const handle = handles(available.map((member) => member.handle));
+      // A profile may be offline or an Agent missing from the current scan. Only preserve identities already on this Team.
+      for (const member of existing.members) {
+        if (!available.some((candidate) => member.id === candidate.id && member.kind === candidate.kind)) {
+          available.push({ ...member, handle: handle(member.handle) });
+        }
+      }
+    }
+    const members = [...new Set([creator, ...input.members.map((member) => rosterMember(available, member))])];
+    const id = existing?.id ?? `team-${randomUUID()}`;
+    const team = {
+      id,
+      revision: (existing?.revision ?? 0) + 1,
+      name: input.name.trim(),
+      workspacePath: id.replace(/^team-/, 'team:'),
+      members,
+      workspaces: workspacePatterns(input.workspaces),
+    };
+    this.putTeam(team);
+    return team;
+  }
+
+  subscribe(listener: PostListener): () => void {
+    this.listeners.add(listener);
+    return () => this.listeners.delete(listener);
+  }
+
+  async post(id: string, author: ConversationMember, message: string, mentions: Array<ConversationMember>, entryId: string = randomUUID()): Promise<TeamPost> {
+    const team = this.team(id);
+    if (!team) {
+      throw new Error('Team not found.');
+    }
+    if (!message.trim()) {
+      throw new Error('A Team post must contain text.');
+    }
+    const post = this.append(id, {
+      id: entryId,
+      timestamp: Date.now(),
+      message,
+      author: rosterMember(team.members, author),
+      mentions: [...new Set(mentions.map((mention) => rosterMember(team.members, mention)))],
+    });
+    for (const listener of this.listeners) {
+      try {
+        listener(id, post);
+      } catch (error) {
+        console.error('[Team] Post listener failed:', error);
+      }
+    }
+    return post;
+  }
+}

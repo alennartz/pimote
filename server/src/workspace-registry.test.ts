@@ -42,11 +42,11 @@ async function initRepo(repoPath: string): Promise<void> {
   await execFileAsync('git', [...gitArgs, 'commit', '--allow-empty', '-m', 'init'], { cwd: repoPath, env });
 }
 
-/** A persona: marker front matter in AGENTS.md. */
-async function makePersona(dirName: string, frontMatter = 'kind: persona\nname: Friendly\ndescription: Greets everyone'): Promise<string> {
+async function makeAgent(dirName: string): Promise<string> {
   const path = join(rootDir, dirName);
-  await mkdir(path, { recursive: true });
-  await writeFile(join(path, 'AGENTS.md'), `---\n${frontMatter}\n---\n\nBody.\n`, 'utf8');
+  await mkdir(join(path, '.pimote'), { recursive: true });
+  await writeFile(join(path, 'SOUL.md'), 'Greet everyone.');
+  await writeFile(join(path, '.pimote', 'agent.json'), JSON.stringify({ name: 'Friendly', description: 'Greets everyone' }));
   return path;
 }
 
@@ -109,18 +109,18 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
     });
   });
 
-  it('lists personas with persona metadata and basename entry names', async () => {
-    const personaPath = await makePersona('persona-one');
-    const workspace = await findRow(makeRegistry(), personaPath);
+  it('lists agents with agent metadata and basename entry names', async () => {
+    const agentPath = await makeAgent('agent-one');
+    const workspace = await findRow(makeRegistry(), agentPath);
 
     expect(workspace).toMatchObject({
-      path: personaPath,
-      name: 'persona-one',
-      nature: 'persona',
-      persona: { name: 'Friendly', description: 'Greets everyone' },
+      path: agentPath,
+      name: 'agent-one',
+      nature: 'agent',
+      agent: { name: 'Friendly', description: 'Greets everyone' },
       shortcutCount: 0,
     });
-    // Personas never carry own repo facts.
+    // Agents never carry own repo facts.
     expect(workspace?.repo).toBeUndefined();
   });
 
@@ -215,22 +215,22 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
 });
 
 describe('WorkspaceRegistry.update()', () => {
-  it('curates code and persona rows and rejects unknown paths', async () => {
-    const personaPath = await makePersona('persona-one');
+  it('curates code and agent rows and rejects unknown paths', async () => {
+    const agentPath = await makeAgent('agent-one');
     const registry = makeRegistry();
 
     await registry.update({ workspacePath: repoA, favorite: true, archived: true });
-    await registry.update({ workspacePath: personaPath, favorite: true, addTags: ['voice'] });
+    await registry.update({ workspacePath: agentPath, favorite: true, addTags: ['voice'] });
 
     const code = await findRow(registry, repoA);
     expect(code?.favorite).toBe(true);
     expect(code?.archived).toBe(true);
     expect(code?.userTags).toBeUndefined();
 
-    const persona = await findRow(registry, personaPath);
-    expect(persona?.favorite).toBe(true);
-    expect(persona?.tags).toEqual(['voice']);
-    expect(persona?.userTags).toEqual(['voice']);
+    const agent = await findRow(registry, agentPath);
+    expect(agent?.favorite).toBe(true);
+    expect(agent?.tags).toEqual(['voice']);
+    expect(agent?.userTags).toEqual(['voice']);
 
     await expect(registry.update({ workspacePath: join(tempDir, 'ghost'), favorite: true })).rejects.toThrow();
   });
@@ -303,31 +303,40 @@ describe('WorkspaceRegistry.update()', () => {
     expect(workspace?.userTags).toEqual(['mine']);
   });
 
-  it('surfaces a source-listed persona outside the scan roots as a persona row', async () => {
-    const personaHome = join(tempDir, 'external-persona');
-    await mkdir(personaHome, { recursive: true });
-    await writeFile(join(personaHome, 'AGENTS.md'), '---\nkind: persona\nname: Ada\ndescription: Builds bridges\n---\n\nBody.\n', 'utf8');
+  it('surfaces a source-listed agent outside the scan roots as an Agent row', async () => {
+    const agentHome = join(tempDir, 'external-agent');
+    await mkdir(join(agentHome, '.pimote'), { recursive: true });
+    await writeFile(join(agentHome, 'SOUL.md'), 'Design.');
+    await writeFile(join(agentHome, '.pimote', 'agent.json'), JSON.stringify({ name: 'Ada', description: 'Builds bridges' }));
 
     const index = makeIndex();
     index.registerSource({
       id: 'src',
-      list: async () => [{ kind: 'repo', path: personaHome, name: 'external-persona', branch: null, dirty: false, ahead: 0, behind: 0, tags: ['from-source'] }],
+      list: async () => [
+        {
+          kind: 'folder',
+          path: tempDir,
+          children: [
+            { kind: 'agent', path: agentHome, tags: ['from-source'] },
+            { kind: 'agent', path: join(tempDir, 'absent') },
+          ],
+        },
+      ],
     });
     const registry = makeRegistry(index);
 
-    // A persona is a workspace of interest wherever it comes from: it is
-    // never a repo, but it is never invisible either.
-    const row = await findRow(registry, personaHome);
+    expect(await findRow(registry, join(tempDir, 'absent'))).toBeUndefined();
+    const row = await findRow(registry, agentHome);
     expect(row).toMatchObject({
-      path: personaHome,
-      name: 'external-persona',
-      nature: 'persona',
-      persona: { name: 'Ada', description: 'Builds bridges' },
+      path: agentHome,
+      name: 'external-agent',
+      nature: 'agent',
+      agent: { name: 'Ada', description: 'Builds bridges' },
       missing: false,
     });
     expect(row?.tags).toEqual(['from-source']);
     // Excluded from the repo view only.
-    expect((await index.list()).map((r) => r.path)).not.toContain(personaHome);
+    expect((await index.list()).map((r) => r.path)).not.toContain(agentHome);
   });
 });
 
@@ -337,6 +346,18 @@ describe('hub rows and path collisions', () => {
     index.registerSource({ id: 'test-source', list: async () => hubs.map((h) => ({ kind: 'hub' as const, ...h })) });
     return index;
   }
+
+  it('recognizes an Agent even when a workspace source promises a hub outside the scan roots', async () => {
+    const path = join(tempDir, 'external-agent');
+    await initRepo(path);
+    await writeFile(join(path, 'SOUL.md'), 'Coordinate.');
+    const registry = makeRegistry(makeIndexWithHubs([{ path, name: 'external-agent', memberPaths: [repoA], tags: ['external'] }]));
+    const agent = await findRow(registry, path);
+    expect(agent).toMatchObject({ nature: 'agent', agent: {}, shortcutCount: 0, tags: ['external'] });
+    expect(agent?.hub).toBeUndefined();
+    expect(agent?.members).toBeUndefined();
+    expect(agent?.repos).toBeUndefined();
+  });
 
   it('source-listed hubs resolve members to git chips or missing placeholders', async () => {
     const memberRepo = join(rootDir, 'member');
@@ -735,15 +756,15 @@ describe('serve-path helpers', () => {
 
 describe('workspace rows — excluded manager-root entry (owner ruling on review finding 10)', () => {
   it('never renders the excluded entry as a row over the production tree wiring', async () => {
-    const managerDir = await makePersona('manager-home');
-    await makePersona('other-persona');
+    const managerDir = await makeAgent('manager-home');
+    await makeAgent('other-agent');
     const index = new RepoIndex([rootDir], { now: () => 0, ttlMs: 1_000_000, statusTtlMs: 1_000_000, excludeEntryPaths: [managerDir] });
     // Production wiring: the registry's tree port is the index's retained tree.
     const registry = new WorkspaceRegistry(index, storeDir, { tree: () => index.tree() });
 
     const paths = (await registry.list()).map((row) => row.path);
 
-    expect(paths).toContain(join(rootDir, 'other-persona'));
+    expect(paths).toContain(join(rootDir, 'other-agent'));
     expect(paths).not.toContain(managerDir);
   });
 });

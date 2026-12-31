@@ -4,14 +4,14 @@ import { lstat, mkdir, readFile, readdir, readlink, rename, realpath, rm, stat, 
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { WorkspaceInfo, WorkspaceMemberInfo, HubMemberRepresentation, RepoInfo } from '../../shared/dist/index.js';
-import { includedWorkspaces, walkWorkspaces } from './workspace-model/index.js';
+import { classifyWorkspace, includedWorkspaces, nodeWorkspaceFs, walkWorkspaces } from './workspace-model/index.js';
 import type { WorkspaceEntry, WorkspaceNature, SparseTree } from './workspace-model/index.js';
 import type { WorkspaceRegistryPort, WorkspaceUpdatePatch, HubActivityPort } from './manager/types.js';
 import type { HubWorktreePort } from './hub-worktrees.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { mapWithConcurrency } from './concurrency.js';
-import { hasAllManagedMemberLines, hubAgentsMarkdown, injectMemberLine, managedMemberNature, removeMemberLine, seededMemberLine } from './hub-agents-md.js';
-import { MEMORY_STUB } from './workspace-seeding.js';
+import { addManagedMember, hasAllManagedMemberLines, hubAgentsMarkdown, managedMemberNature, removeManagedMember } from './hub-agents-md.js';
+
 import { materializeHubWorkspace, worktreeHubIgnore } from './workspace-sources/materialize.js';
 import {
   addMemberIgnore,
@@ -24,7 +24,7 @@ import {
   removeMemberIgnore,
 } from './hub-manifest.js';
 import type { HubSourceEntry } from './workspace-sources/index.js';
-import type { PersonaSourceEntry, RepoIndex, WorkspaceFolderPaths } from './repo-index.js';
+import type { ResolvedAgentSource, RepoIndex, WorkspaceFolderPaths } from './repo-index.js';
 
 export type { WorkspaceUpdatePatch } from './manager/types.js';
 
@@ -41,7 +41,7 @@ interface OverrideEntry {
 
 /** The registry's single JSON document at `<storeDir>/registry.json`: the
  *  curation layer only. Hub ownership is not persisted — shape is the
- *  contract (DR-064): a hub is whatever workspace carries member symlinks. */
+ *  contract (DR-064): a hub is a code workspace with members. */
 interface RegistryDocument {
   version: number;
   overrides: Record<string, OverrideEntry>;
@@ -206,17 +206,17 @@ interface ScanRow {
 
 /**
  * Nature per discovered workspace-model entry — the one owner of the rule.
- * Scan entries decide their own nature; source-listed persona homes outside
- * the scan tree are personas; an undiscovered path has no entry (absent).
+ * Scan entries decide their own nature; source-listed Agent homes outside
+ * the scan tree are Agents; an undiscovered path has no entry (absent).
  */
-function discoveredEntryNatures(scanned: Map<string, ScanRow>, sourcePersonas: Map<string, PersonaSourceEntry>): Map<string, 'code' | 'persona'> {
-  const natures = new Map<string, 'code' | 'persona'>();
+function discoveredEntryNatures(scanned: Map<string, ScanRow>, sourceAgents: Map<string, ResolvedAgentSource>): Map<string, WorkspaceNature> {
+  const natures = new Map<string, WorkspaceNature>();
   for (const [path, row] of scanned) {
     natures.set(path, row.entry.nature);
   }
-  for (const path of sourcePersonas.keys()) {
+  for (const path of sourceAgents.keys()) {
     if (!natures.has(path)) {
-      natures.set(path, 'persona');
+      natures.set(path, 'agent');
     }
   }
   return natures;
@@ -296,13 +296,10 @@ async function knownCanonicalSource(path: string, knownWorkspaces: ReadonlyMap<s
   return canonical;
 }
 
-/** The hub-management gate the row menu shows ("Manage members…") as a
- *  server invariant: a hub is whatever row carries the shape probe's hub
- *  fact — members, a mode marker, or a source promise. Source hubs may
- *  qualify from their promise before materialization; scanned hubs qualify
- *  from their on-disk shape. */
-function isManageableHub(row: WorkspaceInfo): boolean {
-  return row.hub !== undefined;
+/** A marker may have appeared since the listing was cached. Never mutate
+ *  an Agent through a stale code-hub row. */
+async function isManageableHub(row: WorkspaceInfo): Promise<boolean> {
+  return row.nature === 'code' && row.hub !== undefined && (await classifyWorkspace(nodeWorkspaceFs, row.path)).nature === 'code';
 }
 
 /**
@@ -359,7 +356,7 @@ async function resolveKnownWorkspaceNatures(
   tree: SparseTree,
   repos: ReadonlyArray<RepoInfo>,
   sourceHubs: ReadonlyArray<HubSourceEntry>,
-  personas: ReadonlyArray<PersonaSourceEntry>,
+  agents: ReadonlyArray<ResolvedAgentSource>,
   strict = false,
 ): Promise<Map<string, WorkspaceNature>> {
   const candidates = new Map<string, WorkspaceNature>();
@@ -370,9 +367,9 @@ async function resolveKnownWorkspaceNatures(
       unverified.add(path);
     }
   }
-  for (const persona of personas) {
-    if (!candidates.has(persona.path)) {
-      candidates.set(persona.path, 'persona');
+  for (const agent of agents) {
+    if (!candidates.has(agent.path)) {
+      candidates.set(agent.path, 'agent');
     }
   }
   for (const repo of repos) {
@@ -550,7 +547,7 @@ async function probeHubShapes(
   retainEmptyPaths: ReadonlySet<string> = new Set(),
   strict?: StrictHubProbe,
 ): Promise<Map<string, HubShape>> {
-  const pathList = [...paths];
+  const pathList = [...paths].filter((path) => knownWorkspaces.get(path) !== 'agent');
   const results = await mapWithConcurrency(pathList, HUB_WORKSPACE_PROBE_CONCURRENCY, async (path): Promise<[string, HubShape] | null> => {
     const markIncomplete = strict?.paths.has(path) ? strict.markIncomplete : undefined;
     let entries: Array<{ name: string; symlink: boolean; directory: boolean }>;
@@ -591,9 +588,8 @@ async function probeHubShapes(
     };
     const members: Array<HubMember> = [];
     for (const entry of entries) {
-      // AGENTS.md is hub instructions, never a member link. In particular,
-      // do not unlink it if a user stores it as a symlink.
-      if (entry.name === 'AGENTS.md') {
+      // Never unlink workspace instructions or Agent configuration as a member.
+      if (entry.name === 'AGENTS.md' || entry.name === 'SOUL.md' || entry.name === '.pimote') {
         continue;
       }
       if (entry.symlink) {
@@ -605,10 +601,9 @@ async function probeHubShapes(
     }
     // Git-backed recognition runs concurrently across the candidate children:
     // one `git worktree list` each, never a status probe — the listing path
-    // must not block on Git. Skip `.git` and `AGENTS.md` which can never be
-    // nested worktree members.
+    // must not block on Git. Skip reserved workspace files and directories.
     const probed = await mapWithConcurrency(
-      entries.filter((entry) => entry.directory && entry.name !== 'AGENTS.md' && entry.name !== '.git'),
+      entries.filter((entry) => entry.directory && !['AGENTS.md', '.git', 'SOUL.md', '.pimote'].includes(entry.name)),
       HUB_PROBE_CONCURRENCY,
       async (entry): Promise<HubMember | null> => {
         const child = join(path, entry.name);
@@ -718,8 +713,8 @@ interface WorkspaceViewInputs {
   folderPaths: WorkspaceFolderPaths;
   repos: Array<RepoInfo>;
   sourceHubs: Array<HubSourceEntry>;
-  /** Source-listed persona homes (excluded from the repo view, surfaced here). */
-  personas: Array<PersonaSourceEntry>;
+  /** Source-listed Agent homes (excluded from the repo view, surfaced here). */
+  agents: Array<ResolvedAgentSource>;
   /** Paths verified absent on disk; every unlisted path counts as present. */
   absent: ReadonlySet<string>;
   /** Combined hub shapes from the edge probe; probed paths only. */
@@ -728,11 +723,11 @@ interface WorkspaceViewInputs {
 
 /**
  * The merged workspace view: one row per canonical path across the scan's unique
- * entries (code and persona), source-listed repos/hubs, and source-listed
- * persona homes — never derived from repos alone. Pure construction:
+ * entries (code and Agent), source-listed repos/hubs, and source-listed
+ * Agent homes — never derived from repos alone. Pure construction:
  * classification and metadata come from explicit inputs.
  *
- * Hub facts follow the shape (DR-064, revised for worktree members): any row
+ * Hub facts follow the shape (DR-064, revised for worktree members): a code row
  * whose combined shape probe carries members — member symlinks plus
  * Git-verified nested worktrees — or a mode marker gets `members` and `repos`
  * (the code members' git facts), whoever created the hub. Source metadata is
@@ -743,35 +738,36 @@ interface WorkspaceViewInputs {
  *
  * Plain code rows known to the index carry their own repo facts in `repo`,
  * copied from the index cache (no git probe here). Hub rows keep membership in
- * `members` and the code members' git facts in `repos`; persona rows carry
+ * `members` and the code members' git facts in `repos`; Agent rows carry
  * neither repo fact.
  */
 function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
   const scanned = collectScanEntries(input.tree);
   const byPath = new Map(input.repos.map((repo) => [repo.path, repo]));
   const hubs = sourceHubMetadata(input.sourceHubs);
-  const sourcePersonas = new Map(input.personas.map((entry) => [entry.path, entry]));
-  const natures = discoveredEntryNatures(scanned, sourcePersonas);
+  const sourceAgents = new Map(input.agents.map((entry) => [entry.path, entry]));
+  const natures = discoveredEntryNatures(scanned, sourceAgents);
 
   /** Effective tags at a repo path: source-contributed ∪ user. */
   const repoTags = (repoPath: string): Array<string> | undefined => unionTags(byPath.get(repoPath)?.tags, input.doc.overrides[repoPath]?.tags);
 
   const rows: Array<WorkspaceInfo> = [];
-  for (const path of new Set([...scanned.keys(), ...byPath.keys(), ...hubs.keys(), ...sourcePersonas.keys()])) {
+  for (const path of new Set([...scanned.keys(), ...byPath.keys(), ...hubs.keys(), ...sourceAgents.keys()])) {
     const scan = scanned.get(path);
     const repo = byPath.get(path);
-    const hub = hubs.get(path);
-    const sourcePersona = sourcePersonas.get(path);
+    const nature = natures.get(path) ?? 'code';
+    const hub = nature === 'code' ? hubs.get(path) : undefined;
+    const sourceAgent = sourceAgents.get(path);
     const override = input.doc.overrides[path];
     const userTags = override?.tags;
     // Only probed paths carry `members`; the probe skipped absent paths.
-    const shape = input.hubShapes.get(path);
+    const shape = nature === 'code' ? input.hubShapes.get(path) : undefined;
     // Membership: the on-disk shape when probed (symlinks plus verified
     // nested worktrees), else the source promise for not-yet-materialized
     // source hubs.
     const memberPaths = shape ? shape.members.map((member) => member.target) : hub?.memberPaths;
     const isHub = hub !== undefined || shape !== undefined;
-    // `repos` carries git facts for the code members only — persona members
+    // `repos` carries git facts for the code members only — Agent members
     // have none. A code member absent from the index still gets the missing
     // placeholder.
     const memberNature = new Map(shape?.members.map((member) => [member.target, member.nature] as const));
@@ -780,7 +776,7 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     const memberRepos: Array<RepoInfo> | undefined =
       memberPaths !== undefined
         ? memberPaths
-            .filter((memberPath) => (memberNature.get(memberPath) ?? natures.get(memberPath)) !== 'persona')
+            .filter((memberPath) => (memberNature.get(memberPath) ?? natures.get(memberPath)) !== 'agent')
             .map((memberPath) => {
               const knownRepo = byPath.get(memberPath);
               const linkMissing = memberMissing.get(memberPath);
@@ -819,9 +815,8 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     });
     // Hub rows implicitly inherit their members' tags.
     const memberTagUnion = memberRepos ? unionTags(...memberRepos.map((member) => member.tags)) : undefined;
-    const nature = natures.get(path) ?? 'code';
     // Own repo facts for plain code rows: copied from the cached index facts
-    // (effective tags like every other RepoInfo on a row). Personas and hub
+    // (effective tags like every other RepoInfo on a row). Agents and hub
     // rows omit `repo`.
     const ownRepo: RepoInfo | undefined = nature === 'code' && !isHub && repo ? { ...repo, tags: repoTags(path) } : undefined;
     const workspace: WorkspaceInfo = {
@@ -837,10 +832,10 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
       activeSessionCount: 0,
       externalProcessCount: 0,
     };
-    if (scan?.entry.persona) {
-      workspace.persona = scan.entry.persona;
-    } else if (sourcePersona) {
-      workspace.persona = sourcePersona.persona;
+    if (scan?.entry.agent) {
+      workspace.agent = scan.entry.agent;
+    } else if (sourceAgent) {
+      workspace.agent = sourceAgent.agent;
     }
     // A probed shape is authoritative, including an empty filtered one.
     // Fall back to scan/source promises only when unprobed. The count is
@@ -851,7 +846,7 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     workspace.archived = override?.archived ?? false;
     // Effective tags: own user ∪ source-contributed, plus inherited member
     // tags for hubs; userTags is only the removable own-path subset.
-    workspace.tags = (hub ? unionTags(userTags, hub.sourceTags, memberTagUnion) : unionTags(repo?.tags, sourcePersona?.tags, userTags, memberTagUnion)) ?? [];
+    workspace.tags = (hub ? unionTags(userTags, hub.sourceTags, memberTagUnion) : unionTags(repo?.tags, sourceAgent?.tags, userTags, memberTagUnion)) ?? [];
     workspace.missing = !scan && input.absent.has(path);
     // Every discovered or promised hub reports its representation; a
     // promise-only hub has no shape on disk yet and defaults to symlinks.
@@ -921,14 +916,14 @@ interface CachedProbeResult {
 interface ProbeCacheEntry {
   readonly tree: SparseTree;
   readonly sourceHubs: ReadonlyArray<HubSourceEntry>;
-  readonly personas: ReadonlyArray<PersonaSourceEntry>;
+  readonly agents: ReadonlyArray<ResolvedAgentSource>;
   readonly promise: Promise<CachedProbeResult>;
 }
 
 interface StrictKnownCacheEntry {
   readonly tree: SparseTree;
   readonly sourceHubs: ReadonlyArray<HubSourceEntry>;
-  readonly personas: ReadonlyArray<PersonaSourceEntry>;
+  readonly agents: ReadonlyArray<ResolvedAgentSource>;
   readonly promise: Promise<Map<string, WorkspaceNature>>;
 }
 
@@ -954,7 +949,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
 
   /**
    * The merged workspace view: every unique canonical scan entry (code and
-   * persona) plus source-listed repos/hubs, with curation overrides applied.
+   * Agent) plus source-listed repos/hubs, with curation overrides applied.
    * The optional signal is the caller's interruption hook: the caller races
    * the cold discovery walk in the repo index (DR-072) and rejects on abort
    * while the walk completes and fills the cache.
@@ -985,13 +980,13 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       },
     };
     try {
-      const [tree, folderPaths, repos, doc, sourceHubs, personas] = await Promise.all([
+      const [tree, folderPaths, repos, doc, sourceHubs, agents] = await Promise.all([
         this.tree.tree(),
         this.repos.listFolderPaths(),
         this.repos.listLazy(),
         this.document(),
         this.repos.listSourceHubs(),
-        this.repos.listSourcePersonas(),
+        this.repos.listSourceAgents(),
       ]);
       const sourceHubPaths = new Set(sourceHubMetadata(sourceHubs).keys());
       const scanned = collectScanEntries(tree);
@@ -1001,7 +996,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
           retainEmptyPaths.add(path);
         }
       }
-      const knownWorkspaces = await this.cachedStrictKnownWorkspaces(tree, repos, sourceHubs, personas);
+      const knownWorkspaces = await this.cachedStrictKnownWorkspaces(tree, repos, sourceHubs, agents);
       const hubShapes = await probeHubShapes(targetPaths, this.worktrees, knownWorkspaces, retainEmptyPaths, strict);
       if (!state.complete) {
         return { kind: 'unavailable' };
@@ -1010,7 +1005,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         repos,
         [...targetPaths].filter((path) => sourceHubPaths.has(path)),
       );
-      const rows = mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, personas, absent, hubShapes });
+      const rows = mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, agents, absent, hubShapes });
       for (const path of targetPaths) {
         if ((hubShapes.get(path)?.members.length ?? 0) > 0 && !rows.some((row) => row.path === path)) {
           return { kind: 'unavailable' };
@@ -1060,15 +1055,15 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
     this.strictKnownCache = null;
   }
 
-  private cachedProbes(tree: SparseTree, repos: Array<RepoInfo>, sourceHubs: Array<HubSourceEntry>, personas: Array<PersonaSourceEntry>): Promise<CachedProbeResult> {
+  private cachedProbes(tree: SparseTree, repos: Array<RepoInfo>, sourceHubs: Array<HubSourceEntry>, agents: Array<ResolvedAgentSource>): Promise<CachedProbeResult> {
     const existing = this.probeCache;
-    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.personas === personas) {
+    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.agents === agents) {
       return existing.promise;
     }
     const entry: ProbeCacheEntry = {
       tree,
       sourceHubs,
-      personas,
+      agents,
       promise: (async () => {
         const sourceHubPaths = new Set(sourceHubMetadata(sourceHubs).keys());
         const probePaths = new Set(sourceHubPaths);
@@ -1079,7 +1074,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
             retainEmptyPaths.add(path);
           }
         }
-        const [absent, knownWorkspaces] = await Promise.all([resolveAbsentPaths(repos, sourceHubPaths), resolveKnownWorkspaceNatures(tree, repos, sourceHubs, personas, false)]);
+        const [absent, knownWorkspaces] = await Promise.all([resolveAbsentPaths(repos, sourceHubPaths), resolveKnownWorkspaceNatures(tree, repos, sourceHubs, agents, false)]);
         const hubShapes = await probeHubShapes(probePaths, this.worktrees, knownWorkspaces, retainEmptyPaths);
         return { knownWorkspaces, hubShapes, absent };
       })().catch((error: unknown) => {
@@ -1097,17 +1092,17 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
     tree: SparseTree,
     repos: Array<RepoInfo>,
     sourceHubs: Array<HubSourceEntry>,
-    personas: Array<PersonaSourceEntry>,
+    agents: Array<ResolvedAgentSource>,
   ): Promise<Map<string, WorkspaceNature>> {
     const existing = this.strictKnownCache;
-    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.personas === personas) {
+    if (existing && existing.tree === tree && existing.sourceHubs === sourceHubs && existing.agents === agents) {
       return existing.promise;
     }
     const entry: StrictKnownCacheEntry = {
       tree,
       sourceHubs,
-      personas,
-      promise: resolveKnownWorkspaceNatures(tree, repos, sourceHubs, personas, true).catch((error: unknown) => {
+      agents,
+      promise: resolveKnownWorkspaceNatures(tree, repos, sourceHubs, agents, true).catch((error: unknown) => {
         if (this.strictKnownCache === entry) {
           this.strictKnownCache = null;
         }
@@ -1120,14 +1115,9 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
 
   /** The merged view over one workspace tree; pure construction, cached edge probes first. */
   private async viewOver(tree: SparseTree, repos: Array<RepoInfo>): Promise<Array<WorkspaceInfo>> {
-    const [doc, folderPaths, sourceHubs, personas] = await Promise.all([
-      this.document(),
-      this.repos.listFolderPaths(),
-      this.repos.listSourceHubs(),
-      this.repos.listSourcePersonas(),
-    ]);
-    const { absent, hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
-    return mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, personas, absent, hubShapes });
+    const [doc, folderPaths, sourceHubs, agents] = await Promise.all([this.document(), this.repos.listFolderPaths(), this.repos.listSourceHubs(), this.repos.listSourceAgents()]);
+    const { absent, hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, agents);
+    return mergedWorkspaces({ doc, tree, folderPaths, repos, sourceHubs, agents, absent, hubShapes });
   }
 
   /** Apply a curation patch. Unknown workspace paths reject. */
@@ -1166,9 +1156,9 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         if (!tagEdit) {
           return { changedPaths: [patch.workspacePath], removedPaths: [] };
         }
-        const [sourceHubs, tree, repos, personas] = await Promise.all([this.repos.listSourceHubs(), this.tree.tree(), this.repos.listLazy(), this.repos.listSourcePersonas()]);
+        const [sourceHubs, tree, repos, agents] = await Promise.all([this.repos.listSourceHubs(), this.tree.tree(), this.repos.listLazy(), this.repos.listSourceAgents()]);
         const hubs = sourceHubMetadata(sourceHubs);
-        const { hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, personas);
+        const { hubShapes } = await this.cachedProbes(tree, repos, sourceHubs, agents);
         for (const [path, shape] of hubShapes) {
           hubs.set(path, { name: basename(path), memberPaths: shape.members.map((member) => member.target) });
         }
@@ -1179,8 +1169,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
     });
   }
 
-  /** Primary hubs and teams share all members. Only task workspaces isolate checkouts. */
-  async createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string; description?: string; personaText?: string }): Promise<{ path: string }> {
+  /** Primary hubs share all members. Only task workspaces isolate checkouts. */
+  async createHub(input: { name: string; root: string; memberPaths: Array<string>; body?: string }): Promise<{ path: string }> {
     return this.serialized(async () => {
       const { name, root } = input;
       if (!isValidWorkspaceName(name)) {
@@ -1213,11 +1203,8 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         throw new Error(`Directory already exists: ${target}`);
       }
 
-      const agentsMd =
-        input.personaText !== undefined
-          ? hubAgentsMarkdown({ name, members, persona: { description: input.description ?? '', personaText: input.personaText } })
-          : hubAgentsMarkdown({ name, members, body: input.body });
-      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd, input.personaText !== undefined ? MEMORY_STUB : undefined);
+      const agentsMd = hubAgentsMarkdown({ name, members, body: input.body });
+      const canonicalTarget = await materializeHubWorkspace({ kind: 'hub', path: target, name, memberPaths }, agentsMd);
       // No registry receipt (DR-064): the shape on disk is the hub's record.
       // Invalidate here so the next walk — not a persisted list — vouches for
       // the new row, then report the freshly materialized facts directly.
@@ -1247,7 +1234,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       // The same hub-row gate addMember and removeMember apply: an arbitrary
       // path — one the registry does not vouch for as a hub — never qualifies.
       const hub = (await this.listLazy()).find((workspace) => workspace.path === hubPath);
-      if (!hub || !isManageableHub(hub) || (await realpath(hubPath)) !== hubPath) {
+      if (!hub || !(await isManageableHub(hub)) || (await realpath(hubPath)) !== hubPath) {
         throw new Error(`Not a worktree hub: ${hubPath}`);
       }
       await assertUntrackedHubMarker(hubPath);
@@ -1289,7 +1276,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       // let the deletion below destroy their uncommitted work exactly when
       // Git is unhealthy (a moved source repo, a broken gitdir pointer, a
       // timed-out probe).
-      const generated = new Set(['AGENTS.md', '.gitignore', '.pimote-hub.json', 'memory.md', '.git']);
+      const generated = new Set(['AGENTS.md', '.gitignore', '.pimote-hub.json', '.git']);
       const memberNames = new Set(shape.members.map((member) => member.name));
       const memberCheckouts = new Set(worktrees.map((worktree) => resolve(worktree.worktreePath)));
       let children: Array<Dirent>;
@@ -1304,12 +1291,6 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
           const expectedDirectory = child.name === '.git';
           if (expectedDirectory ? !child.isDirectory() : !child.isFile()) {
             throw new Error(`Generated hub entry has the wrong type: ${childPath}; restore it before disbanding the hub.`);
-          }
-          if (child.name === 'memory.md') {
-            const memory = await readTextIfPresent(childPath);
-            if (memory !== MEMORY_STUB) {
-              throw new Error(`Generated persona memory was edited: ${childPath}; restore it before disbanding the hub.`);
-            }
           }
           if (child.name === 'AGENTS.md') {
             const agents = await readTextIfPresent(childPath);
@@ -1354,7 +1335,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       let hubDirty: boolean;
       try {
         const generatedHubPaths = new Set([...generated, ...memberNames]);
-        const baselineGeneratedPaths = new Set(['AGENTS.md', '.gitignore', 'memory.md']);
+        const baselineGeneratedPaths = new Set(['AGENTS.md', '.gitignore']);
         hubDirty = await this.worktrees.isDirty(hubPath, generatedHubPaths, baselineGeneratedPaths);
       } catch {
         throw new Error(`Cannot verify the state of the hub repository: ${hubPath}`);
@@ -1385,7 +1366,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
           await this.worktrees.remove(worktree);
           removedWorktreePaths.push(worktree.worktreePath);
         }
-        // Never follows member symlinks; persona links are unlinked with the
+        // Never follows member symlinks; Agent links are unlinked with the
         // hub directory.
         await rm(hubPath, { recursive: true, force: true });
       } catch (error) {
@@ -1439,7 +1420,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
   /**
    * `memberPath` must be a discovered workspace-model entry (any nature);
    * a duplicate basename is rejected. Adds
-   * the member per the hub representation — persona members always symlink;
+   * the member per the hub representation — Agent members always symlink;
    * code members detach in a worktree hub and symlink otherwise — and
    * injects the member's exact seeded link line into the hub AGENTS.md
    * managed block. A failure after a worktree was created removes it through
@@ -1453,7 +1434,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       if (!hub || hub.missing) {
         throw new Error(`Unknown hub workspace: ${hubPath}`);
       }
-      if (!isManageableHub(hub)) {
+      if (!(await isManageableHub(hub))) {
         throw new Error(`Not a hub workspace: ${hubPath}`);
       }
       if (memberPath === hubPath) {
@@ -1541,7 +1522,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         undo.push(() => unlink(linkPath));
       }
       try {
-        await writeBack(agentsPath, agentsBefore, injectMemberLine(agentsBefore ?? '', seededMemberLine(name, nature)));
+        await writeBack(agentsPath, agentsBefore, addManagedMember(agentsBefore ?? '', name, nature));
         if (ignoreBefore !== null) {
           await writeBack(ignorePath, ignoreBefore, addMemberIgnore(ignoreBefore, name));
         }
@@ -1594,7 +1575,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       if (!hub) {
         throw new Error(`Unknown hub workspace: ${hubPath}`);
       }
-      if (!isManageableHub(hub)) {
+      if (!(await isManageableHub(hub))) {
         throw new Error(`Not a hub workspace: ${hubPath}`);
       }
       // Membership is the same combined shape probe used by views. It
@@ -1641,7 +1622,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
         // never mistaken for member links.
         await unlink(join(hubPath, member.name));
       }
-      // Try both seeded lines — both are exact strings this module's mutator
+      // Try all seeded lines — exact strings this module's mutator
       // may have seeded before the member's nature changed. Cleanup is best
       // effort after the shape mutation: a write failure leaves stale managed
       // text but must not fail a removal whose preconditions passed.
@@ -1650,7 +1631,7 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       try {
         const content = await readTextIfPresent(agentsPath);
         if (content !== null) {
-          const updated = removeMemberLine(removeMemberLine(content, seededMemberLine(name, 'code')), seededMemberLine(name, 'persona'));
+          const updated = removeManagedMember(content, name);
           if (updated !== content) {
             await writeFile(agentsPath, updated, 'utf8');
           }
@@ -1680,18 +1661,19 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
 
   /** Resolve the current workspace-model entries used by membership validation. */
   private async knownWorkspaceNatures(): Promise<Map<string, WorkspaceNature>> {
-    const [tree, repos, sourceHubs, personas] = await Promise.all([this.tree.tree(), this.repos.listLazy(), this.repos.listSourceHubs(), this.repos.listSourcePersonas()]);
-    return resolveKnownWorkspaceNatures(tree, repos, sourceHubs, personas);
+    const [tree, repos, sourceHubs, agents] = await Promise.all([this.tree.tree(), this.repos.listLazy(), this.repos.listSourceHubs(), this.repos.listSourceAgents()]);
+    return resolveKnownWorkspaceNatures(tree, repos, sourceHubs, agents);
   }
 
   /** Canonical path → nature over every discovered workspace-model entry
-   *  (`discoveredEntryNatures`: scan entries plus source personas), plus
+   *  (`discoveredEntryNatures`: scan entries plus source Agents), plus
    *  every index and source-hub path as `code` when neither holds it. The
    *  widened membership rule: hub members are discovered entries (any nature,
    *  on disk or not), never arbitrary filesystem paths. */
-  private async discoveredNatures(): Promise<Map<string, 'code' | 'persona'>> {
-    const sourcePersonas = new Map((await this.repos.listSourcePersonas()).map((entry) => [entry.path, entry]));
-    const natures = discoveredEntryNatures(collectScanEntries(await this.tree.tree()), sourcePersonas);
+  private async discoveredNatures(): Promise<Map<string, WorkspaceNature>> {
+    const sourceAgents = new Map((await this.repos.listSourceAgents()).map((entry) => [entry.path, entry]));
+    const scanned = collectScanEntries(await this.tree.tree());
+    const natures = discoveredEntryNatures(scanned, sourceAgents);
     for (const repo of await this.repos.listLazy()) {
       if (!natures.has(repo.path)) {
         natures.set(repo.path, 'code');

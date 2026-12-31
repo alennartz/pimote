@@ -10,11 +10,11 @@
 //
 // Covers, hard and without an LLM: the manager toolset registers by name
 // (workspace and session tools plus theme tools, including the restored `pimote_disband_hub`; no `*_projects`
-// or retired persona/search/repo/tree names survive),
+// or retired search/repo/tree names survive),
 // pimote_find_workspaces returns complete WorkspaceInfo rows with schema defaults
-// (and the nature filter serves the team view; hub rows carry their member
-// lists), pimote_create_workspace (kind persona) materializes the persona
-// workspace (front matter + memory stub) and publishes it exactly on success
+// (and the nature filter separates code and Agent homes; hub rows carry their member
+// lists), pimote_create_workspace (kind agent) materializes the Agent
+// workspace (SOUL.md + configuration) and publishes it exactly on success
 // (discovery invalidation + workspaces_changed pairing). Legacy worktree hubs
 // are exercised through discovery, representation-aware membership edits
 // via pimote_update_hub_members, and the guarded pimote_disband_hub
@@ -28,7 +28,7 @@
 //
 // Parameterized for reuse: MTMS_ROOT=<dir> uses an existing fixture tree
 // (containing at least two git repos `<root>/alpha`, `<root>/beta` and a
-// persona `<root>/omega`) instead of fabricating one.
+// home for the Agent `<root>/omega`) instead of fabricating one.
 //
 // Inputs: none (fresh os.tmpdir() sandbox unless MTMS_ROOT is set).
 // Outputs: per-check ✓/✗ lines on stdout; non-zero exit on any failure.
@@ -43,6 +43,7 @@ import { join, resolve as pathResolve, basename } from 'node:path';
 import { promisify } from 'node:util';
 import { pathToFileURL } from 'node:url';
 import { seedLegacyWorktreeHub } from '../../../server/test-utils/legacy-worktree-hub.ts';
+import { writeAgent } from '../lib/sandbox.mjs';
 
 const execFile = promisify(execFileCb);
 
@@ -80,13 +81,6 @@ async function gitInit(dir, branch = 'main') {
   await git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'init');
 }
 
-/** Persona: AGENTS.md opening with YAML front matter (`kind: persona`, string `name:`). */
-async function writePersona(dir, name, description) {
-  await mkdir(dir, { recursive: true });
-  const front = ['---', 'kind: persona', `name: ${name}`, `description: ${description}`, '---'].join('\n');
-  await writeFile(join(dir, 'AGENTS.md'), `${front}\nYou are ${name}, a fixture persona.\n`);
-}
-
 /** RepoInfo row for a git repo — the same shape RepoIndex.list() serves. */
 async function repoRow(dir) {
   const git = (...args) => execFile('git', ['-C', dir, ...args]);
@@ -120,7 +114,7 @@ async function main() {
   const guideDir = join(disbandRoot, 'guide');
   await gitInit(codeA);
   await gitInit(codeB);
-  await writePersona(guideDir, 'Guide Persona', 'Fixture persona for the worktree probe');
+  await writeAgent(guideDir, 'Guide Agent', 'Fixture Agent for the worktree probe');
 
   const git = (cwd, ...args) => execFile('git', ['-C', cwd, ...args]);
 
@@ -132,7 +126,7 @@ async function main() {
   if (!process.env.MTMS_ROOT) {
     await gitInit(alpha);
     await gitInit(beta);
-    await writePersona(omega, 'Omega Persona', 'Fixture persona for the toolset probe');
+    await writeAgent(omega, 'Omega Agent', 'Fixture Agent for the toolset probe');
   }
 
   const { scanWorkspaceModel } = await import(dist('workspace-model/index.js'));
@@ -153,7 +147,7 @@ async function main() {
     listLazy: async () => [await repoRow(alpha), await repoRow(beta)],
     listFolderPaths: async () => new Map(),
     listSourceHubs: async () => [],
-    listSourcePersonas: async () => [],
+    listSourceAgents: async () => [],
     runOpenHooks: async () => {},
     invalidateListing: () => invalidations.push(Date.now()),
     // Git facts fill in per served row; the probe stubs the refresh seam.
@@ -276,9 +270,7 @@ async function main() {
   assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === expected.length, 'the fixture exposes the direct workspace and session tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
-    !['pimote_list_projects', 'pimote_project_tree', 'pimote_create_persona', 'pimote_list_personas', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some(
-      (name) => tools.has(name),
-    ),
+    !['pimote_list_projects', 'pimote_project_tree', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some((name) => tools.has(name)),
     'the retired tool names stay gone',
   );
 
@@ -298,77 +290,63 @@ async function main() {
     alphaRow?.favorite === false && alphaRow?.archived === false && alphaRow?.missing === false && Array.isArray(alphaRow?.tags),
     'alpha row carries required defaults (favorite/archived/missing false, tags array)',
   );
-  assert(omegaRow?.nature === 'persona' && omegaRow?.persona?.name === 'Omega Persona', 'omega row: persona nature with marker name');
-  assert(omegaRow?.name === 'omega' && omegaRow?.persona?.description?.includes('Fixture persona'), 'persona row keeps the workspace basename as name; description survives');
+  assert(omegaRow?.nature === 'agent' && omegaRow?.agent?.name === 'Omega Agent', 'omega row: agent nature with display name');
+  assert(omegaRow?.name === 'omega' && omegaRow?.agent?.description?.includes('Fixture Agent'), 'Agent row keeps the workspace basename as name; description survives');
   assert(betaRow?.nature === 'code', 'beta row: code nature');
   assert(westRow?.nature === 'code' && westRow?.shortcutCount === 2, 'west row: code nature with shortcutCount = member count');
   assert(westRow?.repos?.length === 2 && westRow?.repos?.every((r) => typeof r.branch === 'string'), 'west row lists both member repos with branch info');
-  assert(!rows.some((row) => row.name === 'Omega Persona'), 'no row uses the persona name as its workspace name');
+  assert(!rows.some((row) => row.name === 'Omega Agent'), 'no row uses the Agent name as its workspace name');
 
   // The unified sessions view still executes
   section('remaining workspace-view tools execute');
   const sessionsResult = await tools.get('pimote_find_sessions').execute('call-4', {});
   assert(sessionsResult.isError !== true && Array.isArray(sessionsResult.structuredContent?.sessions), 'list_sessions executes against the sessions port');
 
-  // pimote_find_workspaces nature filter: the team view
+  // pimote_find_workspaces nature filter
   section('pimote_find_workspaces nature filter');
-  const personasResult = await tools.get('pimote_find_workspaces').execute('call-5', { nature: 'persona' });
-  assert(personasResult.isError !== true, 'list_workspaces (nature: persona) executes without error');
-  const personaRows = personasResult.structuredContent?.workspaces;
-  assert(Array.isArray(personaRows) && personaRows.every((row) => row.nature === 'persona'), 'every filtered row is a persona');
-  const omegaPersona = personaRows?.find((row) => row.path === omegaC);
-  assert(omegaPersona?.persona?.name === 'Omega Persona', 'omega row carries the marker name');
-  assert(omegaPersona?.persona?.description?.includes('Fixture persona'), 'omega row carries the marker description');
-  assert(!personaRows?.some((row) => row.path === alphaC || row.path === betaC), 'repositories are excluded from the nature-filtered rows');
+  const agentsResult = await tools.get('pimote_find_workspaces').execute('call-5', { nature: 'agent' });
+  assert(agentsResult.isError !== true, 'list_workspaces (nature: agent) executes without error');
+  const agentRows = agentsResult.structuredContent?.workspaces;
+  assert(Array.isArray(agentRows) && agentRows.every((row) => row.nature === 'agent'), 'every filtered row is an Agent');
+  const omegaAgent = agentRows?.find((row) => row.path === omegaC);
+  assert(omegaAgent?.agent?.name === 'Omega Agent', 'omega row carries the display name');
+  assert(omegaAgent?.agent?.description?.includes('Fixture Agent'), 'omega row carries the configured description');
+  assert(!agentRows?.some((row) => row.path === alphaC || row.path === betaC), 'repositories are excluded from the nature-filtered rows');
 
-  // pimote_create_workspace (kind persona): disk effects + publish pairing
+  // pimote_create_workspace (kind agent): disk effects + publish pairing
   if (!process.env.MTMS_ROOT) {
-    section('pimote_create_workspace (kind persona) execution');
+    section('pimote_create_workspace (kind agent) execution');
     const invBefore = invalidations.length;
     const notBefore = notifications.length;
-    const createResult = await tools.get('pimote_create_workspace').execute('call-6', {
-      kind: 'persona',
-      name: 'zeta',
-      parentPath: root,
-      description: 'Created persona',
-      prompt: 'CUSTOM PROMPT MARKER.',
-    });
-    assert(createResult.isError !== true, 'create_workspace (kind persona) executes without error');
+    const input = { kind: 'agent', name: 'zeta', parentPath: root, description: 'Created Agent', prompt: 'CUSTOM PROMPT MARKER.' };
+    const create = tools.get('pimote_create_workspace');
+    const createResult = await create.execute('call-6', input);
+    assert(createResult.isError !== true, 'create_workspace (kind agent) executes without error');
     const zetaC = createResult.structuredContent?.workspacePath;
     assert(zetaC === (await realpath(join(root, 'zeta'))), 'result workspacePath is the canonical new workspace');
-    const zetaAgents = await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8');
-    assert(zetaAgents.includes('kind: persona') && zetaAgents.includes('name: "zeta"'), 'AGENTS.md carries parseable persona front matter');
-    assert(zetaAgents.includes('description: "Created persona"'), 'front matter carries the caller description');
-    assert(zetaAgents.includes('CUSTOM PROMPT MARKER.'), "the caller's prompt folds into the body");
-    assert(zetaAgents.includes('memory.md'), 'body keeps the maintain-memory.md instruction');
-    assert(await exists(join(root, 'zeta', 'memory.md')), 'memory.md stub is created');
+    const config = JSON.parse(await readFile(join(zetaC, '.pimote', 'agent.json'), 'utf8'));
+    assert(config.name === input.name && config.description === input.description, 'Agent configuration carries the name and description');
+    assert((await readFile(join(zetaC, 'SOUL.md'), 'utf8')) === input.prompt, 'SOUL.md preserves the supplied instructions');
     assert(invalidations.length > invBefore, 'creation invalidates workspace-model discovery');
     assert(notifications.length > notBefore && notifications.at(-1)?.includes(zetaC) === true, 'creation broadcasts workspaces_changed with the new path');
 
-    // Collision: refuses, leaves the existing workspace untouched, publishes nothing.
-    const zetaBefore = await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8');
     const inv2 = invalidations.length;
     const not2 = notifications.length;
-    const collision = await tools.get('pimote_create_workspace').execute('call-7', {
-      kind: 'persona',
-      name: 'zeta',
-      parentPath: root,
-      description: 'Overwrite attempt',
-    });
+    const collision = await create.execute('call-7', { ...input, prompt: 'Overwrite attempt' });
     assert(collision.isError === true, 'name collision returns a tool error');
     assert(String(collision.structuredContent?.error ?? '').includes('leaves'), 'collision error carries the leaf-rule hint');
-    assert((await readFile(join(root, 'zeta', 'AGENTS.md'), 'utf8')) === zetaBefore, 'collision leaves the existing persona untouched');
+    assert((await readFile(join(zetaC, 'SOUL.md'), 'utf8')) === input.prompt, 'collision leaves the existing Agent untouched');
     assert(invalidations.length === inv2 && notifications.length === not2, 'failed creations publish nothing');
 
-    const badName = await tools.get('pimote_create_workspace').execute('call-8', { kind: 'persona', name: '../evil', parentPath: root, description: 'x' });
+    const badName = await create.execute('call-8', { ...input, name: '../evil' });
     assert(badName.isError === true && !(await exists(join(sandbox, 'evil'))), 'traversal names are rejected with no disk effect');
-    const outside = await tools.get('pimote_create_workspace').execute('call-9', { kind: 'persona', name: 'stray', parentPath: sandbox, description: 'x' });
+    const outside = await create.execute('call-9', { ...input, name: 'stray', parentPath: sandbox });
     assert(outside.isError === true && !(await exists(join(sandbox, 'stray'))), 'parentPath outside the scan roots is rejected with no disk effect');
 
-    const personasAfter = (await tools.get('pimote_find_workspaces').execute('call-10', { nature: 'persona' })).structuredContent?.workspaces;
+    const agentsAfter = (await tools.get('pimote_find_workspaces').execute('call-10', { nature: 'agent' })).structuredContent?.workspaces;
     assert(
-      personasAfter?.some((row) => row.path === zetaC && row.persona?.name === 'zeta'),
-      'the nature-filtered team view picks up the created persona',
+      agentsAfter?.some((row) => row.path === zetaC && row.nature === 'agent' && !row.hub),
+      'the Agent appears without hub metadata',
     );
   } else {
     console.log('  ⊝ create_workspace execution skipped — MTMS_ROOT fixture tree is user-supplied');
@@ -395,10 +373,10 @@ async function main() {
 
   section('pimote_update_hub_members: representation-aware edits in a worktree hub');
   const addGuide = await tools.get('pimote_update_hub_members').execute('call-wt3', { hubPath: wtHubC, add: [guideC] });
-  assert(addGuide.isError !== true, 'update_hub_members adds the persona member');
-  assert((await readlink(join(wtHub, 'guide')).catch(() => null)) === guideC, 'a persona member joins a worktree hub as a symlink');
+  assert(addGuide.isError !== true, 'update_hub_members adds the Agent member');
+  assert((await readlink(join(wtHub, 'guide')).catch(() => null)) === guideC, 'an Agent member joins a worktree hub as a symlink');
   const wtAgents = await readFile(join(wtHub, 'AGENTS.md'), 'utf8').catch(() => '');
-  assert(wtAgents.includes('- guide (persona): always spin a sub-agent in this workspace to interact with it.'), 'the exact seeded persona line lands in the managed block');
+  assert(wtAgents.includes('- guide (Agent)'), 'the managed block identifies the Agent');
 
   const addCodeB = await tools.get('pimote_update_hub_members').execute('call-wt4', { hubPath: wtHubC, add: [codeBC] });
   assert(addCodeB.isError !== true, 'update_hub_members adds the code member');
@@ -468,7 +446,7 @@ async function main() {
   assert(disbandOk.isError !== true, 'disband succeeds once HEAD is reachable from a branch ref');
   assert(JSON.stringify(disbandOk.structuredContent?.removedWorktreePaths) === JSON.stringify([checkout]), 'the response lists the removed checkout path');
   assert(!(await exists(wtHub)), 'the hub directory is gone after disband');
-  assert(await exists(guideC), 'disband never follows member symlinks (the persona survives)');
+  assert(await exists(guideC), 'disband never follows member symlinks (the Agent survives)');
   const { stdout: keptBranch } = await git(codeAC, 'branch', '--list', 'feature/keep');
   assert(keptBranch.includes('feature/keep'), 'disband never deletes the user-created branch');
   const { stdout: afterBranch } = await git(codeAC, 'rev-parse', '--abbrev-ref', 'HEAD');
@@ -487,7 +465,7 @@ async function main() {
   await seedLegacyWorktreeHub(safeHub, [codeB], [guideDir]);
   const safeAgents = await readFile(join(safeHub, 'AGENTS.md'), 'utf8');
   const sourceNote = join(guideC, 'keep-user-file.txt');
-  await writeFile(sourceNote, 'user-owned persona content\n', 'utf8');
+  await writeFile(sourceNote, 'user-owned agent content\n', 'utf8');
   await writeFile(join(safeHub, 'notes.txt'), 'unrelated hub content\n', 'utf8');
   let unexpectedError = '';
   try {
@@ -511,7 +489,7 @@ async function main() {
   await writeFile(join(safeHub, 'AGENTS.md'), safeAgents, 'utf8');
   const safeDisband = await workspaces.disbandHub(safeHub);
   assert(safeDisband.removedWorktreePaths.length === 1 && !(await exists(safeHub)), 'safe generated content disbands after restoration');
-  assert(await exists(sourceNote), 'disband never follows the persona symlink or destroys its user file');
+  assert(await exists(sourceNote), 'disband never follows the Agent symlink or destroys its user file');
 
   // partial-failure retry: one Git removal fails after an earlier one.
   section('partial worktree removal and retry');

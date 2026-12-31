@@ -1,34 +1,39 @@
-/**
- * Shared `AGENTS.md` renderers and `memory.md` stub for workspace creation
- * and hub materialization.
- */
+import { constants } from 'node:fs';
+import { lstat, mkdir, open, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
 
-/** Shipped `memory.md` stub, written beside a persona `AGENTS.md` when the
- *  file is absent. */
-export const MEMORY_STUB = '# Memory\n\nDurable notes for this persona. Update this file as you learn.\n';
-
-/** The persona-marker front-matter block (`---` delimited, no trailing
- *  newline). Values are JSON-quoted — JSON strings are valid YAML double-
- *  quoted scalars — so `parsePersonaFrontMatter` round-trips them exactly on
- *  one line each. */
-export function personaFrontMatter(name: string, description: string): string {
-  return ['---', 'kind: persona', `name: ${JSON.stringify(name)}`, `description: ${JSON.stringify(description)}`, '---'].join('\n');
+async function seedFile(path: string, content: string): Promise<void> {
+  try {
+    await writeFile(path, content, { flag: 'wx' });
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EEXIST') || !(await lstat(path)).isFile()) {
+      throw error;
+    }
+  }
 }
 
-/** One optional body section: a blank line plus the trimmed text plus its
- *  trailing newline; empty when the text is blank. */
-function bodySection(text: string): string {
-  const trimmed = text.trim();
-  return trimmed ? `\n${trimmed}\n` : '';
+/** A Manager root may already contain user edits. Publish the marker last. */
+export async function seedAgentFiles(root: string, name: string, description: string, soul: string): Promise<void> {
+  const settings = join(root, '.pimote');
+  await mkdir(settings, { recursive: true });
+  if (!(await lstat(settings)).isDirectory()) {
+    throw new Error(`Expected a directory: ${settings}`);
+  }
+  const ignore = await open(join(root, '.gitignore'), constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW);
+  try {
+    const rule = '/.pimote/agent/';
+    const content = await ignore.readFile('utf8');
+    if (!content.split(/\r?\n/).includes(rule)) {
+      await ignore.appendFile(`${content && !content.endsWith('\n') ? '\n' : ''}${rule}\n`);
+    }
+  } finally {
+    await ignore.close();
+  }
+  await seedFile(join(settings, 'agent.json'), `${JSON.stringify({ name, description }, null, 2)}\n`);
+  await seedFile(join(root, 'SOUL.md'), soul);
 }
 
-/** Persona `AGENTS.md` text: marker front matter plus the verbatim (trimmed)
- *  persona body. Pure: input in, text out. */
-export function personaAgentsMd(name: string, description: string, personaText: string): string {
-  return `${personaFrontMatter(name, description)}\n${bodySection(personaText)}`;
-}
-
-/** Code-workspace `AGENTS.md` text: a `# <name>` heading plus the (trimmed) body. */
 export function codeWorkspaceAgentsMd(name: string, body: string): string {
-  return `# ${name}\n${bodySection(body)}`;
+  const trimmed = body.trim();
+  return `# ${name}\n${trimmed ? `\n${trimmed}\n` : ''}`;
 }

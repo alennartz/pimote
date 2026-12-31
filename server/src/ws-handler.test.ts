@@ -1,6 +1,10 @@
 import { describe, it, expect, vi } from 'vitest';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { AgentActivity } from './agents/activity.js';
+import { ConversationDirectoryStore } from './conversations/directory.js';
+import { Conversations } from './conversations/router.js';
+import { agentSessionId } from './agents/id.js';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
@@ -586,6 +590,7 @@ function createTestHandler(
     reloadPimoteExtensions?: () => Promise<void>;
     taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
     rotation?: WsServerDependencies['rotation'];
+    conversations?: Conversations;
     userProfiles?: UserProfiles;
     user?: string;
   },
@@ -617,7 +622,7 @@ function createTestHandler(
     opts?.workspaceRegistry,
     opts?.workspaceListing,
     opts?.reloadPimoteExtensions,
-    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation },
+    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation, conversations: opts?.conversations },
     opts?.userProfiles,
     opts?.user,
   );
@@ -775,6 +780,68 @@ describe('task workspace transport', () => {
     expect(findResponse(sent, 'wrong-path')).toMatchObject({ success: false });
     expect(findResponse(sent, 'busy')).toMatchObject({ success: false });
     expect(slot.observers.size).toBe(0);
+  });
+});
+
+describe('persistent Team conversation transport', () => {
+  it('shares authored history and live posts without a session runtime, and only detaches the leaving member', async ({ onTestFinished }) => {
+    const stateDir = mkdtempSync(join(tmpdir(), 'pimote-board-'));
+    const managerRoot = join(stateDir, 'manager');
+    const manager = await PimoteSessionManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const directory = new ConversationDirectoryStore({ stateDir, managerRoot, workspaces: async () => [], users: () => ['bob'], primary: (path) => path });
+    onTestFinished(async () => {
+      await manager.dispose();
+      directory.close();
+      rmSync(stateDir, { recursive: true, force: true });
+    });
+    const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
+    const rotation = { mention: vi.fn(), messageSent: vi.fn() };
+    const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed: vi.fn(), error: vi.fn() });
+    const { humans, agents } = await directory.list('alice');
+    const team = await directory.saveTeam('alice', { name: 'Release', members: [...humans, ...agents], workspaces: [] });
+    const clientRegistry: ClientRegistry = new Map();
+    const connect = (user: string) => {
+      const tab = createTestHandler(user, { clientRegistry, userProfiles, conversations, user });
+      const send = async (id: string, command: Record<string, unknown>) => {
+        await tab.handler.handleMessage(JSON.stringify({ id, sessionId: team.id, ...command }));
+        return findResponse(tab.sent, id);
+      };
+      return { ...tab, send };
+    };
+    const alice = connect('alice');
+    const bob = connect('bob');
+    const stranger = connect('charlie');
+    const open = { type: 'open_session' };
+    expect(await stranger.send('forbidden', open)).toMatchObject({ success: false });
+    expect(await alice.send('open', open)).toMatchObject({ success: true, data: { sessionId: team.id, workspacePath: team.workspacePath, meta: { durable: true, team: true } } });
+    expect(findEvents(alice.sent, 'full_resync')).toMatchObject([{ state: { sessionName: team.name, model: null }, messages: [] }]);
+    expect(await alice.send('submit', { type: 'submit_chat_message', delivery: 'steer', message: 'Release today?' })).toMatchObject({ success: true });
+    expect(rotation.messageSent).toHaveBeenCalledWith('alice', team.id);
+    const first = directory.posts(team.id)[0];
+    const read = { type: 'get_entry_content', entryIds: [first.id] };
+    expect(await bob.send('early', read)).toMatchObject({ success: false });
+    await bob.send('attach', { ...open, transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } });
+    expect(findEvents(bob.sent, 'transcript_sync')).toMatchObject([{ leafId: first.id, window: { entries: [{ message: { username: 'alice', author: first.author } }] } }]);
+    const reply = await conversations.postAsAgent(team.id, agents[0].id, 'Ready.');
+    expect(findEvents(bob.sent, 'message_end')).toMatchObject([{ entry: { parentId: first.id }, message: { entryId: reply.id, role: 'assistant', author: reply.author } }]);
+    expect(await bob.send('before', { type: 'get_transcript_window', query: { anchor: { kind: 'before', entryId: reply.id }, count: 1 } })).toMatchObject({
+      data: { entries: [{ id: first.id, message: { content: [{ text: 'Release today?' }] } }] },
+    });
+    expect(await bob.send('content', read)).toMatchObject({ success: true, data: { entries: [{ id: first.id }] } });
+    expect(await bob.send('archive', { type: 'archive_session', workspacePath: team.workspacePath })).toMatchObject({ success: false });
+    expect(await bob.send('close', { type: 'detach_session' })).toMatchObject({ success: true });
+    expect(await bob.send('detached', read)).toMatchObject({ success: false });
+    await alice.send('again', { type: 'prompt', message: 'Ship it.' });
+    expect(userProfiles.hasOpenSession('alice', team.id)).toBe(true);
+    expect(userProfiles.hasOpenSession('bob', team.id)).toBe(false);
+    expect(findEvents(bob.sent, 'message_end')).toHaveLength(1);
+    expect(findEvents(alice.sent, 'message_end')).toHaveLength(3);
+    expect(findEvents(stranger.sent, 'message_end')).toHaveLength(0);
+    alice.handler.cleanup();
+    const reconnected = connect('alice');
+    await reconnected.send('restore', open);
+    expect(findEvents(reconnected.sent, 'full_resync')[0].messages.map((message) => message.author?.id)).toEqual(['alice', agents[0].id, 'alice']);
+    expect(reconnected.sessions.size).toBe(0);
   });
 });
 
@@ -2484,6 +2551,26 @@ describe('WsHandler', () => {
     });
   });
 
+  it('lists only the pinned Agent while cold and rejects destructive operations and mismatched workspace links', async ({ onTestFinished }) => {
+    const folder = mkdtempSync(join(tmpdir(), 'pimote-agent-listing-'));
+    onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
+    writeFileSync(join(folder, 'SOUL.md'), 'Research');
+    const { sessionManager, handler, sent } = createTestHandler('agent');
+    sessionManager.agentFolder = async (path) => path;
+    sessionManager.agentActivity = new AgentActivity();
+    sessionManager.openAgent = vi.fn();
+    const sessionId = agentSessionId(folder);
+    await handler.handleMessage(JSON.stringify({ id: 'list', type: 'list_sessions', workspacePath: folder }));
+    expect(findResponse(sent, 'list')).toMatchObject({ success: true, data: { sessions: [{ id: sessionId, durable: true, liveStatus: null }] } });
+    for (const type of ['archive_session', 'delete_session', 'rename_session']) {
+      await handler.handleMessage(JSON.stringify({ id: type, type, workspacePath: folder, sessionId, archived: true, name: 'Other' }));
+      expect(findResponse(sent, type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
+    }
+    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_session', workspacePath: folder, sessionId: agentSessionId('/other') }));
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'session_not_found' });
+    expect(sessionManager.openAgent).not.toHaveBeenCalled();
+  });
+
   describe('open_session — existing session missing', () => {
     it('responds with session_not_found when session does not exist in memory or on disk', async () => {
       const { handler, sent } = createTestHandler('client-1');
@@ -2744,8 +2831,8 @@ describe('WsHandler', () => {
         workspacePath: '/home/user/projects/agent',
         eventBuffer: createMockEventBuffer({ replayResult: [] }),
       });
-      const personaRow = workspaceRow('/home/user/projects/agent', { nature: 'persona', shortcutCount: 2, persona: { name: 'Helper' } });
-      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow] });
+      const agentRow = workspaceRow('/home/user/projects/agent', { nature: 'agent', shortcutCount: 2, agent: { name: 'Helper' } });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow] });
 
       const sessions = new Map([['session-1', session]]);
       const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
@@ -2762,7 +2849,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-workspace-row');
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
-        workspace: { path: '/home/user/projects/agent', nature: 'persona', shortcutCount: 2 },
+        workspace: { path: '/home/user/projects/agent', nature: 'agent', shortcutCount: 2 },
         meta: { gitBranch: null, lifetimeCostUsd: 0 },
         commands: expect.arrayContaining([expect.objectContaining({ name: 'new' })]),
       });
@@ -5550,21 +5637,21 @@ describe('WsHandler', () => {
   describe('list_workspaces', () => {
     it('includes roots and serves registry WorkspaceInfo rows with live session counts', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects', '/opt/repos'], list: async () => [] });
-      const personaRow = workspaceRow('/home/user/projects/agent', {
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+      const agentRow = workspaceRow('/home/user/projects/agent', {
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
       });
-      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [personaRow, workspaceRow('/home/user/projects/api')] });
+      const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow, workspaceRow('/home/user/projects/api')] });
       const sessions = new Map<string, ManagedSlot>([
         ['s1', createMockSlot({ id: 's1', workspacePath: '/home/user/projects/agent' })],
         ['s2', createMockSlot({ id: 's2', workspacePath: '/home/user/projects/agent' })],
       ]);
       const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok', epoch: 0 }),
-        query: async () => ({ rows: [{ ...personaRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
+        query: async () => ({ rows: [{ ...agentRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
       });
       const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, sessions, workspaceListing });
 
@@ -5577,8 +5664,8 @@ describe('WsHandler', () => {
       expect(workspaces).toHaveLength(2);
       expect(workspaces[0]).toMatchObject({
         path: '/home/user/projects/agent',
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
@@ -6036,34 +6123,39 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('AGENTS.md ownership', () => {
-    it('resolves ownership with lazy rows without running the full listing', async () => {
-      const dir = mkdtempSync(join(tmpdir(), 'pimote-agents-owner-'));
-      try {
-        const row = workspaceRow(dir);
-        const fullList = vi.fn(async () => {
-          throw new Error('full workspace listing must not run');
-        });
-        const lazyList = vi.fn(async () => [row]);
-        const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh: async () => {} });
-        const { handler, sent } = createTestHandler('client-1', { workspaceRegistry });
+  it('refreshes the owning workspace for Agent identity edits but not code instructions', async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pimote-agent-owner-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const row = workspaceRow(dir);
+    const fullList = vi.fn(async () => [row]);
+    const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: async () => [row] });
+    const invalidateListing = vi.fn();
+    const repoIndex = mockRepoIndex({ roots: [dir], invalidateListing });
+    const buildDelta = vi.fn(async () => ({ type: 'workspaces_changed' as const, changed: [row], removedPaths: [], epoch: 1 }));
+    const workspaceListing = createMockWorkspaceListing({ buildDelta });
+    const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, workspaceListing });
+    const save = async (file: string, content: string) => {
+      await handler.handleMessage(JSON.stringify({ type: 'file_put', path: join(dir, file), content, id: file }));
+      expect(findResponse(sent, file)).toMatchObject({ success: true });
+    };
 
-        await handler.handleMessage(JSON.stringify({ type: 'file_put', path: join(dir, 'AGENTS.md'), content: '# instructions\n', id: 'req-agents-owner' }));
+    await save('AGENTS.md', '---\nkind: persona\n---\n');
+    expect(invalidateListing).not.toHaveBeenCalled();
+    expect(buildDelta).not.toHaveBeenCalled();
 
-        expect(findResponse(sent, 'req-agents-owner')).toMatchObject({ success: true });
-        expect(lazyList).toHaveBeenCalledOnce();
-        expect(fullList).not.toHaveBeenCalled();
-      } finally {
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
+    await save('SOUL.md', 'Research');
+    await save('.pimote/agent.json', '{"name":"Sidekick"}');
+    expect(invalidateListing).toHaveBeenCalledTimes(2);
+    expect(buildDelta).toHaveBeenCalledTimes(2);
+    expect(buildDelta).toHaveBeenLastCalledWith([dir], []);
+    expect(fullList).not.toHaveBeenCalled();
   });
 
   describe('session workspace resolution (session events)', () => {
-    it('serves the registry WorkspaceInfo row (persona metadata + curation) in the open response', async () => {
+    it('serves the registry WorkspaceInfo row (Agent metadata + curation) in the open response', async () => {
       const row = workspaceRow('/home/user/projects/agent', {
-        nature: 'persona',
-        persona: { name: 'Helper', description: 'helps' },
+        nature: 'agent',
+        agent: { name: 'Helper', description: 'helps' },
         shortcutCount: 2,
         favorite: true,
         archived: true,
@@ -6086,8 +6178,8 @@ describe('WsHandler', () => {
           workspace: {
             path: '/home/user/projects/agent',
             name: 'agent',
-            nature: 'persona',
-            persona: { name: 'Helper', description: 'helps' },
+            nature: 'agent',
+            agent: { name: 'Helper', description: 'helps' },
             shortcutCount: 2,
             favorite: true,
             archived: true,
@@ -6177,17 +6269,19 @@ describe('WsHandler', () => {
 
     it('classifies an unlisted cwd on the fly and never lists or curates it', async () => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-workspace-'));
-      writeFileSync(join(dir, 'AGENTS.md'), '---\nkind: persona\nname: Sidekick\ndescription: runs errands\n---\n\n# Sidekick\n');
+      writeFileSync(join(dir, 'SOUL.md'), '# Sidekick\n');
+      mkdirSync(join(dir, '.pimote'));
+      writeFileSync(join(dir, '.pimote', 'agent.json'), JSON.stringify({ name: 'Sidekick', description: 'runs errands' }));
       try {
         const update = vi.fn(async () => {});
         const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], update });
         const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
         const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-persona' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-agent' }));
 
         expect(findEvents(sent, 'session_opened')).toEqual([]);
-        expect(findResponse(sent, 'req-open-persona')).toMatchObject({
+        expect(findResponse(sent, 'req-open-agent')).toMatchObject({
           success: true,
           data: {
             sessionId: 'new-session-id',
@@ -6195,8 +6289,8 @@ describe('WsHandler', () => {
             workspace: {
               path: dir,
               name: basename(dir),
-              nature: 'persona',
-              persona: { name: 'Sidekick', description: 'runs errands' },
+              nature: 'agent',
+              agent: { name: 'Sidekick', description: 'runs errands' },
               shortcutCount: 0,
               favorite: false,
               archived: false,

@@ -1,3 +1,4 @@
+import { isTeamSessionId } from '@pimote/shared';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
 
@@ -19,6 +20,9 @@ class SessionBrowsers {
   current = $state.raw<Directory>();
 
   watch(sessionId: string, viewer: boolean) {
+    if (isTeamSessionId(sessionId)) {
+      return;
+    }
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
     let pending = false;

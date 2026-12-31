@@ -120,13 +120,13 @@ it('only opens the desktop pane on request and forgets the request when the last
   try {
     setPanels('root', true);
     await tick();
-    expect(target.querySelector('[aria-label="Team board"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Subagent board"]')).toBeNull();
     addTeam();
     await tick();
-    expect(button('Team board').getAttribute('aria-expanded')).toBe('false');
-    button('Team board').click();
+    expect(button('Subagent board').getAttribute('aria-expanded')).toBe('false');
+    button('Subagent board').click();
     await tick();
-    button('Agents').click();
+    button('Subagents').click();
     await tick();
     expect(button('Open worker chat')).toBeDefined();
     sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: 'root', sequence: 2, ready: false, nodes: [] });
@@ -137,23 +137,23 @@ it('only opens the desktop pane on request and forgets the request when the last
     expect(button('Open worker chat')).toBeDefined();
     setSubagents('root', 4, []);
     await tick();
-    expect(target.querySelector('[aria-label="Team board"]')).toBeNull();
+    expect(target.querySelector('[aria-label="Subagent board"]')).toBeNull();
     setSubagents('root', 5, [node]);
     await tick();
-    expect(button('Team board').getAttribute('aria-expanded')).toBe('false');
-    button('Team board').click();
+    expect(button('Subagent board').getAttribute('aria-expanded')).toBe('false');
+    button('Subagent board').click();
     await tick();
     button('Maximize pane').click();
     await tick();
     expect(button('Restore right pane')).toBeDefined();
     expect(button('Open worker chat')).toBeDefined();
-    expect(button('Switch team')).toBeDefined();
+    expect(button('Switch board')).toBeDefined();
     expect(dialog()).toBeNull();
     sessionRegistry.switchTo('other');
     await tick();
     sessionRegistry.switchTo('root');
     await tick();
-    expect(button('Team board').getAttribute('aria-expanded')).toBe('false');
+    expect(button('Subagent board').getAttribute('aria-expanded')).toBe('false');
   } finally {
     await unmount(pane);
   }
@@ -166,13 +166,13 @@ it('keeps the roster available across board discovery and restores it when openi
   component = mount(DesktopTeamPane, { target: document.body, props: { visible: true } });
   await tick();
   expect(button('Open worker chat')).toBeDefined();
-  expect(document.querySelector('[aria-label="Switch team"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Switch board"]')).toBeNull();
   button('Maximize pane').click();
   await tick();
   expect(button('Show root session')).toBeDefined();
   addTeam();
   await tick();
-  expect(button('Switch team')).toBeDefined();
+  expect(button('Switch board')).toBeDefined();
   expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
   setSubagents('root', 2, [node, { ...node, path: ['worker', 'scout'], incarnation: 'inc-2', sessionId: 'scout' }]);
   await tick();
@@ -184,27 +184,27 @@ it('keeps the roster available across board discovery and restores it when openi
   expect(button('Open worker/scout chat')).toBeDefined();
   button('Restore right pane').click();
   await tick();
-  button('Agents').click();
+  button('Subagents').click();
   await tick();
   button('Maximize pane').click();
   await tick();
   button('Open worker chat').click();
   await tick();
   expect(open).toHaveBeenCalledWith('root', ['worker']);
-  expect(button('Agents').getAttribute('aria-pressed')).toBe('true');
+  expect(button('Subagents').getAttribute('aria-pressed')).toBe('true');
   expect(button('Open worker chat')).toBeDefined();
 });
 
 it('opens the board directly, preserves a draft across the agent tree and follows browser Back and Forward', async () => {
   addTeam();
   const target = await render('/sessions/root?keep=1');
-  button('Team board', target).click();
+  button('Subagent board', target).click();
   await tick();
   expect(location.search).toBe('?keep=1&pane=boards');
   expect(dialog()?.querySelector('[aria-label="Maximize pane"]')).toBeNull();
   button('Mention parent', dialog()!).click();
-  expect(button('Agents', dialog()!).textContent).toContain('1');
-  button('Agents', dialog()!).click();
+  expect(button('Subagents', dialog()!).textContent).toContain('1');
+  button('Subagents', dialog()!).click();
   await tick();
   expect(location.search).toContain('pane=agents');
   expect(button('Open worker chat', dialog()!)).toBeDefined();
@@ -220,9 +220,9 @@ it('opens the board directly, preserves a draft across the agent tree and follow
     post: { boardId: 'team', sequence: 1, timestamp: 1000, message: 'Review', author: 'parent', kind: 'post', mentions: [] },
   });
   await tick();
-  expect(button('Team board', target).textContent).toContain('1 unread');
+  expect(button('Subagent board', target).textContent).toContain('1 unread');
   history.forward();
-  await vi.waitFor(() => expect(dialog()?.textContent).toContain('Agents'));
+  await vi.waitFor(() => expect(dialog()?.textContent).toContain('Subagents'));
   history.forward();
   await vi.waitFor(() => expect(dialog()?.textContent).toContain('All subagents'));
   setSubagents('root', 2, []);

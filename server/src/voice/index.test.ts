@@ -485,10 +485,10 @@ describe('private interpreter subscriptions', () => {
       messages: [greeting, { role: 'user', content: 'current queue', timestamp: 1 }],
     });
     expect(messages).toEqual([greeting]);
-    const sections: PromptSections = { persona: 'role from the workspace' };
+    const sections: PromptSections = { preamble: 'role from the workspace' };
     const update = await h.emit('before_agent_start', { messageType: 'custom', systemPromptOptions: { sections } });
     expect(update).toBeUndefined();
-    expect(sections.persona).toBe('role from the workspace');
+    expect(sections.preamble).toBe('role from the workspace');
     expect(sections.voice).toContain('Voice Interpreter');
     expect(h.interpreter.start).toHaveBeenCalledOnce();
     await h.settle();

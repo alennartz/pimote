@@ -24,7 +24,7 @@ let rootDir: string;
 let secondRoot: string;
 let repoA: string;
 let repoB: string;
-let persona: string;
+let agent: string;
 
 beforeEach(async () => {
   tempDir = await mkdtemp(join(tmpdir(), 'workspace-registry-worktree-test-'));
@@ -33,13 +33,13 @@ beforeEach(async () => {
   secondRoot = join(tempDir, 'second-root');
   repoA = join(rootDir, 'repo-a');
   repoB = join(rootDir, 'repo-b');
-  persona = join(rootDir, 'ada');
+  agent = join(rootDir, 'ada');
   await mkdir(rootDir, { recursive: true });
   await mkdir(secondRoot, { recursive: true });
   await initRepo(repoA);
   await initRepo(repoB);
-  await mkdir(persona, { recursive: true });
-  await writeFile(join(persona, 'AGENTS.md'), '---\nkind: persona\nname: Ada\ndescription: Greets everyone\n---\n\nBody.\n', 'utf8');
+  await mkdir(agent, { recursive: true });
+  await writeFile(join(agent, 'SOUL.md'), 'Body.');
 });
 
 afterEach(async () => {
@@ -118,18 +118,17 @@ describe('WorkspaceRegistry history membership — worktree mode', () => {
 });
 
 describe('WorkspaceRegistry — hub layouts', () => {
-  it.each(['hub', 'team'])('shares both code and persona members in a new %s', async (kind) => {
+  it('shares both code and agent members in a new hub', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
     const { path } = await registry.createHub({
       name: 'platform',
       root: rootDir,
-      memberPaths: [repoA, persona],
-      personaText: kind === 'team' ? 'Team lead' : undefined,
+      memberPaths: [repoA, agent],
     });
 
     expect((await findRow(registry, path))?.hub).toEqual({ representation: 'symlink' });
     expect(await readlink(join(path, 'repo-a'))).toBe(repoA);
-    expect(await readlink(join(path, 'ada'))).toBe(persona);
+    expect(await readlink(join(path, 'ada'))).toBe(agent);
     await expect(registry.disbandHub(path)).rejects.toThrow(/Not a worktree hub/);
   });
 
@@ -157,12 +156,12 @@ describe('WorkspaceRegistry — hub layouts', () => {
   it('reports the legacy hub layout and member checkouts', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
     const hubPath = join(rootDir, 'platform');
-    await seedLegacyWorktreeHub(hubPath, [repoA], [persona]);
+    await seedLegacyWorktreeHub(hubPath, [repoA], [agent]);
 
     const row = await findRow(registry, hubPath);
     expect(row?.hub).toEqual({ representation: 'worktree' });
     expect(row?.members).toContainEqual(expect.objectContaining({ path: repoA, representation: 'worktree', worktreePath: join(hubPath, 'repo-a') }));
-    expect(row?.members).toContainEqual(expect.objectContaining({ path: persona, representation: 'symlink' }));
+    expect(row?.members).toContainEqual(expect.objectContaining({ path: agent, representation: 'symlink' }));
     expect(row?.repos).toContainEqual(expect.objectContaining({ path: repoA, worktreePath: join(hubPath, 'repo-a') }));
   });
 
@@ -269,15 +268,15 @@ describe('WorkspaceRegistry.addMember — rollback', () => {
   });
 });
 
-describe('WorkspaceRegistry.addMember — persona members', () => {
-  it('adds personas as symlinks in a worktree hub', async () => {
+describe('WorkspaceRegistry.addMember — agent members', () => {
+  it('adds agents as symlinks in a worktree hub', async () => {
     const { hubPath } = await makeWorktreeHub();
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
 
-    await registry.addMember(hubPath, persona);
+    await registry.addMember(hubPath, agent);
 
     expect((await lstat(join(hubPath, 'ada'))).isSymbolicLink()).toBe(true);
-    expect(await readlink(join(hubPath, 'ada'))).toBe(persona);
+    expect(await readlink(join(hubPath, 'ada'))).toBe(agent);
   });
 });
 
@@ -439,13 +438,13 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
   });
 
-  it('updates a worktree baseline after removing a persona without absorbing prose', async () => {
+  it('updates a worktree baseline after removing an Agent without absorbing prose', async () => {
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree());
-    const hubPath = join(rootDir, 'persona-removal');
-    await seedLegacyWorktreeHub(hubPath, [repoA], [persona]);
+    const hubPath = join(rootDir, 'agent-removal');
+    await seedLegacyWorktreeHub(hubPath, [repoA], [agent]);
     await writeFile(join(hubPath, 'AGENTS.md'), `${await readFile(join(hubPath, 'AGENTS.md'), 'utf8')}\nUser prose\n`, 'utf8');
 
-    await registry.removeMember(hubPath, persona);
+    await registry.removeMember(hubPath, agent);
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -482,7 +481,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
   });
 
-  it.each(['AGENTS.md', 'memory.md'])('rejects a generated entry with the wrong type: %s', async (name) => {
+  it.each(['AGENTS.md', '.gitignore'])('rejects a generated entry with the wrong type: %s', async (name) => {
     const { hubPath } = await makeWorktreeHub();
     await rm(join(hubPath, name), { force: true, recursive: true });
     await mkdir(join(hubPath, name));
@@ -492,12 +491,12 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(existsSync(hubPath)).toBe(true);
   });
 
-  it('rejects edited untracked persona memory content', async () => {
+  it('does not treat memory.md as a generated hub file', async () => {
     const { hubPath } = await makeWorktreeHub();
     await writeFile(join(hubPath, 'memory.md'), 'edited\n', 'utf8');
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
 
-    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/persona memory was edited/i);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/unrecognized content/i);
     expect(existsSync(hubPath)).toBe(true);
   });
 

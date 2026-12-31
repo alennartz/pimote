@@ -1,4 +1,5 @@
 import type { Dirent, Stats } from 'node:fs';
+import type { WorkspaceClassification } from './classification.js';
 import { classifyListing } from './classification.js';
 import { nodeWorkspaceFs } from './node-workspace-fs.js';
 import { createScanContext, discoverRoots } from './traversal.js';
@@ -11,32 +12,15 @@ export { DEFAULT_VISIT_BUDGET } from './traversal.js';
  *
  * Marker-aware nature classification, sparse-tree scanning (descent through
  * skipped directories, stop at included ones, shortcut recursion), canonical-path
- * identity with visit-once semantics. Depends on node `fs`/`path` plus YAML
- * parsing for AGENTS.md front matter — no protocol types, no server internals.
+ * identity with visit-once semantics.
  * Discovery sits behind `scanWorkspaceModel`. `classifyWorkspace` checks one workspace
  * without adding discovery entries.
  */
 
-/** A workspace of interest is exactly one of these two natures. */
-export type WorkspaceNature = 'code' | 'persona';
+export type { AgentInfo, WorkspaceNature } from '@pimote/sdk/workspaces';
 
-/** Agent-definition front matter captured from a persona's AGENTS.md
- *  (`kind: persona` plus optional string `name` and `description`). */
-export interface PersonaInfo {
-  name?: string;
-  description?: string;
-}
-
-/** A workspace of interest — identity plus classification. Discovered once per canonical path. */
-export interface WorkspaceEntry {
-  /** Canonical (real) path — the entry's identity. */
-  path: string;
-  /** Always the workspace's basename. Never the persona name. */
-  name: string;
-  nature: WorkspaceNature;
-  /** Present iff nature === 'persona'. */
-  persona?: PersonaInfo;
-}
+/** Discovered once per canonical path. The basename is independent of the display name. */
+export type WorkspaceEntry = WorkspaceClassification & { path: string; name: string };
 
 interface ScanReach {
   /** Walked path, including aliases. Shared children keep their first reach. */
@@ -93,7 +77,7 @@ export interface WorkspaceFs {
   readdir(path: string): Promise<Array<Dirent>>;
   lstat(path: string): Promise<Pick<Stats, 'isDirectory' | 'isSymbolicLink'>>;
   realpath(path: string): Promise<string>;
-  /** UTF-8 file contents — needed for AGENTS.md marker inspection. */
+  /** UTF-8 file contents — needed for optional Agent metadata. */
   readFile(path: string): Promise<string>;
 }
 
@@ -132,7 +116,7 @@ export async function scanWorkspaceModel(options: ScanWorkspaceModelOptions): Pr
  * Apply marker/git classification to one workspace. Return code when neither
  * marker exists.
  */
-export async function classifyWorkspace(fs: WorkspaceFs, path: string): Promise<{ nature: WorkspaceNature; persona?: PersonaInfo }> {
+export async function classifyWorkspace(fs: WorkspaceFs, path: string): Promise<WorkspaceClassification> {
   let listing: Array<Dirent>;
   try {
     listing = await fs.readdir(path);

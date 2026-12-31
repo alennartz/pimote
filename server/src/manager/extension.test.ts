@@ -4,6 +4,14 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { Value } from 'typebox/value';
 import { runToolCall } from '@earendil-works/pi-agent-core';
+import { BACKGROUND_CONTEXT } from '@earendil-works/chord/context';
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import { obj } from '@earendil-works/pi-schema';
+import { createRegistry, defineTool, Harness, MemoryStorage } from '@earendil-works/pi-durable';
+import { createAgentMessagingExtension } from './durable.js';
+import { SessionDelivery } from '../session-message.js';
+import type { PimoteSessionManager } from '../session-manager.js';
+import { agentSessionId } from '../agents/id.js';
 import type { WorkspaceInfo, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
 import { createInterpreterExtension, createManagerChildExtension, createManagerExtension, interpreterToolNames } from './index.js';
 import { serveQueueAction } from './queue-actions.js';
@@ -141,6 +149,96 @@ function makeContext(ports: ReturnType<typeof spyPorts>, roots: Array<string> = 
   return { ...ports, config: { roots, managerRoot: '/srv/manager-home', idleTimeout: 1000, bufferSize: 10, port: 3000 } };
 }
 
+it('routes requests to the pinned Manager and reserves privileged durable tools for its exact folder', async () => {
+  const ports = spyPorts();
+  const manager = makeContext(ports);
+  const root = manager.config.managerRoot;
+  const child = join(root, 'child');
+  const start = vi.fn(async () => agentSessionId(root));
+  const delivery = new SessionDelivery(
+    '',
+    () => {
+      throw new Error('No Pi session');
+    },
+    undefined,
+    start,
+  );
+  const entry = {
+    ...makeAgentWorkspace(child),
+    folderPath: [root],
+  };
+  ports.workspaces.list.mockResolvedValue([entry]);
+  for (const folder of [child, root]) {
+    const extension = createAgentMessagingExtension({ folder, sessionId: agentSessionId(folder), manager, delivery });
+    const registry = createRegistry();
+    const lookup = defineTool({
+      name: 'list_through_tool',
+      description: 'List through a nested call.',
+      replay: 'safe',
+      parameters: obj({}),
+      async execute(_args, api, context) {
+        const result = await api.executeTool('pimote_find_workspaces', {}, context);
+        return { output: [{ type: 'text', text: JSON.stringify(result.structuredOutput) }], isError: result.isError };
+      },
+    });
+    const nested = { name: 'nested', tools: [lookup] };
+    registry.install(extension);
+    registry.install(nested);
+    const fake = fauxProvider();
+    const models = createModels();
+    models.setProvider(fake.provider);
+    const ctx = BACKGROUND_CONTEXT;
+    const harness = await Harness.open(new MemoryStorage(), { models, registry }, ctx);
+    try {
+      const { provider, id: modelId } = fake.getModel();
+      const thread = await harness.root(ctx, { agent: { model: { provider, modelId }, cwd: folder, extensions: [extension, nested] } });
+      const calls =
+        folder === root
+          ? [fauxToolCall('list_through_tool', {}), fauxToolCall('pimote_start_session', { workspacePath: child, firstMessage: 'Hello' })]
+          : [fauxToolCall('pimote_ask_manager', { message: 'Help' })];
+      fake.setResponses([fauxAssistantMessage(calls, { stopReason: 'toolUse' }), fauxAssistantMessage('Done')]);
+      const submission = await thread.submit({ type: 'input', content: 'Coordinate' }, ctx);
+      expect((await submission.wait(ctx)).status).toBe('done');
+      const results = (await thread.context(ctx)).contributions.flat().filter((message) => message.role === 'toolResult');
+      expect(results.map((message) => message.isError)).toEqual(calls.map(() => false));
+      expect(extension.tools?.some(({ name }) => name === 'pimote_subscribe_work_queue')).toBe(false);
+      if (folder === child) {
+        expect(extension.tools?.some(({ name }) => name === 'pimote_start_session')).toBe(false);
+        expect(start).toHaveBeenCalledWith(expect.stringContaining(agentSessionId(child)));
+        expect(JSON.stringify(results)).toContain(agentSessionId(root));
+      } else {
+        expect(JSON.stringify(results)).toContain('folderPath');
+        expect(ports.sessions.openSession).toHaveBeenCalledWith(child, 'Hello');
+      }
+    } finally {
+      await harness.close(ctx);
+    }
+  }
+});
+
+it('delivers a follow-up to an unloaded Agent, then steers the same conversation while busy', async () => {
+  const folder = '/w/agent';
+  const id = agentSessionId(folder);
+  const chat = { id, isStreaming: false, submit: vi.fn().mockResolvedValueOnce({ outcome: 'started' }).mockResolvedValue({ outcome: 'queued' }) };
+  let loaded: typeof chat | undefined;
+  const sessions = {
+    withSessionOperation: <T>(_id: string, send: () => Promise<T>) => send(),
+    getAgent: (target: string) => (target === loaded?.id ? loaded : undefined),
+    resolveAgentFolder: async (target: string) => (target === id ? folder : undefined),
+    openAgent: vi.fn(async () => (loaded = chat)),
+  };
+  const delivery = new SessionDelivery('', () => sessions as unknown as PimoteSessionManager);
+  const sender = { sessionId: 'review', workspacePath: '/w/project' };
+  await expect(delivery.sendFrom(sender, id, 'Initial question')).resolves.toEqual({ sessionId: id, outcome: 'started' });
+  await expect(delivery.sendFrom(sender, id, 'Behind a held message')).resolves.toEqual({ sessionId: id, outcome: 'queued' });
+  chat.isStreaming = true;
+  await expect(delivery.sendFrom(sender, id, 'Correction')).resolves.toEqual({ sessionId: id, outcome: 'queued' });
+  expect(sessions.openAgent).toHaveBeenCalledExactlyOnceWith(folder);
+  expect(chat.submit).toHaveBeenLastCalledWith(expect.stringMatching(/sessionId: review[\s\S]*Correction/), undefined, 'steer');
+  await expect(delivery.sendFrom(sender, agentSessionId('/missing'), 'Wrong agent')).rejects.toThrow('unavailable');
+  expect(chat.submit).toHaveBeenCalledTimes(3);
+});
+
 function makeWorkspace(path: string): WorkspaceInfo {
   return {
     path,
@@ -156,8 +254,8 @@ function makeWorkspace(path: string): WorkspaceInfo {
   };
 }
 
-function makePersonaWorkspace(path: string): WorkspaceInfo {
-  return { ...makeWorkspace(path), nature: 'persona', persona: { name: 'Ada', description: 'helpful agent' } };
+function makeAgentWorkspace(path: string): WorkspaceInfo {
+  return { ...makeWorkspace(path), nature: 'agent', agent: { name: 'Ada', description: 'helpful agent' } };
 }
 
 function makeRecord(overrides: Partial<DiskSessionRecord> & { id: string }): DiskSessionRecord {
@@ -211,7 +309,7 @@ describe('Voice Interpreter', () => {
       expect(names).not.toContain(name);
     }
     const start = toolNamed(toolDefs, 'pimote_start_session');
-    const message = 'Create the new team.';
+    const message = 'Create the new hub.';
     expect((await callThroughPi(start, { workspacePath: '/unknown', firstMessage: message })).isError).toBe(true);
     expect((await callThroughPi(start, { workspacePath: context.config.managerRoot, firstMessage: message })).result.structuredContent).toMatchObject({
       sessionId: 'session-new',
@@ -312,7 +410,7 @@ describe('pimote_find_workspaces', () => {
       'path',
       'name',
       'nature',
-      'persona',
+      'agent',
       'shortcutCount',
       'favorite',
       'archived',
@@ -334,22 +432,23 @@ describe('pimote_find_workspaces', () => {
 
   it('serves complete rows with defaults, hub membership, and own repo facts', async () => {
     const ports = spyPorts();
-    const hubMembers = [{ path: '/w/api', name: 'api', branch: 'feature', dirty: true, ahead: 1, behind: 0, worktreePath: '/w/ada/api' }];
-    const inventory = [{ path: '/w/api', name: 'api', nature: 'code' as const, representation: 'worktree' as const, worktreePath: '/w/ada/api' }];
+    const hubMembers = [{ path: '/w/api', name: 'api', branch: 'feature', dirty: true, ahead: 1, behind: 0, worktreePath: '/w/hub/api' }];
+    const inventory = [{ path: '/w/api', name: 'api', nature: 'code' as const, representation: 'worktree' as const, worktreePath: '/w/hub/api' }];
     const ownRepo = { path: '/w/bare', name: 'bare', branch: 'main', dirty: false, ahead: 0, behind: 0 };
     ports.workspaces.list.mockResolvedValue([
-      { ...makePersonaWorkspace('/w/ada'), hub: { representation: 'worktree' }, repos: hubMembers, members: inventory },
+      makeAgentWorkspace('/w/ada'),
+      { ...makeWorkspace('/w/hub'), hub: { representation: 'worktree' }, repos: hubMembers, members: inventory },
       { ...makeWorkspace('/w/bare'), repo: ownRepo },
     ]);
 
     const result = (await toolNamed(register(ports), 'pimote_find_workspaces').execute('c', {}, undefined, undefined, {})) as ToolResult;
 
     expect(result.isError ?? false).toBe(false);
-    const [ada, bare] = result.structuredContent.workspaces;
-    expect(ada.persona).toEqual({ name: 'Ada', description: 'helpful agent' });
-    expect(ada.hub).toEqual({ representation: 'worktree' });
-    expect(ada.repos).toEqual(hubMembers);
-    expect(ada.members).toEqual(inventory);
+    const [ada, hub, bare] = result.structuredContent.workspaces;
+    expect(ada.agent).toEqual({ name: 'Ada', description: 'helpful agent' });
+    expect(hub.hub).toEqual({ representation: 'worktree' });
+    expect(hub.repos).toEqual(hubMembers);
+    expect(hub.members).toEqual(inventory);
     expect(bare.repo).toEqual(ownRepo);
     expect(Value.Check(toolNamed(register(ports), 'pimote_find_workspaces').outputSchema, result.structuredContent)).toBe(true);
     expect(bare).toMatchObject({ shortcutCount: 0, favorite: false, archived: false, tags: [], missing: false, activeSessionCount: 0, externalProcessCount: 0 });
@@ -387,15 +486,15 @@ describe('pimote_find_workspaces', () => {
     expect(byPath.get('/w/beta')!.activeSessionCount).toBe(0);
   });
 
-  it('filters by nature for the team and code views', async () => {
+  it('filters by Agent display name and workspace nature', async () => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/app'), makePersonaWorkspace('/w/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/app'), makeAgentWorkspace('/w/research')]);
 
-    const toolDefs = register(ports);
-    const personas = (await toolNamed(toolDefs, 'pimote_find_workspaces').execute('c', { nature: 'persona' }, undefined, undefined, {})) as ToolResult;
-    const code = (await toolNamed(toolDefs, 'pimote_find_workspaces').execute('c', { nature: 'code' }, undefined, undefined, {})) as ToolResult;
+    const find = toolNamed(register(ports), 'pimote_find_workspaces');
+    const agents = (await find.execute('c', { nature: 'agent', query: 'ADA' }, undefined, undefined, {})) as ToolResult;
+    const code = (await find.execute('c', { nature: 'code' }, undefined, undefined, {})) as ToolResult;
 
-    expect((personas.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/ada']);
+    expect((agents.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/research']);
     expect((code.structuredContent.workspaces as Array<WorkspaceInfo>).map((workspace) => workspace.path)).toEqual(['/w/app']);
   });
 
@@ -553,7 +652,7 @@ describe('pimote_find_sessions', () => {
 
   it.each(['', '   ', '\n\t'])('treats blank workspacePath %j as omitted while Pi coerces other filters', async (workspacePath) => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makePersonaWorkspace('/w/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makeAgentWorkspace('/w/ada')]);
     ports.sessions.listDiskSessions.mockImplementation(async (path) => [makeRecord({ id: path, firstMessage: 'login work', archived: true })]);
     const result = await callThroughPi(listTool(ports), { workspacePath, query: 'login', open: 'false', includeArchived: 'true' });
 
@@ -581,16 +680,16 @@ describe('pimote_find_sessions', () => {
     expect(result.result.content[0]).toMatchObject({ text: expect.stringContaining('Validation failed') });
   });
 
-  it('searches only the given workspacePath when provided, including personas', async () => {
+  it('searches only the given workspacePath when provided, including Agents', async () => {
     const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makePersonaWorkspace('/w/personas/ada')]);
+    ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha'), makeAgentWorkspace('/w/agents/ada')]);
     ports.sessions.listDiskSessions.mockResolvedValue([makeRecord({ id: 's1', name: 'login bug' })]);
 
-    const result = (await listTool(ports).execute('call-1', { query: 'login', workspacePath: '/w/personas/ada' }, undefined, undefined, {})) as ToolResult;
+    const result = (await listTool(ports).execute('call-1', { query: 'login', workspacePath: '/w/agents/ada' }, undefined, undefined, {})) as ToolResult;
 
     expect(ports.sessions.listDiskSessions).toHaveBeenCalledTimes(1);
-    expect(ports.sessions.listDiskSessions).toHaveBeenCalledWith('/w/personas/ada', undefined);
-    expect(result.structuredContent.sessions[0].workspacePath).toBe('/w/personas/ada');
+    expect(ports.sessions.listDiskSessions).toHaveBeenCalledWith('/w/agents/ada', undefined);
+    expect(result.structuredContent.sessions[0].workspacePath).toBe('/w/agents/ada');
   });
 
   it('rejects an unknown workspacePath without touching the session port', async () => {
@@ -838,17 +937,6 @@ describe('pimote_start_session', () => {
     expect(result.structuredContent.firstMessageSent).toBe(false);
   });
 
-  it('opens a session in a persona', async () => {
-    const ports = spyPorts();
-    ports.workspaces.list.mockResolvedValue([makePersonaWorkspace('/w/personas/ada')]);
-    ports.sessions.openSession.mockResolvedValue('sess-44');
-
-    const result = (await startTool(ports).execute('call-1', { workspacePath: '/w/personas/ada' }, undefined, undefined, {})) as ToolResult;
-
-    expect(ports.sessions.openSession).toHaveBeenCalledWith('/w/personas/ada', undefined);
-    expect(result.structuredContent).toEqual({ sessionId: 'sess-44', workspacePath: '/w/personas/ada', firstMessageSent: false });
-  });
-
   it('rejects an unknown workspace without opening a session', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
@@ -872,6 +960,7 @@ describe('Manager work queue', () => {
     await profiles.link('Bob', { sessionId: 'shared', workspacePath });
     const rotation = new Rotation({
       profiles,
+      teamName: () => 'Platform',
       facts: { get: (id) => (id === 'draft' ? undefined : { phase: id === 'saved' ? 'done' : 'waiting', revision: id, since: 1 }) },
       tasks: () => [],
       participants: (ids) => profiles.holders(new Set(ids)),
@@ -906,6 +995,18 @@ describe('Manager work queue', () => {
     const rows = async (username: string) => (await call('get_rotation', { username })).structuredContent.rows;
     return { call, rows, rotation, context };
   }
+
+  it('reports unanswered Team mentions and moves answered boards behind ready work', async ({ onTestFinished }) => {
+    const { rotation, rows } = await queueFixture();
+    onTestFinished(() => rotation.dispose());
+    const id = crypto.randomUUID();
+    const sessionId = 'team-' + id;
+    await rotation.mention('Alice', sessionId, 'team:' + id);
+    expect(await rows('Alice')).toContainEqual(expect.objectContaining({ sessionId, name: 'Platform', phase: 'waiting', mentioned: true }));
+    await rotation.messageSent('Alice', sessionId);
+    expect((await rows('Alice')).at(-1)).toMatchObject({ sessionId, name: 'Platform', phase: 'active' });
+    expect(await rows('Bob')).not.toContainEqual(expect.objectContaining({ sessionId }));
+  });
 
   it('lets a Manager child park a session for the explicitly named user', async ({ onTestFinished }) => {
     const { context, rows, rotation } = await queueFixture();
@@ -1162,10 +1263,9 @@ describe('pimote_create_workspace', () => {
   it.each([
     { kind: 'repository' },
     { kind: 'repository', description: '', memberPaths: [] },
-    { kind: 'persona', description: 'helpful agent' },
-    { kind: 'persona', description: 'helpful agent', memberPaths: [] },
+    { kind: 'agent', description: 'helpful agent' },
+    { kind: 'agent', description: 'helpful agent', memberPaths: [] },
     { kind: 'hub', memberPaths: ['/w/api'] },
-    { kind: 'team', description: 'crew lead', memberPaths: ['/w/ada'] },
   ])('accepts valid creation arguments %j', (params) => {
     const schema = toolNamed(register(spyPorts()), 'pimote_create_workspace').parameters;
     expect(schema.type).toBe('object');
@@ -1179,12 +1279,12 @@ describe('pimote_create_workspace', () => {
 
     expect(schema).not.toHaveProperty('allOf');
     expect(serialized).not.toMatch(/"(?:if|then|else)"\s*:/);
-    expect(schema.properties.kind.enum).toEqual(['repository', 'persona', 'hub', 'team']);
+    expect(schema.properties.kind.enum).toEqual(['repository', 'agent', 'hub']);
     expect(schema.properties.memberPaths).not.toHaveProperty('minItems');
     expect(schema.properties.description).not.toHaveProperty('pattern');
     expect(schema.required).toEqual(['kind', 'name', 'parentPath']);
-    expect(toolNamed(toolDefs, 'pimote_find_workspaces').parameters.properties.nature.enum).toEqual(['code', 'persona']);
-    expect(Value.Check(schema, { kind: 'persona', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
+    expect(toolNamed(toolDefs, 'pimote_find_workspaces').parameters.properties.nature.enum).toEqual(['code', 'agent']);
+    expect(Value.Check(schema, { kind: 'agent', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
     expect(Value.Check(schema, { kind: 'hub', name: 'new-workspace', parentPath: '/tmp' })).toBe(true);
   });
 
@@ -1252,61 +1352,35 @@ describe('pimote_create_workspace', () => {
     }
   });
 
-  it('routes team with description and defaults an omitted prompt to empty personaText', async () => {
+  it('rejects attempts to mix Agent instructions and hub membership', async () => {
     const sandbox = await makeSandbox();
     try {
-      const result = await sandbox.run({ kind: 'team', name: 'crew', parentPath: sandbox.root, description: 'crew lead', memberPaths: ['/w/rusty'] });
-
-      expect(result.isError ?? false).toBe(false);
-      expect(sandbox.ports.workspaces.createHub).toHaveBeenCalledWith({ name: 'crew', root: sandbox.root, memberPaths: ['/w/rusty'], description: 'crew lead', personaText: '' });
+      for (const kind of ['team', 'agent', 'hub']) {
+        const result = await sandbox.run({ kind, name: 'crew', parentPath: sandbox.root, description: 'crew lead', prompt: 'Coordinate.', memberPaths: ['/w/ada'] });
+        expect(result.isError).toBe(true);
+      }
+      expect(sandbox.ports.workspaces.createHub).not.toHaveBeenCalled();
+      expect(sandbox.ports.notifyWorkspacesChanged).not.toHaveBeenCalled();
     } finally {
       await sandbox.cleanup();
     }
   });
 
-  it('passes the team prompt directly without adding the plain-persona template', async () => {
-    const sandbox = await makeSandbox();
-    try {
-      const prompt = 'You are the crew lead.';
-      const result = await sandbox.run({
-        kind: 'team',
-        name: 'crew',
-        parentPath: sandbox.root,
-        description: 'crew lead',
-        prompt,
-        memberPaths: ['/w/rusty'],
-      });
-
-      expect(result.isError ?? false).toBe(false);
-      expect(sandbox.ports.workspaces.createHub).toHaveBeenCalledWith({
-        name: 'crew',
-        root: sandbox.root,
-        memberPaths: ['/w/rusty'],
-        description: 'crew lead',
-        personaText: prompt,
-      });
-    } finally {
-      await sandbox.cleanup();
-    }
-  });
-
-  it('rejects hub kinds without members and persona kinds without description, before any port call', async () => {
+  it('rejects hubs without members and Agents without description, before any port call', async () => {
     const sandbox = await makeSandbox();
     try {
       const noMembers = await sandbox.run({ kind: 'hub', name: 'h', parentPath: sandbox.root });
       const emptyMembers = await sandbox.run({ kind: 'hub', name: 'eh', parentPath: sandbox.root, memberPaths: [] });
-      const noDescription = await sandbox.run({ kind: 'persona', name: 'p', parentPath: sandbox.root });
-      const blankDescription = await sandbox.run({ kind: 'persona', name: 'bp', parentPath: sandbox.root, description: ' \n\t ' });
-      const noDescriptionHub = await sandbox.run({ kind: 'team', name: 'ph', parentPath: sandbox.root, memberPaths: ['/w/x'] });
+      const noDescription = await sandbox.run({ kind: 'agent', name: 'p', parentPath: sandbox.root });
+      const blankDescription = await sandbox.run({ kind: 'agent', name: 'bp', parentPath: sandbox.root, description: ' \n\t ' });
 
-      for (const result of [noMembers, emptyMembers, noDescription, blankDescription, noDescriptionHub]) {
+      for (const result of [noMembers, emptyMembers, noDescription, blankDescription]) {
         expect(result.isError).toBe(true);
       }
       expect(noMembers.structuredContent.error).toContain('memberPaths is required');
       expect(emptyMembers.structuredContent.error).toContain('memberPaths is required');
       expect(noDescription.structuredContent.error).toContain('description is required');
       expect(blankDescription.structuredContent.error).toContain('description is required');
-      expect(noDescriptionHub.structuredContent.error).toContain('description is required');
       expect(sandbox.ports.workspaces.createHub).not.toHaveBeenCalled();
       expect(sandbox.ports.creators.create).not.toHaveBeenCalled();
     } finally {

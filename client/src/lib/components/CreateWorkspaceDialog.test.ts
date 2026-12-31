@@ -53,19 +53,19 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 }
 
 const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha' });
-const persona = makeWorkspace({
-  path: '/w/personas/ada-dir',
+const agent = makeWorkspace({
+  path: '/w/agents/ada-dir',
   name: 'ada-dir',
-  nature: 'persona',
-  persona: { name: 'Ada', description: 'Research assistant' },
+  nature: 'agent',
+  agent: { name: 'Ada', description: 'Research assistant' },
 });
 
 let destroy: (() => void) | null = null;
 
-function render() {
+function render(kind?: 'agent') {
   const target = document.createElement('div');
   document.body.append(target);
-  const component = mount(CreateWorkspaceDialog, { target, props: { onClose: vi.fn() } });
+  const component = mount(CreateWorkspaceDialog, { target, props: { kind, onClose: vi.fn() } });
   return () => unmount(component);
 }
 
@@ -83,7 +83,7 @@ function button(text: string): HTMLButtonElement {
 
 beforeEach(() => {
   vi.mocked(connection.send).mockClear();
-  workspaceStore.workspaces = [alpha, persona];
+  workspaceStore.workspaces = [alpha, agent];
   workspaceStore.roots = ['/roots'];
 });
 
@@ -128,7 +128,7 @@ describe('workspace creation', () => {
         return { id: '1', success: true, data: { workspacePath: '/roots/beta' } };
       }
       if (command.type === 'list_workspaces') {
-        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
+        return { id: '1', success: true, data: listWorkspacesData([alpha, agent], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -159,7 +159,7 @@ describe('workspace creation', () => {
         return { id: '1', success: false };
       }
       if (command.type === 'list_workspaces') {
-        return { id: '1', success: true, data: listWorkspacesData([alpha, persona], { roots: ['/roots'] }) };
+        return { id: '1', success: true, data: listWorkspacesData([alpha, agent], { roots: ['/roots'] }) };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -183,13 +183,23 @@ describe('workspace creation', () => {
 });
 
 describe('creation hosting', () => {
-  it('presents the four-kind creation icon row when creating a workspace', async () => {
+  it('offers only repositories and hubs when creating a workspace', async () => {
     destroy = render();
     await tick();
 
-    for (const kind of ['Repository', 'Persona', 'Hub', 'Team']) {
-      expect(button(kind).querySelector('[data-workspace-icon]')?.getAttribute('data-workspace-icon')).toBe(kind.toLowerCase());
+    expect(document.querySelectorAll('[data-workspace-icon]')).toHaveLength(2);
+    for (const kind of ['Repository', 'Hub']) {
+      expect(button(kind).querySelector('[data-workspace-icon]')).not.toBeNull();
     }
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Create workspace');
+  });
+
+  it('opens the Agent identity form directly from New agent', async () => {
+    vi.mocked(connection.send).mockResolvedValueOnce({ id: '1', success: true, data: { paths: ['/roots'] } });
+    destroy = render('agent');
+    await vi.waitFor(() => expect(button('Next').disabled).toBe(false));
+    expect(shows('New agent')).toBe(true);
+    expect(document.querySelector('input[placeholder="Agent name"]')).toBeTruthy();
+    expect(document.querySelector('[data-workspace-icon]')).toBeNull();
   });
 });

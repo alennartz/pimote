@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { AgentPath, PimoteAgentMessage } from '@pimote/shared';
+import type { AgentPath, ConversationMember, PimoteAgentMessage } from '@pimote/shared';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import Message from './Message.svelte';
 
@@ -42,7 +42,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-async function render(message: PimoteAgentMessage, props: { agentPath?: AgentPath; showUsernames?: boolean } = {}): Promise<HTMLElement> {
+async function render(message: PimoteAgentMessage, props: { agentPath?: AgentPath; showUsernames?: boolean; members?: Array<ConversationMember> } = {}): Promise<HTMLElement> {
   const target = document.createElement('div');
   document.body.append(target);
   mounted.push(mount(Message, { target, props: { message, ...props } }));
@@ -61,6 +61,24 @@ describe('Message speaker chips', () => {
     const chips = speakerChips(target, 'user');
     expect(chips).toHaveLength(1);
     expect(chips[0].textContent?.trim()).toBe('Ren');
+  });
+
+  it.each(['user', 'assistant'])('renders Agent posts inline with a named bot and rich text even in a %s transcript row', async (role) => {
+    const author: ConversationMember = { kind: 'agent', id: 'agent-iris', name: 'Iris', handle: 'iris' };
+    const target = await render({ role, author, content: [{ type: 'text', text: '**Approved**' }] });
+    expect(speakerChips(target, 'bot')[0]?.textContent?.trim()).toBe('Iris');
+    expect(speakerChips(target, 'user')).toHaveLength(0);
+    expect(target.querySelector('strong')?.textContent).toBe('Approved');
+  });
+
+  it('keeps human attribution after other users disconnect and highlights only actual addresses', async () => {
+    const author: ConversationMember = { kind: 'human', id: 'Ren', name: 'Ren', handle: 'ren' };
+    const iris: ConversationMember = { kind: 'agent', id: 'agent-iris', name: 'Iris', handle: 'iris' };
+    const text = 'Hello @Iris, @ren here. See `@iris` or me@iris or @iris/test.\n> quoted @iris\n@iris?';
+    const target = await render({ role: 'user', author, content: [{ type: 'text', text }] }, { members: [author, iris] });
+    expect(speakerChips(target, 'user')[0]?.textContent?.trim()).toBe('Ren');
+    expect(target.querySelector('.user-text')?.textContent).toBe(text);
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@Iris', '@iris']);
   });
 
   it('keeps the plain user avatar on an unattributed row even if the device has a name', async () => {

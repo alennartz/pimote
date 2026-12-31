@@ -6,7 +6,7 @@ The subagents module lets an extension show its child agents in Pimote. One prov
 - guarded lifecycle controls
 - leases on existing child sessions
 - pure presenters that turn native pi data into typed cards
-- optional team boards and child-turn notifications
+- optional subagent boards and child-turn notifications
 
 The my-pi subagents extension implements the provider.
 
@@ -58,9 +58,9 @@ Each node carries a path, an `incarnation`, and the current `sessionId`. The pat
 
 Report the current session’s totals in `usage`, including descendant usage recorded in that session. Emit `node_updated` when these totals change, even when no child view is open. Do not add totals from several nodes: a parent’s total can already include a descendant’s usage.
 
-### Team boards
+### Subagent boards
 
-A provider can expose `boards` to let root observers follow every team without acquiring child leases. Each team consists of the parent at `parentPath` (`[]` for the root) and its immediate children. A child with children participates in its parent's board (`local`) and its own board (`downstream`). Posts stay on the selected board.
+A provider can expose `boards` to let root observers follow every board without acquiring child leases. Each board includes the parent at `parentPath` (`[]` for the root) and its immediate children. A child with children participates in its parent's board (`local`) and its own board (`downstream`). Posts stay on the selected board.
 
 | Member                               | Contract                                                                                                                                                       |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -69,9 +69,9 @@ A provider can expose `boards` to let root observers follow every team without a
 | `read({ boardId, before?, limit? })` | Return the newest matching posts in ascending sequence order. `before` is exclusive. Omit it for the latest page. The default limit is 30, maximum 100.        |
 | `post({ boardId, message })`         | Publish a nonblank message of at most 8,000 characters as `user`, notify subscribers and resolve with the resulting post.                                      |
 
-A `SubagentBoardPost` has a sequence starting at 1 on its board, a millisecond Unix timestamp, an author (`user`, `parent` or a local child ID), a message, expanded local `mentions` and a kind (`post` or `assignment`). Interpret `@parent`, `@name` and `@all` only within this team. `@all` excludes the author.
+A `SubagentBoardPost` has a sequence starting at 1 on its board, a millisecond Unix timestamp, an author (`user`, `parent` or a local child ID), a message, expanded local `mentions` and a kind (`post` or `assignment`). Interpret `@parent`, `@name` and `@all` only within this board. `@all` excludes the author.
 
-Use a new board ID for a replacement team, even at the same path. Reject unknown IDs on read and recheck the ID in the owner's mutation queue before posting. Announce directory changes before sending posts for a new board. Older providers can omit `boards`; the legacy `channels` fields do not determine board membership.
+Use a new board ID for a replacement board, even at the same path. Reject unknown IDs on read and recheck the ID in the owner's mutation queue before posting. Announce directory changes before sending posts for a new board. Older providers can omit `boards`; the legacy `channels` fields do not determine board membership.
 
 Pimote sends a `subagent_boards` directory on root attach, reconnect and membership changes. Individual `subagent_board_post` events use the root replay cursor. Merge history, live posts and command results by board ID and sequence, not by that cursor. Pimote requests history separately with `subagent_board_read`.
 

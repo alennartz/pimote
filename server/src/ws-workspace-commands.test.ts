@@ -7,16 +7,6 @@ import type { ClientRegistry } from './ws-handler.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
 import { RepoIndex } from './repo-index.js';
 import type { PimoteResponse } from '../../shared/dist/index.js';
-import type * as SeedModule from './manager/seed.js';
-
-const { seedPersonaWorkspaceMock } = vi.hoisted(() => ({
-  seedPersonaWorkspaceMock: vi.fn(async () => '/w/ada'),
-}));
-
-vi.mock('./manager/seed.js', async (importOriginal) => ({
-  ...(await importOriginal<typeof SeedModule>()),
-  seedPersonaWorkspace: seedPersonaWorkspaceMock,
-}));
 
 function createMockWs() {
   const sent: Array<PimoteResponse> = [];
@@ -32,12 +22,13 @@ function createMockWs() {
 interface TestContext {
   handler: WsHandler;
   sent: Array<PimoteResponse>;
-  workspaceRegistry: { addMember: ReturnType<typeof vi.fn>; removeMember: ReturnType<typeof vi.fn>; disbandHub: ReturnType<typeof vi.fn> };
+  workspaceRegistry: { createHub: ReturnType<typeof vi.fn>; addMember: ReturnType<typeof vi.fn>; removeMember: ReturnType<typeof vi.fn>; disbandHub: ReturnType<typeof vi.fn> };
 }
 
 function createHandler(roots: Array<string>): TestContext {
   const { ws, sent } = createMockWs();
   const workspaceRegistry = {
+    createHub: vi.fn(),
     addMember: vi.fn(async () => undefined),
     removeMember: vi.fn(async () => undefined),
     disbandHub: vi.fn(async (_hubPath: string) => ({ removedWorktreePaths: [] as Array<string> })),
@@ -69,7 +60,6 @@ let tempDir: string;
 let rootDir: string;
 
 beforeEach(async () => {
-  seedPersonaWorkspaceMock.mockClear();
   tempDir = await mkdtemp(join(tmpdir(), 'ws-workspace-commands-test-'));
   rootDir = join(tempDir, 'root');
   await mkdir(rootDir);
@@ -136,6 +126,14 @@ describe('disband_hub routing', () => {
   });
 });
 
+it('rejects a filesystem Team request without silently creating a code hub', async () => {
+  const ctx = createHandler([rootDir]);
+  await ctx.handler.handleMessage(JSON.stringify({ id: 'old', type: 'create_hub', root: rootDir, name: 'crew', memberPaths: ['/w/ada'], description: 'Crew lead', prompt: '' }));
+  expect(findResponse(ctx.sent, 'old')).toMatchObject({ success: false });
+  expect(ctx.workspaceRegistry.createHub).not.toHaveBeenCalled();
+  await expect(realpath(join(rootDir, 'crew'))).rejects.toMatchObject({ code: 'ENOENT' });
+});
+
 describe('workspace creation locations', () => {
   it('lists the scanned parents and creates a sibling under the selected branch', async () => {
     const branch = join(rootDir, 'team');
@@ -150,7 +148,7 @@ describe('workspace creation locations', () => {
     expect(await readFile(join(branch, 'next', 'AGENTS.md'), 'utf8')).toContain('next');
   });
 
-  it.each(['create_workspace', 'create_persona_workspace', 'create_hub'])('rejects an unlisted parent for %s', async (type) => {
+  it.each(['create_workspace', 'create_agent_workspace', 'create_hub'])('rejects an unlisted parent for %s', async (type) => {
     const parent = join(rootDir, 'empty');
     await mkdir(parent);
     const ctx = createHandler([rootDir]);
@@ -159,18 +157,18 @@ describe('workspace creation locations', () => {
   });
 });
 
-describe('create_persona_workspace routing', () => {
-  it('routes to the persona seeding seam and responds with the created workspace path', async () => {
+describe('create_agent_workspace routing', () => {
+  it('seeds the Agent with its prompt and description and returns the canonical path', async () => {
     const ctx = createHandler([rootDir]);
 
     await ctx.handler.handleMessage(
-      JSON.stringify({ id: 'r1', type: 'create_persona_workspace', root: rootDir, name: 'ada', description: 'Research assistant', personaText: 'You are Ada.' }),
+      JSON.stringify({ id: 'r1', type: 'create_agent_workspace', root: rootDir, name: 'ada', description: 'Research assistant', prompt: 'You are Ada.' }),
     );
 
-    expect(seedPersonaWorkspaceMock).toHaveBeenCalledWith(rootDir, 'ada', 'Research assistant', 'You are Ada.');
-    const response = findResponse(ctx.sent, 'r1');
-    expect(response?.success).toBe(true);
-    expect(response?.data).toEqual({ workspacePath: '/w/ada' });
+    const workspacePath = await realpath(join(rootDir, 'ada'));
+    expect(findResponse(ctx.sent, 'r1')).toMatchObject({ success: true, data: { workspacePath } });
+    expect(await readFile(join(workspacePath, 'SOUL.md'), 'utf8')).toBe('You are Ada.');
+    expect(JSON.parse(await readFile(join(workspacePath, '.pimote', 'agent.json'), 'utf8'))).toMatchObject({ name: 'ada', description: 'Research assistant' });
   });
 });
 

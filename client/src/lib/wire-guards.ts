@@ -88,7 +88,7 @@ function isWorkspaceMemberInfo(value: unknown): value is NonNullable<WorkspaceIn
     'name' in value &&
     typeof value.name === 'string' &&
     'nature' in value &&
-    (value.nature === 'code' || value.nature === 'persona') &&
+    (value.nature === 'code' || value.nature === 'agent') &&
     'representation' in value &&
     (value.representation === 'symlink' || value.representation === 'worktree') &&
     (!('worktreePath' in value) || value.worktreePath === undefined || typeof value.worktreePath === 'string')
@@ -99,7 +99,11 @@ function isHubInfo(value: unknown): value is NonNullable<WorkspaceInfo['hub']> {
   return isObject(value) && 'representation' in value && (value.representation === 'symlink' || value.representation === 'worktree');
 }
 
-function isPersonaInfo(value: unknown): value is NonNullable<WorkspaceInfo['persona']> {
+function validDurableFlag(value: unknown): boolean {
+  return isObject(value) && (!('durable' in value) || value.durable === undefined || value.durable === true);
+}
+
+function isAgentInfo(value: unknown): value is NonNullable<WorkspaceInfo['agent']> {
   return (
     isObject(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
@@ -115,7 +119,7 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     'name' in value &&
     typeof value.name === 'string' &&
     'nature' in value &&
-    (value.nature === 'code' || value.nature === 'persona') &&
+    (value.nature === 'code' || value.nature === 'agent') &&
     'shortcutCount' in value &&
     typeof value.shortcutCount === 'number' &&
     'favorite' in value &&
@@ -135,7 +139,7 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
     'externalProcessCount' in value &&
     typeof value.externalProcessCount === 'number' &&
-    (!('persona' in value) || value.persona === undefined || isPersonaInfo(value.persona)) &&
+    (!('agent' in value) || value.agent === undefined || isAgentInfo(value.agent)) &&
     (!('hub' in value) || value.hub === undefined || isHubInfo(value.hub)) &&
     (!('repos' in value) || value.repos === undefined || (Array.isArray(value.repos) && value.repos.every(isRepoInfo))) &&
     (!('members' in value) || value.members === undefined || (Array.isArray(value.members) && value.members.every(isWorkspaceMemberInfo))) &&
@@ -159,6 +163,7 @@ export function isSessionInfo(value: unknown): value is SessionInfo {
     typeof value.modified === 'string' &&
     'messageCount' in value &&
     typeof value.messageCount === 'number' &&
+    validDurableFlag(value) &&
     (!('name' in value) || value.name === undefined || typeof value.name === 'string') &&
     (!('firstMessage' in value) || value.firstMessage === undefined || typeof value.firstMessage === 'string') &&
     (!('archived' in value) || value.archived === undefined || typeof value.archived === 'boolean') &&
@@ -208,6 +213,9 @@ export function isSessionMeta(value: unknown): value is SessionMeta {
       typeof contextUsage.contextWindow === 'number');
   return (
     validContextUsage &&
+    validDurableFlag(value) &&
+    (!('team' in value) || value.team === undefined || (value.team === true && 'durable' in value && value.durable === true)) &&
+    (!('backgroundCostUsd' in value) || value.backgroundCostUsd === undefined || typeof value.backgroundCostUsd === 'number') &&
     (value.gitBranch === null || typeof value.gitBranch === 'string') &&
     (!('gitScope' in value) ||
       value.gitScope === undefined ||

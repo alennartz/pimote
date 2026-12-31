@@ -64,7 +64,7 @@ export function taskHistoryWorkspace(task: TaskWorkspace): { kind: 'found'; valu
       members: task.checkouts.slice(1).map(({ name, source, mode }) => ({
         name,
         path: source,
-        nature: mode === 'persona' ? 'persona' : 'code',
+        nature: mode === 'agent' ? 'agent' : 'code',
         representation: mode === 'worktree' ? 'worktree' : 'symlink',
         worktreePath: mode === 'worktree' ? join(task.path, name) : undefined,
       })),

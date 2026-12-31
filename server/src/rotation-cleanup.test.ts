@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RotationAction, RotationEvent } from '../../shared/dist/index.js';
 import type { WorkFact } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
@@ -194,6 +194,19 @@ describe('archiving from session rotation', () => {
     expect(metadata.isArchived(two)).toBe(false);
     expect([...live.keys()]).toEqual(['two']);
     await tasks.verify(path);
+  });
+
+  it('does not abort the resident or archive the conversation underneath a guest', async () => {
+    const file = await record(primary, 'one', 'done', true);
+    const slot = live.get('one')!;
+    const dispatch = vi.fn();
+    slot.guestActive = () => true;
+    slot.sessionSurface = { dispatch } as unknown as ManagedSlot['sessionSurface'];
+    const request = await action(primary, 'session');
+    await expect(cleanup.commit(primary, { ...request, abort: true })).rejects.toThrow('guest Agent');
+    expect(dispatch).not.toHaveBeenCalled();
+    expect(metadata.isArchived(file)).toBe(false);
+    expect(live.get('one')).toBe(slot);
   });
 
   it('leaves the session open and unarchived when stopping fails', async () => {

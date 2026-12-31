@@ -13,10 +13,12 @@ import {
   isParkMinutes,
   isQueuePriorityPosition,
   isRotationPark,
+  isTeamSessionId,
   isTranscriptWidth,
 } from '../../shared/dist/index.js';
 import type { CostBands, NotificationStateEvent, PendingNotification, QueuePriorityPosition, RotationPark, TranscriptWidth } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
+import { agentSessionId } from './agents/id.js';
 
 /** One open session in a user's profile. */
 export interface SessionRef {
@@ -119,6 +121,38 @@ function parseIdleNotifications(input: ProfileJsonValue | undefined, sessions: A
   return pending;
 }
 
+interface ConversationAttention {
+  since: number;
+  mentioned: boolean;
+}
+
+function parseAttention(input: ProfileJsonValue | undefined): Record<string, ConversationAttention> {
+  if (!isProfileJsonObject(input)) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(input).flatMap(([id, entry]) =>
+      isProfileJsonObject(entry) && isNotificationTick(entry.since) && (entry.mentioned === true || isTeamSessionId(id))
+        ? [[id, { since: entry.since, mentioned: entry.mentioned === true }]]
+        : [],
+    ),
+  );
+}
+
+function pruneHistory<T>(entries: Record<string, T> | undefined, keep: (id: string) => boolean) {
+  if (!entries) {
+    return false;
+  }
+  let changed = false;
+  for (const id of Object.keys(entries)) {
+    if (!keep(id)) {
+      delete entries[id];
+      changed = true;
+    }
+  }
+  return changed;
+}
+
 /** One user's persisted profile. `order` is always the same members as
  *  `sessions`; `selectedSessionId` is always one of them or null. */
 interface UserProfile {
@@ -138,6 +172,7 @@ interface UserProfile {
   costBands?: CostBands;
   schedule?: Array<SessionSchedule>;
   participation?: Record<string, string>;
+  attention?: Record<string, ConversationAttention>;
   /** Only idle notifications outlive the runtime. */
   pending: Array<PendingNotification>;
   /** Epoch of `order`, bumped on every accepted whole-order write. */
@@ -292,6 +327,7 @@ function parseDocument(raw: string): ProfileDocument {
         schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
         views: parseViews(profileProperty(candidate, 'views')),
         participation: parseParticipation(profileProperty(candidate, 'participation')),
+        attention: parseAttention(profileProperty(candidate, 'attention')),
         order: normalizeOrder(rawSessions, isStringArray(rawOrder) ? rawOrder : undefined),
         selectedSessionId: normalizeSelection(rawSessions, selectedSessionId),
         selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
@@ -417,27 +453,23 @@ export class UserProfiles {
     }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
-      const kept = profile.sessions.filter((ref) => validSessionIds.has(ref.sessionId));
+      // A legacy transcript can still exist on disk but no longer be openable in a pinned workspace.
+      const retired = new Set<string>();
+      for (const ref of profile.sessions) {
+        const pin = agentSessionId(ref.workspacePath);
+        if (pin !== ref.sessionId && validSessionIds.has(pin)) {
+          retired.add(ref.sessionId);
+        }
+      }
+      const canOpen = (id: string) => validSessionIds.has(id) && !retired.has(id);
+      const kept = profile.sessions.filter((ref) => canOpen(ref.sessionId));
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
       const views = profile.views.filter((view) => kept.some((ref) => ref.sessionId === view.rootSessionId));
-      let participation = profile.participation;
-      let participationChanged = false;
-      if (participation) {
-        const keptParticipation: Record<string, string> = {};
-        for (const [sid, entryId] of Object.entries(participation)) {
-          if (validSessionIds.has(sid)) {
-            keptParticipation[sid] = entryId;
-          } else {
-            participationChanged = true;
-          }
-        }
-        if (participationChanged) {
-          participation = keptParticipation;
-        }
-      }
-      const released = releaseDependencies(profile, (id) => validSessionIds.has(id));
-      if (!released && kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged) {
+      const participationChanged = pruneHistory(profile.participation, (id) => validSessionIds.has(id));
+      const attentionChanged = pruneHistory(profile.attention, canOpen);
+      const released = releaseDependencies(profile, canOpen);
+      if (!released && kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged && !attentionChanged) {
         continue;
       }
       const order = normalizeOrder(kept, profile.order);
@@ -446,12 +478,11 @@ export class UserProfiles {
         ...profile,
         sessions: kept,
         views,
-        participation,
         order,
         selectedSessionId,
-        schedule: profile.schedule?.filter((row) => validSessionIds.has(row.sessionId)),
+        schedule: profile.schedule?.filter((row) => canOpen(row.sessionId)),
       };
-      this.removeNotifications(name, (item) => !validSessionIds.has(item.sessionId));
+      this.removeNotifications(name, (item) => !canOpen(item.sessionId));
       pruned = true;
     }
     if (pruned) {
@@ -765,13 +796,58 @@ export class UserProfiles {
     this.openSetsChanged?.([ref.workspacePath]);
   }
 
-  /** Idempotent add; creates the user key, ending freshness. Returns true when the profile changed. */
-  async link(user: string, ref: SessionRef): Promise<boolean> {
+  attention(user: string, sessionId: string): ConversationAttention | undefined {
+    const attention = this.document.users[user]?.attention;
+    return attention && Object.hasOwn(attention, sessionId) ? attention[sessionId] : undefined;
+  }
+
+  private clearPark(profile: UserProfile, sessionId: string): boolean {
+    const pref = profile.schedule?.find((row) => row.sessionId === sessionId);
+    if (!pref?.park) {
+      return false;
+    }
+    if (pref.locked) {
+      delete pref.park;
+      delete pref.followUp;
+    } else {
+      profile.schedule = profile.schedule?.filter((row) => row !== pref);
+    }
+    return true;
+  }
+
+  async messageSent(user: string, sessionId: string): Promise<boolean> {
+    const profile = this.document.users[user];
+    if (!profile) {
+      return false;
+    }
+    const unparked = this.clearPark(profile, sessionId);
+    if (isTeamSessionId(sessionId)) {
+      profile.attention = { ...profile.attention, [sessionId]: { since: Date.now(), mentioned: false } };
+    } else if (this.attention(user, sessionId)) {
+      delete profile.attention?.[sessionId];
+    } else if (!unparked) {
+      return false;
+    }
+    await this.persistOrLog();
+    return true;
+  }
+
+  /** Link and mark a mention in one mutation, before any other post can arrive. Returns whether membership changed. */
+  async link(user: string, ref: SessionRef, mentioned = false): Promise<boolean> {
     const profile = this.ensureProfile(user);
+    if (mentioned || (isTeamSessionId(ref.sessionId) && !this.attention(user, ref.sessionId))) {
+      profile.attention = { ...profile.attention, [ref.sessionId]: { since: Date.now(), mentioned } };
+    }
+    if (mentioned) {
+      this.clearPark(profile, ref.sessionId);
+    }
     const existing = profile.sessions.find((s) => s.sessionId === ref.sessionId);
     const previous = existing?.workspacePath;
     if (existing) {
       if (existing.workspacePath === ref.workspacePath) {
+        if (mentioned) {
+          await this.persistOrLog();
+        }
         return false;
       }
       existing.workspacePath = ref.workspacePath;
@@ -820,12 +896,16 @@ export class UserProfiles {
     const affected: Array<string> = [];
     const paths = new Set<string>();
     const launches: Array<() => void> = [];
-    let participationPruned = false;
+    let historyPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       if (profile.participation && Object.hasOwn(profile.participation, sessionId)) {
         const { [sessionId]: _removed, ...rest } = profile.participation;
         profile.participation = rest;
-        participationPruned = true;
+        historyPruned = true;
+      }
+      if (reason !== 'close' && profile.attention && Object.hasOwn(profile.attention, sessionId)) {
+        delete profile.attention[sessionId];
+        historyPruned = true;
       }
       const session = profile.sessions.find((s) => s.sessionId === sessionId);
       if (session) {
@@ -847,7 +927,7 @@ export class UserProfiles {
         affected.push(name);
       }
     }
-    if (affected.length > 0 || participationPruned) {
+    if (affected.length > 0 || historyPruned) {
       await this.persistOrLog();
     }
     if (paths.size) {

@@ -1175,7 +1175,7 @@ async function journeyReopen(ctx, journey) {
     const saved = ctx.sessions[name].posts;
     if (saved) {
       const { boardId } = saved[0];
-      await waitFor('restored team board', () => reader.boards.get(sessionId)?.some((board) => board.boardId === boardId));
+      await waitFor('restored subagent board', () => reader.boards.get(sessionId)?.some((board) => board.boardId === boardId));
       const { posts } = await reader.request({ type: 'subagent_board_read', sessionId, boardId });
       journey.check(!firstDifference(saved, posts), 'Board history changed on restart');
     }
@@ -1246,7 +1246,7 @@ async function main() {
   try {
     ctx.server = await bootServer(sandbox);
     const journeys = [
-      ['J1', 'team board, wake on mention and human follow-up', journeyBoard],
+      ['J1', 'subagent board, wake on mention and human follow-up', journeyBoard],
       ['J2', 'wait after settlement', journeyAwait],
       ['J3', 'completion batch', journeyBatch],
       ['J4', 'reconnect during progress', journeyReconnect],
