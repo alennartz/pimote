@@ -19,8 +19,8 @@ export type IncomingFrame =
   | { type: 'rollback'; heard_text: string; speak_id?: string };
 
 export interface SpeechmuxClient {
-  /** Sends a frame to speechmux. Throws if the socket is not open. */
-  send(frame: OutgoingFrame): void;
+  /** Throws if closed; an asynchronous writer resolves when the frame drains. */
+  send(frame: OutgoingFrame): void | Promise<void>;
 
   /** Register a listener for incoming frames. Returns an unsubscribe fn. */
   onFrame(listener: (frame: IncomingFrame) => void): () => void;
@@ -183,7 +183,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
         if (closed || ws.readyState !== ws.OPEN) {
           throw new Error('SpeechmuxClient: socket is not open');
         }
-        ws.send(JSON.stringify(frame));
+        return new Promise<void>((resolve, reject) => {
+          ws.send(JSON.stringify(frame), (error) => (error ? reject(error) : resolve()));
+        });
       },
       onFrame(listener) {
         const firstListener = listeners.size === 0;
@@ -199,6 +201,9 @@ export function createDefaultSpeechmuxClientFactory(): SpeechmuxClientFactory {
       },
       onDisconnect(listener) {
         disconnectListeners.add(listener);
+        if (disconnectNotified) {
+          listener();
+        }
         return () => disconnectListeners.delete(listener);
       },
       close() {
@@ -230,7 +235,7 @@ function isIncomingFrame(value: unknown): value is IncomingFrame {
       return 'reason' in value && (value.reason === 'user_speaking' || value.reason === 'barge_in' || value.reason === 'session_closed');
     }
     case 'rollback':
-      return 'heard_text' in value && typeof value.heard_text === 'string';
+      return 'heard_text' in value && typeof value.heard_text === 'string' && (!('speak_id' in value) || typeof value.speak_id === 'string');
     default:
       return false;
   }

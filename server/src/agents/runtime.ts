@@ -3,20 +3,26 @@ import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/pr
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText } from '@earendil-works/pi-ai';
+import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { AgentRuntime } from 'p-agents';
 import type { Conversation, Extension } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../session-change-history/git.js';
+import { bindResidentVoice } from '../voice/index.js';
+import { agentVoice, voicePrompt } from './voice.js';
+import type { AgentVoice, VoiceAuthor } from './voice.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
-import { appendPost, humanMessage } from './posts.js';
+import { appendPost, humanMessage, queueNotice, submitNotice, voiceGreeting } from './posts.js';
 import { agentSessionId } from './id.js';
-import { AgentStream, watchAgent } from './stream.js';
+import { AgentStream, replyText, watchAgent } from './stream.js';
 
 export { agentSessionId, isAgentSessionId } from './id.js';
 
 export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
+  voiceAuthor?: VoiceAuthor;
+  directExtensions?: (folder: string, sessionId: string) => Array<Extension>;
   managerExtensions?: (folder: string, sessionId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
 };
@@ -56,6 +62,7 @@ async function privateDirectory(folder: string) {
 
 export class AgentChat {
   readonly id: string;
+  readonly voiceBus = createEventBus();
   private readonly closing = new Set<() => void>();
   private participating = 0;
 
@@ -65,6 +72,7 @@ export class AgentChat {
     private readonly thread: Conversation,
     private readonly stream: AgentStream,
     private readonly residentOnly: Array<Extension>,
+    readonly voice: AgentVoice,
   ) {
     this.id = agentSessionId(folder);
   }
@@ -112,6 +120,10 @@ export class AgentChat {
     return { outcome: status === 'queued' ? 'queued' : 'started' } as const;
   }
 
+  submitNotice(text: string, signal: AbortSignal) {
+    return submitNotice(this.thread, text, signal);
+  }
+
   async participate(conversationId: string, text: string, requestId: string): Promise<string> {
     if (!conversationId.trim() || !text.trim()) {
       throw new Error('Expected a conversation and message for the Agent');
@@ -156,23 +168,25 @@ export class AgentChat {
     return lines.reverse();
   }
 
+  latestReply() {
+    return this.stream.latestReply();
+  }
+
   onReply(callback: (message: string, id: string) => void) {
     return this.subscribe((event) => {
       if (event.type !== 'message_end' || !event.entryId || event.message.role !== 'assistant') {
         return;
       }
-      const { content, stopReason } = event.message;
-      if (stopReason === 'stop' || stopReason === 'length') {
-        const text = contentText(content);
-        if (text.trim()) {
-          callback(text, event.entryId);
-        }
+      const text = replyText(event.message);
+      if (text) {
+        callback(text, event.entryId);
       }
     });
   }
 
   async cancel() {
-    await this.thread.abort(ctx);
+    this.voiceBus.emit('pimote:voice:cancel-pending', undefined);
+    await this.voice.abortForeground();
   }
 
   async canUnload(): Promise<boolean> {
@@ -249,16 +263,28 @@ export class AgentService {
     ]);
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
-    const residentOnly = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
+    const managers = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
+    const prompt = voicePrompt();
+    const direct = [prompt.extension, ...(this.options.directExtensions?.(folder, agentSessionId(folder)) ?? [])];
+    const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     const runtime = await openAgent({
       directory,
       models,
       env: () => new NodeExecutionEnv({ cwd: folder }),
-      settings: { ...settings, cwd: folder, instructions },
-      extensions: [...extras.extensions, ...residentOnly, ...guestOnly],
+      settings: {
+        ...settings,
+        cwd: folder,
+        instructions,
+        ignoredMemoryKinds: [...(settings.ignoredMemoryKinds ?? []), voiceGreeting.kind, queueNotice.kind],
+      },
+      extensions: [...extras.extensions, ...managers, ...guestOnly],
+      nonDelegatedExtensions: direct,
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: (harness, configuration) => configureThreads(harness, configuration, residentOnly, guestOnly),
+      beforeResume: (harness, configuration, delegation) => {
+        const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
+        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly);
+      },
     });
     resources.defer(() => runtime.close());
     const thread = await runtime.harness.root(ctx);
@@ -274,7 +300,9 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly);
+    const voice = agentVoice(folder, runtime, thread, stream, prompt, this.options.voiceAuthor);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice);
+    resources.defer(bindResidentVoice(chat.voiceBus, voice));
     resources.defer(() => chat.notifyClosed());
     const live = resources.move();
     return { chat, close: () => live.disposeAsync() };

@@ -51,7 +51,9 @@ function openCall() {
       return rtc;
     }),
   );
-  const peer = createBrowserVoiceCallSeams({ onPeerReady: vi.fn(), onPeerFailure: vi.fn() }).createPeerConnection();
+  const onPeerReady = vi.fn();
+  const onPeerFailure = vi.fn();
+  const peer = createBrowserVoiceCallSeams({ onPeerReady, onPeerFailure }).createPeerConnection();
   onTestFinished(() => {
     peer.close();
     vi.restoreAllMocks();
@@ -60,6 +62,16 @@ function openCall() {
   });
   return {
     sent,
+    onPeerReady,
+    onPeerFailure,
+    connectIce() {
+      Object.assign(rtc, { iceConnectionState: 'connected', connectionState: 'connecting' });
+      rtc.dispatchEvent(new Event('iceconnectionstatechange'));
+    },
+    connectionState(state: RTCPeerConnectionState) {
+      Object.assign(rtc, { connectionState: state });
+      rtc.dispatchEvent(new Event('connectionstatechange'));
+    },
     receive(frame: IncomingControlFrame) {
       control.dispatchEvent(new MessageEvent('message', { data: JSON.stringify({ v: 1, ...frame }) }));
     },
@@ -69,6 +81,23 @@ function openCall() {
     },
   };
 }
+
+it('waits for the peer connection, not just ICE, before activating the call', () => {
+  const call = openCall();
+  call.connectIce();
+  expect(call.onPeerReady).not.toHaveBeenCalled();
+  call.connectionState('connected');
+  expect(call.onPeerReady).toHaveBeenCalledOnce();
+  expect(call.onPeerFailure).not.toHaveBeenCalled();
+});
+
+it('reports a failed DTLS handshake after ICE succeeds without activating the call', () => {
+  const call = openCall();
+  call.connectIce();
+  call.connectionState('failed');
+  expect(call.onPeerFailure).toHaveBeenCalledOnce();
+  expect(call.onPeerReady).not.toHaveBeenCalled();
+});
 
 it('mutes the receive tail before acknowledging each flush and resumes on the same stream', () => {
   const { sent, receive, attachAudio } = openCall();

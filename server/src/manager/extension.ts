@@ -237,44 +237,8 @@ const FindSessionsParametersSchema = toolObject({
   includeArchived: opt(bool({ description: 'Include archived sessions, default false.' })),
 });
 
-export const interpreterToolNames = [
-  'pimote_find_workspaces',
-  'pimote_find_sessions',
-  'pimote_start_session',
-  'pimote_resume_session',
-  'pimote_archive_sessions',
-  'pimote_search_tasks',
-  'pimote_find_tasks',
-  'pimote_task_transcript',
-  'pimote_task_choices',
-  'pimote_create_task',
-  'pimote_peek_session',
-  'pimote_switch_session',
-  'pimote_read_session',
-  'pimote_answer_question',
-  'pimote_get_rotation',
-  'pimote_close_sessions',
-  'pimote_park_sessions',
-  'pimote_unpark_sessions',
-  'pimote_set_session_lock',
-  'pimote_schedule_follow_up',
-  'pimote_inspect_completion',
-  'pimote_accept_completion',
-] as const;
-
-export function createInterpreterExtension(context: ManagerToolContext, username: string): ExtensionFactory {
-  if (!username?.trim()) {
-    throw new Error('The interpreter requires a caller.');
-  }
-  return (pi) => {
-    orchestrationExtension(context, username)(pi);
-    if (context.queue) {
-      registerSubscriptionTools(pi, context.queue, username);
-    }
-  };
-}
-
-function orchestrationExtension(context: ManagerToolContext, boundUsername?: string) {
+function orchestrationExtension(context: ManagerToolContext) {
+  const boundUsername = context.queue?.requester;
   const { serverId = '' } = context;
   return (pi: ToolRegistry) => {
     pi.registerTool({
@@ -438,9 +402,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         workspacePath: str({
           minLength: 1,
           description:
-            boundUsername === undefined
-              ? 'Absolute canonical primary path or active task path.'
-              : `Primary or active task path (use the full queue path for remote work), or ${JSON.stringify(context.config.managerRoot)} for the local Manager.`,
+            boundUsername === undefined ? 'Absolute canonical primary path or active task path.' : 'Primary or active task path. Use the full queue path for remote work.',
         }),
         firstMessage: opt(str({ description: 'Initial user message dispatched in the background, omitted or blank for no dispatch.' })),
       }),
@@ -456,13 +418,14 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage);
           return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
         }
-        if (boundUsername === undefined || params.workspacePath !== context.config.managerRoot) {
-          const workspaces = await listWorkspaceRows(context, signal);
-          signal?.throwIfAborted();
-          const primary = context.taskWorkspaces?.primaryFor(params.workspacePath);
-          if (!workspaces.some((workspace) => workspace.path === (primary ?? params.workspacePath))) {
-            return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
-          }
+        if (params.workspacePath === context.config.managerRoot) {
+          return errorToolResult('The Manager cannot start a session with itself.');
+        }
+        const workspaces = await listWorkspaceRows(context, signal);
+        signal?.throwIfAborted();
+        const primary = context.taskWorkspaces?.primaryFor(params.workspacePath);
+        if (!workspaces.some((workspace) => workspace.path === (primary ?? params.workspacePath))) {
+          return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
         }
         const sessionId = await context.sessions.openSession(params.workspacePath, firstMessage);
         return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
@@ -508,7 +471,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       description:
         (boundUsername === undefined
           ? 'Archives idle sessions for everyone without retiring task checkouts. With username, only sessions in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. '
-          : 'Archives idle sessions from the caller’s queue for everyone without retiring task checkouts. Other connected participants get the shared countdown. ') +
+          : 'Archives idle sessions for everyone without retiring task checkouts. While monitoring, only sessions in the requester’s queue qualify and other connected participants get the shared countdown. Otherwise saved sessions can be archived, but connected participants block archiving. ') +
         'Returns results with sessionId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
       parameters:
         boundUsername === undefined
@@ -525,7 +488,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         if (params.sessionIds.length === 0) {
           return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
         }
-        if (boundUsername !== undefined || ('username' in params && params.username !== undefined)) {
+        if (context.queue?.monitoring?.() || ('username' in params && params.username !== undefined)) {
           const { queue } = context;
           if (!queue) {
             return errorToolResult('Session rotation is unavailable.');
@@ -548,8 +511,8 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
     if (context.taskWorkspaces) {
       registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
     }
-    registerRotationTools(pi, context, boundUsername);
-    registerCompletionTools(pi, context, boundUsername);
+    registerRotationTools(pi, context);
+    registerCompletionTools(pi, context);
   };
 }
 

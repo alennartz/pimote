@@ -102,6 +102,18 @@ describe('VoiceCallStore.startCall', () => {
     expect(sig.closed).toBe(false);
   });
 
+  it('uses the bound session ID for events and controls when a direct call resolves to Manager', async () => {
+    const { store, seams } = setupStore();
+    await store.startCall('manager');
+    expect(seams.sendCommand).toHaveBeenCalledExactlyOnceWith({ type: 'call_bind', id: expect.any(String), sessionId: 'manager' });
+    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    expect(store.state).toMatchObject({ phase: 'connected', sessionId: 's-1', queue: false });
+    await store.abortAgent();
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_abort', sessionId: 's-1' }));
+    await store.endCall();
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1' }));
+  });
+
   it('refuses to start a second call while one is in progress', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
@@ -141,51 +153,47 @@ describe('VoiceCallStore.startCall', () => {
   });
 });
 
-describe('Voice Interpreter calls', () => {
-  it('binds, interrupts and ends the private interpreter without touching the session queue', async () => {
-    const abortSession = vi.fn(async () => {});
-    const { store, seams } = setupStore({ abortSession });
+describe('work queue calls', () => {
+  it('binds Manager in one command and interrupts only the call, without touching queued drafts', async () => {
+    const { store, seams } = setupStore();
     const send = vi.mocked(seams.sendCommand);
-    send.mockResolvedValueOnce(okResponse({ sessionId: 's-1' }));
 
-    await store.startInterpreterCall();
+    await store.startQueueCall();
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
     await store.abortAgent();
-    expect(store.state).toMatchObject({ phase: 'connected', interpreter: true });
-    expect(abortSession).not.toHaveBeenCalled();
+    expect(store.state).toMatchObject({ phase: 'connected', queue: true, sessionId: 's-1' });
     await store.endCall();
 
     expect(send.mock.calls.map(([command]) => command)).toEqual([
-      { type: 'open_voice_interpreter', id: expect.any(String) },
-      { type: 'call_bind', id: expect.any(String), sessionId: 's-1' },
+      { type: 'call_bind', id: expect.any(String), queue: true },
       { type: 'call_abort', id: expect.any(String), sessionId: 's-1' },
-      { type: 'call_end', id: expect.any(String), sessionId: 's-1', bindId: send.mock.calls[1][0].id },
+      { type: 'call_end', id: expect.any(String), sessionId: 's-1', bindId: send.mock.calls[0][0].id },
     ]);
   });
 
-  it('does not bind a cancelled open or displace a subsequent direct call', async () => {
+  it('does not let a late bind after disconnect displace a subsequent direct call', async () => {
     const { store, seams } = setupStore();
-    const open = Promise.withResolvers<PimoteResponse>();
-    vi.mocked(seams.sendCommand).mockReturnValueOnce(open.promise);
+    const bind = Promise.withResolvers<PimoteResponse>();
+    vi.mocked(seams.sendCommand).mockReturnValueOnce(bind.promise);
 
-    const starting = store.startInterpreterCall();
+    const starting = store.startQueueCall();
     await expect(store.startCall('s-1')).rejects.toThrow('voice_call_already_in_progress');
-    await store.endCall();
+    store.disconnect();
     await store.startCall('s-1');
-    open.resolve(okResponse({ sessionId: 'private' }));
+    bind.resolve(okResponse({ ...bindResponseData(), sessionId: 'home~manager' }));
     await starting;
 
-    expect(store.state).toMatchObject({ phase: 'connecting', sessionId: 's-1', interpreter: false });
-    expect(seams.sendCommand).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'private' }));
+    expect(store.state).toMatchObject({ phase: 'connecting', sessionId: 's-1', queue: false });
+    expect(seams.getUserMedia).toHaveBeenCalledOnce();
+    expect(seams.sendCommand).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end' }));
   });
 
   it.each([true, false])('releases only a successful late bind on hangup (accepted: %s)', async (accepted) => {
     const { store, seams } = setupStore();
     const bind = Promise.withResolvers<PimoteResponse>();
     const send = vi.mocked(seams.sendCommand);
-    send.mockResolvedValueOnce(okResponse({ sessionId: 's-1' })).mockReturnValueOnce(bind.promise);
-    const starting = store.startInterpreterCall();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_bind' })));
+    send.mockReturnValueOnce(bind.promise);
+    const starting = store.startQueueCall();
     const ending = store.endCall();
     expect(store.state.phase).toBe('ending');
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end' }));
@@ -202,13 +210,53 @@ describe('Voice Interpreter calls', () => {
     const track = { stop: vi.fn() };
     const { store } = setupStore({ createPeerConnection: () => peer, getUserMedia: async () => ({ stream: {}, tracks: [track] }) });
 
-    const starting = store.startInterpreterCall();
+    const starting = store.startQueueCall();
     store.toggleMute();
     await starting;
     expect(peer.setMicrophoneEnabled).toHaveBeenCalledWith(false);
     store.disconnect();
     expect(track.stop).toHaveBeenCalled();
     expect(store.state.phase).toBe('idle');
+  });
+});
+
+describe('RTC activation', () => {
+  it('signals only the bound media peer once, even if the peer reconnects', async () => {
+    const { store, seams } = setupStore();
+    const send = vi.mocked(seams.sendCommand);
+    await store.startQueueCall();
+    expect(send).toHaveBeenCalledOnce();
+    const bindId = send.mock.calls[0][0].id;
+    await Promise.all([store.mediaConnected(), store.mediaConnected()]);
+    expect(send.mock.calls.slice(1)).toEqual([[{ type: 'call_connected', id: expect.any(String), sessionId: 's-1', bindId }]]);
+    expect(store.state.phase).toBe('connected');
+  });
+
+  it('releases the call if activation fails', async () => {
+    const { store, seams, peer } = setupStore();
+    const send = vi.mocked(seams.sendCommand);
+    await store.startCall('s-1');
+    send.mockResolvedValueOnce(errResponse('failed'));
+    await store.mediaConnected();
+    expect(peer.closed).toBe(true);
+    expect(store.state).toMatchObject({ phase: 'idle', lastError: 'failed' });
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1', bindId: send.mock.calls[0][0].id }));
+  });
+
+  it('ignores failed activation of a replaced call to the same session', async () => {
+    const { store, seams } = setupStore();
+    const activation = Promise.withResolvers<PimoteResponse>();
+    const send = vi.mocked(seams.sendCommand);
+    await store.startCall('s-1');
+    send.mockReturnValueOnce(activation.promise);
+    const connecting = store.mediaConnected();
+    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'displaced' });
+    await store.startCall('s-1');
+    await store.mediaConnected();
+    activation.resolve(errResponse('failed'));
+    await connecting;
+    expect(store.state).toMatchObject({ phase: 'connected', lastError: null });
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end' }));
   });
 });
 
@@ -273,6 +321,35 @@ describe('VoiceCallStore.handleServerEvent', () => {
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-other' });
     expect(store.state.phase).toBe('connecting');
+  });
+
+  it('ignores a delayed call_ended from a previous binding to the same session', async () => {
+    const { store, seams } = setupStore();
+    const send = vi.mocked(seams.sendCommand);
+    await store.startCall('s-1');
+    const oldBind = send.mock.calls[0][0].id;
+    await store.endCall();
+    await store.startCall('s-1');
+    const currentBind = send.mock.lastCall![0].id;
+    await store.mediaConnected();
+
+    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: oldBind, reason: 'displaced' });
+    expect(store.state.phase).toBe('connected');
+    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: currentBind, reason: 'displaced' });
+    expect(store.state).toMatchObject({ phase: 'idle', lastError: 'call_displaced' });
+  });
+
+  it('honors displacement of the pending queue bind before learning the canonical session ID', async () => {
+    const { store, seams } = setupStore();
+    const response = Promise.withResolvers<PimoteResponse>();
+    const send = vi.mocked(seams.sendCommand).mockReturnValueOnce(response.promise);
+    const starting = store.startQueueCall();
+
+    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: send.mock.calls[0][0].id, reason: 'displaced' });
+    response.resolve(okResponse(bindResponseData()));
+    await starting;
+    expect(store.state).toMatchObject({ phase: 'idle', lastError: 'call_displaced' });
+    expect(seams.getUserMedia).not.toHaveBeenCalled();
   });
 
   it('call_ended returns store to idle and tears down the peer', async () => {
@@ -396,62 +473,16 @@ describe('VoiceCallStore.startedAt', () => {
 });
 
 describe('VoiceCallStore.abortAgent', () => {
-  it('uses the shared explicit-abort seam to restore the session queues and keeps the call connected', async () => {
-    const abortSession = vi.fn(async () => {});
-    const { store, seams } = setupStore({ abortSession });
+  it('reports a rejected holder command without aborting the session or disconnecting', async () => {
+    const { store, seams } = setupStore();
     await store.startCall('s-1');
     store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
-    vi.mocked(seams.sendCommand).mockClear();
+    const send = vi.mocked(seams.sendCommand).mockClear().mockResolvedValueOnce(errResponse('not_owner'));
 
     await store.abortAgent();
 
-    expect(abortSession).toHaveBeenCalledExactlyOnceWith('s-1');
-    expect(seams.sendCommand).not.toHaveBeenCalled();
-    expect(store.state.phase).toBe('connected');
-  });
-
-  it('does not call the shared explicit-abort seam while idle', async () => {
-    const abortSession = vi.fn(async () => {});
-    const { store } = setupStore({ abortSession });
-
-    await store.abortAgent();
-
-    expect(abortSession).not.toHaveBeenCalled();
-  });
-
-  it('keeps the call connected when the shared explicit-abort seam rejects', async () => {
-    const abortSession = vi.fn(async () => {
-      throw new Error('ws-down');
-    });
-    const { store } = setupStore({ abortSession });
-    await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
-
-    await expect(store.abortAgent()).resolves.toBeUndefined();
-
-    expect(abortSession).toHaveBeenCalledExactlyOnceWith('s-1');
-    expect(store.state.phase).toBe('connected');
-  });
-
-  it('sends a command via sendCommand and does not change phase', async () => {
-    const sendCommand = vi.fn(async (cmd: any) => {
-      if (cmd.type === 'call_bind') {
-        return okResponse(bindResponseData());
-      }
-      return okResponse({});
-    });
-    const { store } = setupStore({ sendCommand: sendCommand as any });
-    await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
-    expect(store.state.phase).toBe('connected');
-
-    sendCommand.mockClear();
-    await store.abortAgent();
-    expect(store.state.phase).toBe('connected');
-    expect(sendCommand).toHaveBeenCalledTimes(1);
-    const cmd = sendCommand.mock.calls[0][0];
-    expect(cmd.type).toBe('abort');
-    expect(cmd.sessionId).toBe('s-1');
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'call_abort', id: expect.any(String), sessionId: 's-1' });
+    expect(store.state).toMatchObject({ phase: 'connected', lastError: 'call_abort_failed' });
   });
 
   it('is a no-op when idle', async () => {

@@ -3,7 +3,8 @@
 // Owns the call state, peer connection, media stream, and signaling socket.
 // Constructor-injected seams let tests substitute in-memory fakes.
 
-import type { CallBindResponse, CallReadyEvent, CallEndedEvent, CallStatusEvent, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import type { CallTarget, CallReadyEvent, CallEndedEvent, CallStatusEvent, PimoteCommand, PimoteResponse } from '@pimote/shared';
+import { isObject } from '#lib/wire-guards.js';
 import { voiceTrace } from './voice-trace.js';
 
 function errorMessage(error: unknown): string {
@@ -27,18 +28,8 @@ function stopTracks(tracks: Array<unknown>): void {
   }
 }
 
-function interpreterSessionId(response: PimoteResponse<unknown>): string {
-  const { data } = response;
-  if (!response.success || typeof data !== 'object' || !data || !('sessionId' in data) || typeof data.sessionId !== 'string' || !data.sessionId.trim()) {
-    throw new Error(response.error || 'open_voice_interpreter_failed');
-  }
-  return data.sessionId;
-}
-
-function isCallBindResponseData(value: unknown, sessionId: string): value is Omit<CallBindResponse, 'type' | 'id'> {
-  return (
-    typeof value === 'object' && value !== null && 'sessionId' in value && value.sessionId === sessionId && 'webrtcSignalUrl' in value && typeof value.webrtcSignalUrl === 'string'
-  );
+function boundSessionId(data: unknown): string | undefined {
+  return isObject(data) && 'sessionId' in data && typeof data.sessionId === 'string' && data.sessionId.trim() ? data.sessionId : undefined;
 }
 
 export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | 'ending';
@@ -46,7 +37,7 @@ export type VoiceCallPhase = 'idle' | 'binding' | 'connecting' | 'connected' | '
 export interface VoiceCallState {
   phase: VoiceCallPhase;
   sessionId: string | null;
-  interpreter: boolean;
+  queue: boolean;
   micMuted: boolean;
   lastError: string | null;
   /** Epoch ms; set when phase first becomes 'connected'; cleared on idle. */
@@ -77,8 +68,6 @@ export interface VoiceSignalingSocket {
 export interface VoiceCallSeams {
   /** Sends a command over the pimote WS. Returns the server response. */
   sendCommand: (cmd: PimoteCommand) => Promise<PimoteResponse<unknown>>;
-  /** Explicit abort with queued-message draft recovery. Standalone adapters may omit it. */
-  abortSession?: (sessionId: string) => Promise<void>;
   /**
    * Opens a WebRTC peer. TURN credentials are delivered by speechmux in its
    * `/signal` `session` response — not here — so this seam takes no TURN
@@ -103,14 +92,16 @@ export interface VoiceCallSeams {
 }
 
 function idleState(lastError: string | null = null): VoiceCallState {
-  return { phase: 'idle', sessionId: null, interpreter: false, micMuted: false, lastError, startedAt: null };
+  return { phase: 'idle', sessionId: null, queue: false, micMuted: false, lastError, startedAt: null };
 }
 
 export class VoiceCallStore {
   state: VoiceCallState = $state(idleState());
+  takeOver = $state.raw<(() => Promise<void>) | undefined>();
 
   private binding: Promise<PimoteResponse<unknown>> | null = null;
   private bindId?: string;
+  private mediaReported = false;
   private peer: VoicePeerConnection | null = null;
   private signaling: VoiceSignalingSocket | null = null;
   /** Monotonic per-call token. Bumped on every startCall, and on endCall /
@@ -125,38 +116,39 @@ export class VoiceCallStore {
   constructor(private readonly seams: VoiceCallSeams) {}
 
   startCall(sessionId: string): Promise<void> {
-    return this.start(sessionId);
+    return this.start({ sessionId });
   }
 
-  startInterpreterCall(): Promise<void> {
-    return this.start(null);
+  startQueueCall(): Promise<void> {
+    return this.start({ queue: true });
   }
 
-  private async start(target: string | null): Promise<void> {
-    voiceTrace('voice_call', 'startCall', { data: { sessionId: target, prevPhase: this.state.phase } });
+  private async start(target: CallTarget, force = false): Promise<void> {
+    voiceTrace('voice_call', 'startCall', { data: { sessionId: target.sessionId ?? null, prevPhase: this.state.phase } });
     if (this.state.phase !== 'idle') {
       throw new Error('voice_call_already_in_progress');
     }
 
     const gen = ++this.callGen;
-    this.state = { ...idleState(), phase: 'binding', sessionId: target, interpreter: target === null };
+    this.takeOver = undefined;
+    this.mediaReported = false;
+    this.state = { ...idleState(), phase: 'binding', sessionId: target.sessionId ?? null, queue: !!target.queue };
     let bound = false;
     try {
-      const sessionId = target ?? interpreterSessionId(await this.seams.sendCommand({ type: 'open_voice_interpreter', id: crypto.randomUUID() }));
-      if (gen !== this.callGen) {
-        return;
-      }
-      this.state.sessionId = sessionId;
-
       this.bindId = crypto.randomUUID();
-      this.binding = this.seams.sendCommand({ type: 'call_bind', id: this.bindId, sessionId });
+      this.binding = this.seams.sendCommand({ type: 'call_bind', id: this.bindId, ...target, ...(force && { force }) });
       const response = await this.binding;
       if (gen !== this.callGen) {
         return;
       }
       this.binding = null;
       bound = response.success;
-      if (!bound || !isCallBindResponseData(response.data, sessionId)) {
+      const { data } = response;
+      const sessionId = boundSessionId(data);
+      if (bound && sessionId) {
+        this.state.sessionId = sessionId;
+      }
+      if (!bound || !sessionId || !isObject(data) || !('webrtcSignalUrl' in data) || typeof data.webrtcSignalUrl !== 'string') {
         throw new Error(response.error || 'call_bind_failed');
       }
 
@@ -174,7 +166,7 @@ export class VoiceCallStore {
       if (this.state.micMuted) {
         this.peer.setMicrophoneEnabled?.(false);
       }
-      this.signaling = this.seams.openSignaling(response.data.webrtcSignalUrl);
+      this.signaling = this.seams.openSignaling(data.webrtcSignalUrl);
       if (this.state.phase === 'binding') {
         this.state.phase = 'connecting';
       }
@@ -188,6 +180,9 @@ export class VoiceCallStore {
         await this.releaseCall(failure);
       } else {
         this.finish(failure);
+        if (!force && failure === 'call_bind_failed_owned') {
+          this.takeOver = () => this.start(target, true);
+        }
       }
       throw error;
     }
@@ -210,11 +205,13 @@ export class VoiceCallStore {
 
     try {
       // A media failure can race a transfer. Release only our own admitted call.
-      if (this.binding && !(await this.binding).success) {
+      const response = this.binding && (await this.binding);
+      if (response && !response.success) {
         return;
       }
-      if (sessionId && this.bindId && gen === this.callGen) {
-        await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId, bindId: this.bindId });
+      const boundId = boundSessionId(response?.data) ?? sessionId;
+      if (boundId && this.bindId && gen === this.callGen) {
+        await this.seams.sendCommand({ type: 'call_end', id: crypto.randomUUID(), sessionId: boundId, bindId: this.bindId });
       }
     } catch {
       // Disconnect also releases the server-side holder.
@@ -225,11 +222,36 @@ export class VoiceCallStore {
     }
   }
 
+  async mediaConnected(): Promise<void> {
+    const { sessionId } = this.state;
+    const bindId = this.bindId;
+    if (!sessionId || !bindId || !this.peer || this.mediaReported) {
+      return;
+    }
+    // A peer may reconnect without a new binding.
+    this.mediaReported = true;
+    const gen = this.callGen;
+    try {
+      const response = await this.seams.sendCommand({ type: 'call_connected', id: crypto.randomUUID(), sessionId, bindId });
+      if (!response.success) {
+        throw new Error(response.error || 'call_media_failed');
+      }
+      if (gen === this.callGen) {
+        this.handleServerEvent({ type: 'call_ready', sessionId });
+      }
+    } catch (error) {
+      if (gen === this.callGen) {
+        await this.releaseCall(errorMessage(error));
+      }
+    }
+  }
+
   mediaFailed(): Promise<void> {
     return this.releaseCall('call_media_failed');
   }
 
   disconnect(): void {
+    this.takeOver = undefined;
     if (this.state.phase !== 'idle') {
       this.finish('voice_disconnected');
     }
@@ -243,11 +265,7 @@ export class VoiceCallStore {
     this.state = idleState(error);
   }
 
-  /**
-   * Explicitly abort the agent and recover its queued messages through the
-   * shared session operation. The call stays connected. No-op while idle.
-   * Standalone adapters fall back to sending the abort command directly.
-   */
+  /** Only the holder may stop the response; session abort would also drain unrelated drafts. */
   async abortAgent(): Promise<void> {
     const sessionId = this.state.sessionId;
     if (!sessionId || this.state.phase === 'idle' || this.state.phase === 'ending' || this.binding) {
@@ -257,15 +275,9 @@ export class VoiceCallStore {
     this.state.lastError = null;
     voiceTrace('voice_call', 'abortAgent', { data: { sessionId, phase: this.state.phase } });
     try {
-      if (this.state.interpreter) {
-        const response = await this.seams.sendCommand({ type: 'call_abort', id: crypto.randomUUID(), sessionId });
-        if (!response.success) {
-          throw new Error(response.error || 'call_abort_failed');
-        }
-      } else if (this.seams.abortSession) {
-        await this.seams.abortSession(sessionId);
-      } else {
-        await this.seams.sendCommand({ type: 'abort', id: crypto.randomUUID(), sessionId });
+      const response = await this.seams.sendCommand({ type: 'call_abort', id: crypto.randomUUID(), sessionId });
+      if (!response.success) {
+        throw new Error(response.error || 'call_abort_failed');
       }
     } catch (error) {
       if (gen === this.callGen) {
@@ -288,7 +300,12 @@ export class VoiceCallStore {
   /** Handles call_ready / call_ended / call_status events from the pimote WS. */
   handleServerEvent(event: CallReadyEvent | CallEndedEvent | CallStatusEvent): void {
     voiceTrace('voice_call', `serverEvent:${event.type}`, { data: { sessionId: event.sessionId, prevPhase: this.state.phase } });
-    if (event.sessionId !== this.state.sessionId) {
+    const bindId = event.type === 'call_ended' ? event.bindId : undefined;
+    if (bindId !== undefined && bindId !== this.bindId) {
+      return;
+    }
+    // A queue call may be displaced before the bind response supplies the session ID.
+    if (event.sessionId !== this.state.sessionId && !(bindId && this.binding)) {
       return;
     }
     if (event.type === 'call_ended') {

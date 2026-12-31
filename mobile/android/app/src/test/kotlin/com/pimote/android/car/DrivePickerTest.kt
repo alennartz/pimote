@@ -84,18 +84,18 @@ class DrivePickerTest {
 
     private fun assertNoDirectCallAction() {
         compose.onAllNodes(hasText("Call ", substring = true) and hasClickAction() and
-            !hasText("Call Voice Interpreter")).assertCountEquals(0)
+            !hasText("Call Work queue")).assertCountEquals(0)
         assertTrue(placed.isEmpty())
     }
 
     @Test
-    fun `Drive can call the interpreter before sessions load without picking a workspace`() {
+    fun `Drive can call the work queue before sessions load without picking a workspace`() {
         status = status.copy(book = CallDirectory(voiceSupported = true), permission = "Microphone")
         openPicker()
-        compose.onNodeWithText("Call Voice Interpreter").assertIsNotEnabled()
+        compose.onNodeWithText("Call Work queue").assertIsNotEnabled()
         compose.runOnIdle { status = status.copy(permission = null) }
-        compose.onNodeWithText("Call Voice Interpreter").performClick()
-        assertEquals(SessionTarget.VoiceInterpreter, placed.single().destination.target)
+        compose.onNodeWithText("Call Work queue").performClick()
+        assertEquals(SessionTarget.WorkQueue, placed.single().destination.target)
     }
 
     @Test

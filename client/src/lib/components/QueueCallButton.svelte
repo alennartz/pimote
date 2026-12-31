@@ -14,9 +14,9 @@
   async function call() {
     dismiss?.();
     try {
-      await voiceCallStore.startInterpreterCall();
+      await voiceCallStore.startQueueCall();
     } catch (error) {
-      console.warn('[voice] Interpreter call failed', error);
+      console.warn('[voice] Queue call failed', error);
     }
   }
 </script>

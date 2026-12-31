@@ -32,13 +32,14 @@ export interface CompletionPort {
   unarchive(id: string, signal?: AbortSignal): Promise<Static<typeof unarchived>>;
 }
 
-export function registerCompletionTools(pi: ToolRegistry, { completion, queue, serverId = '' }: ManagerToolContext, boundUsername?: string) {
+export function registerCompletionTools(pi: ToolRegistry, { completion, queue, serverId = '' }: ManagerToolContext) {
   if (!completion) {
     return;
   }
   async function run(id: string, signal: AbortSignal | undefined, operation: (sessionId: string, remote: string, peers?: QueuePeers) => Promise<{ sessionId: string }>) {
     signal?.throwIfAborted();
     try {
+      const boundUsername = queue?.monitoring?.() ? queue.requester?.() : undefined;
       const peers = boundUsername === undefined ? undefined : queue?.peers;
       const { sessionId, remote } = queueTarget(serverId, peers, id);
       if (!remote && boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.sessionId === sessionId)) {
@@ -92,19 +93,22 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
         return { ...result, taskId: result.taskId && qualifyId(remote, result.taskId) };
       }),
   });
-  if (boundUsername !== undefined) {
-    return;
-  }
   pi.registerTool({
     name: 'pimote_unarchive_session',
     label: 'Unarchive session',
     exposure: 'direct',
     executionMode: 'sequential',
     promptSnippet: 'Restore a session to listings without opening or resuming it.',
-    description: 'Clears the archive flag without linking a profile and returns sessionId, workspacePath and a changed flag. Archived tasks must be restored first.',
+    description: 'Clears a local session’s archive flag without linking a profile and returns sessionId, workspacePath and a changed flag. Archived tasks must be restored first.',
     parameters: toolObject({ sessionId }),
     outputSchema: unarchived,
     annotations: { destructiveHint: false, idempotentHint: true },
-    execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.unarchive(id, signal)),
+    execute: (_id, params, signal) =>
+      run(params.sessionId, signal, (id, remote) => {
+        if (remote) {
+          throw new Error('Only local sessions can be unarchived.');
+        }
+        return completion.unarchive(id, signal);
+      }),
   });
 }

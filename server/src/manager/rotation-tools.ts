@@ -1,5 +1,6 @@
 import type { ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import type { ToolRegistry } from './registry.js';
+import type { QueueMonitor } from './queue-monitor.js';
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Properties } from '@earendil-works/pi-schema';
 import { archivePark } from '../../../shared/dist/index.js';
@@ -22,7 +23,7 @@ const followUpResponse = compile(obj({ sessionId }));
 const mutation = { exposure: 'direct', executionMode: 'sequential', annotations: { destructiveHint: false } } as const;
 const batchOutput = obj({ results: arr(obj({ sessionId, outcome: oneOf(['closed', 'not_open', 'parked', 'unparked', 'error']), error: opt(str()) })) });
 
-function queueUser(queue: Pick<Queue, 'listUsers' | 'peers'>, boundUsername?: string) {
+function queueUser(queue: Pick<Queue, 'listUsers' | 'peers'>, boundUsername?: () => string) {
   return {
     get peers() {
       return boundUsername === undefined ? undefined : queue.peers;
@@ -32,7 +33,7 @@ function queueUser(queue: Pick<Queue, 'listUsers' | 'peers'>, boundUsername?: st
     },
     async run<P>(params: P & { username?: string }, signal: AbortSignal | undefined, execute: (user: string) => Promise<JsonToolResult>) {
       signal?.throwIfAborted();
-      const user = boundUsername ?? params.username;
+      const user = boundUsername ? boundUsername() : params.username;
       if (user === undefined || (boundUsername === undefined && !queue.listUsers().some((entry) => entry.username === user))) {
         return errorToolResult('Unknown username. Check pimote_list_users.');
       }
@@ -90,12 +91,22 @@ function queueBatch(
   });
 }
 
-export function archiveFromQueue(queue: Queue, serverId: string, params: { sessionIds: Array<string> }, signal?: AbortSignal, boundUsername?: string) {
+export function archiveFromQueue(queue: Queue, serverId: string, params: { sessionIds: Array<string> }, signal?: AbortSignal, boundUsername?: () => string) {
   return queueBatch('pimote_archive_sessions', queue, queueUser(queue, boundUsername), serverId, params, signal, 'archive');
 }
 
-export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, 'subscriptions' | 'listUsers'>, boundUsername?: string) {
-  const actor = queueUser(queue, boundUsername);
+export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, 'subscriptions' | 'listUsers'>) {
+  pi.on('session_shutdown', (_event, ctx) => {
+    queue.subscriptions?.unsubscribe(ctx.sessionManager);
+  });
+  pi.on('session_tree', (_event, ctx) => {
+    queue.subscriptions?.unsubscribe(ctx.sessionManager);
+  });
+  registerQueueControls(pi, queue);
+}
+
+export function registerQueueControls(pi: ToolRegistry, queue: Pick<Queue, 'subscriptions' | 'listUsers'>, monitor?: QueueMonitor) {
+  const actor = queueUser(queue, monitor?.username);
   const { subscriptions } = queue;
   if (!subscriptions) {
     return;
@@ -108,12 +119,6 @@ export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, '
     }),
     obj({ customAnswer: str({ minLength: 1, description: 'Free-form answer instead of a listed option.' }) }),
   ]);
-  pi.on('session_shutdown', (_event, ctx) => {
-    subscriptions.unsubscribe(ctx.sessionManager);
-  });
-  pi.on('session_tree', (_event, ctx) => {
-    subscriptions.unsubscribe(ctx.sessionManager);
-  });
   const viewSchema = obj({
     username,
     total: int(),
@@ -171,35 +176,36 @@ export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, '
         result('pimote_switch_session', subscriptions.view(ctx.sessionManager, user, params.sessionId ? 'switch' : 'next', params.sessionId), signal),
       ),
   });
-  if (boundUsername === undefined) {
-    pi.registerTool({
-      ...mutation,
-      name: 'pimote_subscribe_work_queue',
-      label: 'Subscribe to work queue',
-      promptSnippet: 'Follow one session at a time in the user’s work queue.',
-      promptGuidelines: ['When the user explicitly asks for ongoing queue updates, use pimote_subscribe_work_queue instead of polling pimote_get_rotation.'],
-      description:
-        'Starts on the first ready local session or returns existing focus; only this user may have the Manager open. Only focused updates arrive, advancing after dispatch when unlocked and auto-advance is on. ' +
-        view,
-      parameters: actor.input({}),
-      outputSchema: viewSchema,
-      execute: (_id, params, signal, _update, ctx) =>
-        actor.run(params, signal, async (user) => result('pimote_subscribe_work_queue', subscriptions.subscribe(ctx.sessionManager, user), signal)),
-    });
-    pi.registerTool({
-      ...mutation,
-      name: 'pimote_unsubscribe_work_queue',
-      label: 'Unsubscribe from work queue',
-      promptSnippet: 'Stop live queue updates for this Manager conversation.',
-      description: 'Returns unsubscribed, false if this session was not subscribed. Leaves the user’s queue unchanged.',
-      parameters: toolObject({}),
-      outputSchema: obj({ unsubscribed: bool() }),
-      execute: async (_id, _params, signal, _update, ctx) => {
-        signal?.throwIfAborted();
-        return jsonToolResult({ unsubscribed: subscriptions.unsubscribe(ctx.sessionManager) });
-      },
-    });
-  }
+  pi.registerTool({
+    ...mutation,
+    name: 'pimote_subscribe_work_queue',
+    label: 'Subscribe to work queue',
+    promptSnippet: 'Follow one session at a time in the user’s work queue.',
+    promptGuidelines: ['When the user explicitly asks for ongoing queue updates, use pimote_subscribe_work_queue instead of polling pimote_get_rotation.'],
+    description:
+      'Starts on the first ready session in the requester’s queue or returns existing focus. Only focused updates arrive, advancing after dispatch when unlocked and auto-advance is on. ' +
+      view,
+    parameters: actor.input({}),
+    outputSchema: viewSchema,
+    execute: (_id, params, signal, _update, ctx) =>
+      actor.run(params, signal, async (user) =>
+        result('pimote_subscribe_work_queue', monitor ? await monitor.subscribe(signal) : subscriptions.subscribe(ctx.sessionManager, user), signal),
+      ),
+  });
+  pi.registerTool({
+    ...mutation,
+    name: 'pimote_unsubscribe_work_queue',
+    label: 'Unsubscribe from work queue',
+    promptSnippet: 'Stop live queue updates for this Manager conversation.',
+    description: 'Returns unsubscribed, false if this session was not subscribed. Leaves the user’s queue unchanged.',
+    parameters: toolObject({}),
+    outputSchema: obj({ unsubscribed: bool() }),
+    execute: async (_id, _params, signal, _update, ctx) => {
+      signal?.throwIfAborted();
+      monitor?.username();
+      return jsonToolResult({ unsubscribed: subscriptions.unsubscribe(ctx.sessionManager) });
+    },
+  });
   pi.registerTool({
     name: 'pimote_read_session',
     label: 'Read recent conversation',
@@ -233,44 +239,48 @@ export function registerSubscriptionTools(pi: ExtensionAPI, queue: Pick<Queue, '
   });
 }
 
-export function registerRotationTools(pi: ToolRegistry, { queue, sessions, serverId = '' }: ManagerToolContext, boundUsername?: string) {
+export function registerRotationTools(pi: ToolRegistry, { queue, sessions, serverId = '' }: ManagerToolContext) {
   if (!queue) {
     return;
   }
-  const { rotation } = queue;
-  const actor = queueUser(queue, boundUsername);
-  if (boundUsername === undefined) {
-    pi.registerTool({
-      name: 'pimote_list_users',
-      label: 'List users',
-      exposure: 'direct',
-      promptSnippet: 'Find known usernames and check who is connected.',
-      description: 'Returns users with username and connected status, counting multiple connections once per username.',
-      annotations: { readOnlyHint: true },
-      parameters: toolObject({}),
-      outputSchema: obj({ users: arr(obj({ username: str(), connected: bool() })) }),
-      execute: async (_id, _params, signal) => {
-        signal?.throwIfAborted();
-        return rowResult('pimote_list_users', 'users', queue.listUsers(), signal);
-      },
-    });
-  }
+  const { rotation, requester } = queue;
+  const actor = queueUser(queue, requester);
+  pi.registerTool({
+    name: 'pimote_list_users',
+    label: 'List users',
+    exposure: 'direct',
+    promptSnippet: 'Find known usernames and check who is connected.',
+    description: 'Returns users with username and connected status, counting multiple connections once per username.',
+    annotations: { readOnlyHint: true },
+    parameters: toolObject({}),
+    outputSchema: obj({ users: arr(obj({ username: str(), connected: bool() })) }),
+    execute: async (_id, _params, signal) => {
+      signal?.throwIfAborted();
+      return rowResult('pimote_list_users', 'users', queue.listUsers(), signal);
+    },
+  });
   pi.registerTool({
     name: 'pimote_get_rotation',
     label: 'Inspect work queue',
     exposure: 'direct',
     promptSnippet: 'Inspect one user’s open sessions in work queue order.',
-    promptGuidelines:
-      boundUsername === undefined ? ['For personal queue requests, use pimote_get_rotation with the speaker’s username; if unclear, ask rather than guessing.'] : [],
+    promptGuidelines: requester === undefined ? ['For personal queue requests, use pimote_get_rotation with the speaker’s username; if unclear, ask rather than guessing.'] : [],
     description:
       'Returns username, autoAdvance, delaySeconds and rows grouped Done, Waiting, Drafts, Working, Active (open Team boards not awaiting a reply), then Parked. Rows include sessionId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional mentioned, park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
     annotations: { readOnlyHint: true },
     parameters: actor.input({}),
     outputSchema: obj({ username, autoAdvance: bool(), delaySeconds: opt(int()), rows: arr(rotationRow) }),
-    execute: (_id, params, signal) =>
+    execute: (_id, params, signal, _update, ctx) =>
       actor.run(params, signal, async (user) => {
         const { rows, ...preferences } = await getRotation(queue, sessions, serverId, user, actor.peers, signal);
-        return rowResult('pimote_get_rotation', 'rows', rows, signal, { username: user, ...preferences });
+        const managerId = ctx?.sessionManager && requester ? qualifyId(serverId, ctx.sessionManager.getSessionId()) : undefined;
+        return rowResult(
+          'pimote_get_rotation',
+          'rows',
+          rows.filter((row) => row.sessionId !== managerId),
+          signal,
+          { username: user, ...preferences },
+        );
       }),
   });
   pi.registerTool({

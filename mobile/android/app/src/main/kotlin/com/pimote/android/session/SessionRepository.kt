@@ -65,6 +65,10 @@ data class SessionMeta(
     val detailsUnavailable: Boolean = false,
 )
 
+internal fun String.isCallWorkspace(): Boolean = !startsWith("/.pimote/") && !startsWith("team:")
+
+private val teamSession = Regex("team-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", RegexOption.IGNORE_CASE)
+
 data class CallDirectory(
     val workspaces: List<WorkspaceMeta> = emptyList(),
     val openSessions: List<SessionMeta> = emptyList(),
@@ -75,7 +79,12 @@ data class CallDirectory(
     val workspacesLoaded: Boolean = false,
     val workspaceLoadFailed: Boolean = false,
     internal val workspacesEpoch: Long? = null,
+    internal val localServerId: String? = null,
 ) {
+    internal fun isCallSession(id: String, path: String): Boolean = path.isCallWorkspace() &&
+        (localServerId == null || '~' !in id || id.substringBefore('~') == localServerId) &&
+        !teamSession.matches(id.substringAfter('~'))
+
     fun workspaceLabel(path: String): String = when (path) {
         managerRoot -> "Manager"
         else -> workspaces.firstOrNull { it.workspacePath == path }?.displayName ?: path.workspaceBasename()
@@ -192,7 +201,7 @@ class SessionRepositoryImpl(
         synchronized(lock) {
             if (running == null) return
             val before = _directory.value
-            if (before.openSessions.any { it.sessionId == sessionId }) return
+            if (!before.isCallSession(sessionId, workspacePath) || before.openSessions.any { it.sessionId == sessionId }) return
             val stamp = nowProvider()
             val label = workspace?.agent?.name?.takeIf(String::isNotBlank) ?: workspace?.name
                 ?: before.workspaceLabel(workspacePath)
@@ -272,8 +281,8 @@ class SessionRepositoryImpl(
             workspaces += page.workspaces
             if (!page.more) {
                 return WorkspaceListing(
-                    workspaces.filterNot { it.archived }.map(WorkspaceInfo::toWorkspace),
-                    page.managerRoot,
+                    workspaces.filter { !it.archived && it.path.isCallWorkspace() }.map(WorkspaceInfo::toWorkspace),
+                    page.managerRoot?.takeIf { it.isCallWorkspace() },
                     page.epoch,
                 )
             }
@@ -364,7 +373,8 @@ private fun reduceDirectory(
     workspaceGap: Boolean,
 ): CallDirectory = when (event) {
     is UserSessionsChangedEvent -> {
-        val refs = event.sessions.filterNot { it.sessionId in goneSessionIds }.associateBy { it.sessionId }
+        val refs = event.sessions.filter { it.sessionId !in goneSessionIds && before.isCallSession(it.sessionId, it.workspacePath) }
+            .associateBy { it.sessionId }
         val existing = before.openSessions.associateBy { it.sessionId }
         val ordered = (event.order + refs.keys).distinct().mapNotNull(refs::get)
         before.copy(
@@ -376,12 +386,18 @@ private fun reduceDirectory(
             profileLoaded = true,
         )
     }
-    is ServerCapabilitiesEvent -> before.copy(voiceSupported = event.voice)
+    is ServerCapabilitiesEvent -> {
+        val directory = before.copy(voiceSupported = event.voice, localServerId = event.serverId ?: before.localServerId)
+        val local = directory.openSessions.filter { directory.isCallSession(it.sessionId, it.workspacePath) }
+        directory.copy(openSessions = local, selectedSessionId = directory.selectedSessionId?.takeIf { id -> local.any { it.sessionId == id } })
+    }
     is SessionRenamedEvent -> before.mapSession(event.sessionId) { it.copy(name = event.name.ifBlank { null }) }
     is SessionDeletedEvent -> before.withoutSession(event.sessionId)
     is SessionArchivedEvent -> if (event.archived) before.withoutSession(event.sessionId) else before
     is SessionClosedEvent -> if (event.reason == null) before.withoutSession(event.sessionId) else before
-    is SessionReplacedEvent -> {
+    is SessionReplacedEvent -> if (!before.isCallSession(event.newSessionId, event.workspace.path)) {
+        before.withoutSession(event.oldSessionId)
+    } else {
         val replaced = before.mapSession(event.oldSessionId) {
             it.copy(sessionId = event.newSessionId, workspacePath = event.workspace.path, workspaceName = event.workspace.displayName())
         }
@@ -409,7 +425,7 @@ private fun reduceDirectory(
             val workspaces = before.workspaces.associateBy { it.workspacePath }.toMutableMap()
             for (path in event.removedPaths) workspaces.remove(path)
             for (row in event.changed) {
-                if (row.archived) workspaces.remove(row.path) else workspaces[row.path] = row.toWorkspace()
+                if (row.archived || !row.path.isCallWorkspace()) workspaces.remove(row.path) else workspaces[row.path] = row.toWorkspace()
             }
             before.copy(workspaces = workspaces.values.toList(), workspacesEpoch = event.epoch).relabelSessions()
         }

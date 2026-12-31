@@ -120,7 +120,7 @@
   const mobileCallActive = $derived(
     isMobileViewport() &&
       !sessionRegistry.viewedSubagentAttachment &&
-      !voiceCallStore.state.interpreter &&
+      !voiceCallStore.state.queue &&
       voiceCallStore.state.phase !== 'idle' &&
       voiceCallStore.state.sessionId === sessionRegistry.viewedSessionId,
   );

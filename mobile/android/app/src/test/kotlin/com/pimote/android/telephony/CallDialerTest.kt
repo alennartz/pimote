@@ -17,8 +17,6 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.OpenSessionCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.session.CallDirectory
 import com.pimote.android.session.WorkspaceMeta
 import com.pimote.android.session.SessionMeta
@@ -110,52 +108,51 @@ class CallDialerTest {
             }
         }
 
-        fun bind() {
+        fun bind(sessionId: String? = null) {
             val cmd = ws.sent.filterIsInstance<CallBindCommand>().last()
-            ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(cmd.sessionId, "wss://test"), null))
+            ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(sessionId ?: requireNotNull(cmd.sessionId), "wss://test"), null))
         }
     }
 
     @Test
-    fun `interpreter calls bind only the private destination and keep it out of sessions and redial`() = runTest {
+    fun `queue calls bind once without a session and use the returned Manager without changing redial`() = runTest {
         for (car in listOf(false, true)) {
             val calls = Calls(backgroundScope)
             calls.directory.value = CallDirectory(voiceSupported = true)
             calls.ready.complete(Unit)
-            assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI, fromCar = car))
+            assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.WORK_QUEUE_URI, fromCar = car))
             runCurrent()
-            assertEquals(listOf("Voice Interpreter"), calls.names)
-            val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
-            calls.ws.respondNext(TypedResponse(open.id, true, OpenVoiceInterpreterResponseData("private"), null))
-            runCurrent()
-            val binding = calls.ws.sent.last() as CallBindCommand
-            assertEquals("private", binding.sessionId)
+            assertEquals(listOf("Work queue"), calls.names)
+            val binding = calls.ws.sent.single() as CallBindCommand
+            assertEquals(true, binding.queue)
+            assertEquals(null, binding.sessionId)
             assertEquals(car, binding.car == true)
             assertFalse(binding.force == true)
-            calls.bind()
+            calls.bind("manager")
             runCurrent()
-            assertEquals(CallState.Active("private"), calls.controller.state.value)
+            assertEquals(CallState.Active("manager"), calls.controller.state.value)
+            assertEquals(listOf("wss://test" to "manager"), calls.peer.connectCalls)
             assertTrue(calls.opened.isEmpty())
             assertTrue(calls.driveHistory.isEmpty())
             calls.controller.endCurrentCall()
             runCurrent()
             val end = calls.ws.sent.last() as CallEndCommand
-            assertEquals("private", end.sessionId)
+            assertEquals("manager", end.sessionId)
             assertEquals(binding.id, end.bindId)
         }
     }
 
     @Test
-    fun `interpreter failure never falls back to an open session`() = runTest {
+    fun `queue failure never falls back to an open session`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI))
+        assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.WORK_QUEUE_URI))
         runCurrent()
-        val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
-        calls.ws.respondNext(TypedResponse<OpenVoiceInterpreterResponseData>(open.id, false, null, "not available"))
+        val bind = calls.ws.sent.single() as CallBindCommand
+        calls.ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, "not available"))
         runCurrent()
         assertTrue(calls.controller.state.value is CallState.Ended)
-        assertEquals(listOf(open), calls.ws.sent)
+        assertEquals(listOf(bind), calls.ws.sent)
         assertEquals(1, calls.controls.disconnects)
     }
 
@@ -308,6 +305,20 @@ class CallDialerTest {
         assertEquals(1, calls.controls.disconnects)
         assertFalse(calls.dialer.placeDriveCall(calls.account, reviewed) { true })
         assertEquals(listOf("Fix login"), calls.names)
+    }
+
+    @Test
+    fun `a workspace removed while Telecom admits an Auto call is never opened`() = runTest {
+        val calls = Calls(backgroundScope)
+        val uri = "pimote:${PhoneAccountRules.workspaceHandleId("/work/agent")}"
+        val request = async { calls.dialer.placeCall(calls.account, uri, fromCar = true) }
+        runCurrent()
+        calls.directory.value = calls.directory.value.copy(workspaces = emptyList())
+        calls.ready.complete(Unit)
+        assertFalse(request.await())
+        runCurrent()
+        assertTrue(calls.ws.sent.isEmpty())
+        assertEquals(1, calls.controls.disconnects)
     }
 
     @Test

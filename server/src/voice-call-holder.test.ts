@@ -6,10 +6,8 @@ function createOrchestrator(notifyClientCallEnded = vi.fn()): VoiceOrchestrator 
   const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
   const options: VoiceOrchestratorOptions = {
     config: { voice: { speechmuxSignalUrl: 'https://speechmux.test/signal', speechmuxLlmWsUrl: 'wss://speechmux.test/llm' } } as any,
-    sessionManager: {} as any,
     notifyClientCallEnded,
     busResolver: {
-      getSlot: () => ({}) as any,
       getEventBus: () => bus,
     },
   };

@@ -9,7 +9,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
-  import CallInterpreterButton from './CallInterpreterButton.svelte';
+  import QueueCallButton from './QueueCallButton.svelte';
   import RotationActions from './RotationActions.svelte';
   import ScheduleFollowUp from './ScheduleFollowUp.svelte';
   import RotationGroups from './RotationGroups.svelte';
@@ -114,7 +114,7 @@
       >
         <Plus /> New…
       </Button>
-      <CallInterpreterButton variant="inline" {dismiss} />
+      <QueueCallButton variant="inline" {dismiss} />
       {#if view.current}
         {@const current = view.current}
         <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>

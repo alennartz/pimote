@@ -182,13 +182,7 @@ interface EndOfCandidatesSignal {
   sdpMLineIndex: number;
 }
 
-/**
- * Build the browser seams object consumed by `VoiceCallStore`.
- *
- * Wires `RTCPeerConnection.iceConnectionState === 'connected'` into a
- * synthetic `call_ready` via `onPeerReady` so the store can transition
- * `connecting → connected` without waiting for a server round-trip.
- */
+/** Build the browser seams object consumed by `VoiceCallStore`. */
 export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions): Omit<VoiceCallSeams, 'sendCommand'> {
   // The store invokes `createPeerConnection` before `openSignaling`; we
   // stash the most-recent peer here so the signalling seam can bridge
@@ -479,9 +473,17 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
         }
       });
 
-      // Snapshot peer connection state changes for diagnostics.
+      // ICE can connect before the DTLS handshake succeeds.
       pc.addEventListener('connectionstatechange', () => {
         voiceTrace('webrtc', 'connectionstatechange', { data: { state: pc.connectionState } });
+        if (currentPeer?.raw !== pc) {
+          return;
+        }
+        if (pc.connectionState === 'connected') {
+          opts.onPeerReady();
+        } else if (pc.connectionState === 'failed') {
+          opts.onPeerFailure();
+        }
       });
       pc.addEventListener('signalingstatechange', () => {
         voiceTrace('webrtc', 'signalingstatechange', { data: { state: pc.signalingState } });
@@ -518,15 +520,6 @@ export function createBrowserVoiceCallSeams(opts: BrowserVoiceCallSeamsOptions):
 
       pc.addEventListener('iceconnectionstatechange', () => {
         voiceTrace('webrtc', 'iceconnectionstatechange', { data: { state: pc.iceConnectionState } });
-        if (currentPeer?.raw !== pc) {
-          return;
-        }
-        if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
-          opts.onPeerReady();
-        }
-        if (pc.iceConnectionState === 'failed') {
-          opts.onPeerFailure();
-        }
       });
 
       // Periodic RTCStatsReport snapshot for diagnostic dumps. Stops when the

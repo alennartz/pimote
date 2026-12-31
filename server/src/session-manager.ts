@@ -60,7 +60,7 @@ import { askActivity } from '@pimote/sdk/activity';
 import { getGitBranch } from './git-branch.js';
 import { makeSessionMeta } from './session-usage.js';
 import { LoginOrchestrator } from './login-orchestrator.js';
-import { createVoiceExtensionForSession } from './voice/session.js';
+import { createVoiceExtension } from './voice/index.js';
 import { createSessionMessageExtension, SessionDelivery } from './session-message.js';
 import { quoteContext } from './quote-context.js';
 import { createRemoteManagerExtension } from './manager/ask-manager.js';
@@ -1617,11 +1617,13 @@ export class PimoteSessionManager {
       const previousEventBus = eventBusRef.current;
       let createdSession: AgentSession | undefined;
       try {
-        const voiceExtensionFactory = createVoiceExtensionForSession(this.currentConfig(), sharedModelRuntime, () => {
-          if (!voiceSessionRef.current) {
-            throw new Error('Voice session is not bound yet');
-          }
-          return voiceSessionRef.current;
+        const voiceExtensionFactory = createVoiceExtension({
+          getSession: () => {
+            if (!voiceSessionRef.current) {
+              throw new Error('Voice session is not bound yet');
+            }
+            return voiceSessionRef.current;
+          },
         });
         const taskPrimary = this.taskWorkspaces?.primaryFor(cwd);
         if (taskPrimary) {
@@ -1683,7 +1685,7 @@ export class PimoteSessionManager {
         const extensionFactories = [
           ...(this.browserShell ? [shellPrompt] : []),
           ...(changeHistoryRuntime ? [{ name: 'session-change-history', factory: changeHistoryRuntime.extension }] : []),
-          ...(voiceExtensionFactory ? [voiceExtensionFactory] : []),
+          voiceExtensionFactory,
           ...this.sharedExtensionFactories(),
           ...(staticHostFactory ? [staticHostFactory] : []),
           ...(fileDownloadFactory ? [fileDownloadFactory] : []),
@@ -1948,6 +1950,7 @@ export class PimoteSessionManager {
   async closeSession(sessionId: string): Promise<void> {
     const agent = this.getAgent(sessionId);
     if (agent) {
+      await this.onBeforeSessionClose?.(sessionId, agent.folder);
       await this.agents?.unload(agent.folder);
       return;
     }
@@ -2272,7 +2275,7 @@ export class PimoteSessionManager {
     this.idleCheckHandle = setInterval(() => {
       const effectiveIdleTimeout = readIdleTimeout();
       for (const chat of this.getAgents()) {
-        const idle = () => !this.runtimeTeardown && !keepDraft?.(chat.id) && this.agentActivity.idle(chat, effectiveIdleTimeout);
+        const idle = () => !this.runtimeTeardown && !isCallActive?.(chat.id) && !keepDraft?.(chat.id) && this.agentActivity.idle(chat, effectiveIdleTimeout);
         if (idle()) {
           void this.withSessionOperation(chat.id, async () => {
             if (idle() && (await chat.canUnload()) && idle()) {

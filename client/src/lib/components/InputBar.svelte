@@ -1383,7 +1383,7 @@
         <div class="md:ml-auto md:flex md:items-center md:gap-1">
           {#if !isMobileViewport()}
             {#if !team}<ComposerUsage />{/if}
-            {#if !durable && !activeChild && serverCapabilities.voice}
+            {#if !team && !activeChild && serverCapabilities.voice}
               <CallButton sessionId={conversation?.sessionId} />
             {/if}
           {/if}

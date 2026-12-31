@@ -20,6 +20,6 @@ A plain human message goes to the resident; a Team has none. Otherwise only ment
 
 ## Consequences
 
-Context separation is not privacy. Memory is shared, as is the direct chat. Only Manager’s own chat gets its management authority, based on canonical location, not a name or invitation. Protect the ignored Agent state when backing it up: symlinks share it, a full copy can diverge, and a Git clone starts fresh. Path-derived addresses can change on a move. Memory services are required; falling back to Pi on failure would silently create a competing identity.
+Context separation is not privacy. Memory is shared, as is the direct chat. Management authority comes from Manager’s own chat and can pass to its delegated subagents, never to a guest by name or invitation. Queue monitoring stays with the resident. Protect the ignored Agent state when backing it up: symlinks share it, a full copy can diverge, and a Git clone starts fresh. Path-derived addresses can change on a move. Memory services are required; falling back to Pi on failure would silently create a competing identity.
 
 The same Agent can work in multiple places without merging their transcripts. Pimote must retain participation and delivery progress for each conversation. A guest may need to request details it missed. Adding members to a Team is a deliberate extra step even when they already work in the same repository.

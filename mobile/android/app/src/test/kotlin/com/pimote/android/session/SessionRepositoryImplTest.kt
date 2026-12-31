@@ -11,6 +11,7 @@ import com.pimote.android.protocol.ListSessionsCommand
 import com.pimote.android.protocol.ListSessionsResponseData
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
+import com.pimote.android.protocol.ServerCapabilitiesEvent
 import com.pimote.android.protocol.SessionArchivedEvent
 import com.pimote.android.protocol.SessionInfo
 import com.pimote.android.protocol.SessionRenamedEvent
@@ -105,6 +106,33 @@ class SessionRepositoryImplTest {
         assertEquals("work", directory.selectedSessionId)
         assertEquals(setOf(work.path, manager.workspacePath), pathsRead)
         assertEquals(setOf(work.path, other.path), directory.workspaces.map { it.workspacePath }.toSet())
+    }
+
+    @Test
+    fun `only local direct chats and workspaces reach Drive and Android Auto`() = runTest {
+        val remote = WorkspaceInfo("/.pimote/22222222-2222-2222-2222-222222222222/repo", "Remote")
+        val team = "team-11111111-1111-1111-1111-111111111111"
+        val direct = UserSessionRef("local~agent-coach", work.path)
+        val ws = FakeWs().apply {
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work, remote), epoch = 1) }
+            listSessions = { listOf(session(direct.sessionId, "Coach")) }
+        }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(ServerCapabilitiesEvent(voice = true, serverId = "local"))
+        ws.events.emit(UserSessionsChangedEvent(listOf(
+            direct, UserSessionRef("local~$team", "team:11111111-1111-1111-1111-111111111111"),
+            UserSessionRef("other~s", work.path), UserSessionRef("remote", remote.path),
+        ), selectedSessionId = "other~s"))
+        runCurrent()
+        ws.events.emit(WorkspacesChangedEvent(listOf(remote), emptyList(), epoch = 2))
+        runCurrent()
+        val directory = repo.directory.value
+        assertEquals(listOf(direct.sessionId), directory.driveSessions().map { it.destination.sessionId })
+        assertEquals(listOf(work.path), directory.driveWorkspaces().map { it.destination.workspacePath })
+        assertEquals(listOf(direct.sessionId), directory.sessionsInCallOrder().map { it.sessionId })
+        assertNull(directory.selectedSessionId)
     }
 
     @Test

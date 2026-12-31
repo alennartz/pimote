@@ -47,7 +47,7 @@ The Agent home configured by `managerRoot` (default `~/.local/state/pimote/manag
 _Avoid_: manager working directory
 
 **Manager session**:
-The shared direct chat at the Manager root. Manager’s management tools belong to that chat, not to its guest appearances.
+The shared direct chat at the Manager root. Manager can delegate management work to subagents, but only the resident controls queue monitoring. Guest appearances have no management authority.
 _Avoid_: ephemeral manager session
 
 **Session**:

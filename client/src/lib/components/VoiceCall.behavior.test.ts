@@ -8,7 +8,7 @@ import { abortSession } from '#lib/stores/session-registry.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import VoiceCallBar from './VoiceCallBar.svelte';
 import CallButton from './CallButton.svelte';
-import CallInterpreterButton from './CallInterpreterButton.svelte';
+import QueueCallButton from './QueueCallButton.svelte';
 import CallHeader from './CallHeader.svelte';
 import CallGestureZone from './CallGestureZone.svelte';
 
@@ -51,7 +51,7 @@ const idle: PhoneCall = {
   phase: 'idle',
   id: null,
   sessionId: null,
-  interpreter: false,
+  queue: false,
   micMuted: false,
   held: false,
   systemMuted: false,
@@ -100,9 +100,9 @@ it('launches in the pane click and keeps native call controls alive across web d
   web.event({ type: 'call_ended', sessionId: 'session', reason: 'displaced' });
   web.disconnect();
   await tick();
-  button('Abort session work').click();
-  expect(abortSession).toHaveBeenCalledWith('session');
-  expect(phone.send).not.toHaveBeenCalled();
+  button('Abort current response').click();
+  expect(phone.send).toHaveBeenCalledExactlyOnceWith('call.abort', { id: 'native' });
+  expect(abortSession).not.toHaveBeenCalled();
   button('End voice call').click();
   expect(phone.send).toHaveBeenCalledWith('call.end', { id: 'native' });
   snapshot({ ...idle, lastError: 'displaced' });
@@ -141,7 +141,8 @@ it('reattaches to an existing call and sends gestures and audio output changes t
   expect(phone.send).not.toHaveBeenCalledWith('call.mute', { id: 'native', muted: false });
   expect(cues.playMuteOff).not.toHaveBeenCalled();
   gesture(120);
-  expect(abortSession).toHaveBeenCalledWith('session');
+  expect(phone.send).toHaveBeenLastCalledWith('call.abort', { id: 'native' });
+  expect(abortSession).not.toHaveBeenCalled();
   snapshot({ ...active, id: 'redial' });
   await tick();
   gesture(-120);
@@ -149,11 +150,11 @@ it('reattaches to an existing call and sends gestures and audio output changes t
   expect(web.send).not.toHaveBeenCalled();
 });
 
-it('opens and interrupts the private interpreter through the native holder, not the session queue', async () => {
-  mounted.push(mount(CallInterpreterButton, { target: document.body, props: { variant: 'icon' } }));
+it('starts a queue call and interrupts Manager through the native holder', async () => {
+  mounted.push(mount(QueueCallButton, { target: document.body, props: { variant: 'icon' } }));
   button('Call').click();
-  expect(phone.open).toHaveBeenCalledWith('call.start', { sessionId: null });
-  snapshot({ ...active, interpreter: true, sessionId: 'private' });
+  expect(phone.open).toHaveBeenCalledWith('call.start', { queue: true });
+  snapshot({ ...active, queue: true, sessionId: 'home~manager' });
   await tick();
   expect(button('Call')).toBeNull();
   button('Abort current response').click();
@@ -179,7 +180,7 @@ it.each([
 it('never binds in the page while the Android bridge is unavailable, then allows a fresh tap', async () => {
   snapshot(null);
   Object.assign(phone, { requiresNativeCall: true });
-  mounted.push(mount(CallButton, { target: document.body, props: { sessionId: 'session' } }), mount(CallInterpreterButton, { target: document.body, props: { variant: 'icon' } }));
+  mounted.push(mount(CallButton, { target: document.body, props: { sessionId: 'session' } }), mount(QueueCallButton, { target: document.body, props: { variant: 'icon' } }));
   for (const label of ['Start voice call', 'Call']) {
     button(label).click();
     await tick();
@@ -194,6 +195,23 @@ it('never binds in the page while the Android bridge is unavailable, then allows
   expect(phone.open).not.toHaveBeenCalled();
   button('Start voice call').click();
   expect(phone.open).toHaveBeenCalledWith('call.start', { sessionId: 'session' });
+});
+
+it.each([{ queue: true }, { sessionId: 'session' }])('only forces a browser retry for the same target after explicit takeover: %j', async (target) => {
+  snapshot(null);
+  web.send.mockResolvedValue({ success: false, error: 'call_bind_failed_owned' });
+  mounted.push(mount(CallButton, { target: document.body, props: { sessionId: 'session' } }), mount(QueueCallButton, { target: document.body, props: { variant: 'icon' } }));
+  button('queue' in target ? 'Call' : 'Start voice call').click();
+  await vi.waitFor(() => expect(button('Take over')).toBeTruthy());
+  expect(web.send).toHaveBeenCalledExactlyOnceWith({ type: 'call_bind', id: expect.any(String), ...target });
+  button('Take over').click();
+  await vi.waitFor(() => expect(button('Take over')).toBeNull());
+  expect(web.send).toHaveBeenCalledTimes(2);
+  expect(web.send).toHaveBeenLastCalledWith({ type: 'call_bind', id: expect.any(String), force: true, ...target });
+  expect(web.send.mock.calls[1][0].id).not.toBe(web.send.mock.calls[0][0].id);
+  button('Dismiss call error').click();
+  await tick();
+  web.send.mockReset();
 });
 
 it('keeps a browser call on its original holder when the bridge arrives mid-bind', async () => {

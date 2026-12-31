@@ -116,10 +116,12 @@ describe('Session actions', () => {
   });
 
   it('offers Team details without workspace editing or runtime controls', async () => {
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     sessionRegistry.updateMeta('root', { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
     sessionRegistry.viewed!.sessionFile = undefined;
     const pane = await renderPane();
     expect(pane.textContent).toContain('Conversation ID');
+    expect(pane.querySelector('[aria-label="Start voice call"]')).toBeNull();
     expect(pane.textContent).not.toMatch(/Runtime|Run settings|Workspace|SOUL\.md|AGENTS\.md|Model|Thinking/);
   });
 
@@ -294,7 +296,10 @@ describe('Session pane details', () => {
     expect(pane.querySelector<HTMLAnchorElement>('a')?.href).toBe(releaseUrl);
   });
 
-  it('exits before starting a voice call from a root session', async () => {
+  it.each(['coding', 'Agent'])('exits before starting a direct voice call (%s chat)', async (kind) => {
+    if (kind === 'Agent') {
+      sessionRegistry.updateMeta('root', { durable: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
+    }
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     const onExit = vi.fn();
     let exitedBeforeStart = false;

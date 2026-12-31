@@ -109,8 +109,8 @@ describe('session rotation', () => {
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     await render((await import('../../routes/+page.svelte')).default);
     await render(VoiceCallBar);
-    const open = Promise.withResolvers<PimoteResponse>();
-    vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'open_voice_interpreter' ? open.promise : { id: 'test', success: true }));
+    const binding = Promise.withResolvers<PimoteResponse>();
+    vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'call_bind' ? binding.promise : { id: 'test', success: true }));
 
     expect(document.querySelector('[aria-label="Call"]')).toBeNull();
     if (isMobile) {
@@ -123,14 +123,14 @@ describe('session rotation', () => {
     await click('Mute microphone');
     expect(button('Unmute microphone')).toBeDefined();
     await click('Hang up');
-    open.resolve({ id: 'test', success: true, data: { sessionId: 'private' } });
-    await tick();
+    binding.resolve({ id: 'test', success: true, data: { sessionId: 'home~manager', webrtcSignalUrl: 'wss://speechmux/signal' } });
+    const bind = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'call_bind')?.[0];
+    expect(bind).toEqual({ type: 'call_bind', queue: true, id: expect.any(String) });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 'home~manager', bindId: bind?.id })));
     if (isMobile) {
       await swipe('New session', 0, -50);
     }
     expect(button('Call')).toBeDefined();
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_voice_interpreter' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'private' }));
     expect(sessionRegistry.viewedSessionId).toBeNull();
   });
 

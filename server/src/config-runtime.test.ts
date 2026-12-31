@@ -141,7 +141,6 @@ describe('Native config runtime', () => {
       appName: 'NewName',
       defaultTheme: 'pimote/dark',
       settingsFiles: ['extra.md'],
-      defaultInterpreterModel: 'voice/model',
       idleTimeout: 2000,
       bufferSize: 200,
       updateCheck: false,
@@ -158,7 +157,6 @@ describe('Native config runtime', () => {
       'appName',
       'defaultTheme',
       'settingsFiles',
-      'defaultInterpreterModel',
       'idleTimeout',
       'bufferSize',
       'updateCheck',
@@ -266,23 +264,10 @@ describe('Native config runtime', () => {
     expect(closed).toBe(true);
   });
 
-  it('supplies new consumer policies without changing captured session, voice, or buffer policies', async () => {
+  it('supplies new buffer and idle policies without changing captured values', async () => {
     const config = runtime();
-    const voicePolicy = () => {
-      const value = config.snapshot();
-      return { interpreter: value.defaultInterpreterModel };
-    };
-    const existingVoice = voicePolicy();
     const existingBufferSize = config.snapshot().bufferSize;
-    const next = {
-      ...initial,
-      defaultInterpreterModel: 'new-interpreter',
-      bufferSize: 200,
-      idleTimeout: 2000,
-    };
-    await config.putFile(path, JSON.stringify(next));
-    expect(voicePolicy()).toEqual({ interpreter: 'new-interpreter' });
-    expect(existingVoice).toEqual({ interpreter: undefined });
+    await config.putFile(path, JSON.stringify({ ...initial, bufferSize: 200, idleTimeout: 2000 }));
     expect(config.snapshot().bufferSize).toBe(200);
     expect(existingBufferSize).toBe(100);
     const idleAt = 1500;

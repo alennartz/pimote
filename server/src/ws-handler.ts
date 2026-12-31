@@ -483,8 +483,10 @@ export interface WsRepoIndex {
 }
 
 export interface WsVoiceOrchestrator {
-  interpreters?: VoiceOrchestrator['interpreters'];
   bindCall: VoiceOrchestrator['bindCall'];
+  connected: VoiceOrchestrator['connected'];
+  hasMedia: VoiceOrchestrator['hasMedia'];
+  bindId: VoiceOrchestrator['bindId'];
   callHolder: VoiceOrchestrator['callHolder'];
   endCall: VoiceOrchestrator['endCall'];
 }
@@ -872,7 +874,7 @@ export class WsHandler {
       if (
         command.sessionId &&
         isAgentSessionId(command.sessionId) &&
-        ['archive_session', 'delete_session', 'rename_session', 'invite_to_session', 'list_session_invitees', 'call_bind', 'expire_draft'].includes(command.type)
+        ['archive_session', 'delete_session', 'rename_session', 'invite_to_session', 'list_session_invitees', 'expire_draft'].includes(command.type)
       ) {
         throw new Error(`${command.type} is not supported for pinned Agent conversations`);
       }
@@ -1594,86 +1596,78 @@ export class WsHandler {
         }
 
         // Voice call control
-        case 'open_voice_interpreter': {
-          const interpreters = this.resolveVoiceOrchestrator()?.interpreters;
-          if (this.peer || !interpreters || (this.globalSettings?.capabilities && !this.globalSettings.capabilities().voice)) {
-            this.sendResponse(id, false, undefined, 'voice_disabled');
-            break;
-          }
-          const sessionId = await interpreters.open(this.user);
-          this.sendResponse(id, true, { sessionId });
+        case 'call_connected': {
+          const ok =
+            !this.peer &&
+            this.isCurrentConnection() &&
+            this.resolveVoiceOrchestrator()?.connected({ sessionId: command.sessionId, clientId: this.clientId, bindId: command.bindId });
+          this.sendResponse(id, !!ok, undefined, ok ? undefined : 'not_call_holder');
           break;
         }
-
         case 'call_abort': {
           const voice = this.resolveVoiceOrchestrator();
-          if (this.peer || !voice?.interpreters || voice.callHolder.get(command.sessionId) !== this.clientId) {
+          const { sessionId } = command;
+          if (this.peer || !this.isCurrentConnection() || voice?.callHolder.get(sessionId) !== this.clientId || !voice.hasMedia(sessionId)) {
             this.sendResponse(id, false, undefined, 'not_call_holder');
             break;
           }
-          await voice.interpreters.abort(command.sessionId, this.user);
+          const agent = this.sessionManager.getAgent?.(sessionId);
+          if (agent) {
+            await agent.cancel();
+          } else {
+            const slot = this.sessionManager.getSlot(sessionId);
+            slot?.eventBusRef.current?.emit('pimote:voice:cancel-pending', undefined);
+            await slot?.session.abort();
+          }
           this.sendResponse(id, true);
           break;
         }
 
         case 'call_bind': {
-          const voiceOrchestrator = this.resolveVoiceOrchestrator();
-          if (!voiceOrchestrator) {
+          const voice = this.resolveVoiceOrchestrator();
+          if (this.peer || !voice || (this.globalSettings?.capabilities && !this.globalSettings.capabilities().voice)) {
             this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
             break;
           }
-          const privateCall = voiceOrchestrator.interpreters?.has(command.sessionId);
-          if (privateCall && this.peer) {
-            this.sendResponse(id, false, undefined, 'call_bind_failed_session_not_found');
-            break;
-          }
-          const reopenResult = privateCall
-            ? undefined
-            : await this.sessionManager
-                .withSessionOperation(command.sessionId, async () => {
-                  const existingSlot = this.sessionManager.getSlot(command.sessionId);
-                  if (existingSlot) {
-                    return { slot: existingSlot, reopened: false };
-                  }
-                  // A voice call needs a holder, not an observer: reopen a dormant
-                  // (idle-reaped or never-opened) session from its disk record so
-                  // thin clients can call sessions they are not viewing. No observer
-                  // attaches and no transcript syncs — the call-holder reap guard
-                  // holds the session for the call, then idle reaping reclaims it.
-                  return { slot: await this.attemptCallReopen(command.sessionId), reopened: true };
-                })
-                .catch((error: unknown) => {
-                  console.warn('[voice] call_bind reopen failed:', error instanceof Error ? error.message : error);
-                  return { error: true as const };
-                });
-          if (reopenResult && 'error' in reopenResult) {
-            this.sendResponse(id, false, undefined, 'call_bind_failed_internal');
-            break;
-          }
-          if (reopenResult && !reopenResult.slot) {
-            this.sendResponse(id, false, undefined, 'call_bind_failed_session_not_found');
-            break;
-          }
-          if (reopenResult?.reopened && reopenResult.slot) {
-            // A dormant workspace's sidebar counts changed: the session is live again.
-            WsHandler.broadcastSidebarUpdate(command.sessionId, reopenResult.slot.workspacePath, this.sessionManager, this.clientRegistry);
-          }
-          try {
-            const bind: BindCallArgs = {
-              sessionId: command.sessionId,
-              clientId: this.clientId,
-              username: this.user,
-              force: command.force ?? false,
-              bindId: command.id,
-            };
-            if (command.car === true) {
-              bind.car = true;
+          const sessionId = command.queue ? agentSessionId(this.managerRoot) : command.sessionId;
+          const bind: BindCallArgs = {
+            sessionId,
+            clientId: this.clientId,
+            username: this.user,
+            force: command.force === true,
+            bindId: command.id,
+            queue: command.queue === true,
+            car: command.car === true,
+          };
+          const activate = () => {
+            if (!this.isCurrentConnection()) {
+              throw new CallBindError('call_bind_failed_internal');
             }
-            const data = reopenResult?.slot
-              ? await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, reopenResult.slot.workspacePath, () => voiceOrchestrator.bindCall(bind))
-              : await voiceOrchestrator.bindCall(bind);
+            return voice.bindCall(bind);
+          };
+          try {
+            const data = await this.sessionManager.withSessionOperation(sessionId, async () => {
+              // Bind without creating a transcript observer or changing browser selection.
+              if (isAgentSessionId(sessionId)) {
+                const folder = await this.sessionManager.resolveAgentFolder?.(sessionId);
+                const chat = folder && (await this.sessionManager.openAgent?.(folder));
+                if (!chat || chat.id !== sessionId) {
+                  throw new CallBindError('call_bind_failed_session_not_found');
+                }
+                return activate();
+              }
+              const existing = this.sessionManager.getSlot(sessionId);
+              const slot = existing ?? (await this.attemptCallReopen(sessionId));
+              if (!slot) {
+                throw new CallBindError('call_bind_failed_session_not_found');
+              }
+              if (!existing) {
+                WsHandler.broadcastSidebarUpdate(sessionId, slot.workspacePath, this.sessionManager, this.clientRegistry);
+              }
+              return withWorkspaceOpen(this.globalSettings?.taskWorkspaces, slot.workspacePath, activate);
+            });
             this.sendResponse(id, true, data);
-            this.sendEvent({ type: 'call_status', sessionId: command.sessionId, status: 'binding' });
+            this.sendEvent({ type: 'call_status', sessionId, status: 'binding' });
           } catch (error) {
             if (error instanceof CallBindError) {
               this.sendResponse(id, false, undefined, error.code);
@@ -1686,21 +1680,20 @@ export class WsHandler {
         }
 
         case 'call_end': {
-          const voiceOrchestrator = this.resolveVoiceOrchestrator();
-          const holder = voiceOrchestrator?.callHolder.get(command.sessionId);
-          if (voiceOrchestrator?.interpreters?.has(command.sessionId) && holder !== this.clientId) {
-            this.sendResponse(id, true);
-            break;
+          const voice = this.resolveVoiceOrchestrator();
+          const { sessionId, bindId } = command;
+          if (!this.peer && this.isCurrentConnection() && voice?.callHolder.get(sessionId) === this.clientId) {
+            const end: EndCallArgs = { sessionId, reason: 'user_hangup' };
+            if (bindId !== undefined) {
+              end.ifBound = { clientId: this.clientId, bindId };
+            }
+            const endedId = voice.bindId(sessionId);
+            await voice.endCall(end);
+            if (!end.ifBound) {
+              this.sendCallEndedEvent(sessionId, 'user_hangup', endedId);
+            }
           }
-          const end: EndCallArgs = { sessionId: command.sessionId, reason: 'user_hangup' };
-          if (command.bindId !== undefined) {
-            end.ifBound = { clientId: this.clientId, bindId: command.bindId };
-          }
-          await voiceOrchestrator?.endCall(end);
           this.sendResponse(id, true);
-          if (!end.ifBound) {
-            (holder ? (this.clientRegistry.get(holder) ?? this) : this).sendCallEndedEvent(command.sessionId, 'user_hangup');
-          }
           break;
         }
 
@@ -2550,6 +2543,13 @@ export class WsHandler {
     const sessionId = command.sessionId;
     if (!sessionId) {
       throw new Error('sessionId is required');
+    }
+    if (command.type === 'abort') {
+      const voice = this.resolveVoiceOrchestrator();
+      if (voice?.hasMedia(sessionId) && (this.peer || !this.isCurrentConnection() || voice.callHolder.get(sessionId) !== this.clientId)) {
+        this.sendResponse(id, false, undefined, 'not_call_holder');
+        return;
+      }
     }
     if (isTeamSessionId(sessionId)) {
       if (command.type === 'prompt' || command.type === 'submit_chat_message') {
@@ -3502,10 +3502,11 @@ export class WsHandler {
   }
 
   /** Send a `call_ended` event to this client for a server-initiated teardown. */
-  sendCallEndedEvent(sessionId: string, reason: 'user_hangup' | 'displaced' | 'server_ended' | 'error'): void {
+  sendCallEndedEvent(sessionId: string, reason: 'user_hangup' | 'displaced' | 'server_ended' | 'error', bindId?: string): void {
     this.sendEvent({
       type: 'call_ended',
       sessionId,
+      ...(bindId && { bindId }),
       reason,
     });
   }
@@ -3938,9 +3939,9 @@ export class WsHandler {
   cleanup(): void {
     this.gateway?.close();
     const voice = this.resolveVoiceOrchestrator();
-    if (voice?.interpreters) {
+    if (voice) {
       for (const [sessionId, holder] of voice.callHolder) {
-        if (holder === this.clientId && voice.interpreters.has(sessionId)) {
+        if (holder === this.clientId) {
           void voice.endCall({ sessionId, reason: 'server_ended' });
         }
       }

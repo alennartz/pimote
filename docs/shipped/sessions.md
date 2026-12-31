@@ -111,9 +111,9 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 To talk about multiple sessions on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. In the Android app, these controls open the native call screen unless Android Auto is handling the call. Lock the phone or go back to the transcript without hanging up. Tap the ongoing notification to return to the call. If the app can’t reach Android, reopen Pimote and check **Settings → This phone**. You can also use **Drive** or the first row in Android Auto.
 
-The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with the first ready session in your work queue, including sessions on connected [federated servers](federation.md#users-and-sessions). Only that session’s updates come through. If nothing is ready, the interpreter waits. When you move on, you get the next session’s current state rather than every update you missed.
+A **work queue call** connects you to Manager’s shared chat. Anyone with access to that chat can read your conversation, including queue details. Manager follows the first ready session in your queue across [connected servers](federation.md#users-and-sessions), or keeps your current focus if it’s already monitoring for you. Only the focused session’s updates come through. When you move on, you get the next session’s current state rather than a backlog.
 
-With auto-advance on, sending work or answering a question moves you on after your usual delay. Lock the session to stay with it. The interpreter can change focus without moving your browser. Messages, answers, locks, parking and archives affect the same queue you see there. Try:
+With auto-advance on, sending work or answering a question moves you on after your usual delay. Lock the session to stay with it. Manager can change focus without moving your browser. Messages, answers, locks, parking and archives affect the same queue you see there. Try:
 
 - “What needs my attention?”
 - “Lock onto this one and ask it to run the tests.”
@@ -125,9 +125,11 @@ With auto-advance on, sending work or answering a question moves you on after yo
 
 You can answer a pending question with a listed choice, a choice with a note, or your own answer. The session’s server checks that the original question is still open. If someone has already resolved it, your answer won’t be applied to a replacement question.
 
-The interpreter sends work to sessions, not local subagents. It can create tasks, manage your queue and accept completed work. Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops the interpreter and its queue subscription, not work already sent to other sessions.
+Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops monitoring only if the call started it. Work already delegated continues.
 
-To **call a session directly**, use the microphone in the desktop composer or **Session details** on mobile. Starting a direct call interrupts the current run. The agent keeps its role, model and tools. A direct call to the Manager does not automatically subscribe it to your queue.
+To **call a session directly**, use the microphone in the desktop composer or **Session details** on mobile. You can call a local Pi coding session or an Agent’s direct chat. Calling Manager this way leaves queue monitoring unchanged.
+
+Connecting interrupts the resident’s current run. If another device holds the call, choose **Take over** in the browser or **Move call here** on the phone to transfer it. Android Auto never takes over. The conversation keeps its model, tools and transcript. Replies are spoken as they stream and you can pick up by typing after you hang up.
 
 During either kind of call, talking over the agent stops its speech, not its work. If it’s busy, your words steer it after the current turn and its tool calls. Use the abort control to stop the speaking agent’s work. On Android Auto, say “Pimote, hang up” on its own to disconnect.
 
@@ -301,7 +303,7 @@ After a session reopens from its file, the call summaries remain. The individual
 
 ## Message another session
 
-Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. A root agent, including Manager, can use `pimote_send_message { sessionId, message }`. The Manager and the Voice Interpreter can look up sessions with `pimote_find_sessions`. Subagents cannot send or receive session messages.
+Give your agent the full ID of another root session. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-sessions) when the receiving server allows messages. A root agent, including Manager, can use `pimote_send_message { sessionId, message }`. Manager can look up sessions with `pimote_find_sessions`. Pi subagents cannot send or receive session messages.
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its session if it is shared with you. The icon uses the session’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy session ID**.
 
@@ -317,16 +319,14 @@ A Manager can also delegate to a [shared remote Manager](federation.md#share-man
 
 ### Manage a work queue
 
-Ask the Manager “What’s waiting for me?” or “Park my review until the migration is archived.” If the speaker is unclear, specify a username. `pimote_list_users` lists known usernames and whether each is connected, including users who are offline.
+Ask Manager “What’s waiting for me?” for a one-time check, or “Follow my work queue” for live updates. Ask it to stop monitoring when you’re done. Only one person’s queue can be monitored at a time in the shared chat. Monitoring ends if you close the Manager session or the server restarts.
 
-`pimote_get_rotation { username }` shows that user’s open sessions in work queue order, including unsaved drafts, parking conditions, scheduled prompts, locks and pending archives. This differs from searching saved records with `pimote_find_sessions`.
-
-- `pimote_close_sessions { username, sessionIds }` removes the sessions from that user’s open list across all tabs. It does not stop work or archive anything.
-- `pimote_park_sessions { username, sessionIds }` parks until manually unparked. Specify `until` (Unix milliseconds) for a deadline, or `afterSessionIds` and/or `afterTaskIds` to wait for all selected items to be archived.
-- `pimote_schedule_follow_up { username, sessionId, message }` returns the new draft’s ID. Use `pimote_unpark_sessions { username, sessionIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
-- `pimote_set_session_lock { username, sessionId, locked }` keeps that user on the conversation or releases the lock.
-
-Manager does not subscribe to a user's private work queue in its shared conversation.
+- `pimote_subscribe_work_queue` and `pimote_unsubscribe_work_queue` start and stop monitoring. `pimote_peek_session` checks an item without switching. `pimote_switch_session` changes focus.
+- `pimote_get_rotation` shows your open sessions in work queue order, including unsaved drafts. `pimote_find_sessions` searches saved records instead.
+- `pimote_close_sessions` removes sessions from your queue across all tabs without stopping work or archiving.
+- `pimote_park_sessions` parks until manually unparked, a deadline, or selected sessions or tasks are archived.
+- `pimote_schedule_follow_up` returns the new draft’s ID. Use `pimote_unpark_sessions` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
+- `pimote_set_session_lock` keeps you on the conversation or releases the lock.
 
 ## Start, resume, archive
 
@@ -334,9 +334,7 @@ Manager does not subscribe to a user's private work queue in its shared conversa
 
 `pimote_resume_session` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement session.
 
-`pimote_archive_sessions { username, sessionIds }` archives idle sessions from that user’s queue **for everyone**. If another connected user has a session open, the usual shared countdown starts. A `pending` result means the archive is not final; the queue shows the countdown and offers controls to hold or cancel it.
-
-Omit `username` to archive saved records outside the queue. This mode blocks sessions open by connected users. Outcomes are `archived`, `open_slot_evicted`, and `not_found`. Neither mode retires task checkouts. A batch can return `error` for individual sessions without undoing successful archives.
+`pimote_archive_sessions { sessionIds }` archives idle sessions **for everyone** without retiring task checkouts. While monitoring, only sessions in your queue qualify. Other connected participants get the shared countdown and a `pending` result means the archive is not final. Outside monitoring, connected participants block archiving.
 
 `pimote_unarchive_session { sessionId }` clears the archive flag without opening a runtime or adding the session to anyone’s rotation. Restore an archived task first.
 

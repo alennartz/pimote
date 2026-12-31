@@ -233,6 +233,10 @@ describe('desktop composer controls', () => {
     serverCapabilities.handleEvent({ type: 'server_capabilities', voice: true, tagSnippets: [] });
     await settle();
     expect(call()).not.toBeNull();
+    setupSession('other~remote');
+    await settle();
+    expect(call()).toBeNull();
+    sessionRegistry.switchTo('s1');
     setMobile(true);
     await settle();
     expect(call()).toBeNull();

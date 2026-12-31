@@ -12,7 +12,7 @@
   import { Button } from './ui/button/index.js';
 
   const call = $derived(voiceCallStore.state);
-  const name = $derived(call.interpreter ? 'Work queue' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
+  const name = $derived(call.queue ? 'Work queue' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
   const ending = $derived(call.phase === 'ending');
   const phoneCall = $derived(voiceCallStore.phoneCall);
   const status = $derived.by(() => {
@@ -23,7 +23,7 @@
     return call.micMuted ? 'Muted' : 'Connected';
   });
   const mute = $derived(call.micMuted ? 'Unmute microphone' : 'Mute microphone');
-  const abort = $derived(call.interpreter ? 'Abort current response' : 'Abort session work');
+  const abort = 'Abort current response';
   let now = $state(Date.now());
   $effect(() => {
     if (call.startedAt === null) return;
@@ -58,7 +58,7 @@
         return 'Allow microphone access in your browser to start a call.';
       case 'call_abort_failed':
         return 'Could not stop the agent. Try aborting again.';
-      case 'open_voice_interpreter_failed':
+      case 'call_bind_failed_internal':
         return 'Could not start the call. Try again.';
       case 'call_ended_error':
         return 'The voice call ended unexpectedly.';
@@ -125,6 +125,11 @@
     class="border-destructive/30 bg-destructive/10 flex shrink-0 items-center justify-center gap-2 border-b px-3 pt-[env(safe-area-inset-top)] text-sm"
   >
     <span>{failureMessage(call.lastError)}</span>
+    {#if voiceCallStore.takeOver}
+      <Button variant="outline" aria-label="Take over" onclick={() => void voiceCallStore.takeOver?.().catch((error) => console.warn('[voice] Takeover failed', error))}>
+        Take over
+      </Button>
+    {/if}
     <Button variant="ghost" class="size-11 md:size-9" aria-label="Dismiss call error" onclick={() => voiceCallStore.dismissError()}><X /></Button>
   </div>
 {/if}

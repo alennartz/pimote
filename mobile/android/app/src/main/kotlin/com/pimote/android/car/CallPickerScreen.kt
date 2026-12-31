@@ -114,14 +114,14 @@ internal class CallPickerScreen(
 
     private fun CarStatus.choices() = if (!workspaces && query.isBlank()) {
         val rows = if (ready) queue else emptyList()
-        CarChoices((listOf(interpreter) + rows).take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
+        CarChoices((listOf(workQueue) + rows).take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
     } else contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
         val state = calls.status.value
         if (pending != null || state.inCall || state.otherServerBusy ||
             (confirmed && (request != confirmation?.target || account != confirmation?.account))) return
-        val ready = if (request == interpreter) state.voiceReady else state.ready
+        val ready = if (request == workQueue) state.voiceReady else state.ready
         if (!ready || account == null || state.account != account || calls.missingPermission() != null) {
             invalidate()
             return
@@ -256,13 +256,13 @@ internal class CallPickerScreen(
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {
-                        Destination.INTERPRETER -> R.drawable.ic_call_outlined to CarColor.PRIMARY
+                        Destination.WORK_QUEUE -> R.drawable.ic_call_outlined to CarColor.PRIMARY
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
                         Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
                         Destination.MANAGER -> R.drawable.ic_dashboard_outlined to CarColor.SECONDARY
                         Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
-                    val title = if (target == interpreter) SessionTarget.VoiceInterpreter.ACTION else target.title
+                    val title = if (target == workQueue) SessionTarget.WorkQueue.ACTION else target.title
                     items.addItem(row(title, target.detail, image, tint)
                         .setOnClickListener { dial(target, state.account) }.build())
                 }

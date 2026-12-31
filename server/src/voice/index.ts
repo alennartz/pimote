@@ -1,656 +1,313 @@
-// @pimote/voice — voice extension for pimote.
-//
-// This is the imperative shell around the pure FSM in `./fsm/`. It does
-// three things:
-//
-//   1. Translates external stimuli (pi-coding-agent SDK hooks, EventBus
-//      messages, speechmux WS frames) into typed `Event` values.
-//   2. Calls `reduce(state, event)` and writes back the new state.
-//   3. Interprets the emitted `Action` values into actual side effects:
-//      session-owned voice submission/abort, WS open/close/send, EventBus emit.
-//
-// **Why the redesign.** The previous monolithic implementation conflated
-// lifecycle, streaming, and walkback into a single record of orthogonal
-// flags whose invariants drifted out of sync. The most visible symptom
-// was per-content-block streaming state leaking across assistant
-// messages because it was reset on the wrong event (a substring of
-// `assistantMessageEvent` that never fires inside `message_update`). The
-// FSM split + correct reset-on-message_start eliminates that bug class.
-
-import type { ExtensionAPI, ExtensionFactory, BeforeAgentStartEvent, ContextEvent } from '@earendil-works/pi-coding-agent';
-import type { AgentMessage } from '@earendil-works/pi-agent-core';
-import { str } from '@earendil-works/pi-schema';
-import { Type } from 'typebox';
-import { toolObject } from '../tool-parameters.js';
-
+import { randomUUID } from 'node:crypto';
+import type { EventBus, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { callPrompt } from './call-prompt.js';
-import { applyVoicePromptSection } from './prompt-section.js';
+import { createPiResident } from './pi-resident.js';
+import type { VoiceSessionControl } from './pi-resident.js';
+import type { ResidentEvent, SpeechCorrection, VoiceResident } from './resident.js';
+import { SpeechStream } from './speech-stream.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
-import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
-import type { VoiceSessionControl } from './utterance-queue.js';
-import { VoiceUtteranceQueue } from './utterance-queue.js';
+import type { IncomingFrame, OutgoingFrame, SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
 import { isVoiceActivateMessage, isVoiceDeactivateMessage, VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
-import type { VoiceDeactivateMessage } from './state-machine.js';
+import type { VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
 
-import { isAbortedEmptyAssistant } from './walk-back.js';
-
-import { initialState } from './fsm/state.js';
-import type { BlockState, MessageStreamState, RuntimeState } from './fsm/state.js';
-import type { Event as FsmEvent } from './fsm/events.js';
-import type { Action as FsmAction } from './fsm/actions.js';
-import { reduce } from './fsm/reducer.js';
-
-/** Verbose per-delta / per-frame voice tracing is opt-in to avoid hot-path
- *  JSON.stringify + console.log overhead during streaming and dormant sessions. */
-function isVoiceTraceEnabled(): boolean {
-  return process.env.PIMOTE_VOICE_TRACE === '1';
-}
-
-/** Render a compact event description for tracing. Returns null when the
- *  event type is enough on its own (the dispatcher logs the bare type). */
-function traceEvent(event: FsmEvent): string | null {
-  switch (event.type) {
-    case 'sdk:toolcall_start':
-      return `sdk:toolcall_start(idx=${event.contentIndex}, partial.name=${partialName(event.partial, event.contentIndex)})`;
-    case 'sdk:toolcall_delta':
-      return `sdk:toolcall_delta(idx=${event.contentIndex}, deltaLen=${event.delta.length}, deltaPreview=${JSON.stringify(event.delta.slice(0, 40))})`;
-    case 'sdk:toolcall_end': {
-      const name = typeof event.toolCall.name === 'string' ? event.toolCall.name : null;
-      const args: unknown = event.toolCall.arguments;
-      const finalText = args && typeof args === 'object' && 'text' in args && typeof args.text === 'string' ? args.text : null;
-      return `sdk:toolcall_end(idx=${event.contentIndex}, name=${name}, finalTextLen=${finalText === null ? 0 : finalText.length})`;
-    }
-    case 'ws:incoming':
-      return `ws:incoming(${event.frame.type}${event.frame.type === 'user' ? `, textLen=${event.frame.text.length}` : ''})`;
-    case 'sdk:message_start':
-      return `sdk:message_start(role=${event.message.role})`;
-    case 'sdk:context':
-      return `sdk:context(messages=${event.messages.length})`;
-    case 'eb:activate':
-      return `eb:activate(${event.msg.sessionId})`;
-    default:
-      return null;
-  }
-}
-
-function partialName(partial: { content?: unknown }, idx: number): string | null {
-  const c: unknown = partial.content;
-  if (!Array.isArray(c)) {
-    return null;
-  }
-  const b: unknown = c[idx];
-  if (!b || typeof b !== 'object' || !('name' in b)) {
-    return null;
-  }
-  return typeof b.name === 'string' ? b.name : null;
-}
-
-interface BlockSummary {
-  [blockIndex: number]: string;
-}
-
-function blockSummary(blocks: MessageStreamState['blocks']): BlockSummary {
-  const out: BlockSummary = {};
-  for (const [k, v] of blocks.entries()) {
-    out[k] = blockKind(v);
-  }
-  return out;
-}
-
-function blockKind(b: BlockState): string {
-  if (b.kind === 'speak_streaming') {
-    return `speak_streaming(emitted=${b.emittedLength})`;
-  }
-  return b.kind;
-}
-
-/** A model ref resolved through pi's reference parser (`resolveCliModel`). */
-export interface ResolvedInterpreterModel {
-  model: Parameters<ExtensionAPI['setModel']>[0];
-  /** Thinking level parsed from a `:level` ref suffix, when present. */
-  thinkingLevel?: Parameters<ExtensionAPI['setThinkingLevel']>[0];
-}
-
-export interface CreateVoiceExtensionOptions {
-  /** Private interpreter calls only. Start returns the initial work queue for the greeting.
-   * Stop releases the subscription and session, even if activation failed before start. */
-  interpreter?: { start: () => string | Promise<string>; stop: () => void };
-  /** Interpreter model ref. Empty leaves the session model to pi. */
-  defaultInterpreterModel: string;
-  /** Resolve a full model ref — provider, id, `:level` suffix — via pi's reference parser. */
-  resolveModelRef: (ref: string) => Promise<ResolvedInterpreterModel | undefined>;
-  /** Session-owned operations, bound before extensions receive session_start. */
-  getSession: () => VoiceSessionControl;
-  /** Optional client factory override — tests inject a fake. */
-  speechmuxClientFactory?: SpeechmuxClientFactory;
-}
-
-export function createVoiceExtension(opts: CreateVoiceExtensionOptions): ExtensionFactory {
-  const clientFactory = opts.speechmuxClientFactory ?? createDefaultSpeechmuxClientFactory();
-
-  return (pi: ExtensionAPI) => {
-    // Per-extension-instance state (per pimote session)
-    let state: RuntimeState = initialState();
-    let queueSnapshot: Promise<string | undefined> | undefined;
-    const failInterpreterCall = () => {
-      if (opts.interpreter && state.lifecycle.kind !== 'dormant') {
-        pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId });
-      }
-    };
-    async function startQueue(generation: number) {
-      try {
-        return await opts.interpreter?.start();
-      } catch (error) {
-        if (generation === callGeneration) {
-          console.warn('[voice] interpreter subscription failed', error);
-          failInterpreterCall();
-        }
-        return undefined;
-      }
-    }
-    const utterances = new VoiceUtteranceQueue(
-      opts.getSession,
-      (error) => {
-        console.warn('[voice] user message submission failed', error);
-        failInterpreterCall();
-      },
-      () => void dispatch({ type: 'sdk:voice_input_delivered' }),
-      () => {
-        if (opts.interpreter) {
-          queueSnapshot = startQueue(callGeneration);
-        }
-      },
-    );
-    // Invalidates an activation's remaining actions when teardown overtakes
-    // async model setup. Client generation below protects WS callbacks too.
-    let callGeneration = 0;
-    let speechmuxClient: SpeechmuxClient | null = null;
-    // Monotonic generation tag for the speechmux client. Bumped on every
-    // open_ws and close_ws so a discarded client's late callbacks (frame /
-    // disconnect) and an in-flight connect that the call already abandoned
-    // can detect they are stale and no-op.
-    let clientGeneration = 0;
-    // Detaches the current client's onFrame/onDisconnect listeners. Captured
-    // on open so we can unsubscribe when discarding the client.
-    let detachClientListeners: (() => void) | null = null;
-
-    /** Keep the model-facing speak declaration scoped to the call lifecycle. */
-    const setSpeakToolActive = (active: boolean): void => {
-      const current = pi.getActiveTools();
-      const next = active ? [...new Set([...current, 'speak'])] : current.filter((name) => name !== 'speak');
-      if (next.length === current.length && next.every((name, index) => name === current[index])) {
-        return;
-      }
-      pi.setActiveTools(next);
-    };
-
-    // Reducer driver
-    // Synchronous core: reduce + write back state + trace. Returns the actions
-    // to execute. Split out from `dispatch` so the `context` hook can run a
-    // reduction and read the resulting rewrite synchronously — pi's context
-    // hook must return the rewritten messages inline, and `dispatch` is async.
-    const reduceAndApply = (event: FsmEvent): Array<FsmAction> => {
-      const lifecycleBefore = state.lifecycle.kind;
-      const { next, actions } = reduce(state, event, {
-        config: { defaultInterpreterModel: opts.interpreter ? opts.defaultInterpreterModel : '' },
-      });
-      state = next;
-      const wasDormant = lifecycleBefore === 'dormant';
-      const isDormant = state.lifecycle.kind === 'dormant';
-      if (wasDormant !== isDormant) {
-        callGeneration++;
-        if (event.type === 'eb:activate') {
-          utterances.beginCall(event.msg.username ?? 'default');
-          setSpeakToolActive(true);
-        } else {
-          queueSnapshot = undefined;
-          utterances.endCall();
-          setSpeakToolActive(false);
-          try {
-            opts.interpreter?.stop();
-          } catch (error) {
-            console.warn('[voice] interpreter cleanup failed', error);
-          }
-        }
-      }
-      const lifecycleChanged = lifecycleBefore !== state.lifecycle.kind;
-      const isLifecycleOrError =
-        lifecycleChanged ||
-        event.type === 'eb:activate' ||
-        event.type === 'eb:deactivate' ||
-        event.type === 'ws:opened' ||
-        event.type === 'ws:open_failed' ||
-        event.type === 'ws:disconnected' ||
-        (event.type === 'sdk:agent_end' && event.error !== null);
-      const verboseTrace = isVoiceTraceEnabled();
-      if (isLifecycleOrError || verboseTrace) {
-        const evtTrace = traceEvent(event);
-        if (isLifecycleOrError || evtTrace || actions.length > 0) {
-          console.log(
-            '[voice_trace] dispatch',
-            JSON.stringify({
-              event: evtTrace ?? event.type,
-              lifecycle: `${lifecycleBefore}→${state.lifecycle.kind}`,
-              actions: actions.map((a) => a.kind),
-              blocks: blockSummary(state.message.blocks),
-            }),
-          );
-        }
-      }
-      return actions;
-    };
-
-    const dispatch = async (event: FsmEvent): Promise<void> => {
-      if (event.type === 'ws:incoming' && event.frame.type !== 'user') {
-        // A queued steer from before the stop must not unmute this producer.
-        utterances.interruptPlayback();
-      }
-      const actions = reduceAndApply(event);
-      const generation = callGeneration;
-      for (const action of actions) {
-        if (generation !== callGeneration) {
-          return;
-        }
-        if (action.kind === 'send_frame' && state.message.interrupted && action.frame.type !== 'abort_ack') {
-          // An interrupt can invalidate the rest of a token/end batch or opening flush.
-          return;
-        }
-        if (action.kind === 'open_ws' || action.kind === 'send_frame') {
-          // Open concurrently with model setup. Socket sends are synchronous:
-          // don't yield between frames or between an ack and its history entry.
-          void execute(action).catch((error: unknown) => {
-            console.warn('[voice] action failed', action.kind, error);
-          });
-          continue;
-        }
-        try {
-          await execute(action);
-        } catch (error) {
-          console.warn('[voice] action failed', action.kind, error);
-        }
-      }
-    };
-
-    const execute = async (action: FsmAction): Promise<void> => {
-      switch (action.kind) {
-        case 'set_interpreter_model': {
-          // Resolution goes through pi's reference parser (exact id first,
-          // then a trailing `:level`), so this side never re-implements
-          // ref syntax.
-          const generation = callGeneration;
-          let resolved: ResolvedInterpreterModel | undefined;
-          try {
-            resolved = await opts.resolveModelRef(action.modelSlug);
-          } catch (error) {
-            console.warn(`[voice] set_interpreter_model: resolution failed for ${action.modelSlug}`, error);
-            return;
-          }
-          if (generation !== callGeneration) {
-            return;
-          }
-          if (!resolved) {
-            console.warn(`[voice] set_interpreter_model: no model ${action.modelSlug}`);
-            return;
-          }
-          const applied = await pi.setModel(resolved.model);
-          if (generation !== callGeneration) {
-            return;
-          }
-          if (!applied) {
-            console.warn(`[voice] set_interpreter_model: pi.setModel returned false for ${action.modelSlug}`);
-            return;
-          }
-          if (resolved.thinkingLevel) {
-            pi.setThinkingLevel(resolved.thinkingLevel);
-          }
-          await dispatch({ type: 'interpreter_model_applied' });
-          return;
-        }
-
-        case 'start_voice_run':
-          utterances.greet(action.text);
-          return;
-
-        case 'send_user_message':
-          utterances.submit(action.text);
-          return;
-
-        case 'inject_silent_user_message': {
-          // sendMessage() with a `custom` role + triggerTurn:false appends
-          // an entry that converts to a `role:"user"` message for the LLM
-          // (see core/messages.ts convertToLlm) but does not start a turn
-          // now. Exactly what we want for the end-of-call sentinel.
-          pi.sendMessage(
-            {
-              customType: action.customType,
-              content: action.text,
-              display: true,
-            },
-            { triggerTurn: false },
-          );
-          return;
-        }
-
-        case 'open_ws': {
-          // Invalidate any prior client: bump the generation so its in-flight
-          // callbacks no-op, detach its listeners, and close it.
-          clientGeneration++;
-          detachClientListeners?.();
-          detachClientListeners = null;
-          try {
-            speechmuxClient?.close();
-          } catch {
-            /* ignore */
-          }
-          speechmuxClient = null;
-
-          const gen = clientGeneration;
-          try {
-            const client = await clientFactory({ wsUrl: action.url });
-            // If the call ended (or another open started) while we were
-            // connecting, this client is stale — close it and bail.
-            if (gen !== clientGeneration) {
-              try {
-                client.close();
-              } catch {
-                /* ignore */
-              }
-              return;
-            }
-            speechmuxClient = client;
-            const offFrame = client.onFrame((frame) => {
-              if (gen !== clientGeneration) {
-                return;
-              }
-              void dispatch({ type: 'ws:incoming', frame });
-            });
-            const offDisconnect = client.onDisconnect(() => {
-              if (gen !== clientGeneration) {
-                return;
-              }
-              void dispatch({ type: 'ws:disconnected' });
-            });
-            detachClientListeners = () => {
-              offFrame();
-              offDisconnect();
-            };
-            await dispatch({ type: 'ws:opened' });
-          } catch (error) {
-            // A stale open's failure is irrelevant — the FSM has moved on.
-            if (gen !== clientGeneration) {
-              return;
-            }
-            console.warn('[voice] speechmux open failed', error);
-            await dispatch({ type: 'ws:open_failed', error });
-          }
-          return;
-        }
-
-        case 'close_ws': {
-          // Bump the generation so a client still mid-connect (and any late
-          // close/frame callbacks from the current one) is invalidated and
-          // auto-cleaned. (H1/H2)
-          clientGeneration++;
-          detachClientListeners?.();
-          detachClientListeners = null;
-          try {
-            speechmuxClient?.close();
-          } catch {
-            /* idempotent */
-          }
-          speechmuxClient = null;
-          return;
-        }
-
-        case 'send_frame': {
-          if (!speechmuxClient) {
-            console.warn('[voice] send_frame with no client — dropping', action.frame.type);
-            return;
-          }
-          if (action.frame.type === 'error' || isVoiceTraceEnabled()) {
-            const preview = action.frame.type === 'token' ? action.frame.text.slice(0, 60) : action.frame.type === 'error' ? action.frame.message.slice(0, 60) : null;
-            console.log('[voice_trace] send_frame', JSON.stringify({ type: action.frame.type, preview }));
-          }
-          try {
-            speechmuxClient.send(action.frame);
-          } catch (error) {
-            console.warn('[voice] speechmux send failed', action.frame.type, error);
-          }
-          return;
-        }
-
-        case 'append_custom_entry': {
-          pi.appendEntry(action.customType, action.data);
-          return;
-        }
-
-        case 'emit_deactivate_request': {
-          // Speechmux failures carry the sessionId here because the reducer
-          // has already gone dormant by the time we emit the request.
-          const msg: VoiceDeactivateMessage = {
-            type: 'pimote:voice:deactivate',
-            sessionId: action.sessionId,
-          };
-          if (action.reason) {
-            msg.reason = action.reason;
-          }
-          pi.events.emit('pimote:voice:deactivate', msg);
-          return;
-        }
-
-        case 'rewrite_context':
-          // The context listener consumes this action synchronously.
-          return;
-      }
-    };
-
-    // EventBus listeners
-    // Bus payloads are untyped; guard before dispatching so a malformed
-    // event is dropped (with a warning) instead of flowing into the FSM.
-    pi.events.on('pimote:voice:activate', (data) => {
-      if (!isVoiceActivateMessage(data)) {
-        console.warn('[voice] ignoring malformed voice activate event', data);
-        return;
-      }
-      void dispatch({ type: 'eb:activate', msg: data });
-    });
-    pi.events.on('pimote:voice:deactivate', (data) => {
-      if (!isVoiceDeactivateMessage(data)) {
-        console.warn('[voice] ignoring malformed voice deactivate event', data);
-        return;
-      }
-      void dispatch({ type: 'eb:deactivate', msg: data });
-    });
-    // Explicit server abort cancels voice-owned pending work without ending
-    // the call. Barge-in does not use this event: it retains the next utterance.
-    pi.events.on('pimote:voice:cancel-pending', () => utterances.beforeAbort());
-
-    // The streaming reducer is the sole emitter of speak `token`/`end`
-    // frames. The `execute` here only returns the synthetic success
-    // result so the agent loop progresses.
-    pi.registerTool({
-      name: 'speak',
-      label: 'Speak',
-      description:
-        'Returns {spoken}, indicating active or activating call-state acceptance, not confirmed playback. Audio comes from top-level assistant streaming rather than execution. Without a call, returns spoken: false with an error.',
-      promptSnippet: 'Deliver spoken replies while a voice call is in progress.',
-      exposure: 'model-only',
-      defaultActive: false,
-      parameters: toolObject({
-        text: str({ description: 'The text to speak to the user.' }),
-      }),
-      outputSchema: Type.Object({ spoken: Type.Boolean() }),
-      execute: async () => {
-        if (state.lifecycle.kind === 'active' || state.lifecycle.kind === 'activating') {
-          return { content: [{ type: 'text', text: 'ok' }], details: undefined, structuredContent: { spoken: true } };
-        }
-        return {
-          content: [
-            {
-              type: 'text',
-              text: 'No active voice call. Reply in text until another call starts.',
-            },
-          ],
-          details: undefined,
-          structuredContent: { spoken: false },
-          isError: true,
-        };
-      },
-    });
-
-    // SDK hooks
-
-    // Runtime replacement first aborts the outgoing session, then emits
-    // shutdown. Cancel before that abort can release a pending utterance.
-    pi.on('session_before_switch', () => utterances.cancelPending());
-    pi.on('session_before_fork', (event) => {
-      if (!('preserveSource' in event && event.preserveSource)) {
-        utterances.cancelPending();
-      }
-    });
-    pi.on('session_before_tree', () => utterances.cancelPending());
-    pi.on('session_shutdown', async () => {
-      setSpeakToolActive(false);
-      utterances.cancelPending();
-      if (state.lifecycle.kind !== 'dormant') {
-        await dispatch({ type: 'eb:deactivate', msg: { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId } });
-      }
-    });
-
-    pi.on('session_start', () => {
-      // A resumed transcript can still carry an old speak declaration. Voice
-      // owns that declaration, so restore the dormant loadout before a new
-      // call bind adds it again.
-      setSpeakToolActive(false);
-    });
-
-    pi.on('before_agent_start', (event: BeforeAgentStartEvent, ctx) => {
-      // Carry the call prompt as a named prompt section (pi 0.87+).
-      // pi diffs the desired sections against the transcript-replayed ones and
-      // persists a SystemMessage delta, so voice-mode prompt state survives
-      // resume and branch navigation. Dormant replaces the section with an
-      // explicit end state because prompt mutations are append-only for cache
-      // preservation.
-      const { lifecycle } = state;
-      if (lifecycle.kind !== 'dormant' && event.messageType === 'custom') {
-        void dispatch({ type: 'sdk:custom_run' });
-      }
-      const prompt = callPrompt({ car: lifecycle.kind !== 'dormant' && !!lifecycle.car, cwd: ctx.cwd, interpreter: !!opts.interpreter });
-      applyVoicePromptSection(event.systemPromptOptions.sections, lifecycle.kind, prompt);
-    });
-
-    if (opts.interpreter) {
-      // Project the snapshot next to this call's greeting, never into stored
-      // history. A resumed interpreter should see only the new queue.
-      pi.on('context', async ({ messages }) => {
-        const pending = queueSnapshot;
-        const snapshot = await pending;
-        if (!snapshot || pending !== queueSnapshot) {
-          return;
-        }
-        for (let i = messages.length - 1; i >= 0; i--) {
-          const message = messages[i];
-          if (message.role !== 'user') {
-            continue;
-          }
-          const { content } = message;
-          const greeting =
-            typeof content === 'string' ? content === VOICE_CALL_STARTED_SENTINEL : content.some((block) => block.type === 'text' && block.text === VOICE_CALL_STARTED_SENTINEL);
-          if (greeting) {
-            const projected = messages.slice();
-            projected.splice(i + 1, 0, { role: 'user', content: snapshot, timestamp: message.timestamp });
-            return { messages: projected };
-          }
-        }
-        return undefined;
-      });
-      pi.on('agent_before_settle', (event) => {
-        if (event.outcome === 'error') {
-          failInterpreterCall();
-        }
-      });
-    }
-
-    // The `tool_call` hook is intentionally NOT registered. The streaming
-    // reducer is the sole emitter of speak frames; bulk-emission via
-    // tool_call was the source of the double-emit class of bugs.
-
-    pi.on('message_start', (event) => {
-      // Only assistant messages during a live call need streaming state reset.
-      if (state.lifecycle.kind === 'dormant' || event.message.role !== 'assistant') {
-        return;
-      }
-      void dispatch({ type: 'sdk:message_start', message: event.message });
-    });
-
-    pi.on('message_update', (event) => {
-      // Walkback no longer needs a captured snapshot — it operates on
-      // the messages array passed to `sdk:context` directly.
-      if (state.lifecycle.kind === 'dormant') {
-        return;
-      }
-
-      // event.assistantMessageEvent is the real pi-ai AssistantMessageEvent
-      // union; narrowing on `type` gives typed contentIndex/delta/partial/toolCall.
-      const ame = event.assistantMessageEvent;
-      switch (ame.type) {
-        case 'toolcall_start':
-          void dispatch({ type: 'sdk:toolcall_start', contentIndex: ame.contentIndex, partial: ame.partial });
-          return;
-        case 'toolcall_delta':
-          void dispatch({ type: 'sdk:toolcall_delta', contentIndex: ame.contentIndex, delta: ame.delta, partial: ame.partial });
-          return;
-        case 'toolcall_end':
-          void dispatch({ type: 'sdk:toolcall_end', contentIndex: ame.contentIndex, toolCall: ame.toolCall });
-          return;
-        default:
-          // start / text_* / thinking_* / done / error — not relevant to outbound streaming.
-          return;
-      }
-    });
-
-    // A tool round ends at turn_end, and even agent_end can be followed by
-    // retries or queued continuations. Only settlement closes the reply.
-    pi.on('agent_settled', () => {
-      if (state.lifecycle.kind !== 'dormant') {
-        void dispatch({ type: 'sdk:agent_settled' });
-      }
-    });
-
-    pi.on('agent_end', () => {
-      if (state.lifecycle.kind === 'dormant') {
-        return;
-      }
-      // The extension agent_end event carries only { messages } — no error
-      // field — so there is never error text to forward here (a failed turn's
-      // error surfaces via the assistant message instead).
-      void dispatch({ type: 'sdk:agent_end', error: null });
-    });
-
-    pi.on('context', (event: ContextEvent) => {
-      // Fast path: when no rollback is pending and no trailing aborted-empty
-      // assistant exists, leave context untouched without entering the reducer
-      // or cloning the messages array.
-      if (!isVoiceTraceEnabled() && state.walkback.kind === 'idle') {
-        const lastMessage = event.messages.at(-1);
-        if (!lastMessage || !isAbortedEmptyAssistant(lastMessage)) {
-          return undefined;
-        }
-      }
-      // The walkback reducer runs walkBack and emits `rewrite_context` only
-      // when the messages array actually changed. Drive the reduction
-      // synchronously and read the rewrite straight off the returned actions.
-      const actions = reduceAndApply({ type: 'sdk:context', messages: event.messages });
-      let rewritten: Array<AgentMessage> | undefined;
-      for (const action of actions) {
-        if (action.kind === 'rewrite_context') {
-          rewritten = action.messages;
-        } else {
-          // Any other side effects still run on the normal async path.
-          void execute(action);
-        }
-      }
-      return rewritten ? { messages: rewritten } : undefined;
-    });
+export function createVoiceExtension(options: { getSession: () => VoiceSessionControl; speechmuxClientFactory?: SpeechmuxClientFactory }): ExtensionFactory {
+  return (pi) => {
+    const resident = createPiResident(pi, options.getSession);
+    const dispose = bindResidentVoice(pi.events, resident, options.speechmuxClientFactory);
+    pi.on('session_shutdown', dispose);
   };
+}
+
+export function bindResidentVoice(bus: EventBus, resident: VoiceResident, connect = createDefaultSpeechmuxClientFactory()): () => void {
+  let call: VoiceCall | undefined;
+  const offActivate = bus.on('pimote:voice:activate', (data) => {
+    if (call || !isVoiceActivateMessage(data)) {
+      return;
+    }
+    call = new VoiceCall(data, resident, (reason) => {
+      const message: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', sessionId: data.sessionId };
+      if (reason) {
+        message.reason = reason;
+      }
+      bus.emit(message.type, message);
+    });
+    call.start(connect);
+  });
+  const offDeactivate = bus.on('pimote:voice:deactivate', (data) => {
+    if (call && isVoiceDeactivateMessage(data) && call.activation.sessionId === data.sessionId) {
+      const ending = call;
+      call = undefined;
+      ending.close();
+    }
+  });
+  const offCancel = bus.on('pimote:voice:cancel-pending', () => call?.cancelPending());
+  return () => {
+    call?.end();
+    // The session may have cleared its bus before disposing the adapter.
+    call?.close();
+    call = undefined;
+    offActivate();
+    offDeactivate();
+    offCancel();
+  };
+}
+
+// The resident event stream cannot be paused. Bound both tiny deltas and
+// final-only messages while the Speechmux writer waits for the network.
+const MAX_QUEUED_FRAMES = 512;
+const MAX_QUEUED_TEXT_BYTES = 256 * 1024;
+
+class VoiceCall {
+  private readonly lifetime = new AbortController();
+  private readonly detach: Array<() => void> = [];
+  private readonly speech = new SpeechStream(
+    (frame) => this.send(frame),
+    (changes) => this.correct(changes),
+  );
+  private socket?: SpeechmuxClient;
+  private readonly outgoing: Array<OutgoingFrame> = [];
+  private queuedTextBytes = 0;
+  private writing = false;
+  private inputs = new AbortController();
+  private readonly pending = new Set<string>();
+  private latest?: string;
+  private admission = Promise.resolve();
+  private corrections = Promise.resolve();
+  private ready = false;
+  private settled = false;
+  private noise = false;
+
+  constructor(
+    readonly activation: VoiceActivateMessage,
+    private readonly resident: VoiceResident,
+    private readonly notify: (reason?: 'user_hangup') => void,
+  ) {}
+
+  start(connect: SpeechmuxClientFactory): void {
+    this.submit(this.prepare(connect), true);
+  }
+
+  private async prepare(connect: SpeechmuxClientFactory): Promise<string> {
+    const { car, queueSnapshot } = this.activation;
+    const [snapshot] = await Promise.all([queueSnapshot, this.open(connect)]);
+    if (!this.lifetime.signal.aborted) {
+      await this.prepareResident();
+    }
+    if (!this.lifetime.signal.aborted) {
+      this.resident.setVoicePrompt(callPrompt({ car: !!car, cwd: this.resident.cwd, queue: snapshot !== undefined }));
+      this.ready = true;
+    }
+    return snapshot === undefined ? VOICE_CALL_STARTED_SENTINEL : `${VOICE_CALL_STARTED_SENTINEL}\n${snapshot}`;
+  }
+
+  private async prepareResident(): Promise<void> {
+    this.detach.push(this.resident.subscribe((event) => this.observe(event)));
+    await this.resident.prepare(this.lifetime.signal);
+  }
+
+  private async open(connect: SpeechmuxClientFactory): Promise<void> {
+    // Yield even for a preconnected socket so its buffered frames enter admission after the greeting.
+    const socket = await (this.activation.socket ?? connect({ wsUrl: this.activation.speechmuxWsUrl }));
+    if (this.lifetime.signal.aborted) {
+      socket.close();
+      return;
+    }
+    this.socket = socket;
+    // Both registrations can synchronously drain events from before attachment.
+    const offDisconnect = socket.onDisconnect(() => this.end());
+    const offFrame = socket.onFrame((frame) => this.receive(frame));
+    if (this.lifetime.signal.aborted) {
+      offFrame();
+      offDisconnect();
+      return;
+    }
+    this.detach.push(offFrame, offDisconnect);
+  }
+
+  private submit(content: string | Promise<string>, greeting = false): void {
+    const id = randomUUID();
+    this.latest = id;
+    const { signal } = this.inputs;
+    this.admission = this.admission
+      .then(async () => {
+        const text = await content;
+        if (signal.aborted) {
+          return;
+        }
+        await this.corrections;
+        if (!signal.aborted) {
+          this.pending.add(id);
+          await this.resident.submit({ id, text, greeting, username: this.activation.username ?? 'default' }, signal);
+        }
+      })
+      .catch((error: unknown) => {
+        if (!signal.aborted || !this.ready) {
+          this.fail(error);
+        }
+      });
+  }
+
+  private observe(event: ResidentEvent): void {
+    if (!this.ready) {
+      return;
+    }
+    if (event.type === 'agent_start' && this.settled) {
+      this.settled = false;
+      if (!this.latest && !this.pending.size) {
+        this.speech.freshRun(this.noise);
+      }
+    }
+    if (event.type === 'agent_settled') {
+      this.settled = true;
+    }
+    if (event.type === 'message_start') {
+      const id = event.clientMessageId ?? event.submission?.id;
+      if (id && this.pending.delete(id) && this.latest === id) {
+        this.latest = undefined;
+        this.noise = false;
+        this.settled = false;
+        this.speech.delivered();
+      }
+    }
+    if (event.type === 'agent_end' && !event.willRetry) {
+      const last = event.messages.at(-1);
+      if (last?.role === 'assistant' && last.stopReason === 'error') {
+        this.speech.fail();
+        this.end();
+        return;
+      }
+    }
+    this.speech.observe(event);
+  }
+
+  private correct(changes: Array<SpeechCorrection>): void {
+    // Start the edit in the message_end callback, before the resident builds
+    // another request. Admission also waits for any outstanding writes.
+    const edit = this.resident.reconcile(changes);
+    this.corrections = Promise.all([this.corrections, edit]).then(
+      () => {},
+      (error: unknown) => this.fail(error),
+    );
+  }
+
+  private interrupt(): void {
+    this.latest = undefined;
+    this.noise = false;
+    this.speech.interrupt();
+    this.outgoing.length = 0;
+    this.queuedTextBytes = 0;
+  }
+
+  private receive(frame: IncomingFrame): void {
+    if (this.lifetime.signal.aborted) {
+      return;
+    }
+    this.interrupt();
+    switch (frame.type) {
+      case 'abort':
+        this.noise = frame.reason === 'user_speaking';
+        // Bypass ordinary backpressure and acknowledge before doing any history work.
+        void this.write({ type: 'abort_ack', abort_id: frame.abort_id, ok: true });
+        if (frame.reason === 'session_closed') {
+          // Speechmux can reuse this transport for a different caller. WebSocket
+          // close flushes the ACK, but detach immediately to fence later frames.
+          this.end();
+        } else {
+          this.resident.interrupted?.('abort', '');
+        }
+        break;
+      case 'rollback':
+        this.speech.rollback(frame.speak_id || undefined, frame.heard_text);
+        this.resident.interrupted?.('rollback', frame.heard_text);
+        break;
+      case 'user':
+        if (this.activation.car && /^(?:pimote(?:[,.]\s*|\s+))?(?:hang\s+up|end\s+(?:the\s+)?call)[.!?]*$/i.test(frame.text.trim())) {
+          this.end('user_hangup');
+        } else {
+          this.submit(frame.text);
+        }
+        break;
+    }
+  }
+
+  private send(frame: OutgoingFrame): void {
+    if (this.writing) {
+      if (frame.type === 'token') {
+        this.queuedTextBytes += Buffer.byteLength(frame.text);
+        // A slow writer should not spend its whole frame budget on tiny deltas.
+        const last = this.outgoing.at(-1);
+        if (last?.type === 'token' && last.speak_id === frame.speak_id && this.queuedTextBytes <= MAX_QUEUED_TEXT_BYTES) {
+          last.text += frame.text;
+          return;
+        }
+      }
+      if (this.outgoing.length >= MAX_QUEUED_FRAMES || this.queuedTextBytes > MAX_QUEUED_TEXT_BYTES) {
+        this.fail(new Error('Speechmux output backlog exceeded'));
+        return;
+      }
+      this.outgoing.push(frame);
+      return;
+    }
+    const drain = this.write(frame);
+    if (drain) {
+      this.writing = true;
+      void drain.then(() => {
+        this.writing = false;
+        while (!this.writing) {
+          const next = this.outgoing.shift();
+          if (!next) {
+            break;
+          }
+          if (next.type === 'token') {
+            this.queuedTextBytes -= Buffer.byteLength(next.text);
+          }
+          this.send(next);
+        }
+      });
+    }
+  }
+
+  private write(frame: OutgoingFrame): Promise<void> | undefined {
+    try {
+      return this.socket?.send(frame)?.catch((error: unknown) => this.fail(error));
+    } catch (error) {
+      this.fail(error);
+      return undefined;
+    }
+  }
+
+  cancelPending(): void {
+    this.interrupt();
+    this.inputs.abort();
+    this.inputs = new AbortController();
+    for (const id of this.pending) {
+      this.resident.withdraw(id);
+    }
+    this.pending.clear();
+  }
+
+  private fail(error: unknown): void {
+    if (!this.lifetime.signal.aborted) {
+      console.warn('[voice] call failed', error);
+      this.end();
+    }
+  }
+
+  end(reason?: 'user_hangup'): void {
+    if (!this.lifetime.signal.aborted) {
+      this.notify(reason);
+    }
+  }
+
+  close(): void {
+    this.ready = false;
+    this.lifetime.abort();
+    for (const off of this.detach) {
+      off();
+    }
+    this.cancelPending();
+    this.socket?.close();
+    this.socket = undefined;
+    this.resident.setVoicePrompt(undefined);
+  }
 }
