@@ -281,7 +281,7 @@ Press **Ctrl/⌘+F** to find text in the conversation. In Agent chats and Team b
 
 Opening an older result or quoted passage shows the surrounding messages. Use **Load earlier messages** or **Load later messages** to keep reading, or **Jump to latest** to return to the live conversation.
 
-On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
+On desktop, the header shows the workspace, task (when applicable) and session name. Open **Add context** (+) to attach files, search the workspace, [mention someone](agents.md#who-replies) or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Press **Escape** to return from search to the menu.
 
 **Reference another session.** Type `#` at the start of a word and search by session name. Choose a result with ↑/↓ and Enter or Tab, or press Escape to keep typing. The label opens the session. The agent receives the full session ID alongside the name, so you can ask it to coordinate with that session. Inserting a reference doesn't notify anyone.
 

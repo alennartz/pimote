@@ -117,7 +117,7 @@ Choose one server-wide `embedding` configuration:
 
 Both external options accept either `baseUrl` or `endpointFile`, plus a key file. Pimote sends a test input on initialization and shares one embedder across Agents. Restart after changing it. The two Granite configurations can reuse the same vectors; rankings may differ. A different embedding model requires re-embedding the database first.
 
-Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. These changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its default chat, ingestion, dream and decision models. A model and thinking level chosen in the [direct chat](agents.md) take precedence there. These file changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
 
 Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge the `workspaces` array with any existing settings:
 

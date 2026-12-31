@@ -374,8 +374,11 @@ describe('Session pane run settings', () => {
     expect(sessionRegistry.viewed!.thinkingLevel).toBe('off');
   });
 
-  it('shows the viewed model, thinking level, and context usage in the compact settings', async () => {
+  it.each(['coding', 'Agent'])('shows the viewed model, thinking level, and context usage in the compact settings (%s chat)', async (kind) => {
     const session = sessionRegistry.viewed!;
+    if (kind === 'Agent') {
+      session.durable = true;
+    }
     session.model = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
     session.thinkingLevel = 'high';
     session.contextUsage = { percent: 42, contextWindow: 200_000 };

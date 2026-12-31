@@ -1,4 +1,5 @@
 import type { PimoteCommand, TranscriptAttachment, ConversationMember } from '../../../shared/dist/index.js';
+import { availableModels } from '../model-catalog.js';
 import { PromptAdmission, promptInputBytes } from '../session-prompt-admission.js';
 import { transcriptEvent } from '../transcript-event.js';
 import type { AgentChat } from './runtime.js';
@@ -19,7 +20,7 @@ export class AgentObserver {
     closed: () => void,
     private readonly release?: () => void,
   ) {
-    this.unsubscribe = projection.subscribe((event) => send(attachment ? transcriptEvent(event, projection.history) : event));
+    this.unsubscribe = projection.subscribe((event) => send(attachment && event.type !== 'session_settings_changed' ? transcriptEvent(event, projection.history) : event));
     this.offClose = chat.onClose(closed);
   }
 
@@ -67,6 +68,14 @@ export class AgentObserver {
       case 'abort':
         await this.chat.cancel();
         return;
+      case 'get_available_models':
+        return { models: await availableModels(this.chat.runSettings.models, command.catalog) };
+      case 'set_model':
+        await this.chat.runSettings.setModel(command.provider, command.modelId);
+        return this.projection.settingsChanged();
+      case 'set_thinking_level':
+        await this.chat.runSettings.setThinkingLevel(command.level);
+        return { level: this.projection.settingsChanged().thinkingLevel };
       case 'get_state':
         return { state: this.projection.state() };
       case 'get_messages': {

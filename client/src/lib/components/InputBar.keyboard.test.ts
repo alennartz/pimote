@@ -224,6 +224,22 @@ describe('composer files', () => {
 });
 
 describe('desktop composer controls', () => {
+  it('offers model and thinking controls in a direct Agent chat without enabling attachments or Team run settings', async () => {
+    setupSession();
+    const session = sessionRegistry.sessions.s1;
+    session.durable = true;
+    session.model = { provider: 'test', id: 'chat', name: 'Chat model' };
+    session.thinkingLevel = 'high';
+    const target = await render();
+    expect(target.textContent).toContain('Chat model');
+    expect(target.textContent).toContain('High');
+    expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
+    session.team = true;
+    await settle();
+    expect(target.textContent).not.toContain('Chat model');
+    expect(target.textContent).not.toContain('High');
+  });
+
   it('offers voice only on desktop when the server advertises it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
     setupSession();
@@ -357,12 +373,26 @@ describe('conversation mentions', () => {
     conversations.affinity = [];
   });
 
-  it.each([false, true])('offers participants, workspace Agents and local humans without changing the draft until selected (mobile: %s)', async (mobile) => {
-    setMobile(mobile);
+  it('completes a typed mention on mobile without a dedicated button', async () => {
+    setMobile(true);
+    const target = await render();
+    expect(target.querySelector('[aria-label="Mention a person or Agent"]')).toBeNull();
+    const field = await enter(target, 'Review this @sa');
+    const suggestion = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('@sage'));
+    suggestion!.click();
+    await settle();
+    expect(field.value.trimEnd()).toBe('Review this @sage');
+    expect(target.querySelector('mark')?.textContent).toBe('@sage');
+  });
+
+  it('offers participants, workspace Agents and local humans through Add context without changing the draft until selected', async () => {
     const target = await render();
     const field = await enter(target, 'Review this');
     field.setSelectionRange(0, 0);
-    target.querySelector<HTMLButtonElement>('[aria-label="Mention a person or Agent"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!.click();
+    await settle();
+    const mention = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Mention a person or Agent'));
+    mention!.click();
     await settle();
     const search = document.querySelector<HTMLInputElement>('[aria-label="Search people and Agents"]')!;
     expect(field.value).toBe('Review this');

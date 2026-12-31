@@ -4,6 +4,7 @@ import type {
   FullResyncEvent,
   PimoteSessionEvent,
   SessionMeta,
+  SessionSettingsChangedEvent,
   SessionState,
   TranscriptAttachment,
   TranscriptSyncEvent,
@@ -16,22 +17,10 @@ import { agentContent, agentWindow, asEntry, readBack, view } from './history.js
 import type { RecordMessage } from './history.js';
 import type { AgentChat } from './runtime.js';
 
-type Listener = (event: PimoteSessionEvent) => void;
+type Listener = (event: PimoteSessionEvent | SessionSettingsChangedEvent) => void;
 type Chat = Pick<
   AgentChat,
-  | 'id'
-  | 'folder'
-  | 'historyPage'
-  | 'totalUsage'
-  | 'subscribe'
-  | 'onClose'
-  | 'model'
-  | 'thinkingLevel'
-  | 'isStreaming'
-  | 'streamingMessage'
-  | 'usage'
-  | 'queue'
-  | 'runningToolCallIds'
+  'id' | 'folder' | 'historyPage' | 'totalUsage' | 'subscribe' | 'onClose' | 'settings' | 'isStreaming' | 'streamingMessage' | 'usage' | 'queue' | 'runningToolCallIds'
 >;
 
 const projections = new WeakMap<Chat, Promise<AgentProjection>>();
@@ -114,15 +103,12 @@ async function createProjection(chat: Chat) {
   }
 
   function state(): SessionState {
-    const { provider, modelId } = chat.model;
     return {
       sessionId: chat.id,
       cwd: chat.folder,
       sessionName: basename(chat.folder),
       sessionFile: undefined,
-      model: { provider, id: modelId, name: modelId },
-      thinkingLevel: chat.thinkingLevel ?? 'off',
-      availableThinkingLevels: [],
+      ...chat.settings,
       isStreaming: chat.isStreaming,
       isCompacting: false,
       autoCompactionEnabled: false,
@@ -207,6 +193,13 @@ async function createProjection(chat: Chat) {
         window.hasOlder = true;
       }
       return { ...baseline(), type: 'transcript_sync', leafId: getLeafId(), window };
+    },
+    settingsChanged() {
+      const settings = chat.settings;
+      for (const listener of listeners) {
+        listener({ type: 'session_settings_changed', sessionId: chat.id, ...settings, autoCompactionEnabled: false });
+      }
+      return settings;
     },
     subscribe(listener: Listener) {
       listeners.add(listener);

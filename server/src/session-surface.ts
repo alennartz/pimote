@@ -1,4 +1,4 @@
-import type { AgentSession, ModelRuntime, PromptOptions } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage, ThinkingLevel } from '@earendil-works/pi-agent-core';
 import { contentText } from '@earendil-works/pi-ai';
 import type { TextContent } from '@earendil-works/pi-ai';
@@ -38,6 +38,7 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 import { extractMessageEntryIds, mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
+import { availableModels, mapModel } from './model-catalog.js';
 import { makeSessionMeta } from './session-usage.js';
 import { getGitBranch } from './git-branch.js';
 import { getGitScope } from './git-scope.js';
@@ -368,29 +369,6 @@ function isAgentMessage(value: unknown): value is AgentMessage {
 }
 
 // Sessions can share a runtime. Starting a second refresh would cancel the first provider requests.
-const catalogRefreshes = new WeakMap<ModelRuntime, ReturnType<ModelRuntime['refresh']>>();
-
-function refreshModelCatalogs(runtime: ModelRuntime) {
-  const active = catalogRefreshes.get(runtime);
-  if (active) {
-    return active;
-  }
-  const refresh = runtime.refresh({ signal: AbortSignal.timeout(15_000) }).finally(() => catalogRefreshes.delete(runtime));
-  catalogRefreshes.set(runtime, refresh);
-  return refresh;
-}
-
-function mapModel(model: unknown): SessionState['model'] {
-  if (typeof model !== 'object' || model === null || !('provider' in model) || typeof model.provider !== 'string' || !('id' in model) || typeof model.id !== 'string') {
-    return null;
-  }
-  return {
-    provider: model.provider,
-    id: model.id,
-    name: 'name' in model && typeof model.name === 'string' ? model.name : model.id,
-  };
-}
-
 function mapStreamingMessage(value: unknown): StreamingMessage | undefined {
   if (!isAgentMessage(value)) {
     return undefined;
@@ -1464,12 +1442,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
         if (capabilities.getAvailableModels) {
           return { models: await capabilities.getAvailableModels() };
         }
-        const runtime = native.modelRuntime;
-        if (command.catalog === 'refresh' && runtime?.refresh) {
-          await refreshModelCatalogs(runtime);
-        }
-        const models = command.catalog && runtime?.getAvailableSnapshot ? runtime.getAvailableSnapshot() : ((await runtime?.getAvailable?.()) ?? []);
-        return { models: models.map(mapModel).filter((model): model is NonNullable<typeof model> => model !== null) };
+        return { models: await availableModels(native.modelRuntime, command.catalog) };
       }
       case 'set_thinking_level': {
         ensure('set_thinking_level');

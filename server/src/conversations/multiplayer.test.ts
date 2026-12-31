@@ -112,6 +112,7 @@ async function collaboration() {
   const responses: Array<PimoteResponse> = [];
   ws.on('message', (data) => responses.push(JSON.parse(data.toString())));
   onTestFinished(async () => {
+    conversations.stop();
     ws.terminate();
     await server.close();
     await manager.dispose();
@@ -220,9 +221,10 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   expect(directory.posts(team.id)).toHaveLength(1);
   expect(directory.relays()).toHaveLength(1);
   const next = createRouter();
+  onTestFinished(() => next.stop());
   next.recover(async () => false);
-  await vi.waitFor(() => expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.'), { timeout: 7000 });
-  expect(directory.relays()).toEqual([]);
+  await vi.waitFor(() => expect(directory.relays()).toEqual([]), { timeout: 7000 });
+  expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.');
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 
