@@ -1,4 +1,4 @@
-import type { SessionState } from '@pimote/shared';
+import type { ConversationState } from '@pimote/shared';
 import type { DraftFiles } from '#lib/draft-files.svelte.js';
 import { hasSessionFeature } from '#lib/session-harness.js';
 
@@ -24,7 +24,7 @@ export function dismissShare() {
   shareTarget.error = '';
 }
 
-export function stageShareInDraft(session: (Pick<SessionState, 'features'> & { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> }) | null) {
+export function stageShareInDraft(session: (Pick<ConversationState, 'features'> & { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> }) | null) {
   if (!session || !shareTarget.count) {
     return false;
   }
@@ -42,7 +42,7 @@ export function stageShareInDraft(session: (Pick<SessionState, 'features'> & { d
   }
   if (!acceptsImages && (pendingFiles.length || pendingImages.length)) {
     shareTarget.count -= files.length;
-    shareTarget.error = 'Choose a session that supports image input to attach the shared images.';
+    shareTarget.error = 'Choose a conversation that supports image input to attach the shared images.';
     return files.length > 0;
   }
   if (pendingImages.length) {

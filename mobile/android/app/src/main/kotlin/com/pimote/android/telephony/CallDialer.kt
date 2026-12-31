@@ -74,7 +74,7 @@ internal class CallDialer(
             val latest = account.directory.value
             isReady() && latest.voiceSupported == true && when (target) {
                 SessionTarget.VoiceInterpreter -> true
-                is SessionTarget.NewSessionInWorkspace -> latest.canStartNewCall
+                is SessionTarget.NewSessionInWorkspace -> latest.newCallWorkspaces.any { it.workspacePath == target.workspacePath }
                 is SessionTarget.ExistingSession -> latest.callableSessions.any { it.sessionId == target.sessionId }
             }
         }

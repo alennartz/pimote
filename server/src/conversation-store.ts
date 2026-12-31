@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { access, appendFile, mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
-import type { HarnessSwitchDetails, PimoteAgentMessage, PimoteMessageContent, PimoteTokenTotals, PimoteTreeNode } from '../../shared/dist/index.js';
+import type { ConversationId, HarnessSwitchDetails, PimoteAgentMessage, PimoteMessageContent, PimoteTokenTotals, PimoteTreeNode } from '../../shared/dist/index.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
+import { projectDirectedPosts } from './session-chat-posts.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
 
 export interface ConversationSessionBinding {
@@ -35,7 +36,7 @@ export interface ConversationTreeEntry {
 
 export interface ConversationRecord {
   version: 1;
-  id: string;
+  id: ConversationId;
   workspacePath: string;
   name?: string;
   harnessTitle?: string;
@@ -941,7 +942,7 @@ export function promotePiSession(input: PromotePiSessionInput): ConversationReco
   const convertedById = new Map<string, Omit<ConversationTreeEntry, 'parentId'>>();
   let seenSystem = false;
 
-  for (const entry of input.entries) {
+  for (const entry of projectDirectedPosts(input.entries)) {
     if (entry.type === 'message') {
       if (entry.message.role === 'system' && !seenSystem) {
         seenSystem = true;

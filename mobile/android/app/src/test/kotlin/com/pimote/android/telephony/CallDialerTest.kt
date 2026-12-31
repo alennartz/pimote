@@ -86,7 +86,7 @@ class CallDialerTest {
             onSessionOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
-            workspaces = listOf(WorkspaceMeta("/work/agent", "agent", agentName = "Coach")),
+            workspaces = listOf(WorkspaceMeta("/work/coach", "Coach")),
             openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
             voiceSupported = true, profileLoaded = true, workspacesLoaded = true,
         ))
@@ -281,13 +281,13 @@ class CallDialerTest {
         assertTrue(calls.peer.disconnected)
         assertEquals(0, calls.controls.disconnects)
         calls.projected = true
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:${PhoneAccountRules.workspaceHandleId("/work/agent")}"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:${PhoneAccountRules.workspaceHandleId("/work/coach")}"))
         calls.controls.currentCallEndpoint.value = calls.controls.speaker
         runCurrent()
         assertEquals("Coach", calls.names.last())
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertSame(calls.controls.car, calls.controls.requested.single())
-        assertEquals("/work/agent", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         old.setHeld(true)
         old.disconnectedByTelecom()
         assertFalse(calls.controller.isHeld.value)
@@ -323,6 +323,19 @@ class CallDialerTest {
     }
 
     @Test
+    fun `stale workspace links and Drive selections cannot call an Agent home`() = runTest {
+        val calls = Calls(backgroundScope)
+        val book = calls.directory.value
+        val destination = book.driveWorkspaces().single().destination
+        calls.directory.value = book.copy(workspaces = book.workspaces.map { it.copy(isAgent = true) })
+        calls.ready.complete(Unit)
+
+        assertFalse(calls.dialer.placeCall(calls.account, destination.dialUri))
+        assertFalse(calls.dialer.placeDriveCall(calls.account, destination) { true })
+        assertTrue(calls.names.isEmpty())
+    }
+
+    @Test
     fun `a removed session is never bound or redirected even if Telecom was already admitting it`() = runTest {
         val calls = Calls(backgroundScope)
         val reviewed = calls.directory.value.driveSessions().single().destination
@@ -352,7 +365,7 @@ class CallDialerTest {
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
         assertTrue(calls.dialer.currentCall!!.launchScreenFromService)
-        assertEquals("/work/agent", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
         assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()
     }

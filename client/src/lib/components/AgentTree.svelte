@@ -38,7 +38,7 @@
   const paneId = $props.id();
   const rootSession = $derived(sessionRegistry.sessions[rootSessionId]);
   const rootState = $derived(sessionRegistry.subagentRoots[rootSessionId]);
-  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.workspaceName ?? 'Root session');
+  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.workspaceName ?? 'Root conversation');
   const viewing = $derived(sessionRegistry.viewedSessionId === rootSessionId);
   const selectedPath = $derived(viewing ? sessionRegistry.getSelectedSubagentPath(rootSessionId) : null);
 
@@ -77,7 +77,7 @@
     try {
       await navigator.clipboard.writeText(sessionId);
     } catch {
-      actionError = 'Could not copy session ID.';
+      actionError = 'Could not copy conversation ID.';
       return;
     }
     copiedKey = key;
@@ -148,10 +148,10 @@
       >
         {#if copiedKey === key}
           <Check class="size-4" />
-          Copied session ID
+          Copied conversation ID
         {:else}
           <Copy class="size-4" />
-          Copy session ID
+          Copy conversation ID
         {/if}
       </ContextMenu.Item>
       {#if viewing && selectedPath?.join('/') === key}
@@ -288,7 +288,7 @@
       <button
         type="button"
         class="root"
-        aria-label="Show root session"
+        aria-label="Show root conversation"
         aria-describedby={`${paneId}-root`}
         aria-current={viewing && !selectedPath ? 'page' : undefined}
         title={rootLabel}
@@ -319,7 +319,9 @@
       overlayClass="z-[70]"
     >
       <Dialog.Title>{label}?</Dialog.Title>
-      <Dialog.Description>This stops the subagent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
+      <Dialog.Description>
+        This stops the subagent and removes it from the live conversation. The saved chat stays available through Resurrect on its subagent card.
+      </Dialog.Description>
       <div class="flex justify-end gap-3">
         <Button variant="secondary" class="max-md:min-h-12" onclick={() => (confirmation = undefined)}>Cancel</Button>
         <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction([node], 'teardown')}>Remove subagent</Button>

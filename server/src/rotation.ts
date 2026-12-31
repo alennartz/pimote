@@ -1,7 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { archivePark, isTeamSessionId } from '../../shared/dist/index.js';
+import { archivePark, compareWork, workState } from '../../shared/dist/index.js';
 import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
-import { isAgentSessionId } from './agents/id.js';
+import { assertArchivable, canArchiveConversation, conversationPreferences, conversationRow, ConversationWorkSource } from './conversations/work-source.js';
+import type { ConversationWork } from './conversations/work-source.js';
+import { WorkQueue } from './work-queue/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { TaskPreservationRequiredError } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -35,20 +37,11 @@ interface Pending {
   admitted: boolean;
 }
 const grace = 15_000;
-const priority = { done: 0, waiting: 1, working: 2, draft: 3, active: 4 };
 type QueuePosition = Pick<RotationRow, 'phase' | 'since' | 'sessionId'>;
 export function compareRotationRows(a: QueuePosition, b: QueuePosition) {
-  return priority[a.phase] - priority[b.phase] || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
-}
-function durable(id: string) {
-  return isAgentSessionId(id) || isTeamSessionId(id);
+  return compareWork(workState(a.phase), workState(b.phase)) || a.since - b.since || a.sessionId.localeCompare(b.sessionId);
 }
 
-function assertArchivable(id: string) {
-  if (durable(id)) {
-    throw new Error('A durable conversation cannot be archived.');
-  }
-}
 function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
   if (!park || !('taskIds' in park)) {
     return park;
@@ -60,21 +53,27 @@ function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySe
   return archivePark(park.kind === 'mixed' ? park.sessionIds : [], taskIds);
 }
 
-/** Session facts are shared. Navigation receipts and deferrals belong to one profile. */
+/** Conversation actions and the legacy rotation wire format adapt the per-user work queue. */
 export class Rotation {
   private readonly pending = new Map<string, Pending>();
   private readonly finishing = new Map<string, string>();
-  private readonly wakes = new Map<string, NodeJS.Timeout>();
+  private readonly conversations: ConversationWorkSource;
+  private readonly queue: WorkQueue<ConversationWork>;
   private readonly summaries = new Map<string, { read: Promise<RotationRow['task']>; expires: number }>();
   private readonly users: UserProfiles;
   constructor(private readonly ports: RotationPorts) {
     this.users = ports.profiles;
+    this.conversations = new ConversationWorkSource(this.users, ports.facts, this.finishing, (id) => ports.teamName?.(id));
+    this.queue = new WorkQueue(
+      [this.conversations],
+      conversationPreferences(this.users, (user) => this.invalidate(user)),
+    );
   }
 
   canExpireDraft(user: string, id: string): boolean {
     const pref = this.users.schedule(user).find((row) => row.sessionId === id);
     return (
-      !durable(id) &&
+      canArchiveConversation(id) &&
       !this.users.attention(user, id)?.mentioned &&
       this.ports.facts.get(id)?.phase === 'draft' &&
       !pref?.park &&
@@ -156,52 +155,8 @@ export class Rotation {
     this.summaries.set(path, { read, expires: Date.now() + 30_000 });
     return read;
   }
-  private scheduleWake(user: string, now = Date.now()) {
-    clearTimeout(this.wakes.get(user));
-    this.wakes.delete(user);
-    let next = Infinity;
-    for (const { park } of this.users.schedule(user)) {
-      if (park?.kind === 'until' && park.at > now) {
-        next = Math.min(next, park.at);
-      }
-    }
-    if (!Number.isFinite(next)) {
-      return;
-    }
-    this.wakes.set(
-      user,
-      setTimeout(
-        () => {
-          this.wakes.delete(user);
-          this.invalidate(user);
-        },
-        Math.min(2_147_483_647, Math.max(0, next - Date.now())),
-      ).unref(),
-    );
-  }
-  private work(user: string, sessionId: string) {
-    const fact = this.ports.facts.get(sessionId);
-    const attention = this.users.attention(user, sessionId);
-    const team = isTeamSessionId(sessionId);
-    const phase = fact && this.archivingReplies.get(sessionId) === fact.revision ? 'working' : (fact?.phase ?? 'draft');
-    return {
-      phase: fact && this.finishing.get(sessionId) === fact.revision ? ('working' as const) : (fact?.phase ?? 'draft'),
-      since: fact?.since ?? 0,
-      revision: fact?.revision ?? '',
-    };
-  }
-
-  /** Current open work without asynchronous task reviews or archive tokens. */
   workRows(user: string) {
-    const now = Date.now();
-    const parked = new Set(this.users.schedule(user).flatMap(({ sessionId, park }) => (park && (park.kind !== 'until' || park.at > now) ? [sessionId] : [])));
-    if (!this.wakes.has(user)) {
-      this.scheduleWake(user, now);
-    }
-    return this.users
-      .get(user)
-      .map((ref) => ({ ...ref, ...this.work(user, ref.sessionId), parked: parked.has(ref.sessionId) }))
-      .sort(compareRotationRows);
+    return this.queue.items(user).map((entry) => ({ ...conversationRow(entry), parked: entry.parked, locked: entry.locked }));
   }
 
   async snapshot(user: string): Promise<RotationSnapshot> {
@@ -210,7 +165,6 @@ export class Rotation {
     const taskPaths = new Set(tasks.map((t) => t.path));
     const now = Date.now();
     const refs = this.users.get(user);
-    const ids = new Set(refs.map((s) => s.sessionId));
     const preferences = new Map(this.users.schedule(user).map((x) => [x.sessionId, x]));
     const writes: Array<Promise<void>> = [];
     for (const [id, pref] of preferences) {
@@ -221,7 +175,6 @@ export class Rotation {
         writes.push(this.users.scheduleSession(user, next));
       }
     }
-    this.scheduleWake(user, now);
     await Promise.all(writes);
     const summaries = new Map<string, RotationRow['task']>();
     const paths = new Set(refs.flatMap(({ workspacePath }) => (taskPaths.has(workspacePath) ? [workspacePath] : [])));
@@ -234,12 +187,13 @@ export class Rotation {
         summaries.set(path, undefined);
       }
     });
-    const rows = refs.map(({ sessionId, workspacePath }): RotationRow => {
+    const { items, completed } = this.queue.snapshot(user);
+    // The legacy overview doubles as navigation. A resolved Team mention leaves the queue but not the open board.
+    const rows = [...items, ...completed].map((entry): RotationRow => {
+      const { sessionId, workspacePath } = entry.data;
       const pref = preferences.get(sessionId);
       return {
-        sessionId,
-        workspacePath,
-        ...this.work(user, sessionId),
+        ...conversationRow(entry),
         requiresAbort: this.ports.requiresAbort?.(sessionId),
         park: pref?.park,
         followUp: pref?.followUp,
@@ -247,7 +201,7 @@ export class Rotation {
         task: summaries.get(workspacePath),
       };
     });
-    const archives = this.archivesFor(ids);
+    const archives = this.archivesFor(new Set(rows.map((row) => row.sessionId)));
     return {
       rows: rows.sort(compareRotationRows),
       archives,
@@ -262,13 +216,11 @@ export class Rotation {
   }
   async mention(user: string, sessionId: string, workspacePath: string): Promise<boolean> {
     const linked = await this.users.link(user, { sessionId, workspacePath }, true);
-    this.scheduleWake(user);
     this.invalidate(user);
     return linked;
   }
   async messageSent(user: string, sessionId: string) {
     if (await this.users.messageSent(user, sessionId)) {
-      this.scheduleWake(user);
       this.invalidate(user);
     }
   }
@@ -283,14 +235,9 @@ export class Rotation {
         if (!this.users.hasOpenSession(user, id)) {
           return;
         }
-        const pref = this.users.schedule(user).find((p) => p.sessionId === id);
-        if (pref?.locked) {
-          if (!pref.dispatched && this.needsAdvanceReceipt(user)) {
-            await this.users.scheduleSession(user, { ...pref, dispatched: true });
-          }
-          return;
+        if (this.needsAdvanceReceipt(user) && (await this.queue.dispatch(user, this.conversations.key, id))) {
+          this.advance(user, id, 'dispatch');
         }
-        this.advance(user, id, 'dispatch');
       }),
     );
   }
@@ -323,24 +270,19 @@ export class Rotation {
       await this.archive(user, path, action);
       return;
     }
-    const pref = this.users.schedule(user).find((p) => p.sessionId === sessionId) ?? { sessionId };
     if (action.op === 'lock') {
-      if (!!pref.locked === action.locked) {
-        return;
-      }
-      await this.users.scheduleSession(user, { ...pref, locked: action.locked, dispatched: false });
-      this.invalidate(user);
-      if (!action.locked && !action.leaving && pref.dispatched) {
+      if (await this.queue.lock(user, this.conversations.key, sessionId, action.locked, action.leaving)) {
         this.advance(user, sessionId, 'unlock');
       }
       return;
     }
+    const pref = this.users.schedule(user).find((p) => p.sessionId === sessionId);
     const { park } = action;
-    if (park && 'sessionIds' in park && park.sessionIds.some(durable)) {
+    if (park && 'sessionIds' in park && !park.sessionIds.every(canArchiveConversation)) {
       throw new Error('Cannot wait for a durable conversation to be archived.');
     }
     if (park && 'sessionIds' in park && !park.sessionIds.every((id) => id !== sessionId && this.users.hasOpenSession(user, id))) {
-      throw new Error('Choose other open sessions');
+      throw new Error('Choose other open conversations');
     }
     if (park && 'taskIds' in park) {
       const choices = new Set(
@@ -350,14 +292,14 @@ export class Rotation {
           .map((t) => t.id),
       );
       if (!park.taskIds.every((id) => choices.has(id))) {
-        throw new Error('Choose active tasks other than this session’s task');
+        throw new Error('Choose active tasks other than this conversation’s task');
       }
     }
     if (park?.kind === 'until' && park.at <= Date.now()) {
       throw new Error('Choose a time in the future');
     }
-    await this.users.scheduleSession(user, { ...pref, park: park ?? undefined, followUp: undefined });
-    this.scheduleWake(user);
+    await this.users.scheduleSession(user, { ...pref, sessionId, park: park ?? undefined, followUp: undefined });
+    this.queue.snapshot(user);
     this.invalidate(user);
     if (park) {
       this.advance(user, sessionId, 'park');
@@ -367,14 +309,14 @@ export class Rotation {
   private openPath(user: string, sessionId: string) {
     const ref = this.users.get(user).find((r) => r.sessionId === sessionId);
     if (!ref) {
-      throw new Error('Open this session first');
+      throw new Error('Open this conversation first');
     }
     return ref.workspacePath;
   }
 
   async scheduleFollowUp(user: string, sessionId: string, message: string) {
-    if (durable(sessionId)) {
-      throw new Error('A durable conversation cannot schedule a new session.');
+    if (!canArchiveConversation(sessionId)) {
+      throw new Error('A durable conversation cannot schedule a follow-up conversation.');
     }
     if (!this.ports.scheduleFollowUp) {
       throw new Error('Scheduling is unavailable');
@@ -397,7 +339,7 @@ export class Rotation {
     assertArchivable(id);
     const shared = this.ports.participants([id]);
     if ([...this.pending.values()].some((item) => item.state.sessionIds.includes(id)) || shared.some((user) => user !== actor)) {
-      throw new Error('Archive from the session queue so everyone with the session open can respond.');
+      throw new Error('Archive from the work queue so everyone with the conversation open can respond.');
     }
   }
 
@@ -427,7 +369,7 @@ export class Rotation {
 
   private async reviewCompletion(path: string, sessionId: string, scope: Archive['scope'], fact: RotationFact | undefined, task: RotationRow['task']) {
     if (fact?.phase !== 'done') {
-      throw new Error('The session has not declared and settled Done.');
+      throw new Error('The coding agent has not declared Done and finished its turn.');
     }
     const request: Archive = { op: 'archive', sessionId, scope, revision: fact.revision, token: task?.token };
     const ids = await this.ports.cleanup.affected(path, request);
@@ -458,17 +400,18 @@ export class Rotation {
   }
 
   startHandoff(by: string, sessionId: string, send: (checkSource: () => void) => Promise<void>) {
+    assertArchivable(sessionId);
     const path = this.openPath(by, sessionId);
     const fact = this.ports.facts.get(sessionId);
     if (this.finishing.has(sessionId) || [...this.pending.values()].some((item) => item.state.sessionIds.includes(sessionId))) {
       throw new Error('A handoff or archive is already in progress.');
     }
     if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done') || this.ports.requiresAbort?.(sessionId)) {
-      throw new Error('Wait for the session to become idle before handing off.');
+      throw new Error('Wait for the conversation to become idle before handing off.');
     }
     const checkSource = () => {
       if (this.ports.facts.get(sessionId)?.revision !== fact.revision || !this.users.hasOpenSession(by, sessionId)) {
-        throw new Error('The source session changed during handoff.');
+        throw new Error('The source conversation changed during handoff.');
       }
     };
     let sent = false;
@@ -488,7 +431,7 @@ export class Rotation {
   async archiveAfterReply(by: string, sessionId: string, path: string) {
     const fact = this.ports.facts.get(sessionId);
     if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done')) {
-      throw new Error('The session is no longer idle.');
+      throw new Error('The conversation is no longer idle.');
     }
     await this.finishAndArchive(by, sessionId, path, fact.revision);
   }
@@ -518,7 +461,7 @@ export class Rotation {
     const sessionIds = await this.ports.cleanup.affected(path, request);
     const ids = new Set(sessionIds);
     if (!ids.has(request.sessionId) || !this.users.hasOpenSession(by, request.sessionId)) {
-      throw new Error('The session changed. Refresh and try again.');
+      throw new Error('The conversation changed. Refresh and try again.');
     }
     for (const item of this.pending.values()) {
       if (item.state.sessionIds.some((id) => ids.has(id))) {
@@ -602,13 +545,10 @@ export class Rotation {
     }
   }
   dispose() {
-    for (const timer of this.wakes.values()) {
-      clearTimeout(timer);
-    }
+    this.queue.dispose();
     for (const item of this.pending.values()) {
       clearTimeout(item.timer);
     }
-    this.wakes.clear();
     this.pending.clear();
   }
 }

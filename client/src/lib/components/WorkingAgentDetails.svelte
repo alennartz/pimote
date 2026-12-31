@@ -49,13 +49,13 @@
   const breakdown = $derived(node ? node.usage && usageBreakdownForNode(node.usage) : usage.breakdown);
   const tokens = $derived(node ? node.usage && usageTokensForNode(node.usage) : usage.tokenBreakdown);
   const cache = $derived(tokens && formatCacheHitRate(tokens));
-  const participants = $derived(entry.session.chat?.participants ?? []);
+  const participants = $derived(hasSessionFeature(entry.session, 'sharedChat') ? (entry.session.chat?.participants ?? []) : []);
 </script>
 
 <span class="facts" class:sidebar class:compact>
   <span class="min-w-0">
     <span class="caption">
-      {node ? 'Subagent' : 'Session'}
+      {node ? 'Subagent' : 'Conversation'}
       {#if node?.usage}<span>{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>
       {:else if conversation?.messageCount}<span>{conversation.messageCount} {conversation.messageCount === 1 ? 'message' : 'messages'}</span>{/if}
     </span>
@@ -67,8 +67,10 @@
     {#if cwd}<span class="fact" title={cwd}><Folder /><span class="truncate">{cwd}</span></span>{/if}
     {#if !node && participants.length > 1}<span class="fact"><Users /><span class="truncate">{participants.join(', ')}</span></span>{/if}
     {#if branch || files}
-      <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Session changes'}</span></span>
-      <span title={files ? `Recorded file changes since the session baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">{files}</span>
+      <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Conversation changes'}</span></span>
+      <span title={files ? `Recorded file changes since the conversation baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">
+        {files}
+      </span>
     {/if}
     {#if percent != null}
       <span class="context" data-tone={getContextTone(percent)}>

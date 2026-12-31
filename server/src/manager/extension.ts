@@ -144,7 +144,7 @@ function applyWorkspaceDefaults(workspace: WorkspaceInfo): WorkspaceInfo {
  *  patched on when the session is open. */
 const SessionRowSchema = obj({
   id: str(),
-  harnessId: opt(str({ description: 'Harness identifier for an external session.' })),
+  harnessId: opt(str({ description: 'Harness identifier for a Conversation on an external harness.' })),
   harnessLabel: opt(str({ description: 'Display name of the external harness.' })),
   name: opt(str()),
   firstMessage: str({
@@ -155,7 +155,7 @@ const SessionRowSchema = obj({
   workspacePath: str(),
   open: bool(),
   status: opt(SESSION_STATUS),
-  needsAttention: opt(bool({ description: 'Present when open: the session settled and was not subsequently viewed. Not a pending-decision indicator.' })),
+  needsAttention: opt(bool({ description: 'Present when open: the Conversation settled and was not subsequently viewed. Not a pending-decision indicator.' })),
   archived: bool(),
   messageCount: int(),
 });
@@ -234,10 +234,10 @@ async function listWorkspaceRows(context: ManagerToolContext, signal?: AbortSign
 }
 
 const FindSessionsParametersSchema = toolObject({
-  query: opt(str({ description: 'Case-insensitive substring of session name or first message, default no text filter, with blank equivalent to omission.' })),
+  query: opt(str({ description: 'Case-insensitive substring of Conversation name or first message, default no text filter, with blank equivalent to omission.' })),
   workspacePath: opt(str({ description: 'Exact primary or task workspace path, default all known workspaces including archived tasks.' })),
-  open: opt(bool({ description: 'true keeps only sessions held by live slots, false applies no open-state filter, default false.' })),
-  includeArchived: opt(bool({ description: 'Include archived sessions, default false.' })),
+  open: opt(bool({ description: 'true keeps only Conversations held by live slots, false applies no open-state filter, default false.' })),
+  includeArchived: opt(bool({ description: 'Include archived Conversations, default false.' })),
 });
 
 export const interpreterToolNames = [
@@ -287,7 +287,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       promptSnippet: 'Locate workspaces and hub members by their identity or curation.',
       promptGuidelines: ['When the target is known, narrow pimote_find_workspaces or pimote_find_sessions instead of requesting broad listings.'],
       description:
-        'Returns workspaces with known identities, curation, git facts, hub membership, and live session counts. ' +
+        'Returns workspaces with known identities, curation, git facts, hub membership, and live Conversation counts. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
       parameters: toolObject({
         query: opt(str({ description: 'Case-insensitive substring of workspace name, path, tags, or Agent name, default no text filter, with blank equivalent to omission.' })),
@@ -338,12 +338,12 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
 
     pi.registerTool({
       name: 'pimote_find_sessions',
-      label: 'Find sessions',
+      label: 'Find Conversations',
       exposure: 'direct',
-      promptSnippet: 'Search saved conversations and check their runtime activity.',
-      promptGuidelines: ['For first messages or session activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
+      promptSnippet: 'Search saved Conversations and check their runtime activity.',
+      promptGuidelines: ['For first messages or Conversation activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
       description:
-        'Returns sessions from known workspaces, combining saved history and live state, sorted newest first. Includes the harness catalog when an external choice is available. ' +
+        'Returns Conversations from known workspaces, combining saved history and live state, sorted newest first. Includes the harness catalog when an external choice is available. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
       parameters: FindSessionsParametersSchema,
       prepareArguments: omitBlank('workspacePath', 'query'),
@@ -434,14 +434,14 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
 
     pi.registerTool({
       name: 'pimote_start_session',
-      label: 'Start session',
+      label: 'Start Conversation',
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Begin a new conversation instead of reopening saved history.',
+      promptSnippet: 'Start a Conversation or reach an Agent in its pinned chat.',
       promptGuidelines: ['If the user names a harness, use pimote_find_sessions to check available choices before pimote_start_session.'],
       description:
-        'Opens the pinned chat for an Agent or creates a session in a workspace or active task, returning sessionId, workspacePath, and firstMessageSent. ' +
+        'Opens the pinned chat for an Agent or creates a Conversation in a workspace or active task, returning sessionId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
       parameters: toolObject({
         workspacePath: str({
@@ -484,17 +484,17 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
 
     pi.registerTool({
       name: 'pimote_resume_session',
-      label: 'Resume session',
+      label: 'Resume Conversation',
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Reopen a saved conversation while preserving its history and identity.',
-      promptGuidelines: ['For an existing conversation, use pimote_resume_session instead of pimote_start_session.'],
+      promptSnippet: 'Reopen a saved Conversation while preserving its history and identity.',
+      promptGuidelines: ['For an existing Conversation, use pimote_resume_session instead of pimote_start_session.'],
       description:
-        'Reopens the original saved session and clears its archive flag when needed. ' +
+        'Reopens the original saved Conversation and clears its archive flag when needed. ' +
         'Returns sessionId, workspacePath when found, and outcome: resumed, already_open, or not_found, without creating a replacement.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: 'Existing session identifier to resume.' }),
+        sessionId: str({ minLength: 1, description: 'Existing Conversation identifier to resume.' }),
       }),
       outputSchema: SessionResumeOutcomeSchema,
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
@@ -510,18 +510,18 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       },
     });
 
-    const archiveFields = { sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more session identifiers to archive.' }) };
+    const archiveFields = { sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more Conversation identifiers to archive.' }) };
     pi.registerTool({
       name: 'pimote_archive_sessions',
-      label: 'Archive sessions',
+      label: 'Archive Conversations',
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
-      promptSnippet: 'Hide unwanted conversations without deleting their saved history.',
+      promptSnippet: 'Hide unwanted Conversations without deleting their saved history.',
       description:
         (boundUsername === undefined
-          ? 'Archives idle sessions for everyone without retiring task checkouts. With username, only sessions in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. '
-          : 'Archives idle sessions from the caller’s queue for everyone without retiring task checkouts. Other connected participants get the shared countdown. ') +
+          ? 'Archives idle Conversations for everyone without retiring task checkouts. With username, only Conversations in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. '
+          : 'Archives idle Conversations from the caller’s queue for everyone without retiring task checkouts. Other connected participants get the shared countdown. ') +
         'Returns results with sessionId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
       parameters:
         boundUsername === undefined
@@ -593,7 +593,7 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
       label: 'Touch workspace',
       exposure: 'direct',
       executionMode: 'sequential',
-      promptSnippet: 'Run workspace open hooks for a virtual workspace without starting a session.',
+      promptSnippet: 'Run workspace open hooks for a virtual workspace without starting a Conversation.',
       description:
         'Creates a missing promised hub, then awaits workspace sources’ onWorkspaceOpen hooks for the primary workspace, even if it already exists. ' +
         'Returns workspacePath when the hooks finish, even if the directory remains absent.',
@@ -844,7 +844,7 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
       promptSnippet: 'Delete a worktree hub once its checkouts pass the guard checks.',
       description:
         'Removes nested worktrees through Git and deletes the worktree hub directory, returning removedWorktreePaths. ' +
-        'Rejects symlink hubs, active sessions or external Pi processes, dirty checkouts, and detached commits unreachable from a branch.',
+        'Rejects symlink hubs, active Conversations or external Pi processes, dirty checkouts, and detached commits unreachable from a branch.',
       parameters: toolObject({
         hubPath: str({ minLength: 1, description: 'Canonical path of a known worktree hub workspace.' }),
       }),

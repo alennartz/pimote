@@ -215,10 +215,8 @@ class NotificationTray(
         if (Build.VERSION.SDK_INT >= 33 &&
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        when (manager.getNotificationChannel(CHANNEL)?.importance) {
-            NotificationManager.IMPORTANCE_NONE -> return
-            null -> manager.createNotificationChannel(NotificationChannel(CHANNEL, "Session alerts", NotificationManager.IMPORTANCE_DEFAULT))
-        }
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Conversation alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
         for ((tag, card) in changed) {
             val silent = card.summary || card.latest.token != alert
             manager.notify(tag, CARD_ID, notification(card, silent))

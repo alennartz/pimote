@@ -108,7 +108,7 @@
           >
             <button
               type="button"
-              aria-label="Dismiss session reminder"
+              aria-label="Dismiss conversation reminder"
               class="text-muted-foreground hover:bg-accent hover:text-foreground pointer-events-auto absolute top-1 right-1 grid size-11 place-items-center rounded-full"
               onclick={dismiss}
             >
@@ -118,7 +118,7 @@
               {task?.name ?? session.workspaceName}{#if task}
                 · from {task.primary.split('/').at(-1)}{/if}
             </p>
-            <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
+            <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled conversation'}</p>
             <p class="text-muted-foreground mt-4 text-xs font-medium">Your last interaction</p>
             <p class="mt-1 line-clamp-3 text-sm break-words">{interaction.text}</p>
           </div>

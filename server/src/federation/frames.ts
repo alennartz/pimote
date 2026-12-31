@@ -14,7 +14,7 @@ import type {
   PimoteEvent,
   PimoteSessionEvent,
   PimoteSurfaceEvent,
-  SessionInfo,
+  ConversationInfo,
   SubagentResurrectResponseData,
   TranscriptWindow,
 } from '../../../shared/dist/index.js';
@@ -276,7 +276,7 @@ function messages(value: unknown): value is Array<PimoteAgentMessage> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'content' in row && Array.isArray(row.content));
 }
 
-function sessions(value: unknown): value is Array<SessionInfo> {
+function sessions(value: unknown): value is Array<ConversationInfo> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'id' in row && typeof row.id === 'string');
 }
 

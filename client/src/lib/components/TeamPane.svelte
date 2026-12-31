@@ -23,7 +23,7 @@
   let { rootSessionId, agents, onAgents, onBack, onClose, onExpand, expanded = false }: Props = $props();
   const paneId = $props.id();
   const root = $derived(sessionRegistry.sessions[rootSessionId]);
-  const title = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root session');
+  const title = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root conversation');
   const hierarchy = $derived(sessionRegistry.subagentRoots[rootSessionId]);
   const boards = $derived(hierarchy?.boards);
   const current = $derived(boards?.current);

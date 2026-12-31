@@ -1,6 +1,6 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [session](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If you see only the icon rail, choose **Expand navigation** to show the tree. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by sessions started directly in the primary. Expand a task to see its own sessions. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+Folders organize workspaces. A **workspace** is where you start or resume a [coding conversation](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If you see only the icon rail, choose **Expand navigation** to show the tree. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by conversations started directly in the primary. Expand a task to see its own conversations. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
 
 Repositories and [hubs](hubs.md) can have [task workspaces](tasks.md). Switch to **[Agents](agents.md)** for direct chats and Teams.
 
@@ -8,23 +8,23 @@ Choose **… → Hide missing workspaces** to hide rows marked **Missing** from 
 
 ## Find work in the tree
 
-With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a session. Choose **+ → Create workspace** above the tree to add a workspace.
+With focus in the tree, use **↑** and **↓** to move between rows, **→** to expand or enter a branch, and **←** to collapse or move to its parent. **Enter** toggles a branch or opens a conversation. Choose **+ → Create workspace** above the tree to add a workspace.
 
-Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, sessions and apps. On desktop, your conversation stays visible. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to reopen its conversation.
+Press **/** to open **Workspaces** and focus search, or **Mod+/** while typing in a composer. Search filters tasks, workspaces, conversations and apps. On desktop, your conversation stays visible. **↑** and **↓** select a result; **Enter** opens the selection. **Esc** clears the selection, then the search. Search for “Manager” to reopen its conversation.
 
 ## Open Manager
 
-Manager is a shared [Agent](agents.md). Everyone with access to Manager on this server uses the same conversation. Dashboard requests and messages from other sessions also appear there. Don’t send secrets or private notes. On mobile choose **Ask Manager**. On desktop, type on Home or use the launcher to return to Manager.
+Manager is a shared [Agent](agents.md). Everyone with access to Manager on this server uses the same conversation. Dashboard requests and messages from other conversations also appear there. Don’t send secrets or private notes. On mobile choose **Ask Manager**. On desktop, type on Home or use the launcher to return to Manager.
 
-**Ask Manager** uses the server you're connected to. If another server [shares its Manager](federation.md#share-manager-access), search for **Manager** in the launcher or the mobile session picker. Choose **Manager on Laptop** (or the [origin’s display name](federation.md#server-names-and-local-aliases)) to start a conversation there.
+**Ask Manager** uses the server you're connected to. If another server [shares its Manager](federation.md#share-manager-access), search for **Manager** in the launcher or the mobile conversation picker. Choose **Manager on Laptop** (or the [origin’s display name](federation.md#server-names-and-local-aliases)) to open that Manager’s shared conversation.
 
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
-**Open** counts distinct sessions in this checkout across all users, including parked sessions. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Choose **… → Show archived** and select an archived session to unarchive and open it. If the whole [task was archived](tasks.md#ready-archive-and-restore), confirm the checkout restore first. Primary counts exclude task checkouts. The queue shows only your open sessions.
+**Open** counts distinct conversations in this checkout across all users, including parked conversations. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Choose **… → Show archived** and select an archived conversation to unarchive and open it. If the whole [task was archived](tasks.md#ready-archive-and-restore), confirm the checkout restore first. Primary counts exclude task checkouts. Your work queue is personal.
 
-**Mod+K** opens the launcher with the first suggestion selected. From a session, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before sessions. Favorites and your rotation affect the order. Each session boosts its workspace based on when it was last modified. Its weight halves every six hours. Archived sessions carry half the weight of unarchived sessions of the same age and don’t appear in the count beside a workspace. Parked work gets a smaller boost than work in progress. In the sessions list, Done comes before Waiting, and both come before recent history.
+**Mod+K** opens the launcher with the first suggestion selected. From a conversation, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before conversations. Favorites and your work queue affect the order. Each conversation boosts its workspace based on when it was last modified. Its weight halves every six hours. Archived conversations carry half the weight of unarchived conversations of the same age and don’t appear in the count beside a workspace. Parked work gets a smaller boost than work in progress. In the conversation list, Done comes before Waiting, and both come before recent history.
 
-Press **Enter** to start a coding session in a code workspace or resume a selected session. Use **Actions** or **→** on a workspace to [start a task](tasks.md#start-a-task) instead. Type **#** for workspaces only, **@** to jump straight to sessions, or **>** for commands. Typing a name prioritizes matches over suggestions.
+Press **Enter** to start a coding conversation in a code workspace or resume a selected conversation. Use **Actions** or **→** on a workspace to [start a task](tasks.md#start-a-task) instead. Type **#** for workspaces only, **@** to jump straight to conversations, or **>** for commands. Typing a name prioritizes matches over suggestions.
 
 ## Discovery
 
@@ -34,7 +34,7 @@ Pimote combines a scan of the `roots` in [Settings](settings.md) with entries fr
 - Otherwise, a `.git` file or directory makes it a repository.
 - With neither marker, the scanner keeps looking inside. It retains the directory as a folder only if it leads to a workspace or is itself a scan root.
 
-Only a code workspace with members is a **hub**. The manager root is excluded from the workspace tree. Use workspace search or the global launcher (**Mod+K**) to find Manager sessions.
+Only a code workspace with members is a **hub**. The manager root is excluded from the workspace tree. Use workspace search or the global launcher (**Mod+K**) to open Manager’s shared conversation.
 
 When looking inside unmarked directories, the scanner skips these names before classification:
 
@@ -57,22 +57,22 @@ The scan stops at a workspace. It does not discover repositories in real subdire
 
 Each path to a workspace is an **occurrence**. All scanned occurrences share one entry identified by its canonical real `path`. A row's `name` is its basename. For an Agent, `agent.name` and `agent.description` carry the optional display name and description from `.pimote/agent.json`.
 
-Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a session](sessions.md#workspaces-that-accept-sessions) may create it.
+Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a conversation](sessions.md#workspaces-that-accept-conversations) may create it.
 
-To prepare a virtual workspace without starting a session, ask Manager to touch it. `pimote_touch_workspace` takes the primary workspace’s canonical `path` from `pimote_find_workspaces` as `workspacePath`. Pimote creates a missing promised hub and runs the same [open hooks](../../packages/sdk/docs/workspaces.md#open-hooks) as a session open. Success means the hooks finished, not that a directory was created.
+To prepare a virtual workspace without starting a conversation, ask Manager to touch it. `pimote_touch_workspace` takes the primary workspace’s canonical `path` from `pimote_find_workspaces` as `workspacePath`. Pimote creates a missing promised hub and runs the same [open hooks](../../packages/sdk/docs/workspaces.md#open-hooks) as opening a conversation. Success means the hooks finished, not that a directory was created.
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches session names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
+`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches conversation names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 
 - Favorites sort first among workspaces in the same folder. Archived rows are hidden unless you include archived workspaces.
-- Archiving a primary only hides its row. It does not move files, retire task checkouts, or archive sessions. To show it again, pass `workspacePath` and `archived: false` to `pimote_update_workspace`.
+- Archiving a primary only hides its row. It does not move files, retire task checkouts, or archive conversations. To show it again, pass `workspacePath` and `archived: false` to `pimote_update_workspace`.
 - `tags` combines source, inherited member, and user tags. `userTags` contains only tags set on this path. `removeTags` cannot remove inherited tags.
 
 ## Freshness
 
-Discovery and session metadata cache results for 30 seconds and can serve cached data while refreshing. Pimote invalidates discovery on workspace creation, hub changes, saves of a workspace’s `SOUL.md` or `.pimote/agent.json`, and extension reloads. Curation updates the row without a rescan. After a manual `mv`, `rm`, or `ln`, allow time for expiry and background refresh before searching again.
+Discovery and conversation metadata cache results for 30 seconds and can serve cached data while refreshing. Pimote invalidates discovery on workspace creation, hub changes, saves of a workspace’s `SOUL.md` or `.pimote/agent.json`, and extension reloads. Curation updates the row without a rescan. After a manual `mv`, `rm`, or `ln`, allow time for expiry and background refresh before searching again.
 
 Manager reads return cached Git facts without waiting for a probe. A row can show `branch: null`, `dirty: false`, and zero `ahead` and `behind` until the probe finishes. Pimote sends changes via `workspaces_changed`; check again before treating a checkout as clean.

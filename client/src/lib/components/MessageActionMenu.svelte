@@ -55,7 +55,7 @@
   let compactionPrompt = $state('');
 
   let navigationAllowed = $derived(!manager && !readOnly);
-  let busyHint = $derived(historyBusy ? ' (wait for the session to finish)' : '');
+  let busyHint = $derived(historyBusy ? ' (wait for the conversation to finish)' : '');
 
   function redo(opts?: { compactionPrompt?: string }) {
     if (onRedo) {

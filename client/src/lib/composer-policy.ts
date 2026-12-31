@@ -11,7 +11,10 @@ export interface ComposerCommandItem extends PromptCommandInfo {
 }
 
 interface ComposerContext {
-  session: Pick<PerSessionState, 'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'isSwitchingHarness' | 'chat'> | null;
+  session: Pick<
+    PerSessionState,
+    'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'isSwitchingHarness' | 'chat' | 'durable' | 'team' | 'sessionName'
+  > | null;
   rootSessionId: string | null;
   child: boolean;
   connected: boolean;
@@ -19,10 +22,10 @@ interface ComposerContext {
   recapEligible: boolean;
 }
 
-const recapCommand: CommandInfo = { name: 'recap', description: 'Open the session recap', hasArgCompletions: false };
+const recapCommand: CommandInfo = { name: 'recap', description: 'Open the conversation recap', hasArgCompletions: false };
 const compactCommand: ComposerCommandItem = { name: 'compact', description: 'Compact conversation context' };
 const handoffCommand: ComposerCommandItem = { name: 'handoff', description: 'Hand off to a new conversation' };
-const newCommand: ComposerCommandItem = { name: 'new', description: 'Start a new session' };
+const newCommand: ComposerCommandItem = { name: 'new', description: 'Start a new conversation' };
 
 export function composerPolicy({ session, rootSessionId, child, connected, commands, recapEligible }: ComposerContext) {
   const noSession = rootSessionId === null;
@@ -35,7 +38,9 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
   const chatEnabled = sharedChat && hasChatSnapshot;
   const queuesFollowUp = streaming && queuedPrompts && hasChatSnapshot && !canSteer;
   const canStageContext = !streaming && hasSessionFeature(session, 'stageContext');
-  const canSend = !noSession && !isPending && connected && !!session && !session.isSwitchingHarness && (canSteer || (!session.isRestoring && (!streaming || queuesFollowUp)));
+  const ready = !noSession && !isPending && connected && !!session && !session.isSwitchingHarness;
+  const canPost = ready && !session.isRestoring;
+  const canSend = ready && (canSteer || (!session.isRestoring && (!streaming || queuesFollowUp)));
   const primaryDelivery = queuesFollowUp ? 'followUp' : 'steer';
 
   const supportsShell = hasSessionFeature(session, 'shell');
@@ -96,7 +101,10 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
       return undefined;
     }
     if (isPending) {
-      return 'Starting session…';
+      return 'Starting conversation…';
+    }
+    if (session?.team) {
+      return session.sessionName ? `Message ${session.sessionName}…` : 'Post to the Team…';
     }
     if (session?.isSwitchingHarness) {
       return 'Switching harness…';
@@ -128,7 +136,13 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     return nativeCommands.find((item) => item.name === name);
   }
 
-  function deliveries(input: string): Array<ChatDelivery> {
+  function deliveries(input: string, directed = false): Array<ChatDelivery> {
+    if (session?.team || directed) {
+      return ['steer'];
+    }
+    if (session?.durable) {
+      return streaming ? ['steer', 'followUp'] : ['steer'];
+    }
     if (isBangCommand(input)) {
       return [primaryDelivery];
     }
@@ -190,7 +204,10 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     return isBangCommand(text) || (text.startsWith('/') && (supportsNativeCommands || isTreeCommand(text) || !!localCommand(text)));
   }
 
-  function submission(text: string, requested: ChatDelivery) {
+  function submission(text: string, requested: ChatDelivery, directed = false) {
+    if (session?.team || directed) {
+      return { kind: 'chat', delivery: 'steer', canUseTree: false, preserveImages: false } as const;
+    }
     const local = localCommand(text);
     if (local) {
       return local;
@@ -201,14 +218,14 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     const slash = text.startsWith('/');
     const useSharedChat = sharedChat && (canSteer || (chatEnabled && !streaming && !slash));
     const staged = requested === 'nextTurn';
-    const delivery = queuesFollowUp ? 'followUp' : staged || useSharedChat ? requested : undefined;
+    const delivery = queuesFollowUp ? 'followUp' : staged || useSharedChat || session?.durable ? requested : undefined;
     const tree = isTreeCommand(text);
     if (((chatEnabled && useSharedChat) || queuesFollowUp || staged) && !isBangCommand(text)) {
       return { kind: 'chat', delivery, canUseTree, preserveImages: streaming && tree } as const;
     }
     const isNativeSlashCommand = (supportsNativeCommands && slash) || tree;
     if (streaming) {
-      return { kind: 'steer', delivery, canUseTree, isNativeSlashCommand, showPill: queuedPrompts && !isNativeSlashCommand } as const;
+      return { kind: 'steer', delivery, canUseTree, isNativeSlashCommand, showPill: !session?.durable && queuedPrompts && !isNativeSlashCommand } as const;
     }
     return { kind: 'prompt', delivery, canUseTree, optimistic: !isNativeSlashCommand } as const;
   }
@@ -217,12 +234,13 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     noSession,
     isPending,
     canSend,
+    canPost,
     canCancel: streaming && hasSessionFeature(session, 'cancel'),
     acceptsImages: hasSessionFeature(session, 'imageInput'),
     acceptsImageOnly: !streaming || queuesFollowUp,
     publishesTyping: chatEnabled && canSend && hasSessionFeature(session, 'chatTyping'),
-    recallsQueue: queuedPrompts && !chatEnabled,
-    handlesDeliveryKeys: chatEnabled || queuesFollowUp || canStageContext,
+    recallsQueue: !session?.durable && queuedPrompts && !chatEnabled,
+    handlesDeliveryKeys: !!session?.durable || chatEnabled || queuesFollowUp || canStageContext,
     streamingDelivery: streaming && (canSteer || queuesFollowUp),
     deliveries,
     placeholder,

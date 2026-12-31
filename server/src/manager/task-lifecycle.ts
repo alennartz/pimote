@@ -97,9 +97,9 @@ export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
     exposure: 'direct',
     executionMode: 'sequential',
     annotations: { destructiveHint: true },
-    promptSnippet: 'Retire ready task checkouts while retaining their session history.',
+    promptSnippet: 'Retire ready task checkouts while retaining their Conversation history.',
     description:
-      'Removes dedicated worktrees including ignored files after idle, checkout identity, cleanliness and commit protection checks. Shared files and session archive flags are unchanged. Returns results per distinct ID and skippedCount; skips flag an error with a reason per skipped task and do not roll back successes.',
+      'Removes dedicated worktrees including ignored files after idle, checkout identity, cleanliness and commit protection checks. Shared files and Conversation archive flags are unchanged. Returns results per distinct ID and skippedCount; skips flag an error with a reason per skipped task and do not roll back successes.',
     parameters: toolObject({
       primary: str({ minLength: 1, description: 'Canonical path of the primary repository or hub owning these tasks.' }),
       taskIds: arr(taskId, { minItems: 1, description: 'Ready tasks to archive under this primary.' }),
@@ -114,7 +114,7 @@ export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
     exposure: 'direct',
     executionMode: 'sequential',
     promptSnippet: 'Recreate an archived task workspace at its original path.',
-    description: 'Rebuilds detached worktrees and shared links and returns the active task without opening a session. Unavailable saved commits require replacements.',
+    description: 'Rebuilds detached worktrees and shared links and returns the active task without opening a Conversation. Unavailable saved commits require replacements.',
     parameters: toolObject({
       taskId,
       replacements: opt(arr(replacement, { description: 'One override per worktree, default each saved final commit.' })),

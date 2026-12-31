@@ -11,6 +11,7 @@ import type { PimoteCommand, PimoteResponse } from '../../../shared/dist/index.j
 import { AgentResources } from '../agents/models.js';
 import { AgentService } from '../agents/runtime.js';
 import { parseConfig } from '../config.js';
+import { ExternalSessions } from '../external-sessions.js';
 import { RotationFacts } from '../rotation-facts.js';
 import { Rotation } from '../rotation.js';
 import { createServer } from '../server.js';
@@ -77,8 +78,12 @@ async function collaboration() {
       }),
   });
   const errors = vi.fn();
-  const createRouter = () =>
-    new Conversations(directory, { manager, rotation, holders: (id) => profiles.holders(new Set([id])), linked: vi.fn(), changed: vi.fn(), error: errors });
+  const routers: Array<Conversations> = [];
+  const createRouter = () => {
+    const router = new Conversations(directory, { manager, rotation, holders: (id) => profiles.holders(new Set([id])), linked: vi.fn(), changed: vi.fn(), error: errors });
+    routers.push(router);
+    return router;
+  };
   const conversations = createRouter();
   manager.guestBusy = (id) => conversations.busy(id);
   manager.onAgentActivity = (id) => {
@@ -112,6 +117,9 @@ async function collaboration() {
   const responses: Array<PimoteResponse> = [];
   ws.on('message', (data) => responses.push(JSON.parse(data.toString())));
   onTestFinished(async () => {
+    for (const router of routers) {
+      router.stop();
+    }
     ws.terminate();
     await server.close();
     await manager.dispose();
@@ -174,6 +182,79 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(errors).not.toHaveBeenCalled();
 }, 20_000);
 
+it('resumes a guest in the original external conversation and delivers attributed context without rerunning the guest', async () => {
+  const { conversations, createRouter, directory, project, fake, errors } = await collaboration();
+  const prompts: Array<string> = [];
+  const prepare = vi.fn(async () => {});
+  const open = (router: Conversations) =>
+    ExternalSessions.load({
+      directory: join(project, 'external'),
+      conversations: router,
+      prepareExternalWorkspace: prepare,
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+      harnesses: () => [
+        {
+          id: 'test',
+          label: 'Test',
+          open: async ({ emit }) => ({
+            externalId: 'original',
+            cancel: async () => {},
+            dispose: async () => {},
+            prompt: async (text) => {
+              prompts.push(text);
+              emit({ type: 'text', text: 'Done. @designer verify.' });
+              return 'completed';
+            },
+          }),
+        },
+      ],
+    });
+  const sessions = await open(conversations);
+  const slot = await sessions.create(project, 'test');
+  const observer = { clientId: 'alice' };
+  slot.attach(observer, () => true, 'alice');
+  const text = '@designer review the navigation.';
+  const address = (await conversations.address(slot.id, 'alice', text))!;
+  await slot.postPassive({ text, author: address.author, requestId: address.requestId }, observer, 'alice');
+  const seen: Array<string> = [];
+  fake.setResponses([
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      conversations.stop();
+      return fauxAssistantMessage('@coding fix the contrast.');
+    },
+    fauxAssistantMessage('Verified.'),
+  ]);
+  await address.accepted();
+  await expect(sessions.archive(slot.id, project, true)).rejects.toThrow(/guest Agent/);
+  await vi.waitFor(() => expect(conversations.busy(slot.id)).toBe(false), { timeout: 7000 });
+  expect(directory.relays()).toHaveLength(1);
+  expect(prompts).toEqual([]);
+  expect(seen[0]).toContain(project);
+  expect(seen[0].match(/review the navigation/g)).toHaveLength(1);
+  await sessions.shutdown();
+
+  const next = createRouter();
+  const restarted = await open(next);
+  onTestFinished(() => restarted.shutdown());
+  next.recover(async () => false);
+  await vi.waitFor(
+    () => {
+      expect(restarted.getLive(slot.id)?.recentConversation().at(-1)?.message).toBe('Verified.');
+      expect(next.busy(slot.id)).toBe(false);
+    },
+    { timeout: 7000 },
+  );
+  expect(restarted.getRecord(slot.id)?.messages.map((message) => message.author?.handle ?? message.role)).toEqual(['alice', 'designer', 'assistant', 'designer']);
+  expect(prepare).toHaveBeenCalledWith(project);
+  expect(fake.state.callCount).toBe(2);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('review the navigation');
+  expect(prompts[0]).toContain('From @designer:');
+  expect(prompts[0]).toContain('@coding fix the contrast.');
+  expect(errors).not.toHaveBeenCalled();
+}, 20_000);
+
 it('keeps an unaddressed Team post quiet and lets a guest alert a human without polluting direct chat', async () => {
   const { directory, rotation, manager, fake, send, say, errors } = await collaboration();
   const {
@@ -200,7 +281,8 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   expect(directory.posts(team.id).at(-1)?.mentions).toEqual([bob]);
   expect(rotation.workRows('carol')).toEqual([]);
   expect(await manager.getAgents()[0].recentConversation()).toEqual([]);
-  expect(rotation.workRows('alice')).toMatchObject([{ phase: 'active' }]);
+  expect(rotation.workRows('alice')).toEqual([]);
+  expect((await rotation.snapshot('alice')).rows).toMatchObject([{ sessionId: team.id, phase: 'active' }]);
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 

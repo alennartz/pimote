@@ -185,7 +185,7 @@ class CallControllerImpl(
 
     private suspend fun connect(call: Call) = coroutineScope {
         if (call.target is SessionTarget.NewSessionInWorkspace && !canStartNewCall()) {
-            return@coroutineScope finish(call, CallEndReason.BIND_FAILED, failure = "New sessions do not support voice calls")
+            return@coroutineScope finish(call, CallEndReason.BIND_FAILED, failure = "New conversations do not support voice calls")
         }
         val id = resolve(call.target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
         synchronized(this@CallControllerImpl) {
@@ -257,7 +257,7 @@ class CallControllerImpl(
                 CallBindErrorCodes.SESSION_NOT_FOUND -> CallEndReason.SESSION_GONE
                 else -> CallEndReason.BIND_FAILED
             }
-            val failure = if (result.error == CallBindErrorCodes.UNSUPPORTED_SESSION) "This session does not support voice calls" else null
+            val failure = if (result.error == CallBindErrorCodes.UNSUPPORTED_SESSION) "This conversation does not support voice calls" else null
             finish(call, reason, failure = failure)
             return null
         }

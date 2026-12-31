@@ -36,7 +36,7 @@ export async function openConversation(entry: DirectoryEntry) {
     if (!entry.workspacePath) {
       throw new Error('Agent unavailable.');
     }
-    const response = await openNewSession(entry.workspacePath);
+    const response = await openNewSession(entry.workspacePath, 'agent');
     if (!response.success) {
       if (isSessionOpenCancelledResponse(response)) {
         return;

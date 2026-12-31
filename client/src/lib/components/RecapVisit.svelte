@@ -140,7 +140,7 @@
       </Dialog.Header>
       <div class="min-h-0 overflow-y-auto text-sm">
         {#if anchorError}
-          <p role="alert">{anchorError} Leave and reopen this session to try again.</p>
+          <p role="alert">{anchorError} Leave and reopen this conversation to try again.</p>
         {/if}
         {#if busy === 'recap' || (!result && !anchorError && !error)}
           <p class="text-muted-foreground" role="status">Preparing your recap…</p>

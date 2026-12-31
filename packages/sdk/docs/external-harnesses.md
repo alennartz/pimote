@@ -1,6 +1,6 @@
 # External coding harnesses
 
-An external harness runs its own conversations. Pimote opens them in the same interface as Pi sessions. The adapter starts and talks to the harness. Pimote owns the display history, tool cards and interactive questions. External harnesses run without permission prompts; isolation belongs to the host environment.
+An external harness owns the backend session and its model context. The adapter starts and talks to the harness. Pimote owns the coding conversation, display history, tool cards and interactive questions. A harness switch starts a fresh backend session under the same Pimote conversation ID. A handoff creates a new conversation with its own ID. External harnesses run without permission prompts; isolation belongs to the host environment.
 
 ## Register a harness
 
@@ -17,12 +17,12 @@ export default ((context) => {
 }) satisfies PimoteExtension;
 ```
 
-Use a stable `id` because Pimote stores it with each conversation. Pimote displays `label` when the user selects a harness, and optional `icon` supplies inline SVG markup or a built-in icon identifier for the UI. Both `id` and `label` must be non-empty strings, and `open` must be a function. Implement `listModels()` to advertise models in Pimote Settings before opening a conversation. Include `availableThinkingLevels` on each model when known. Use an empty array for models without effort controls. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
+Use a stable `id` because Pimote stores it with each backend session. Pimote displays `label` when the user selects a harness, and optional `icon` supplies inline SVG markup or a built-in icon identifier for the UI. Both `id` and `label` must be non-empty strings, and `open` must be a function. Implement `listModels()` to advertise models in Pimote Settings before opening a conversation. Include `availableThinkingLevels` on each model when known. Use an empty array for models without effort controls. The ID `pi` is reserved. IDs must be unique, including across extensions. An invalid registration throws. If the error leaves the factory, Pimote discards that factory's registrations and continues loading other extensions.
 
-## Open or reopen a conversation
+## Open or reopen a backend session
 
-- If `options.externalId` is absent, create a conversation in `options.cwd`. Return its opaque harness-issued ID as `session.externalId`.
-- If `options.externalId` is present, reopen that exact conversation. If it is unavailable, throw. Never create a replacement.
+- If `options.externalId` is absent, create a new backend session in `options.cwd`. Return its opaque harness-issued ID as `session.externalId`. This is not the Pimote conversation ID.
+- If `options.externalId` is present, reopen that exact backend session. If it is unavailable, throw. Never create a replacement.
 - If `options.signal` aborts during open, stop the attempt, release its resources, and reject `open`.
 - If the harness replays prior messages and tool events during reopen, do not pass them to `options.emit`. Pimote replays the display history it stored. The harness restores its own model context.
 
@@ -36,7 +36,7 @@ Use a stable `id` because Pimote stores it with each conversation. Pimote displa
 
 Set `harness.supportsDefaultModel` if a new conversation can start without a model selection. Pimote can then offer the harness default before discovering specific models.
 
-After a handoff or fresh-session compaction, Pimote includes the prior conversation checkpoint in the first `session.prompt` text.
+After a harness switch or fresh-session compaction, Pimote includes the checkpoint in the first `session.prompt` text. For a handoff, the brief starts a new conversation.
 
 ## Report supported controls
 
@@ -56,7 +56,7 @@ Emit `turn_usage` before `session.prompt` returns when the harness reports count
 
 ## Fork, rename, and delete a conversation
 
-Expose `session.forkConversation(cursor?)` if the harness can copy the conversation into a distinct, reopenable ID without closing or rebinding the source. Pimote calls this method between turns, saves a separate display transcript, and opens the new conversation through `open` with a fresh session grant.
+Expose `session.forkConversation(cursor?)` if the harness can copy the backend session into a distinct, reopenable ID without closing or rebinding the source. Pimote calls this method between turns, saves a separate display transcript, and opens the new conversation through `open` with a fresh session grant.
 
 When the harness can also branch from earlier assistant messages, set `session.acceptsForkCursor = true` and emit `{ type: 'fork_cursor', cursor }` as each assistant reply is produced. Pimote attaches that cursor to the saved assistant entry and passes it back to `forkConversation(cursor)`. When `cursor` is omitted, fork the whole conversation.
 
@@ -66,9 +66,9 @@ Expose `harness.deleteConversation({ cwd, externalId })` if the harness supports
 
 `session.prompt(text, images, context)` runs one turn. Pimote supplies optional validated `{ mimeType, data }` image blocks to harnesses that accept them. Set `session.acceptsPromptContext` when the adapter can send staged posts in the same turn. The optional `context` contains posts in submission order with their usernames, text, and images. Give the current message last. Do not send each post as a separate turn. Return `completed`, `cancelled`, or `failed` to report its outcome. For a reported refusal, token limit, or request limit, the adapter can return the corresponding `failure` value. Pimote displays the reason without exposing the harness’s raw error. Use `options.emit` to send live text and tool updates. Emit `thinking` only for summaries that the harness supplies for display. Reuse the tool `id` for each update to the same call. Set `input` when the harness exposes raw tool arguments for display. Set `output` to the current tool output, not a delta, and supply `rawOutput` as a fallback when a tool reports no visible text or diff. Supply `diff` when the harness reports file edits. Use `oldText: null` when no old file exists.
 
-`session.steer?(text, images)` injects a user message into the currently running turn. Expose it only when the harness can accept mid-turn user input without starting a separate overlapping turn. Pimote advertises `promptWhileRunning` when `steer` is present and routes mid-turn steer submissions and incoming session messages to it. Reject if no turn is active, if the turn is cancelling or finishing, or if the message cannot be accepted (for example a conversation-reset command). Any frames produced after the steered input belong to the active `session.prompt` turn.
+`session.steer?(text, images)` injects a user message into the currently running turn. Expose it only when the harness can accept mid-turn user input without starting a separate overlapping turn. Pimote advertises `promptWhileRunning` when `steer` is present and routes mid-turn steer submissions and incoming conversation messages to it. Reject if no turn is active, if the turn is cancelling or finishing, or if the message cannot be accepted (for example a conversation-reset command). Any frames produced after the steered input belong to the active `session.prompt` turn.
 
-`session.compact?(instructions?: string)` compacts the active conversation in place between turns when the harness supports native compaction. Return `{ summary? }` with any summary produced and emit `{ type: 'compacted', summary? }`. Harnesses that compact automatically mid-turn should also emit `{ type: 'compacted', summary? }` when compaction completes.
+`session.compact?(instructions?: string)` compacts the active backend session in place between turns when the harness supports native compaction. Return `{ summary? }` with any summary produced and emit `{ type: 'compacted', summary? }`. Harnesses that compact automatically mid-turn should also emit `{ type: 'compacted', summary? }` when compaction completes.
 
 `session.cancel()` requests a stop for the active turn without closing the conversation. `session.dispose()` releases live resources without deleting harness history. Call `options.onExit(message)` if the live harness exits unexpectedly. Do not report normal disposal as an unexpected exit.
 

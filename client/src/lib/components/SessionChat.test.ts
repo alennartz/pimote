@@ -728,7 +728,7 @@ it('shows chat usernames only while more than one user has the session open', as
   expect(transcript.textContent).toContain('Ada');
   expect(queue.textContent).toContain('Ada');
   expect(header.textContent).not.toContain('Sam');
-  button(header, 'Session actions')!.click();
+  button(header, 'Conversation actions')!.click();
   await tick();
   expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Sam');
 

@@ -72,7 +72,7 @@
                 <span class="bg-status-active/10 text-status-active rounded px-1 text-[11px]">{count} task{count === 1 ? '' : 's'}</span>
               {/if}
               {#if showOpen}
-                <span title="{workspace.openSessionCount} open sessions in this checkout">{workspace.openSessionCount} open</span>
+                <span title="{workspace.openSessionCount} open conversations in this checkout">{workspace.openSessionCount} open</span>
                 <span class="min-w-0 flex-1 truncate" title={openUsers}>{openUsers}</span>
               {/if}
             </span>

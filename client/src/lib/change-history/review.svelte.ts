@@ -71,7 +71,7 @@ function initialState(target: ReviewTarget): ReviewState {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unable to load session changes.';
+  return error instanceof Error ? error.message : 'Unable to load conversation changes.';
 }
 
 function containsFile(comparison: Comparison | null, file: ReviewFile): boolean {

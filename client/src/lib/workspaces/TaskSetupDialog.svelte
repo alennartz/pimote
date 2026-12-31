@@ -69,11 +69,11 @@
       if (!created && request) created = (await taskWorkspace(request)).task;
       if (!created) throw new Error('The new task was not returned.');
       const response = await openNewSession(created.path);
-      if (isSessionOpenCancelledResponse(response)) throw new Error('Session start cancelled.');
-      if (!response.success) throw new Error(response.error || 'Could not start a session.');
+      if (isSessionOpenCancelledResponse(response)) throw new Error('Conversation start cancelled.');
+      if (!response.success) throw new Error(response.error || 'Could not start a conversation.');
       onClose();
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : created ? 'Could not start a session.' : 'Could not create the task.';
+      error = reason instanceof Error ? reason.message : created ? 'Could not start a conversation.' : 'Could not create the task.';
     } finally {
       busy = false;
     }
@@ -138,7 +138,7 @@
             {#if error}
               <p role="alert">{error}</p>
               {#if created}
-                <button type="button" onclick={() => start()}>Retry session <ArrowRight /></button>
+                <button type="button" onclick={() => start()}>Retry conversation <ArrowRight /></button>
               {:else if needsList && !listed}
                 <button type="button" onclick={() => retry++}>Retry</button>
               {/if}

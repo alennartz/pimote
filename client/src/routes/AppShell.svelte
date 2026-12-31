@@ -119,7 +119,7 @@
 
   function matchesNotificationProfile(user: unknown) {
     if (typeof user !== 'string' || user === userIdentity.connectionName) return true;
-    rotation.error = 'This alert belongs to another profile. Switch profiles in Settings to view the session.';
+    rotation.error = 'This alert belongs to another profile. Switch profiles in Settings to view the conversation.';
     return false;
   }
 
@@ -447,7 +447,7 @@
         {#if sessionRegistry.openError}
           <div data-mobile-layout-banner class="bg-destructive/10 text-destructive flex shrink-0 items-center gap-2 px-3 py-2 text-sm">
             <p role="alert" class="flex-1 wrap-anywhere">{sessionRegistry.openError}</p>
-            <button type="button" aria-label="Dismiss session error" class="p-1" onclick={() => (sessionRegistry.openError = null)}><X class="size-4" /></button>
+            <button type="button" aria-label="Dismiss conversation error" class="p-1" onclick={() => (sessionRegistry.openError = null)}><X class="size-4" /></button>
           </div>
         {/if}
 
@@ -524,6 +524,7 @@
 
       <!-- Global launcher (Mod+K) -->
       <GlobalLauncher />
+      <ConversationDialogs />
       <GlobalSettings />
 
       <RotationArchiveDialog />

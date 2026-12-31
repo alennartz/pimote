@@ -218,7 +218,7 @@ describe('board participant identities', () => {
   it('links the root participant from a mention', async () => {
     attachMessageViews([]);
     const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot });
-    const identity = section(target, 'Open root session');
+    const identity = section(target, 'Open root conversation');
     expect(identity.textContent).toContain('Root');
     identity.click();
     expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toBeNull();
@@ -259,7 +259,7 @@ describe('board participant identities', () => {
     attachMessageViews([]);
     const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot, readOnly: true });
     expect(target.textContent).toContain('Root');
-    expect(target.querySelector('button[aria-label="Open root session"]')).toBeNull();
+    expect(target.querySelector('button[aria-label="Open root conversation"]')).toBeNull();
   });
 });
 

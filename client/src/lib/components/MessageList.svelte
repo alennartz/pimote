@@ -3,7 +3,7 @@
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
   import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage, ForkConversationResponseData } from '@pimote/shared';
-  import { isPimoteTokenTotals, indexToolResultUsage, summarizeAssistantRowUsage } from '@pimote/shared';
+  import { isPimoteTokenTotals, indexToolResultUsage, mentionChoices, summarizeAssistantRowUsage } from '@pimote/shared';
   import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
   import { abortSession, forkSession, openExistingSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
   import { hasSessionFeature } from '#lib/session-harness.js';
@@ -62,7 +62,16 @@
     return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
   });
   const showUsage = $derived(hasSessionFeature(session, 'usage'));
-  const showUsernames = $derived(hasSessionFeature(session, 'sharedChat') && (session?.chat?.participants.length ?? 0) > 1);
+  const directory = $derived(session && !childSurface && !source && conversations.conversationId === session.sessionId ? conversations : null);
+  const members = $derived(directory ? mentionChoices(directory, 'human', session?.team).map(({ member }) => member) : []);
+  const showUsernames = $derived(
+    Boolean(session?.team) || (hasSessionFeature(session, 'sharedChat') && (session?.chat?.participants.length ?? 0) > 1) || (directory?.members.length ?? 0) > 2,
+  );
+  const defaultAgent = $derived.by(() => {
+    if (!directory || session?.team || !showUsernames) return;
+    const localId = session?.sessionId.split('~').at(-1);
+    return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
+  });
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
   const history = $derived(!source && !childSurface && session?.durable ? new ConversationHistory(session.sessionId) : undefined);
   const transcript = $derived(history?.page ?? session);
@@ -200,7 +209,7 @@
         sessionRegistry.selectSession(newSessionId);
       }
     } catch (error) {
-      forkError = error instanceof Error ? error.message : 'Could not fork this session.';
+      forkError = error instanceof Error ? error.message : 'Could not fork this conversation.';
     } finally {
       forkPending = false;
     }
@@ -224,13 +233,13 @@
       }
       const fork = response.data as ForkConversationResponseData | undefined;
       if (typeof fork?.sessionId !== 'string' || !fork.sessionId || fork.sessionId === sessionId || typeof fork.workspacePath !== 'string' || !fork.workspacePath) {
-        sessionRegistry.openError = 'Could not open the fork: the server did not return a new session.';
+        sessionRegistry.openError = 'Could not open the fork: the server did not return a new conversation.';
         return;
       }
       if (!stillViewingSource()) return;
       const opened = await openExistingSession(fork.sessionId, fork.workspacePath, { switchTo: false });
       if (!opened) {
-        sessionRegistry.openError = 'The conversation was forked, but the new session could not be opened.';
+        sessionRegistry.openError = 'The conversation was forked, but the new conversation could not be opened.';
         return;
       }
       if (stillViewingSource()) {
@@ -669,7 +678,6 @@
     if (!branch) return;
     const index = branch.indexOf(first.entryId);
     if (index < 0) return;
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable snapshot lookup
     return new Set(branch.slice(0, index));
   });
 
@@ -1141,8 +1149,8 @@
   >
     <Dialog.Content showCloseButton={false}>
       <Dialog.Header>
-        <Dialog.Title>Fork session</Dialog.Title>
-        <Dialog.Description>Keep this working directory or enter a different one. The original session stays open.</Dialog.Description>
+        <Dialog.Title>Fork conversation</Dialog.Title>
+        <Dialog.Description>Keep this working directory or enter a different one. The original conversation stays open.</Dialog.Description>
       </Dialog.Header>
       <form class="grid gap-4" onsubmit={submitFork}>
         <label class="grid gap-2 text-sm font-medium">
@@ -1167,7 +1175,7 @@
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={forkPending || !forkWorkspacePath.trim()}>{forkPending ? 'Forking…' : 'Fork session'}</Button>
+          <Button type="submit" disabled={forkPending || !forkWorkspacePath.trim()}>{forkPending ? 'Forking…' : 'Fork conversation'}</Button>
         </Dialog.Footer>
       </form>
     </Dialog.Content>

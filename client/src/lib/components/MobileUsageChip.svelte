@@ -21,7 +21,7 @@
   let costDisplay = $derived(totalCostUsd === undefined ? null : formatCostUsd(totalCostUsd));
   let tokenDisplay = $derived(tokenTotal === undefined ? null : `${formatTokenCount(tokenTotal)} tok`);
   let usageLabel = $derived(costDisplay ? `cost ${costDisplay}` : tokenTotal === undefined ? null : `${tokenTotal.toLocaleString('en-US')} tokens`);
-  let contextLabel = $derived(child ? 'Child' : 'Session');
+  let contextLabel = $derived(child ? 'Child' : 'Conversation');
   let triggerLabel = $derived(`${contextLabel} usage: ${[contextDisplay ? `context ${contextDisplay}` : null, usageLabel].filter(Boolean).join(', ')}. Show usage breakdown`);
   const chipStyle = 'inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2 py-0.5 text-[11px] font-medium whitespace-nowrap tabular-nums';
 </script>

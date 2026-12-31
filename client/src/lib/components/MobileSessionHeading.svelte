@@ -21,7 +21,9 @@
   let cwd = $derived(sessionRegistry.viewedConversation?.cwd);
   const entry = $derived(!child && conversationEntry(sessionRegistry.viewedSessionId));
   let directoryName = $derived(connection.managerLabel(sessionRegistry.viewedConversation?.workspacePath) ?? getWorkingDirectoryName(cwd, sessionRegistry.viewed?.workspace));
-  const harnessLabel = $derived(sessionRegistry.viewedConversation ? getHarnessLabel(sessionRegistry.viewedConversation) : null);
+  const harnessLabel = $derived(
+    !entry && sessionRegistry.viewedConversation && !sessionRegistry.viewedConversation.durable ? getHarnessLabel(sessionRegistry.viewedConversation) : null,
+  );
 </script>
 
 <div class="min-w-0 flex-1 leading-tight">
@@ -47,7 +49,7 @@
         <button
           type="button"
           class="text-foreground hover:text-foreground block w-full truncate text-left text-sm leading-4 font-semibold select-none"
-          title={`Rename session: ${title}`}
+          title={`Rename conversation: ${title}`}
           onclick={openRenameDialog}
         >
           {title}

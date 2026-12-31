@@ -137,7 +137,7 @@ class ShortcutsSyncTest {
     }
 
     @Test
-    fun `Assistant names use exact matches and the generic shortcut resolves to the current session or Manager`() {
+    fun `Assistant names use exact matches and the generic shortcut never falls back to Manager`() {
         val workspaces = listOf(WorkspaceMeta("/work/mail", "mail"), WorkspaceMeta("/repos/mail", "mail"))
         val book = CallDirectory(workspaces = workspaces, workspacesLoaded = true)
         assertNull(book.assistantTarget("Pimote"))
@@ -146,7 +146,7 @@ class ShortcutsSyncTest {
         val workspaceUri = "pimote:${PhoneAccountRules.workspaceHandleId("/work/mail")}"
         assertEquals(workspaceUri, book.assistantTarget("work mail")?.uri)
         val manager = book.copy(managerRoot = "/manager")
-        assertEquals("pimote:${PhoneAccountRules.workspaceHandleId("/manager")}", manager.assistantTarget("")?.uri)
+        assertNull(manager.assistantTarget(""))
         val opened = manager.copy(
             openSessions = listOf(SessionMeta("id", "/work/mail", "mail", "Inbox", false)),
             selectedSessionId = "id",

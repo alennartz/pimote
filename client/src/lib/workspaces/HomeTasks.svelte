@@ -20,7 +20,7 @@
   import { getAbortSignal, onMount, untrack } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { MAX_TASK_GOAL_LENGTH } from '@pimote/shared';
-  import type { SessionInfo, TaskIndex, TaskIndexRequest, TaskRequest, TaskResult, TaskWorkspace } from '@pimote/shared';
+  import type { ConversationInfo, TaskIndex, TaskIndexRequest, TaskRequest, TaskResult, TaskWorkspace } from '@pimote/shared';
   import X from '@lucide/svelte/icons/x';
   import SessionItem from '#lib/components/SessionItem.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -148,7 +148,7 @@
       if (!task) throw new Error('This task is no longer available.');
       if (details.get(id) === pending) details.set(id, { revision, task });
     } catch (reason) {
-      if (details.get(id) === pending) details.set(id, { revision, error: reason instanceof Error ? reason.message : 'Could not load sessions.' });
+      if (details.get(id) === pending) details.set(id, { revision, error: reason instanceof Error ? reason.message : 'Could not load conversations.' });
     }
   }
 
@@ -156,7 +156,7 @@
     return task.matchedSessions ?? details.get(task.id)?.task?.sessions;
   }
 
-  function sessionInfo(session: TaskSession): SessionInfo {
+  function sessionInfo(session: TaskSession): ConversationInfo {
     const modified = new Date(session.updatedAt).toISOString();
     return { ...session, created: modified, modified, messageCount: session.messageCount ?? 0 };
   }
@@ -260,11 +260,11 @@
   async function resumeSession(task: TaskWorkspace, session: TaskSession) {
     if (session.archived) {
       const response = await connection.send({ type: 'archive_session', workspacePath: task.path, sessionIds: [session.id], archived: false });
-      if (!response.success) throw new Error(response.error ?? 'Could not unarchive this session.');
+      if (!response.success) throw new Error(response.error ?? 'Could not unarchive this conversation.');
       revision++;
     }
     if (sessionRegistry.isActiveSession(session.id)) switchToSession(session.id);
-    else if (!(await openExistingSession(session.id, task.path, { switchTo: true, harness: session }))) throw new Error('Could not resume this session.');
+    else if (!(await openExistingSession(session.id, task.path, { switchTo: true, harness: session }))) throw new Error('Could not resume this conversation.');
     sessionRegistry.stageWorkspaceShare(session.id);
   }
 
@@ -280,7 +280,7 @@
       } else {
         const response = await openNewSession(task.path);
         if (isSessionOpenCancelledResponse(response)) return;
-        if (!response.success) throw new Error(response.error ?? 'Could not start a session.');
+        if (!response.success) throw new Error(response.error ?? 'Could not start a conversation.');
       }
       closeDialog();
     });
@@ -349,10 +349,10 @@
         aria-label="Task goal"
         maxlength={MAX_TASK_GOAL_LENGTH}
         bind:value={goalDraft}
-        placeholder="What should all sessions work toward?"></textarea>
+        placeholder="What should all conversations work toward?"></textarea>
     </label>
     {#if task.openUsers.length}
-      <p class="text-muted-foreground mt-2 text-sm">Open sessions will pick up the change on their next turn.</p>
+      <p class="text-muted-foreground mt-2 text-sm">Open conversations will pick up the change on their next turn.</p>
     {/if}
     <div class="mt-4 flex justify-end gap-2">
       <Button variant="outline" onclick={closeDialog}>Cancel</Button>
@@ -367,7 +367,7 @@
 {:else if dialog?.view === 'checkout'}
   <TaskDialog title={dialog.member ? `Isolate ${dialog.member}` : 'Restore task'} {busy} {error} onClose={closeDialog}>
     {#if dialog.member && dialog.openUsers?.length}
-      <p class="text-status-reconnecting mb-2">Open: {openUsersLabel(dialog.openUsers)}. Close active sessions before creating a dedicated checkout.</p>
+      <p class="text-status-reconnecting mb-2">Open: {openUsersLabel(dialog.openUsers)}. Close active conversations before creating a dedicated checkout.</p>
     {/if}
     <CheckoutForm task={dialog.task} member={dialog.member} submit={update} cancel={closeDialog} />
   </TaskDialog>
@@ -376,7 +376,7 @@
   {@const detail = details.get(dialog.task.id)}
   {@const task = detail?.task}
   {@const session = task?.sessions.find((item) => item.id === id)}
-  <TaskDialog title={task?.state === 'archived' ? 'Restore task and resume session' : 'Resume session'} {busy} {error} onClose={closeDialog}>
+  <TaskDialog title={task?.state === 'archived' ? 'Restore task and resume conversation' : 'Resume conversation'} {busy} {error} onClose={closeDialog}>
     {#if detail?.error}<p role="alert">{detail.error}</p>
     {:else if !task}<p role="status">Loading conversation…</p>
     {:else if !session}<p>This conversation is unavailable.</p>
@@ -385,7 +385,7 @@
       {#if task.state === 'archived'}
         <CheckoutForm {task} submit={(request) => update(request, session)} cancel={closeDialog} />
       {:else}
-        <Button class="h-11" onclick={() => start(task, session)}>{session.archived ? 'Unarchive & resume' : 'Resume session'}</Button>
+        <Button class="h-11" onclick={() => start(task, session)}>{session.archived ? 'Unarchive & resume' : 'Resume conversation'}</Button>
       {/if}
     {/if}
   </TaskDialog>

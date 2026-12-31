@@ -3,7 +3,7 @@
   import { connection } from '#lib/stores/connection.svelte.js';
 
   let { name, onclick }: { name: string; onclick: () => void } = $props();
-  const label = $derived(`New session in ${name}`);
+  const label = $derived(`New conversation in ${name}`);
 </script>
 
 <button

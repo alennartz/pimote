@@ -64,7 +64,7 @@
 <div class="transcript-page">
   <button type="button" class="back" onclick={onReturn}>Return to review</button>
   <header>
-    <h1>Session transcript</h1>
+    <h1>Conversation transcript</h1>
     {#if transcript}
       <p>
         {transcript.branch === 'abandoned'

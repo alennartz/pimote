@@ -5,6 +5,7 @@ import { FileSessionJsonStore } from './session-json-store.js';
 
 export interface ExternalStagedPost {
   entryId: string;
+  directed?: boolean;
   bytes: number;
 }
 
@@ -47,6 +48,7 @@ function isStagedPost(value: unknown): value is ExternalStagedPost {
     value !== null &&
     'entryId' in value &&
     typeof value.entryId === 'string' &&
+    (!('directed' in value) || typeof value.directed === 'boolean') &&
     'bytes' in value &&
     typeof value.bytes === 'number' &&
     Number.isSafeInteger(value.bytes) &&

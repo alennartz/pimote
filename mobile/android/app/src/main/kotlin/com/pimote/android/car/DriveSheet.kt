@@ -268,11 +268,11 @@ internal fun DrivePicker(
                         if (destination == driveInterpreter) {
                             Text("Manage your work queue by voice", style = fonts.labelMedium)
                         } else {
-                            Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
+                            Text(if (destination.sessionId == null) "Start a new conversation in" else "Resume conversation", style = fonts.labelMedium)
                         }
                         Text(destination.title, style = fonts.titleMedium)
                         destination.workspacePath?.let { Text(it, style = fonts.bodyMedium, color = colors.inkSecondary) }
-                        destination.sessionId?.let { Text("Session ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
+                        destination.sessionId?.let { Text("Conversation ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
                         Text("Voice requests can edit files or interrupt running work.", style = fonts.bodyMedium)
                         if (placing) {
                             Text("Starting call…", style = fonts.bodyMedium)
@@ -303,12 +303,12 @@ internal fun DrivePicker(
                     Spacer(Modifier.height(20.dp))
                 }
                 item { Text("Choose a destination", Modifier.padding(bottom = 8.dp), style = fonts.bodyMedium) }
-                val blocker = status.voiceBlocker ?: "Loading open sessions…".takeUnless { book.profileLoaded }
+                val blocker = status.voiceBlocker ?: "Loading open conversations…".takeUnless { book.profileLoaded }
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
                     if (book.canStartNewCall) item {
-                        ChoiceBar("Open sessions", "New session", newSession) { newSession = it }
+                        ChoiceBar("Open conversations", "New conversation", newSession) { newSession = it }
                         Spacer(Modifier.height(14.dp))
                     }
                     when {
@@ -320,8 +320,8 @@ internal fun DrivePicker(
                         options.isEmpty() -> item {
                             val message = when {
                                 newSession -> "No workspaces available."
-                                !book.canStartNewCall -> "No open sessions support voice calls."
-                                else -> "No open sessions. Choose New session to call a workspace."
+                                !book.canStartNewCall -> "No open conversations support voice calls."
+                                else -> "No open conversations. Choose New conversation to call a workspace."
                             }
                             Text(message, style = fonts.bodyMedium)
                         }
@@ -330,7 +330,7 @@ internal fun DrivePicker(
                             val duplicate = duplicateNames.getValue(destination.title) > 1
                             val detail = buildList {
                                 destination.workspacePath?.let { add(it) }
-                                if (duplicate && destination.sessionId != null) add("Session ID: ${destination.sessionId}")
+                                if (duplicate && destination.sessionId != null) add("Conversation ID: ${destination.sessionId}")
                                 option.blocker?.let { add(it) }
                             }.joinToString("\n")
                             InsetRow(index, options.size) {

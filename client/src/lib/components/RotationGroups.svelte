@@ -115,7 +115,7 @@
         <span class="text-muted-foreground flex w-full items-baseline gap-2 pl-6 text-[11px] leading-4 tabular-nums">
           <span class="flex-1 truncate" title={model?.name}>{model?.name ?? ''}</span>
           {#if percent != null}<span title="Context used">{Math.round(percent)}%</span>{/if}
-          {#if cost}<span title="Session cost">{cost}</span>{/if}
+          {#if cost}<span title="Conversation cost">{cost}</span>{/if}
         </span>
       {/if}
     {/if}
@@ -152,7 +152,7 @@
         <div class="group relative">
           {@render face(entry, group)}
           {#if group === 'draft'}
-            <button type="button" class={desktopAction} aria-label={`Close session: ${entry.name}`} title="Close session" onclick={() => void close(entry.id)}>
+            <button type="button" class={desktopAction} aria-label={`Close conversation: ${entry.name}`} title="Close conversation" onclick={() => void close(entry.id)}>
               <X class="size-4" />
             </button>
           {:else}
@@ -161,7 +161,7 @@
               class={desktopAction}
               aria-label={`Options for ${entry.name}`}
               aria-haspopup="dialog"
-              title="Session options (Shift+F10)"
+              title="Conversation options (Shift+F10)"
               onclick={(event) => menu(entry, event.currentTarget)}
             >
               <Ellipsis class="size-4" />

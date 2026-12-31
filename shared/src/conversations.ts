@@ -1,6 +1,14 @@
 import { splitAttachments } from './file-attachments.js';
 import { decodeReply } from './replies.js';
 
+/** Pimote's stable transcript address, carried as sessionId on the existing wire. */
+export type ConversationId = string;
+
+export interface ConversationRef {
+  sessionId: ConversationId;
+  workspacePath: string;
+}
+
 export interface ConversationMember {
   kind: 'human' | 'agent' | 'coding';
   id: string;

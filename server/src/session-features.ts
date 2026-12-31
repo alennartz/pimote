@@ -1,10 +1,10 @@
 import type { ExternalHarness } from '@pimote/sdk/pimote';
 import { LEGACY_SESSION_FEATURES } from '../../shared/dist/index.js';
-import type { HarnessModelInfo, SessionFeature, SessionHarnessDescriptor } from '../../shared/dist/index.js';
+import type { HarnessModelInfo, ConversationFeature, SessionHarnessDescriptor } from '../../shared/dist/index.js';
 
-export const NATIVE_SESSION_FEATURES: ReadonlyArray<SessionFeature> = [...LEGACY_SESSION_FEATURES, 'pimoteNewSession', 'manualCompaction', 'switchHarness', 'handoff'];
+export const NATIVE_SESSION_FEATURES: ReadonlyArray<ConversationFeature> = [...LEGACY_SESSION_FEATURES, 'pimoteNewSession', 'manualCompaction', 'switchHarness', 'handoff'];
 export const NATIVE_HARNESS_ID = 'pi';
-export const EXTERNAL_BASE_FEATURES: ReadonlyArray<SessionFeature> = ['cancel', 'pimoteNewSession', 'queuedPrompts', 'manualCompaction', 'switchHarness', 'handoff'];
+export const EXTERNAL_BASE_FEATURES: ReadonlyArray<ConversationFeature> = ['cancel', 'pimoteNewSession', 'queuedPrompts', 'manualCompaction', 'switchHarness', 'handoff'];
 
 export function describeHarnesses(
   harnesses: ReadonlyArray<ExternalHarness> = [],

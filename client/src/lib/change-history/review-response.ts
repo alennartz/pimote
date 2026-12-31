@@ -96,10 +96,10 @@ function isPatch(value: unknown): value is ChangeHistoryPatch {
 
 function responseField<T>(response: PimoteResponse, field: string, isValue: (value: unknown) => value is T): T {
   if (!response.success) {
-    throw new Error(response.error ?? 'Unable to load session changes.');
+    throw new Error(response.error ?? 'Unable to load conversation changes.');
   }
   if (!isRecord(response.data) || !isValue(response.data[field])) {
-    throw new Error('Invalid session change response.');
+    throw new Error('Invalid conversation change response.');
   }
   return response.data[field];
 }
@@ -117,7 +117,7 @@ function isRevision(value: unknown): value is ChangeHistoryRevision {
 
 export function readHistoryUpdate(response: PimoteResponse, historyId: string, previous: ChangeHistoryData | null, known?: ChangeHistoryRevision): HistoryUpdate {
   if (!response.success) {
-    throw new Error(response.error ?? 'Unable to load session changes.');
+    throw new Error(response.error ?? 'Unable to load conversation changes.');
   }
   const data = response.data;
   if (isRecord(data)) {
@@ -142,7 +142,7 @@ export function readHistoryUpdate(response: PimoteResponse, historyId: string, p
       }
     }
   }
-  throw new Error('Invalid session change response.');
+  throw new Error('Invalid conversation change response.');
 }
 
 export function readComparison(response: PimoteResponse, from: number, to: number): Comparison {

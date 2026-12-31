@@ -151,7 +151,7 @@ describe('Session actions', () => {
     expect(download.textContent).toContain('audit.md');
     expect(download.textContent).toContain('1 KB');
     expect(pane.querySelector('a[href="/s/audit/"]')?.textContent).toContain('Mobile audit');
-    for (const text of ['Audit progress', 'Done', 'All passed', '2 checks', 'Run settings', 'Claude Opus', 'Session details', 'Ada · Sam', 'child-session']) {
+    for (const text of ['Audit progress', 'Done', 'All passed', '2 checks', 'Run settings', 'Claude Opus', 'Conversation details', 'Ada · Sam', 'child-session']) {
       expect(pane.textContent).toContain(text);
     }
   });
@@ -182,7 +182,7 @@ describe('Git branch entry', () => {
     sessionRegistry.viewed!.gitBranch = 'main';
     const target = await renderPane();
     target.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!.click();
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Connect to view session changes'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Connect to view conversation changes'));
   });
 
   it('ignores an earlier branch response after switching to a child checkout', async () => {
@@ -221,8 +221,8 @@ describe('Session pane details', () => {
     try {
       for (const [label, value] of [
         ['Working directory', '/workspace/app/api'],
-        ['Session ID', 'root'],
-        ['Session file', '/sessions/root-session.jsonl'],
+        ['Conversation ID', 'root'],
+        ['Conversation file', '/sessions/root-session.jsonl'],
       ]) {
         expect(pane.textContent).toContain(label);
         expect(pane.textContent).toContain(value);
@@ -343,7 +343,7 @@ describe('Session pane run settings', () => {
     const pane = await renderPane();
 
     expect(pane.textContent).toContain('Registered Tool');
-    for (const label of ['Run settings', 'Edit AGENTS.md', 'feature-branch', 'In this session']) {
+    for (const label of ['Run settings', 'Edit AGENTS.md', 'feature-branch', 'In this conversation']) {
       expect(pane.textContent).not.toContain(label);
     }
   });
@@ -357,7 +357,7 @@ describe('Session pane run settings', () => {
     expect(pane.textContent).not.toMatch(/Model|Thinking/);
     const usage = await openUsage(pane, 'Context usage');
     expect(usage.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('42');
-    expect(usage.textContent).not.toContain('Session usage');
+    expect(usage.textContent).not.toContain('Conversation usage');
   });
 
   it('shows token totals without inventing prices or a context window', async () => {
@@ -367,7 +367,7 @@ describe('Session pane run settings', () => {
     const pane = await renderPane();
 
     expect(pane.textContent).toContain('75 tok');
-    const usage = await openUsage(pane, 'Session usage');
+    const usage = await openUsage(pane, 'Conversation usage');
     expect(usage.textContent).toContain('60 tok');
     expect(usage.textContent).not.toMatch(/Context|Cost|[$¢]/);
   });

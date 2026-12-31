@@ -5,9 +5,9 @@
   import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
   import UnifiedModelPicker, { type UnifiedModelSelection } from './UnifiedModelPicker.svelte';
   import SwitchHarnessDialog from './SwitchHarnessDialog.svelte';
-  import type { SessionHarnessDescriptor, SessionState } from '@pimote/shared';
+  import type { SessionHarnessDescriptor, ConversationState } from '@pimote/shared';
 
-  type AvailableModel = NonNullable<SessionState['model']>;
+  type AvailableModel = NonNullable<ConversationState['model']>;
 
   interface PendingHarnessSwitch {
     sessionId: string;

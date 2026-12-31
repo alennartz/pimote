@@ -27,7 +27,7 @@
   const id = $props.id();
   const rootId = $derived(sessionRegistry.viewedSessionId);
   const root = $derived(sessionRegistry.viewed);
-  const rootLabel = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root session');
+  const rootLabel = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root conversation');
   const participants = $derived(hasSessionFeature(root, 'sharedChat') ? (root?.chat?.participants ?? []) : []);
   const downloads = $derived(root?.downloads ?? []);
   const selectedPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
@@ -39,6 +39,12 @@
       session?.workspace?.name ??
       (child ? getWorkingDirectoryName(child.workspacePath, root?.workspace) : session?.workspaceName),
   );
+  $effect(() => {
+    if (!connection.ready || !session?.durable || session.team) return;
+    const id = session.sessionId;
+    untrack(() => void sessionRegistry.sendSurfaceCommand(id, { type: 'get_session_meta' }).catch(() => {}));
+  });
+
   const branch = $derived(hasSessionFeature(session, 'changeHistory') ? gitLabel(session?.gitBranch, session?.gitScope) : null);
   const showModel = $derived(hasSessionFeature(session, 'modelSelection'));
   const showThinking = $derived(hasSessionFeature(session, 'thinkingLevel'));
@@ -131,7 +137,7 @@
     </section>
   {/if}
 
-  {#if !desktop && (!session || showModel || showThinking || showUsage)}
+  {#if !desktop && !session?.durable && (!session || showModel || showThinking || showUsage)}
     <section aria-labelledby="{id}-settings">
       <h2 id="{id}-settings">Run settings</h2>
       {#if session}
@@ -154,11 +160,11 @@
     <ParticipantDetails {onClose} {desktop} />
   {/if}
   <section aria-labelledby="{id}-details">
-    <h2 id="{id}-details">Session details</h2>
+    <h2 id="{id}-details">Conversation details</h2>
     <dl>
       {#if selectedPath && participants.length}
         <div>
-          <dt>In this session</dt>
+          <dt>In this conversation</dt>
           <dd>{participants.join(' · ')}</dd>
         </div>
       {/if}
@@ -189,17 +195,33 @@
         <dd class={connectionColor}>{connection.phaseLabel}</dd>
       </div>
       {#if session}
-        <div>
-          <dt>Harness</dt>
-          <dd>{getHarnessLabel(session)}</dd>
-        </div>
-        <div>
-          <dt>Runtime</dt>
-          <dd>{runtime}</dd>
-        </div>
-        {@render identityRow('Session ID', session.sessionId)}
+        {#if !session.durable}
+          <div>
+            <dt>Harness</dt>
+            <dd>{getHarnessLabel(session)}</dd>
+          </div>
+        {/if}
+        {#if !session.team}
+          <div>
+            <dt>Runtime</dt>
+            <dd>{session.durable ? 'Agent · ' : ''}{runtime}</dd>
+          </div>
+        {/if}
+        {#if session.durable && session.model}
+          <div>
+            <dt>Model</dt>
+            <dd>{session.model.provider}/{session.model.id}</dd>
+          </div>
+        {/if}
+        {#if session.durable && session.backgroundCostUsd !== undefined}
+          <div>
+            <dt>Background cost</dt>
+            <dd>{formatCostUsd(session.backgroundCostUsd)}</dd>
+          </div>
+        {/if}
+        {@render identityRow('Conversation ID', session.sessionId)}
         {#if session.cwd}{@render identityRow('Working directory', session.cwd)}{/if}
-        {#if session.sessionFile}{@render identityRow('Session file', session.sessionFile)}{/if}
+        {#if session.sessionFile}{@render identityRow('Conversation file', session.sessionFile)}{/if}
       {/if}
       {#if update}
         <div>

@@ -5,7 +5,7 @@ import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-
 import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
 import type { SettledReply } from './conversation-history.js';
-import { CHAT_POST, stagedChatPosts } from './session-chat-posts.js';
+import { readChatPost, stagedChatPosts } from './session-chat-posts.js';
 
 const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
 
@@ -365,7 +365,7 @@ export class RotationFacts {
         isRunning: () => session.isStreaming,
         hasPendingInput: () => session.pendingMessageCount > 0,
         hasPendingChildren,
-        hasStagedPosts: () => stagedChatPosts(session.sessionManager.getBranch()).length > 0,
+        hasStagedPosts: () => stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author),
         settledReply: (anchor) => {
           const last = session.messages.at(-1);
           if (last?.role !== 'assistant' || last.stopReason === 'aborted' || last.stopReason === 'toolUse') {

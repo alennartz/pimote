@@ -40,7 +40,10 @@
   const dependencies = $derived(archivePark(sessionIds, taskIds));
   const rowClass = 'hover:bg-accent has-checked:bg-muted flex h-11 cursor-pointer items-center gap-2.5 rounded-md px-2 md:h-9';
   const summary = $derived(
-    [taskIds.length ? `${taskIds.length} task${taskIds.length === 1 ? '' : 's'}` : '', sessionIds.length ? `${sessionIds.length} session${sessionIds.length === 1 ? '' : 's'}` : '']
+    [
+      taskIds.length ? `${taskIds.length} task${taskIds.length === 1 ? '' : 's'}` : '',
+      sessionIds.length ? `${sessionIds.length} conversation${sessionIds.length === 1 ? '' : 's'}` : '',
+    ]
       .filter(Boolean)
       .join(' + '),
   );
@@ -94,7 +97,7 @@
   <div class="border-border mb-1 flex min-h-0 flex-col gap-2 border-b pb-3 max-md:mb-3">
     <div class="relative shrink-0">
       <Search class="text-muted-foreground pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2" />
-      <Input type="search" aria-label="Find a task or session" placeholder="Find a task or session" class="h-11 pl-9 md:h-9" bind:value={query} onkeydown={clearSearch} />
+      <Input type="search" aria-label="Find a task or conversation" placeholder="Find a task or conversation" class="h-11 pl-9 md:h-9" bind:value={query} onkeydown={clearSearch} />
     </div>
     <div
       style:--rows={tasks.length + sessions.length}

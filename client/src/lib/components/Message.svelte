@@ -4,6 +4,7 @@
   import type {
     AgentPath,
     AssistantRowUsage,
+    ConversationMember,
     PimoteAgentMessage,
     PimoteCodemodeCall,
     PimoteImageContent,
@@ -269,7 +270,7 @@
   );
 
   let navigationConfigured = $derived(Boolean(entryId && (store || onRedo || onFork) && sessionId));
-  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly);
+  let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly && !agentSpeaker);
   const hasAssistantMenu = $derived(!hideSpeaker && !streaming && (textContent.length > 0 || showNavigationMenu));
 
   function getUserText(msg: PimoteAgentMessage | StreamingMessage): string {
@@ -620,7 +621,7 @@
             type="button"
             class="custom-header transcript-disclosure"
             class:sender-toggle={incoming}
-            aria-label={incoming ? 'Session message' : undefined}
+            aria-label={incoming ? 'Conversation message' : undefined}
             aria-expanded={!customCollapsed}
             onclick={() => (customCollapsed = !customCollapsed)}
           >

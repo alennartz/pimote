@@ -225,7 +225,7 @@
     {#if report.error}
       <div class="subagent-await-error"><strong>Error:</strong><SubagentMarkdown label="Error" text={report.error} /></div>
     {/if}
-    {#if report.sessionId}<div class="subagent-meta">Session {report.sessionId}</div>{/if}
+    {#if report.sessionId}<div class="subagent-meta">Conversation {report.sessionId}</div>{/if}
   {/if}
 {/snippet}
 
@@ -235,7 +235,7 @@
 
 {#snippet agentIdentity(chip: ComponentProps<typeof AgentChip>, navigable: boolean)}
   {#if navigable}
-    {@const label = chip.path.length === 0 ? 'Open root session' : `Open ${chip.path.join('/')} view`}
+    {@const label = chip.path.length === 0 ? 'Open root conversation' : `Open ${chip.path.join('/')} view`}
     <button
       type="button"
       class={chip.appearance === 'mention' ? 'board-mention-button' : 'subagent-identity-button'}
@@ -517,7 +517,7 @@
                     type="button"
                     class="subagent-resurrect-button"
                     aria-label={`Resurrect ${agent.path.join('/')}`}
-                    title="Resurrect saved session"
+                    title="Resurrect saved conversation"
                     onclick={() => requestResurrection(agent)}
                   >
                     <RotateCcw size={12} />
@@ -537,7 +537,7 @@
                   {@render agentLink(agent.path, undefined, true)}
                   {@render outcome(agent.state)}
                 </div>
-                <div class="subagent-meta">Session {agent.sessionId}</div>
+                <div class="subagent-meta">Conversation {agent.sessionId}</div>
                 <SubagentMarkdown label="Task" text={resurrectionTask(presentation.path, agent.path, data.parameters.agents)} streaming={active} />
                 <SubagentMarkdown label="Output" text={agent.output} />
                 <SubagentMarkdown label="Error" text={agent.error} />
@@ -549,7 +549,7 @@
                 {#if agent.id}
                   <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} /></div>
                 {/if}
-                {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
+                {#if agent.sessionId}<div class="subagent-meta">Conversation {agent.sessionId}</div>{/if}
                 <SubagentMarkdown label="Task" text={agent.task || undefined} streaming={active} />
               </div>
             {/each}

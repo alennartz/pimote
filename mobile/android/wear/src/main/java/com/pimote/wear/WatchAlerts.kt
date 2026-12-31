@@ -61,7 +61,7 @@ internal class WatchAlerts(
         for (item in existing) visibleTokens.addAll(item.notification.extras.getStringArrayList(MEMBERS).orEmpty())
         val previous = existing.mapNotNull { it.notification.target() }
         if (cards.length() > 0) manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Session alerts", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL, "Conversation alerts", NotificationManager.IMPORTANCE_DEFAULT)
         )
         for (i in 0 until cards.length()) {
             val card = cards.getJSONObject(i)

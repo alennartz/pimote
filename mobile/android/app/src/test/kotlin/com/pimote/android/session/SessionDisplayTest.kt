@@ -61,12 +61,12 @@ class SessionDisplayTest {
 
     @Test
     fun `display name falls back to Session prefix when name and firstMessage absent`() {
-        assertEquals("Session abcdef01", sessionDisplayName(meta(sessionId = "abcdef0123456789")))
+        assertEquals("Conversation abcdef01", sessionDisplayName(meta(sessionId = "abcdef0123456789")))
     }
 
     @Test
     fun `display name handles short sessionId`() {
-        assertEquals("Session ab", sessionDisplayName(meta(sessionId = "ab")))
+        assertEquals("Conversation ab", sessionDisplayName(meta(sessionId = "ab")))
     }
 
     // shortenCwd

@@ -3,7 +3,7 @@
   import { getAbortSignal, onMount, tick, untrack } from 'svelte';
   import { createVirtualizer, type SvelteVirtualizer } from '@tanstack/svelte-virtual';
   import { SvelteSet, SvelteMap } from 'svelte/reactivity';
-  import type { WorkspaceInfo, SessionInfo } from '@pimote/shared';
+  import type { WorkspaceInfo, ConversationInfo } from '@pimote/shared';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -331,7 +331,7 @@
   });
 
   const activeSessionIds = $derived(new SvelteSet(sessionRegistry.activeSessions.map((s) => s.sessionId)));
-  function isOpenSession(session: SessionInfo): boolean {
+  function isOpenSession(session: ConversationInfo): boolean {
     return activeSessionIds.has(session.id) || (session.openUsers ? session.openUsers.length > 0 : session.liveStatus != null);
   }
 
@@ -429,7 +429,7 @@
   async function startSession(workspace: WorkspaceInfo) {
     openError = '';
     try {
-      const response = await openNewSession(workspace.path);
+      const response = await openNewSession(workspace.path, workspace.nature);
       if (!response.success && !isSessionOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
     } catch (e) {
       openError = e instanceof Error ? e.message : 'Failed to open workspace';
@@ -454,11 +454,11 @@
       await Promise.all(
         batch.map(async (row) => {
           const response = await connection.send({ type: 'archive_session', ...row, archived: true });
-          if (!response.success) throw new Error(response.error ?? 'Failed to archive sessions');
+          if (!response.success) throw new Error(response.error ?? 'Failed to archive conversations');
         }),
       );
     } catch (e) {
-      openError = e instanceof Error ? e.message : 'Failed to archive sessions';
+      openError = e instanceof Error ? e.message : 'Failed to archive conversations';
     }
   }
 
@@ -640,7 +640,7 @@
             <SessionItem session={node.session} workspacePath={node.path} compact {control} />
           {/if}
           {#if expanded && !node.children.length && ((node.kind === 'primary' && !node.contextOnly && !tasks?.loading) || (node.kind === 'task' && node.loaded))}
-            <p class="text-muted-foreground pb-2 pl-12 text-[13px]">{searching ? 'No matching sessions' : 'No sessions yet'}</p>
+            <p class="text-muted-foreground pb-2 pl-12 text-[13px]">{searching ? 'No matching conversations' : 'No conversations yet'}</p>
           {/if}
         </div>
       {/each}
@@ -682,14 +682,14 @@
 <Dialog.Root bind:open={showArchiveAllDialog}>
   <Dialog.Content showCloseButton={false}>
     <Dialog.Header>
-      <Dialog.Title>Archive all inactive sessions</Dialog.Title>
+      <Dialog.Title>Archive all inactive conversations</Dialog.Title>
       <Dialog.Description>
-        This will archive {archivableCount} inactive session{archivableCount !== 1 ? 's' : ''} across loaded primary workspaces. Active sessions will not be affected.
+        This will archive {archivableCount} inactive conversation{archivableCount !== 1 ? 's' : ''} across loaded primary workspaces. Active conversations will not be affected.
       </Dialog.Description>
     </Dialog.Header>
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (showArchiveAllDialog = false)}>Cancel</Button>
-      <Button onclick={archiveAll}>Archive {archivableCount} session{archivableCount !== 1 ? 's' : ''}</Button>
+      <Button onclick={archiveAll}>Archive {archivableCount} conversation{archivableCount !== 1 ? 's' : ''}</Button>
     </Dialog.Footer>
   </Dialog.Content>
 </Dialog.Root>

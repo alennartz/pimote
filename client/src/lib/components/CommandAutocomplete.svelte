@@ -1,11 +1,14 @@
 <script lang="ts">
-  import type { LauncherSessionHit, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { MentionChoice, LauncherSessionHit, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
   import type { ComposerCommandItem } from '#lib/composer-policy.js';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
   import HarnessIcon from './HarnessIcon.svelte';
+  import Bot from '@lucide/svelte/icons/bot';
+  import User from '@lucide/svelte/icons/user';
+  import { matchingMentions } from '#lib/conversation-mentions.js';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { shortSessionId } from '#lib/session-summary.js';
@@ -13,10 +16,9 @@
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 
-  interface Completion {
+  interface Completion extends Partial<ComposerCommandItem> {
     name: string;
     value?: string;
-    description?: string;
     mention?: MentionChoice;
   }
 
@@ -116,7 +118,7 @@
         .filter((s) => s.sessionId !== sessionId)
         .map((s) => ({
           id: s.sessionId,
-          name: s.sessionName?.trim() || 'Session ' + shortSessionId(s.sessionId),
+          name: s.sessionName?.trim() || 'Conversation ' + shortSessionId(s.sessionId),
           workspace: s.workspaceName,
           local: s.workspacePath === path,
           since: recent.get(s.sessionId) ?? 0,
@@ -125,7 +127,7 @@
         .filter((s) => !s.archived && !s.taskArchived && s.sessionId !== sessionId && !sessionRegistry.isActiveSession(s.sessionId))
         .map((s) => ({
           id: s.sessionId,
-          name: s.name?.trim() || 'Session ' + shortSessionId(s.sessionId),
+          name: s.name?.trim() || 'Conversation ' + shortSessionId(s.sessionId),
           workspace: s.workspaceName,
           local: s.workspacePath === path,
           since: s.modified,
@@ -141,29 +143,23 @@
         name: '#' + s.name,
         value: sessionReference(s.name, s.id),
         description: s.workspace + ' · ' + shortSessionId(s.id),
-        externalHarnessId: undefined as string | undefined,
-        externalHarnessLabel: undefined as string | undefined,
-        externalHarnessIcon: undefined as string | undefined,
       }));
     }
     if (mode === 'command') {
-      return filteredCommands.map((c) => ({
-        name: c.name,
-        value: undefined,
-        description: c.description,
-        externalHarnessId: c.externalHarnessId,
-        externalHarnessLabel: c.externalHarnessLabel,
-        externalHarnessIcon: c.externalHarnessIcon,
-      }));
+      return filteredCommands;
     }
-    return serverItems.map((a) => ({
-      name: a.label,
-      value: a.value,
-      description: a.description,
-      externalHarnessId: undefined as string | undefined,
-      externalHarnessLabel: undefined as string | undefined,
-      externalHarnessIcon: undefined as string | undefined,
-    }));
+    const results: Completion[] = [];
+    if (visible && (mode === 'mentions' || mode === 'fileRefs')) {
+      const matching = matchingMentions(mentions, query);
+      for (const mention of mode === 'fileRefs' ? matching.slice(0, 6) : matching) {
+        const name = `@${mention.member.handle}`;
+        results.push({ name, value: name, mention });
+      }
+    }
+    if (mode !== 'mentions') {
+      for (const item of serverItems) results.push({ name: item.label, value: item.value, description: item.description });
+    }
+    return results;
   });
 
   let highlightIndex = $state(0);
@@ -252,11 +248,15 @@
         onpointerdown={(event) => event.preventDefault()}
         onclick={() => onselect(item)}
       >
-        <Icon class="text-primary size-[17px] shrink-0" />
-        <span class="min-w-0 flex-1">
-          <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
-          <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
-        </span>
+        {#if item.mention}
+          {@render mentionRow(item.mention)}
+        {:else}
+          <Icon class="text-primary size-[17px] shrink-0" />
+          <span class="min-w-0 flex-1">
+            <span class="block truncate">{mode === 'command' ? `/${item.name}` : path.slice(split)}</span>
+            <small class="text-foreground/70 block truncate text-xs">{mode === 'command' ? item.description : path.slice(0, split) || 'Workspace root'}</small>
+          </span>
+        {/if}
         {#if mode === 'command' && item.externalHarnessId}
           {@const harnessTitle = `${item.externalHarnessLabel ?? item.externalHarnessId} command`}
           <span class="ml-auto flex shrink-0 items-center" title={harnessTitle} aria-label={harnessTitle}>
@@ -271,7 +271,7 @@
   {/if}
 {:else if visible && (mode === 'sessions' || mode === 'mentions') && !displayItems.length}
   <div role="status" class="bg-popover text-muted-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 rounded-lg border px-3 py-2 text-sm shadow-md">
-    {mode === 'mentions' ? 'No matching people or Agents' : searchingSessions ? 'Searching sessions…' : 'No matching sessions'}
+    {mode === 'mentions' ? 'No matching people or Agents' : searchingSessions ? 'Searching conversations…' : 'No matching conversations'}
   </div>
 {:else if visible && displayItems.length > 0}
   <div
@@ -280,7 +280,7 @@
   >
     {#each displayItems as item, i (item.name + '-' + i)}
       <button
-        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
+        class="flex w-full items-center gap-2 px-3 py-2 text-left text-sm transition-colors max-md:min-h-11 {i === highlightIndex ? 'bg-accent' : 'hover:bg-accent/50'}"
         onpointerdown={(e) => e.preventDefault()}
         onclick={() => {
           highlightIndex = i;

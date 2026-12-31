@@ -1,6 +1,6 @@
 import type { AgentSession, SessionStats, SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { Usage } from '@earendil-works/pi-ai';
-import type { GitScope, PimoteUsageBreakdown, SessionMeta } from '../../shared/dist/index.js';
+import type { GitScope, PimoteUsageBreakdown, ConversationMeta } from '../../shared/dist/index.js';
 
 interface CostTotals {
   input: number;
@@ -107,7 +107,7 @@ export function makeSessionMeta(
   session: Pick<AgentSession, 'getContextUsage' | 'getSessionStats'> & { sessionManager: Pick<AgentSession['sessionManager'], 'getEntries'> },
   gitBranch: string | null,
   gitScope?: GitScope,
-): SessionMeta {
+): ConversationMeta {
   const contextUsage = session.getContextUsage?.() ?? null;
   const stats = session.getSessionStats?.() ?? ({ cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } } as const);
   const manager = session.sessionManager;
@@ -116,7 +116,7 @@ export function makeSessionMeta(
     tokens: { ...stats.tokens },
     cost: accumulateSessionCost(entries, manager),
   };
-  const meta: SessionMeta = {
+  const meta: ConversationMeta = {
     gitBranch,
     contextUsage: contextUsage ? { percent: contextUsage.percent, contextWindow: contextUsage.contextWindow } : null,
     lifetimeCostUsd: stats.cost,

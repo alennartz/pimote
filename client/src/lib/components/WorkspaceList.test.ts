@@ -5,7 +5,7 @@ import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { listWorkspacesData } from '../../test/workspace-fixtures.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import type { HomeTarget } from '#lib/home/navigation.svelte.js';
-import type { WorkspaceInfo, RepoInfo, SessionInfo } from '@pimote/shared';
+import type { WorkspaceInfo, RepoInfo, ConversationInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -41,7 +41,6 @@ const { default: WorkspaceList } = await import('./WorkspaceList.svelte');
 const { WorkspaceStore, workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
 const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
 const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
-const { fileEditorStore } = await import('#lib/stores/file-editor.svelte.js');
 
 function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
   return {
@@ -59,7 +58,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 
 const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha', tags: ['web', 'ci'], userTags: ['web'] });
 
-const activeSession: SessionInfo = {
+const activeSession: ConversationInfo = {
   id: 'sess-active',
   name: 'Active session',
   created: '2026-01-01T00:00:00.000Z',
@@ -67,7 +66,7 @@ const activeSession: SessionInfo = {
   messageCount: 3,
 };
 
-const idleSession: SessionInfo = {
+const idleSession: ConversationInfo = {
   id: 'sess-idle',
   name: 'Idle session',
   created: '2025-12-01T00:00:00.000Z',
@@ -350,13 +349,13 @@ describe('workspace rows', () => {
     workspaceStore.workspaces = [{ ...alpha, taskCount: 2, archivedTaskCount: 3 }];
     destroy = render();
     await tick();
-    target.querySelector<HTMLButtonElement>('button[aria-label="New session in alpha"]')!.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="New conversation in alpha"]')!.click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
     expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
     nameButton(alpha.path).click();
     await tick();
     expect(shows('New task')).toBe(false);
-    expect(target.querySelectorAll('button[aria-label="New session in alpha"]')).toHaveLength(1);
+    expect(target.querySelectorAll('button[aria-label="New conversation in alpha"]')).toHaveLength(1);
   });
 
   it('expands when clicking the row, not just the name', async () => {
@@ -384,7 +383,7 @@ describe('workspace rows', () => {
     nameButton(alpha.path).click();
     await tick();
     expect(shows('New task')).toBe(false);
-    (target.querySelector('button[title="New session in alpha"]') as HTMLElement).click();
+    (target.querySelector('button[title="New conversation in alpha"]') as HTMLElement).click();
     await tick();
     expect(shows('Idle session')).toBe(true);
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' });
@@ -402,7 +401,7 @@ describe('workspace rows', () => {
     await tick();
     nameButton(alpha.path).click();
     await tick();
-    (target.querySelector('button[title="New session in alpha"]') as HTMLElement).click();
+    (target.querySelector('button[title="New conversation in alpha"]') as HTMLElement).click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' }));
     expect(error).not.toHaveBeenCalledWith('Failed to create new session:', 'session_open_cancelled');
     error.mockRestore();
@@ -544,7 +543,7 @@ describe('workspace actions menu', () => {
     await openWorkspaceActions();
     menuItem('Archive all inactive…')!.click();
     await tick();
-    const archive = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === 'Archive 1 session');
+    const archive = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === 'Archive 1 conversation');
     archive!.click();
     expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: alpha.path, sessionIds: [idleSession.id], archived: true });
   });

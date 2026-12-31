@@ -30,7 +30,7 @@
   const session = $derived(sessionRegistry.sessions[id]);
   const row = $derived(rotation.snapshot.rows.find((item) => item.sessionId === id));
   const phase = $derived(row?.park ? 'parked' : (row?.phase ?? (session?.isStreaming ? 'working' : undefined)));
-  const name = $derived(session?.sessionName || sender.sessionName || `Session ${shortSessionId(id)}`);
+  const name = $derived(session?.sessionName || sender.sessionName || `Conversation ${shortSessionId(id)}`);
   const path = $derived(session?.workspacePath || sender.workspacePath);
   const location = $derived(row?.task?.name || getWorkingDirectoryName(path, session?.workspace));
   const title = $derived([name, phase, path].filter(Boolean).join(' · '));
@@ -40,9 +40,9 @@
   async function copyId() {
     try {
       await navigator.clipboard.writeText(id);
-      feedback = 'Copied session ID';
+      feedback = 'Copied conversation ID';
     } catch {
-      feedback = 'Could not copy session ID';
+      feedback = 'Could not copy conversation ID';
     }
   }
 
@@ -57,7 +57,7 @@
   class="hover:bg-accent focus-visible:ring-ring flex min-w-0 items-center gap-1.5 rounded-md px-1 py-1 text-xs focus-visible:ring-2"
   href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(id) })}
   {title}
-  aria-label="Open session: {title}"
+  aria-label="Open conversation: {title}"
   {@attach rotationGesture('row', (anchor) => menu.open(anchor))}
 >
   <MessageSquare class="size-3.5 shrink-0 {phase ? groupColor[phase] : 'text-muted-foreground'}" />
@@ -69,4 +69,4 @@
   <ArrowUpRight class="text-muted-foreground size-3.5 shrink-0" />
 </a>
 <span class="text-muted-foreground ml-auto truncate text-xs" role="status">{feedback}</span>
-<ActionMenu bind:this={menu} label={title} class="size-8 max-md:size-10" items={[{ label: 'Copy session ID', detail: id, icon: Copy, run: copyId }]} />
+<ActionMenu bind:this={menu} label={title} class="size-8 max-md:size-10" items={[{ label: 'Copy conversation ID', detail: id, icon: Copy, run: copyId }]} />

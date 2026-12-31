@@ -13,7 +13,7 @@
  * metadata and orderings, never scan results.
  */
 import type {
-  SessionInfo,
+  ConversationInfo,
   TaskIndexRequest,
   TaskIndex,
   TaskWorkspace,
@@ -38,6 +38,7 @@ import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
 import { enrichActiveSessionCounts } from './workspace-registry.js';
+import { AGENT_CONVERSATION_FEATURES } from '../../shared/dist/index.js';
 import { NATIVE_SESSION_FEATURES } from './session-features.js';
 
 /** Everything the listing needs from the live in-memory sessions. */
@@ -73,7 +74,7 @@ export interface WorkspaceListingDeps {
   /** Live in-memory sessions, folded into lastActivity at pin/query time and
    *  used for session-count enrichment on delta rows. */
   listLiveSessions(): ReadonlyArray<LiveSessionRef>;
-  listExternalSessions?(): ReadonlyArray<SessionInfo>;
+  listExternalSessions?(): ReadonlyArray<ConversationInfo>;
 }
 
 /** A pinned order; referenced by window queries. */
@@ -268,7 +269,7 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
   return projected;
 }
 
-function mergeExternalMetadata(base: ReadonlyMap<string, SessionMetadata>, external: ReadonlyArray<SessionInfo>): ReadonlyMap<string, SessionMetadata> {
+function mergeExternalMetadata(base: ReadonlyMap<string, SessionMetadata>, external: ReadonlyArray<ConversationInfo>): ReadonlyMap<string, SessionMetadata> {
   if (external.length === 0) {
     return base;
   }
@@ -614,7 +615,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     return launcherResponse(await this.rankedLauncher(req));
   }
 
-  private launcherSessions(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined, includeArchived: boolean) {
+  private launcherSessions(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined, includeArchived: boolean): ReadonlyArray<SessionSearchEntry> {
     if ('primary' in row || row.nature !== 'agent') {
       return (includeArchived ? metadata?.sessions : metadata?.unarchivedSessions) ?? [];
     }
@@ -622,7 +623,8 @@ export class WorkspaceListing implements WorkspaceListingService {
     const id = agentSessionId(row.path);
     return [
       {
-        summary: { id, name, firstMessage: '', modified: new Date(this.deps.agentModified?.(id) ?? 0) },
+        summary: { id, name, firstMessage: '', modified: new Date(this.deps.agentModified?.(id) ?? 0), messageCount: 0, features: AGENT_CONVERSATION_FEATURES },
+        text: name.toLowerCase(),
         nameLower: name.toLowerCase(),
         firstMessageLower: '',
         archived: false,

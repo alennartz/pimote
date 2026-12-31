@@ -35,7 +35,7 @@
 
 {#if editing}
   <input
-    aria-label="Session name"
+    aria-label="Conversation name"
     class="border-primary bg-card text-foreground min-w-0 rounded-md border px-1.5 py-1 font-semibold outline-none"
     value={sessionName ?? displayName}
     maxlength={120}
@@ -57,7 +57,7 @@
   <button
     type="button"
     class="text-foreground hover:bg-accent min-w-0 cursor-text truncate rounded-md px-1.5 py-1 text-left font-semibold"
-    title={`Rename session: ${displayName}`}
+    title={`Rename conversation: ${displayName}`}
     disabled={saving || !sessionId || !workspacePath}
     onclick={() => {
       error = false;

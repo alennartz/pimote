@@ -36,7 +36,7 @@
 
   let { transport, getCommands, actions = defaultActions, debounceMs }: GlobalLauncherProps = $props();
 
-  const titles = { global: 'Find or start work', pick: 'New session', primary: 'New session in primary', task: 'New task' };
+  const titles = { global: 'Find or start work', pick: 'New conversation', primary: 'New conversation in primary', task: 'New task' };
   const id = $props.id();
   const defaultTransport = createWsLauncherTransport();
   function startSession(path: string) {
@@ -310,7 +310,7 @@
       </button>
     </header>
     <Dialog.Description class="sr-only">
-      {workspace ? 'Choose a workspace action' : global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Choose a workspace'}
+      {workspace ? 'Choose a workspace action' : global ? 'Search workspaces, agents, teams, conversations, or commands' : 'Choose a workspace'}
     </Dialog.Description>
     {#if error || busy}
       <div role={error ? 'alert' : 'status'} class="shrink-0 border-b px-3 py-2 text-xs {error ? 'text-destructive' : 'text-muted-foreground'}">{error || 'Working…'}</div>
@@ -333,9 +333,9 @@
           value={query}
           oninput={(event) => search(event.currentTarget.value)}
           onkeydown={navigate}
-          placeholder={global ? 'Search workspaces, agents, teams, sessions, or commands…' : 'Choose a workspace…'}
+          placeholder={global ? 'Search workspaces, agents, teams, conversations, or commands…' : 'Choose a workspace…'}
           role="combobox"
-          aria-label={global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Search workspaces'}
+          aria-label={global ? 'Search workspaces, agents, teams, conversations, or commands' : 'Search workspaces'}
           aria-expanded="true"
           aria-controls={id}
           aria-autocomplete="list"
@@ -432,7 +432,7 @@
           <span class="max-md:hidden"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span>
           <span class="flex gap-2">
             <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('#')}># workspaces</button>
-            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('@')}>@ sessions</button>
+            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('@')}>@ conversations</button>
             <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('>')}>&gt; commands</button>
           </span>
           <button type="button" class="text-foreground ml-auto min-h-7 hover:underline max-md:min-h-10" aria-pressed={archived} disabled={busy} onclick={toggleArchive}>

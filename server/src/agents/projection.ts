@@ -1,10 +1,11 @@
 import { basename } from 'node:path';
+import { AGENT_CONVERSATION_FEATURES } from '../../../shared/dist/index.js';
 import type { SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type {
   FullResyncEvent,
   PimoteSessionEvent,
-  SessionMeta,
-  SessionState,
+  ConversationMeta,
+  ConversationState,
   TranscriptAttachment,
   TranscriptSyncEvent,
   TranscriptWindow,
@@ -85,7 +86,7 @@ async function createProjection(chat: Chat) {
     return meta();
   }
 
-  function meta(): SessionMeta {
+  function meta(): ConversationMeta {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
     const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let lifetimeCostUsd = 0;
@@ -113,10 +114,11 @@ async function createProjection(chat: Chat) {
     };
   }
 
-  function state(): SessionState {
+  function state(): ConversationState {
     const { provider, modelId } = chat.model;
     return {
       sessionId: chat.id,
+      features: AGENT_CONVERSATION_FEATURES,
       cwd: chat.folder,
       sessionName: basename(chat.folder),
       sessionFile: undefined,

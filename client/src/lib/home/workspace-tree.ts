@@ -1,5 +1,5 @@
 import { collection } from '@zag-js/tree-view';
-import type { SessionInfo, TaskIndexRow, TaskSession, TaskState, WorkspaceInfo } from '@pimote/shared';
+import type { ConversationInfo, TaskIndexRow, TaskSession, TaskState, WorkspaceInfo } from '@pimote/shared';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
@@ -15,11 +15,11 @@ type Entry =
   | Folder
   | { kind: 'primary'; workspace: WorkspaceInfo; tasks: Array<TaskIndexRow>; contextOnly: boolean }
   | { kind: 'task'; task: TaskIndexRow; loaded: boolean }
-  | { kind: 'session'; session: SessionInfo; path: string }
+  | { kind: 'session'; session: ConversationInfo; path: string }
   | { kind: 'task-session'; session: TaskSession; task: TaskIndexRow };
 export type HomeNode = Entry & { value: string; label: string; children: Array<HomeNode> };
 
-function group(session: SessionInfo | TaskSession) {
+function group(session: ConversationInfo | TaskSession) {
   if (session.archived) {
     return 3;
   }
@@ -28,10 +28,10 @@ function group(session: SessionInfo | TaskSession) {
   }
   return session.openUsers?.length ? 1 : 2;
 }
-function modified(session: SessionInfo | TaskSession) {
+function modified(session: ConversationInfo | TaskSession) {
   return 'updatedAt' in session ? session.updatedAt : Date.parse(session.modified);
 }
-function conversations<T extends SessionInfo | TaskSession>(sessions: Array<T>, includeArchived = false) {
+function conversations<T extends ConversationInfo | TaskSession>(sessions: Array<T>, includeArchived = false) {
   return sessions.filter((s) => !s.archived || includeArchived || workspaceStore.showArchived).sort((a, b) => group(a) - group(b) || modified(b) - modified(a));
 }
 

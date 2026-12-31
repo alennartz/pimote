@@ -16,7 +16,7 @@
   const summary = $derived([percent == null ? null : `${Math.round(percent)}%`, usageLabel].filter(Boolean).join(' · '));
   const fill = $derived(`${Math.min(100, Math.max(0, percent ?? 0))}%`);
   const tone = $derived(getContextTone(percent));
-  const title = $derived(showContext ? (showUsage ? 'Context and token usage' : 'Context usage') : 'Session usage');
+  const title = $derived(showContext ? (showUsage ? 'Context and token usage' : 'Context usage') : 'Conversation usage');
   const label = $derived(percent == null ? title : `${Math.round(percent)}% of context used`);
 </script>
 
@@ -69,7 +69,7 @@
       </div>
     {/if}
     {#if showUsage}
-      <strong class="block text-sm font-medium">Session usage</strong>
+      <strong class="block text-sm font-medium">Conversation usage</strong>
       <CostBreakdownDetails {totalCostUsd} {breakdown} {tokenBreakdown} />
     {/if}
   </Popover.Content>

@@ -1006,7 +1006,7 @@ export class ConnectionStore {
     if (sessionCount > 0) {
       this.phase = 'syncing';
       this.syncProgress = { done: 0, total: sessionCount };
-      this.syncDetail = 'Restoring sessions';
+      this.syncDetail = 'Restoring conversations';
     }
     const restorePromises: Array<Promise<void>> = [];
     for (const [sessionId, workspacePath] of Array.from(this.subscribedSessions)) {
@@ -1062,7 +1062,7 @@ export class ConnectionStore {
         if (!response.success) {
           if (response.error === 'session_archived') {
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session archived';
+              this.syncDetail = 'Conversation archived';
             }
             this.removeSubscribedSession(sessionId);
             this.onSessionArchived?.(sessionId);
@@ -1071,7 +1071,7 @@ export class ConnectionStore {
             // example never persisted before an idle reap). Tell the user,
             // drop the subscription, and let the registry delete the orphan.
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session not found';
+              this.syncDetail = 'Conversation not found';
             }
             this.removeSubscribedSession(sessionId);
             this.onSessionNotFound?.(sessionId);
@@ -1083,7 +1083,7 @@ export class ConnectionStore {
             const error = response.error ?? 'unknown error';
             console.warn(`[ConnectionStore] Failed to restore session ${sessionId}: ${error}`);
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session restore failed';
+              this.syncDetail = 'Conversation restore failed';
             }
             this.removeSubscribedSession(sessionId, { notify: false });
             this.onSessionRestoreFailed?.(sessionId);
@@ -1092,7 +1092,7 @@ export class ConnectionStore {
               sessionId,
               requestId: `session-restore-failed-${sessionId}-${Date.now()}`,
               method: 'notify',
-              message: 'Session restore failed',
+              message: 'Conversation restore failed',
               notifyType: 'error',
             });
           }
@@ -1357,11 +1357,11 @@ export class ConnectionStore {
     if (sessionCount > 1) {
       switch (mode) {
         case 'incremental_replay':
-          return 'Replaying sessions from offset';
+          return 'Replaying conversations from offset';
         case 'full_resync_cursor_stale':
           return 'Full resync (offset too old)';
         case 'disk_full_resync':
-          return 'Reopening sessions from disk';
+          return 'Reopening conversations from disk';
         case 'full_resync_no_cursor':
         default:
           return 'Full resync';

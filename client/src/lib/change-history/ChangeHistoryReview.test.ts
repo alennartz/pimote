@@ -49,7 +49,7 @@ function button(name: string): HTMLButtonElement {
 
 describe('session change review', () => {
   it('opens the recorded summary and shows a selected file patch', async () => {
-    expect(target.textContent).toContain('Session changes');
+    expect(target.textContent).toContain('Conversation changes');
     expect(target.textContent).toContain('Changed files');
     expect(target.textContent).toContain('a.txt');
     button('a.txt').click();
@@ -150,10 +150,10 @@ describe('session change review', () => {
       review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
       component = mount(ChangeHistoryReview, { target, props: { review } });
       await tick();
-      expect(target.textContent).toContain('Loading session changes');
+      expect(target.textContent).toContain('Loading conversation changes');
       target.querySelector<HTMLElement>('[aria-label="Review details"]')!.click();
       await tick();
-      expect(button('Session summary').disabled).toBe(true);
+      expect(button('Conversation summary').disabled).toBe(true);
     } finally {
       window.matchMedia = previous;
     }
@@ -168,7 +168,7 @@ describe('session change review', () => {
       await tick();
       const details = target.querySelector<HTMLElement>('[aria-label="Review details"]')!;
       details.click();
-      button('Session summary').click();
+      button('Conversation summary').click();
       await vi.waitFor(() => {
         expect(review.state.mode).toBe('summary');
         expect(target.textContent).toContain('root:10>18:a:file-a');

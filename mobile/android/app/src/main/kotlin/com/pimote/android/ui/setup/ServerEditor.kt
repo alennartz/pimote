@@ -162,7 +162,7 @@ internal fun ServerEditor(
         if (removing) AlertDialog(
             onDismissRequest = { removing = false },
             title = { Text("Remove ${saved.label}?") },
-            text = { Text("Remove ${saved.user} at ${saved.pimoteOrigin} from this phone? This clears native alerts and saved credentials. Browser data and server sessions are unchanged.") },
+            text = { Text("Remove ${saved.user} at ${saved.pimoteOrigin} from this phone? This clears native alerts and saved credentials. Browser data and server conversations are unchanged.") },
             confirmButton = {
                 TextButton(onClick = { removing = false; onRemove(saved.id) }, enabled = !busy && !blocked) {
                     Text("Remove", color = PimoteTheme.colors.danger)

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { SessionInfo } from '@pimote/shared';
+import type { ConversationInfo } from '@pimote/shared';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -47,7 +47,7 @@ const { dismissShare, queueSharedFiles } = await import('#lib/stores/share-targe
 
 const workspacePath = '/w/alpha';
 
-const openSession: SessionInfo = {
+const openSession: ConversationInfo = {
   id: 'sess-open',
   name: 'Open session',
   created: '2026-01-01T00:00:00.000Z',
@@ -55,7 +55,7 @@ const openSession: SessionInfo = {
   messageCount: 3,
 };
 
-const idleSession: SessionInfo = {
+const idleSession: ConversationInfo = {
   id: 'sess-idle',
   name: 'Idle session',
   created: '2025-12-01T00:00:00.000Z',
@@ -63,7 +63,7 @@ const idleSession: SessionInfo = {
   messageCount: 1,
 };
 
-const archivedSession: SessionInfo = {
+const archivedSession: ConversationInfo = {
   ...idleSession,
   id: 'sess-arch',
   name: 'Archived session',
@@ -72,9 +72,9 @@ const archivedSession: SessionInfo = {
 
 let target: HTMLDivElement;
 let destroy: (() => void) | null = null;
-let renderedSession: SessionInfo | null = null;
+let renderedSession: ConversationInfo | null = null;
 
-function render(session: SessionInfo) {
+function render(session: ConversationInfo) {
   renderedSession = session;
   target = document.createElement('div');
   document.body.append(target);
@@ -99,7 +99,7 @@ function rowButton(): HTMLButtonElement {
   return el;
 }
 
-function displayNameText(session: SessionInfo): string {
+function displayNameText(session: ConversationInfo): string {
   if (session.name) {
     return session.name;
   }
@@ -231,8 +231,8 @@ describe('session row swipe trays', () => {
     rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }));
     await tick();
     expect(document.querySelectorAll('[role=dialog]')).toHaveLength(1);
-    expect(document.body.textContent).toContain('View session changes');
-    expect(document.body.textContent).toContain('Close session');
+    expect(document.body.textContent).toContain('View conversation changes');
+    expect(document.body.textContent).toContain('Close conversation');
   });
 });
 
@@ -310,8 +310,8 @@ describe('session change history action', () => {
     await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')).not.toBeNull());
 
     const labels = new Set([...document.body.querySelectorAll('[role="dialog"] button')].map((item) => item.textContent?.trim()));
-    expect(labels.has('View session changes')).toBe(feature === 'changeHistory');
-    expect(labels.has('Delete session')).toBe(feature === 'delete');
+    expect(labels.has('View conversation changes')).toBe(feature === 'changeHistory');
+    expect(labels.has('Delete conversation')).toBe(feature === 'delete');
   });
 
   it('lists an archived root’s outside history without opening or unarchiving it', async () => {
@@ -324,8 +324,8 @@ describe('session change history action', () => {
     render(archivedSession);
     await tick();
     rowButton().dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 20, clientY: 20 }));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('View session changes'));
-    const action = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((item) => item.textContent?.includes('View session changes'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('View conversation changes'));
+    const action = [...document.body.querySelectorAll<HTMLElement>('[role="dialog"] button')].find((item) => item.textContent?.includes('View conversation changes'));
     expect(action).toBeDefined();
     action!.click();
     await vi.waitFor(() => expect(document.body.querySelector('a[href="/change-history/sess-arch/checkout-1"]')).not.toBeNull());

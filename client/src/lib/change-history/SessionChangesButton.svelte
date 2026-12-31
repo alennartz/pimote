@@ -49,7 +49,7 @@
     changes={preview?.repositories.length ? { badge, summary } : undefined}
   />
 {:else if sessionId && preview?.repositories.length}
-  {@const label = `Review session changes · ${summary}`}
+  {@const label = `Review conversation changes · ${summary}`}
   <a
     class={labeled
       ? buttonVariants({ variant: 'ghost', class: 'h-9 px-2 text-[13px] md:h-8' })

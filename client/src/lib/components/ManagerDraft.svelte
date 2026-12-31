@@ -50,7 +50,7 @@
           Open Manager
         </button>
         {#if draft.busy}<span role="status" class="text-muted-foreground mr-3 ml-auto text-xs max-md:mr-12">Sending…</span>{/if}
-        <ChatDeliveryButton {disabled} streaming={false} draft={draft.text} attachmentCount={draft.files.items.length} onsubmit={() => void draft.submit()} />
+        <ChatDeliveryButton {disabled} streaming={false} draft={draft.text} attachmentCount={0} onsubmit={() => void draft.submit()} />
       </div>
     </div>
   </section>

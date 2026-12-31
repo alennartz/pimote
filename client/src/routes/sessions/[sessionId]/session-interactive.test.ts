@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount } from 'svelte';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import type { PimoteAgentMessage, PimoteResponse, SessionState } from '@pimote/shared';
+import type { PimoteAgentMessage, PimoteResponse, ConversationState } from '@pimote/shared';
 import { decodeReply } from '#lib/rich/interactive/replies.js';
 import MessageList from '#lib/components/MessageList.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -37,7 +37,7 @@ afterEach(async () => {
   vi.restoreAllMocks();
 });
 
-function sessionState(sessionId: string): SessionState {
+function sessionState(sessionId: string): ConversationState {
   return {
     sessionId,
     sessionFile: undefined,

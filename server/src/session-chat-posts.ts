@@ -162,6 +162,21 @@ function displayEntry(entry: CustomEntry | UserEntry, post: ChatPost, id = entry
   return { id, parentId: entry.parentId, timestamp: entry.timestamp, type: 'message', message: userMessageForPost(post), submission: post.submission };
 }
 
+/** The tree needs a stable backend ID before and after Pi consumes a directed post. */
+export function* projectDirectedPosts(entries: ReadonlyArray<SessionEntry>): Generator<SessionEntry> {
+  const { posts } = chatBranch(entries);
+  for (const entry of entries) {
+    if (entry.type === 'custom' && entry.customType === CHAT_POST) {
+      const post = readChatPost(entry);
+      if (post?.author && posts.has(post.submission.id)) {
+        yield displayEntry(entry, post);
+      }
+    } else if (!(entry.type === 'message' && entry.message.role === 'user' && entry.submission && posts.get(entry.submission.id)?.post.author)) {
+      yield entry;
+    }
+  }
+}
+
 /** Keep each post at its transcript position, even when Pi received the batch in a different order. */
 export function projectChatEntries(entries: ReadonlyArray<SessionEntry>, branch: ReadonlyArray<SessionEntry>): ReadonlyArray<SessionEntry> {
   const { posts, received, handled, rewound } = chatBranch(branch);

@@ -13,6 +13,7 @@ import type {
 import type {
   AbortResponseData,
   AutocompleteResponseItem,
+  ConversationMember,
   ExtensionUiRequestEvent,
   ExtensionUiResponseValue,
   ForkConversationResponseData,
@@ -23,15 +24,18 @@ import type {
   QuestionVote,
   SessionChatSnapshot,
   SessionMessageDetails,
-  SessionFeature,
-  SessionInfo,
-  SessionMeta,
-  SessionState,
+  ConversationFeature,
+  ConversationInfo,
+  ConversationMeta,
+  ConversationState,
   TranscriptAttachment,
 } from '../../shared/dist/index.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
-import { externalFirstPrompt, externalSettledReply } from './conversation-history.js';
+import { externalFirstPrompt, externalMessageText, externalSettledReply } from './conversation-history.js';
 import type { SettledReply } from './conversation-history.js';
+import type { Conversations } from './conversations/router.js';
+import { codingParticipants } from './session-chat-presence.js';
+import type { ConversationLine } from './session-chat-posts.js';
 import { sessionMessageHeader } from './session-message.js';
 import { HARNESS_DEFAULT_MODEL_ID, SESSION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
@@ -42,7 +46,7 @@ import { ExternalTurnTranscript, interruptedMessage } from './external-session-t
 import type { ExternalSessionEvent, TurnResult } from './external-session-transcript.js';
 import { accumulateTokenUsage } from './external-token-usage.js';
 import { applyInitialPreferences, restoreExternalPreferences } from './external-settings.js';
-import { addStagedPost, readStagedContext, stagedPrompt } from './external-staged-context.js';
+import { addStagedPost, hasStagedWork, readStagedContext, stagedPrompt } from './external-staged-context.js';
 import { ExternalChatKickoff } from './external-chat-kickoff.js';
 import { persistImageRef, registerImage, resolveImageInputs } from './image-registry.js';
 import { completeFileRefs } from './file-references.js';
@@ -67,6 +71,8 @@ import type { SessionChangeRecorder } from './session-change-history/recorder.js
 interface ExternalPrompt {
   text: string;
   sender?: SessionMessageDetails;
+  requestId?: string;
+  author?: ConversationMember;
   images?: ReadonlyArray<string>;
   clientMessageId?: string;
   username?: string;
@@ -89,7 +95,7 @@ export interface ExternalSlot {
   attachedUsers(): Array<string>;
   readonly history: ReturnType<typeof externalTranscriptHistory>;
   sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync;
-  meta(): SessionMeta;
+  meta(): ConversationMeta;
   pendingDialogs(): Iterable<ExtensionUiRequestEvent>;
   settledReply(): SettledReply | undefined;
   deliverySnapshot(): Array<PimoteEvent>;
@@ -104,6 +110,9 @@ export interface ExternalSlot {
   compact(customInstructions?: string): Promise<{ summary: string }>;
   receiveSessionMessage(sender: SessionMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
+  postPassive(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
+  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<void>;
+  recentConversation(): Array<ConversationLine>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   holdKickoff(held: boolean): void;
   setTyping(username: string, typing: boolean): void;
@@ -113,14 +122,14 @@ export interface ExternalSlot {
   restoreFollowUpDraft(observer: ExternalObserver): void;
   messages(): ReadonlyArray<PimoteAgentMessage>;
   cancel(observer?: ExternalObserver): Promise<{ drafts: AbortResponseData; error?: string }>;
-  availableModels(): Array<NonNullable<SessionState['model']>>;
+  availableModels(): Array<NonNullable<ConversationState['model']>>;
   completeFileRefs(prefix: string): Promise<Array<AutocompleteResponseItem>>;
-  selectModel(provider: string, modelId: string): Promise<SessionState['model']>;
+  selectModel(provider: string, modelId: string): Promise<ConversationState['model']>;
   selectThinkingLevel(level: string): Promise<string>;
   cycleThinkingLevel(): Promise<string>;
   declareDone(landed: Readonly<Record<string, string>>, assessment?: GoalAssessment): void;
   rename(name: string): Promise<void>;
-  summary(): SessionInfo;
+  summary(): ConversationInfo;
 }
 
 export interface ExternalCreateOptions {
@@ -155,6 +164,8 @@ async function disposeRuntime(runtime: ExternalRuntime): Promise<void> {
 }
 
 interface ExternalSessionsOptions {
+  conversations?: Conversations;
+  prepareExternalWorkspace?: PrepareResume;
   rotation?: Partial<Pick<Rotation, 'dispatch' | 'assertManualArchive'>>;
   rotationFacts?: RotationFacts;
   onArchiveAfterReply?: (by: string, sessionId: string, workspacePath: string) => Promise<void>;
@@ -265,7 +276,11 @@ function promptForModel({ text, sender }: ExternalPrompt): string {
   return sender ? sessionMessageHeader(sender.sessionId, sender.sessionName) + text : replyForModel(text);
 }
 
-function userMessage({ text, username, sender }: ExternalPrompt, blocks: Array<PimoteMessageContent>, entryId = randomUUID()): PimoteAgentMessage {
+function userMessage(
+  { text, username, sender, requestId, author }: ExternalPrompt,
+  blocks: Array<PimoteMessageContent>,
+  entryId: string = requestId ?? randomUUID(),
+): PimoteAgentMessage {
   if (sender) {
     return {
       role: 'custom',
@@ -279,14 +294,25 @@ function userMessage({ text, username, sender }: ExternalPrompt, blocks: Array<P
       ],
     };
   }
-  return { role: 'user', entryId, username, content: text ? [{ type: 'text', text }, ...blocks] : blocks };
+  return {
+    role: 'user',
+    entryId,
+    username,
+    content: text ? [{ type: 'text', text }, ...blocks] : blocks,
+    ...(requestId && { submissionId: requestId }),
+    ...(author && { author: { kind: author.kind, id: author.id, handle: author.handle, name: author.name } }),
+  };
 }
 
 function imageBytes(images: ReadonlyArray<ExternalImage> | undefined): number {
   return images?.reduce((sum, image) => sum + image.data.length, 0) ?? 0;
 }
 
-function summary(record: ExternalSessionRecord, liveStatus: SessionInfo['liveStatus'] = null, features: ReadonlyArray<SessionFeature> = EXTERNAL_BASE_FEATURES): SessionInfo {
+function summary(
+  record: ExternalSessionRecord,
+  liveStatus: ConversationInfo['liveStatus'] = null,
+  features: ReadonlyArray<ConversationFeature> = EXTERNAL_BASE_FEATURES,
+): ConversationInfo {
   return {
     id: record.id,
     harnessId: record.harnessId,
@@ -350,8 +376,8 @@ class LiveExternalSlot implements ExternalSlot {
     return !!this.compaction;
   }
   private manualCompactionEventSummary?: string;
-  private contextUsage: NonNullable<SessionState['contextUsage']> | null = null;
-  private git?: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
+  private contextUsage: NonNullable<ConversationState['contextUsage']> | null = null;
+  private git?: Pick<ConversationMeta, 'gitBranch' | 'gitScope'>;
   private gitRefresh?: Promise<boolean>;
   private writes = Promise.resolve();
   private disposal?: Promise<void>;
@@ -374,6 +400,7 @@ class LiveExternalSlot implements ExternalSlot {
     private readonly reportModels?: (harnessId: string, models: ReadonlyArray<ExternalModel>) => void,
     private readonly distillCompaction?: ExternalSessionsOptions['distillCompaction'],
     private readonly hasConversationTree?: ExternalSessionsOptions['hasConversationTree'],
+    private readonly conversations?: Conversations,
   ) {
     this.id = identity.id;
     this.workspacePath = identity.workspacePath;
@@ -394,7 +421,17 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   get busy(): boolean {
-    return this.replacing || !!this.turn || this.changingSetting || this.staging || this.forking || this.compacting || this.followUps.hasWaiting || !!this.kickoff.snapshot();
+    return (
+      this.replacing ||
+      !!this.turn ||
+      this.changingSetting ||
+      this.staging ||
+      this.forking ||
+      this.compacting ||
+      this.followUps.hasWaiting ||
+      !!this.kickoff.snapshot() ||
+      !!this.conversations?.busy(this.id)
+    );
   }
 
   get isBusy(): boolean {
@@ -421,8 +458,12 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
+  private get hasStagedWork(): boolean {
+    return hasStagedWork(this.record);
+  }
+
   get isIdleAndObserverless(): boolean {
-    return this.isOpen && this.observers.size === 0 && !this.busy && !this.record?.stagedContext?.length;
+    return this.isOpen && this.observers.size === 0 && !this.busy && !this.hasStagedWork;
   }
 
   canExpireDraft(observer: ExternalObserver): boolean {
@@ -438,7 +479,7 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   async holdForReplacement(): Promise<void> {
-    if (this.busy || this.record?.stagedContext?.length) {
+    if (this.busy || this.hasStagedWork) {
       throw new Error('Wait for the session to become idle before switching.');
     }
     this.replacing = true;
@@ -589,10 +630,10 @@ class LiveExternalSlot implements ExternalSlot {
       isRunning: () => this.isStreaming,
       hasPendingInput: () => this.followUps.hasWaiting,
       hasPendingChildren: () => false,
-      hasStagedPosts: () => (this.record?.stagedContext?.length ?? 0) > 0,
+      hasStagedPosts: () => this.hasStagedWork,
       settledReply: () => this.settledReply(),
     });
-    if (this.runtime?.acceptsPromptContext === true && this.record?.kickoff) {
+    if (this.record?.kickoff && (this.runtime?.acceptsPromptContext === true || this.record.stagedContext?.every((entry) => entry.directed))) {
       this.kickoff.restore(this.record.kickoff.starterEntryId, this.record.kickoff.startedAtMs);
     }
     this.statusChanged(this);
@@ -1099,6 +1140,64 @@ class LiveExternalSlot implements ExternalSlot {
     await this.stageOrStart(input, observer, username, 'stage');
   }
 
+  postPassive(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
+    return this.postDirected({ ...input, username }, false, observer);
+  }
+
+  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<void> {
+    return this.postDirected({ text, author, requestId, username: author.handle }, wake);
+  }
+
+  private async postDirected(input: ExternalPrompt, wake: boolean, observer?: ExternalObserver): Promise<void> {
+    const { author, requestId, text, images, clientMessageId, username } = input;
+    if (!author || !username || !requestId || (observer ? author.kind !== 'human' || author.id !== username : author.kind !== 'agent')) {
+      throw new Error('Invalid conversation author');
+    }
+    const bytes = promptInputBytes({ type: observer ? 'submit_chat_message' : 'prompt', message: text, images, clientMessageId });
+    await this.promptAdmission.run(async () => {
+      const runtime = this.promptRuntime(input);
+      if (images?.length && !runtime.acceptsPromptContext) {
+        throw new Error('This harness cannot stage images as context.');
+      }
+      if (this.savedRecord().messages.some((message) => message.submissionId === requestId)) {
+        return;
+      }
+      // A launch in progress must finish consuming its own context before we stage more.
+      if (this.turn && !this.turn.dispatched) {
+        await this.turn.ready;
+        this.promptRuntime(input);
+      }
+      const hasStarter = this.kickoff.starterId !== undefined;
+      if (wake && !this.turn && !hasStarter) {
+        await this.startPrompt(input);
+        return;
+      }
+      this.staging = true;
+      try {
+        await this.saveChatPost(input, observer, username, wake && !hasStarter, hasStarter);
+      } finally {
+        this.staging = false;
+        this.kickoff.schedule();
+      }
+    }, bytes);
+  }
+
+  recentConversation(): Array<ConversationLine> {
+    const messages = this.messages();
+    const lines: Array<ConversationLine> = [];
+    for (let index = messages.length - 1; index >= 0 && lines.length < 50; index--) {
+      const row = messages[index];
+      if (!row.entryId || (row.role !== 'user' && row.role !== 'assistant')) {
+        continue;
+      }
+      const message = externalMessageText(row);
+      if (message.trim()) {
+        lines.push({ id: row.submissionId ?? row.entryId, author: row.role === 'assistant' ? 'coding' : (row.author?.handle ?? row.username ?? 'user'), message });
+      }
+    }
+    return lines.reverse();
+  }
+
   submitChat(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'> {
     return this.stageOrStart(input, observer, username, 'send');
   }
@@ -1175,7 +1274,7 @@ class LiveExternalSlot implements ExternalSlot {
       const archiveAfterReply =
         action === 'send' &&
         !hasStarter &&
-        !this.record?.stagedContext?.length &&
+        !this.hasStagedWork &&
         !!input.archiveAfterReplyRevision &&
         doneFact?.phase === 'done' &&
         doneFact.revision === input.archiveAfterReplyRevision;
@@ -1203,7 +1302,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async saveChatPost(
     input: ExternalPrompt,
-    observer: ExternalObserver,
+    observer: ExternalObserver | undefined,
     username: string,
     starter: boolean,
     hasStarter: boolean,
@@ -1211,11 +1310,13 @@ class LiveExternalSlot implements ExternalSlot {
   ): Promise<void> {
     const textBytes = Buffer.byteLength(input.text);
     const { payloads, blocks } = await prepareImageInputs(input.images, MAX_CHAT_CONTENT_BYTES - textBytes);
-    this.assertObserver(observer);
-    const entryId = randomUUID();
+    if (observer) {
+      this.assertObserver(observer);
+    }
+    const entryId = input.requestId ?? randomUUID();
     const user = userMessage({ ...input, username }, blocks, entryId);
     user.submissionId = entryId;
-    const entry = { entryId, bytes: textBytes + imageBytes(payloads) };
+    const entry = { entryId, bytes: textBytes + imageBytes(payloads), ...(input.author && { directed: true }) };
     const now = Date.now();
     const kickoff = starter ? { starterEntryId: entryId, startedAtMs: now } : this.record?.kickoff;
     await this.updateRecord((record) => ({
@@ -1226,12 +1327,16 @@ class LiveExternalSlot implements ExternalSlot {
       modified: new Date(now).toISOString(),
     }));
     this.publishUserMessage(user, input.clientMessageId);
-    this.noteParticipation(username, entryId);
-    this.workBinding?.pending(true);
+    if (input.author?.kind !== 'agent') {
+      this.noteParticipation(username, entryId);
+    }
+    if (!input.author) {
+      this.workBinding?.pending(true);
+    }
     this.statusChanged(this);
     if (starter) {
       this.kickoff.start(entryId, input.text, now, archiveAfterReplyBy);
-    } else if (hasStarter) {
+    } else if (hasStarter && !input.author) {
       this.kickoff.contribute(input.text);
     }
   }
@@ -1254,7 +1359,10 @@ class LiveExternalSlot implements ExternalSlot {
     }
     this.archiveAfterReplyBy = !context?.length ? archiveAfterReplyBy : undefined;
     try {
-      await this.startPrompt({ text: prompt.text, username: prompt.username }, { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } });
+      await this.startPrompt(
+        { text: prompt.text, username: prompt.username, author: user.author },
+        { kickoff: { kickoff, user, images: prompt.images, context, staged: record.stagedContext } },
+      );
     } catch (error) {
       this.archiveAfterReplyBy = undefined;
       throw error;
@@ -1431,7 +1539,8 @@ class LiveExternalSlot implements ExternalSlot {
   }
 
   private async startNextFollowUp(next: FollowUp<PreparedFollowUp>): Promise<void> {
-    const admission = this.startPrompt(next.input.prompt, { prepared: next.input.images, followUp: next });
+    const start = () => this.startPrompt(next.input.prompt, { prepared: next.input.images, followUp: next });
+    const admission = this.staging ? this.promptAdmission.run(start) : start();
     this.publishChat();
     try {
       await admission;
@@ -1472,7 +1581,8 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async prepareTurn(input: ExternalPrompt, prepared?: PreparedImages): Promise<AdmittedContext> {
     const record = this.savedRecord();
-    const usesStaged = !input.sender && this.runtime?.acceptsPromptContext === true && !record.kickoff && !input.text.trimStart().startsWith('/');
+    const usesStaged =
+      !input.sender && (this.runtime?.acceptsPromptContext === true || !this.hasStagedWork) && !record.kickoff && (!!input.author || !input.text.trimStart().startsWith('/'));
     const staged = usesStaged ? record.stagedContext : undefined;
     const { payloads, blocks } = prepared ?? (await prepareImageInputs(input.images));
     if (staged?.length && Buffer.byteLength(input.text) + imageBytes(payloads) > MAX_CHAT_CONTENT_BYTES) {
@@ -1496,7 +1606,7 @@ class LiveExternalSlot implements ExternalSlot {
     this.publish({ type: 'agent_start' });
     if (!options.kickoff) {
       this.publishUserMessage(admitted.user, input.clientMessageId);
-      if (admitted.user.role === 'user') {
+      if (admitted.user.role === 'user' && admitted.user.author?.kind !== 'agent') {
         this.noteParticipation(admitted.user.username, admitted.user.entryId);
       }
     }
@@ -1563,6 +1673,12 @@ class LiveExternalSlot implements ExternalSlot {
       this.kickoff.restore(admitted.kickoff.starterEntryId, admitted.kickoff.startedAtMs);
     }
     this.publish({ type: 'agent_end', error });
+    if (this.isOpen && result.type === 'completed' && !error && !turn.cancelRequested) {
+      const reply = externalSettledReply(turn.transcript.messages);
+      if (reply?.message) {
+        this.conversations?.reply(this.id, reply.message, reply.anchor);
+      }
+    }
     const next = this.isOpen && result.type === 'completed' && !error ? this.followUps.take() : undefined;
     if (next) {
       void this.startNextFollowUp(next);
@@ -1602,6 +1718,9 @@ class LiveExternalSlot implements ExternalSlot {
         await this.changeHistory.recorder.ensureBaseline(this.id, this.workspacePath, this.changeHistory.recordPath);
         signal.throwIfAborted();
       }
+      const { user } = admitted;
+      const directory = user.role === 'user' && (user.author || !text.trimStart().startsWith('/')) ? await this.conversations?.codingDirectory(this.id) : undefined;
+      signal.throwIfAborted();
       if (turn.cancelRequested) {
         return { type: 'cancelled' };
       }
@@ -1610,7 +1729,7 @@ class LiveExternalSlot implements ExternalSlot {
         this.workBinding?.pending(false);
         if (turn.cancelRequested || signal.aborted) {
           await this.updateRecord((record) => ({ ...record, stagedContext: admitted.staged, kickoff: admitted.kickoff ?? record.kickoff }));
-          this.workBinding?.pending(true);
+          this.workBinding?.pending(this.hasStagedWork);
           signal.throwIfAborted();
           return { type: 'cancelled' };
         }
@@ -1618,12 +1737,32 @@ class LiveExternalSlot implements ExternalSlot {
       turn.dispatched = true;
       const context = admitted.context?.map((post) => ({ ...post, text: replyForModel(post.text) }));
       const checkpoint = this.record?.pendingSeedContext;
-      const prompt = checkpoint ? `<prior_conversation_checkpoint>\n${checkpoint}\n</prior_conversation_checkpoint>${text ? `\n\n${text}` : ''}` : text;
-      const pending = runtime.prompt(prompt, admitted.images, context);
+      const shared =
+        user.author ||
+        admitted.staged?.some((entry) => entry.directed) ||
+        directory?.affinity.length ||
+        directory?.members.some((member) => member.kind === 'agent' || (member.kind === 'human' && member.id !== user.username));
+      const inline = context && !runtime.acceptsPromptContext;
+      const headers: Array<string> = [];
+      if (checkpoint) {
+        headers.push(`<prior_conversation_checkpoint>\n${checkpoint}\n</prior_conversation_checkpoint>`);
+      }
+      if (shared && directory) {
+        headers.push(codingParticipants(directory));
+      }
+      if (inline) {
+        headers.push(`Directed posts (context only):\n${context.map(({ username, text }) => JSON.stringify({ author: username, text })).join('\n')}`);
+      }
+      if (shared && user.username) {
+        headers.push(`From @${user.author?.handle ?? user.username}:`);
+      }
+      const prompt = headers.length ? [...headers, text].filter(Boolean).join('\n\n') : text;
+      const pending = runtime.prompt(prompt, admitted.images, inline ? undefined : context);
       turn.resolveReady();
-      const users = new Set(admitted.context?.map(({ username }) => username));
-      if (admitted.user.role === 'user' && admitted.user.username) {
-        users.add(admitted.user.username);
+      const staged = admitted.staged?.filter((entry) => entry.entryId !== admitted.kickoff?.starterEntryId);
+      const users = new Set(admitted.context?.flatMap(({ username }, index) => (staged?.[index]?.directed ? [] : [username])));
+      if (user.role === 'user' && user.username && !user.author) {
+        users.add(user.username);
       }
       if (users.size) {
         void this.rotation?.dispatch?.(this.id, [...users]).catch((error: unknown) => console.warn('[rotation] dispatch failed', error));
@@ -1700,7 +1839,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private async updateGitMeta(recorder: SessionChangeRecorder): Promise<boolean> {
     const signal = this.scope.signal;
-    let git: Pick<SessionMeta, 'gitBranch' | 'gitScope'>;
+    let git: Pick<ConversationMeta, 'gitBranch' | 'gitScope'>;
     try {
       const gitScope = await recorder.getGitScope(this.workspacePath);
       if (signal.aborted) {
@@ -1718,7 +1857,7 @@ class LiveExternalSlot implements ExternalSlot {
     return true;
   }
 
-  meta(): SessionMeta {
+  meta(): ConversationMeta {
     return {
       gitBranch: null,
       ...this.git,
@@ -1728,16 +1867,16 @@ class LiveExternalSlot implements ExternalSlot {
     };
   }
 
-  private modelInfo({ id, name }: ExternalModel): NonNullable<SessionState['model']> {
+  private modelInfo({ id, name }: ExternalModel): NonNullable<ConversationState['model']> {
     return { provider: this.harnessLabel, id, name };
   }
 
-  private currentModel(): SessionState['model'] {
+  private currentModel(): ConversationState['model'] {
     const selection = this.runtime?.models?.snapshot();
     return selection?.available.length ? this.modelInfo(selection.current) : null;
   }
 
-  availableModels(): Array<NonNullable<SessionState['model']>> {
+  availableModels(): Array<NonNullable<ConversationState['model']>> {
     return this.runtime?.models?.snapshot()?.available.map((model) => this.modelInfo(model)) ?? [];
   }
 
@@ -1748,7 +1887,7 @@ class LiveExternalSlot implements ExternalSlot {
     return (await completeFileRefs({ prefix, cwd: this.workspacePath })).items;
   }
 
-  async selectModel(provider: string, modelId: string): Promise<SessionState['model']> {
+  async selectModel(provider: string, modelId: string): Promise<ConversationState['model']> {
     if (provider !== this.harnessLabel) {
       throw new Error('The harness does not offer that model.');
     }
@@ -1781,7 +1920,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!setting?.snapshot()?.available.some((choice) => choice.id === id)) {
       throw new Error(`The harness does not offer that ${name}.`);
     }
-    if (this.replacing || this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+    if (this.replacing || this.archiving || this.turn || this.changingSetting || this.forking || this.staging || this.compacting || this.conversations?.busy(this.id)) {
       throw new Error('Wait for the current session operation to finish.');
     }
     this.changingSetting = true;
@@ -1803,7 +1942,7 @@ class LiveExternalSlot implements ExternalSlot {
     return this.runtime?.promptCommands?.map(({ name, description, argumentHint }) => ({ name, description, argumentHint })) ?? [];
   }
 
-  private features(promptCommands = this.runtime?.promptCommands): ReadonlyArray<SessionFeature> {
+  private features(promptCommands = this.runtime?.promptCommands): ReadonlyArray<ConversationFeature> {
     const features = [...EXTERNAL_BASE_FEATURES];
     if (this.currentModel()) {
       features.push('modelSelection');
@@ -1855,7 +1994,7 @@ class LiveExternalSlot implements ExternalSlot {
 
   private settings(
     promptCommands = this.runtime?.promptCommands,
-  ): Pick<SessionState, 'features' | 'model' | 'thinkingLevel' | 'availableThinkingLevels' | 'autoCompactionEnabled'> {
+  ): Pick<ConversationState, 'features' | 'model' | 'thinkingLevel' | 'availableThinkingLevels' | 'autoCompactionEnabled'> {
     const thinking = this.runtime?.thinking?.snapshot();
     return {
       features: this.features(promptCommands),
@@ -1878,7 +2017,7 @@ class LiveExternalSlot implements ExternalSlot {
     if (!runtime.forkConversation) {
       throw new Error('This harness cannot fork the conversation.');
     }
-    if (this.replacing || this.turn || this.changingSetting || this.forking || this.staging || this.compacting) {
+    if (this.replacing || this.turn || this.changingSetting || this.forking || this.staging || this.compacting || this.conversations?.busy(this.id)) {
       throw new Error('Wait for the session to become idle before forking.');
     }
     const record = this.savedRecord();
@@ -1899,7 +2038,7 @@ class LiveExternalSlot implements ExternalSlot {
         throw new Error('The harness did not return a distinct fork ID.');
       }
       const now = new Date().toISOString();
-      const staged = new Set(record.stagedContext?.map(({ entryId: stagedId }) => stagedId));
+      const staged = new Set(record.stagedContext?.filter((post) => !post.directed).map(({ entryId: stagedId }) => stagedId));
       const messages = record.messages.slice(0, index + 1).filter(({ entryId: messageId }) => !messageId || !staged.has(messageId));
       const keptEntryIds = new Set(messages.flatMap(({ entryId: messageId }) => (messageId ? [messageId] : [])));
       const keptCursors = record.forkCursors ? Object.fromEntries(Object.entries(record.forkCursors).filter(([messageId]) => keptEntryIds.has(messageId))) : undefined;
@@ -1974,7 +2113,7 @@ class LiveExternalSlot implements ExternalSlot {
     return this.isOpen ? { status: this.isStreaming ? 'working' : 'idle', needsAttention: this.needsAttention } : null;
   }
 
-  summary(): SessionInfo {
+  summary(): ConversationInfo {
     return summary(this.savedRecord(), this.workspaceActivity()?.status ?? null, this.isOpen ? this.features() : EXTERNAL_BASE_FEATURES);
   }
 
@@ -1997,7 +2136,7 @@ class LiveExternalSlot implements ExternalSlot {
   sync(after?: number, replayId?: string, attachment?: TranscriptAttachment): SessionSurfaceSync {
     const { record, transcript, messages } = this.transcriptState();
     const promptCommands = this.currentPromptCommands();
-    const state: SessionState = {
+    const state: ConversationState = {
       harnessId: this.harnessId,
       harnessLabel: this.harnessLabel,
       sessionId: this.id,
@@ -2061,6 +2200,9 @@ export class ExternalSessions {
     for (const record of await storage.list()) {
       sessions.records.set(record.id, record);
     }
+    if (options.conversations) {
+      options.conversations.externalSessions = sessions;
+    }
     return sessions;
   }
 
@@ -2077,11 +2219,11 @@ export class ExternalSessions {
     return this.records.get(id)?.messages;
   }
 
-  summaries(): Array<SessionInfo> {
+  summaries(): Array<ConversationInfo> {
     return Array.from(this.records.values(), (record) => this.summaryFor(record));
   }
 
-  getSummary(id: string): SessionInfo | undefined {
+  getSummary(id: string): ConversationInfo | undefined {
     const record = this.records.get(id);
     return record && this.summaryFor(record);
   }
@@ -2100,14 +2242,14 @@ export class ExternalSessions {
     });
   }
 
-  list(workspacePath: string, includeArchived: boolean): Array<SessionInfo> {
+  list(workspacePath: string, includeArchived: boolean): Array<ConversationInfo> {
     return Array.from(this.records.values())
       .filter((record) => record.workspacePath === workspacePath && (includeArchived || !record.archived))
       .map((record) => this.summaryFor(record))
       .sort((a, b) => b.modified.localeCompare(a.modified));
   }
 
-  private summaryFor(record: ExternalSessionRecord): SessionInfo {
+  private summaryFor(record: ExternalSessionRecord): ConversationInfo {
     const live = this.getLive(record.id);
     if (live) {
       return live.summary();
@@ -2140,6 +2282,7 @@ export class ExternalSessions {
       record.id,
       async () => {
         this.assertRunning();
+        this.assertNoGuest(record.id);
         const harness = this.findHarness(record.harnessId);
         const preparedRecord = { ...record, harnessLabel: harness.label };
         return this.open(preparedRecord, harness, preparedRecord, { ...options, reuseExternalId: options?.reuseExternalId === true });
@@ -2151,6 +2294,7 @@ export class ExternalSessions {
   /** Retire the live runtime and drop the local external JSON record without deleting the harness's backend conversation. */
   removeLocalRecord(id: string, commit?: () => Promise<void>): Promise<void> {
     return this.serialize(id, async () => {
+      this.assertNoGuest(id);
       const previous = this.slots.get(id);
       await previous?.holdForReplacement();
       try {
@@ -2243,7 +2387,7 @@ export class ExternalSessions {
   }
 
   async reopen(id: string): Promise<ExternalSlot> {
-    const result = await this.openExisting(id, { allowArchived: false });
+    const result = await this.openExisting(id, { allowArchived: false, prepare: this.options.prepareExternalWorkspace });
     if (!result) {
       throw new Error('External session not found.');
     }
@@ -2341,8 +2485,17 @@ export class ExternalSessions {
     });
   }
 
+  private assertNoGuest(id: string): void {
+    if (this.options.conversations?.busy(id)) {
+      throw new Error('Wait for the guest Agent to finish before closing or changing this session.');
+    }
+  }
+
   close(id: string): Promise<void> {
-    return this.serialize(id, () => this.retire(id));
+    return this.serialize(id, () => {
+      this.assertNoGuest(id);
+      return this.retire(id);
+    });
   }
 
   async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
@@ -2427,6 +2580,7 @@ export class ExternalSessions {
       let closedRuntime = false;
       if (record.archived !== archived) {
         if (archived) {
+          this.assertNoGuest(id);
           const slot = this.slots.get(id);
           closedRuntime = slot?.isOpen === true;
           assertArchiveAllowed(admit ? undefined : this.options.rotation, id, !abort && closedRuntime && !!slot?.busy, actor);
@@ -2461,6 +2615,7 @@ export class ExternalSessions {
       if (typeof harness?.deleteConversation !== 'function') {
         throw new Error('External conversation history cannot be deleted from Pimote');
       }
+      this.assertNoGuest(id);
       await this.retire(id);
       await harness.deleteConversation({ cwd: record.workspacePath, externalId: record.externalId });
       this.records.delete(id);
@@ -2502,7 +2657,7 @@ export class ExternalSessions {
       slot.abortPendingLifecycle();
     }
     const ids = new Set([...this.slots.keys(), ...this.operations.keys()]);
-    this.shutdownTask = Promise.allSettled(Array.from(ids, (id) => this.close(id))).then((results) => {
+    this.shutdownTask = Promise.allSettled(Array.from(ids, (id) => this.serialize(id, () => this.retire(id)))).then((results) => {
       const errors: Array<unknown> = [];
       for (const result of results) {
         if (result.status === 'rejected') {
@@ -2581,6 +2736,7 @@ export class ExternalSessions {
       },
       this.options.distillCompaction,
       this.options.hasConversationTree,
+      this.options.conversations,
     );
     const previous = this.slots.get(identity.id);
     this.opening.add(slot);

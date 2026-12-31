@@ -169,11 +169,11 @@ it('keeps the roster available across board discovery and restores it when openi
   expect(document.querySelector('[aria-label="Switch board"]')).toBeNull();
   button('Maximize pane').click();
   await tick();
-  expect(button('Show root session')).toBeDefined();
+  expect(button('Show root conversation')).toBeDefined();
   addTeam();
   await tick();
   expect(button('Switch board')).toBeDefined();
-  expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Show root conversation"]')).toBeNull();
   setSubagents('root', 2, [node, { ...node, path: ['worker', 'scout'], incarnation: 'inc-2', sessionId: 'scout' }]);
   await tick();
   button('Collapse all').click();
@@ -262,7 +262,7 @@ it('opens desktop session actions with outputs and details but no duplicate comp
   const target = document.createElement('div');
   document.body.append(target);
   component = mount(SessionControls, { target });
-  const trigger = button('Session actions', target);
+  const trigger = button('Conversation actions', target);
   trigger.click();
   await tick();
 
@@ -270,7 +270,7 @@ it('opens desktop session actions with outputs and details but no duplicate comp
   expect(actions.textContent).toContain('Report');
   expect(button('Edit workspace AGENTS.md', actions)).toBeDefined();
   expect(actions.querySelector('[aria-label="Git branch info: main"]')).toBeNull();
-  expect(button('Copy session id', actions)).toBeDefined();
+  expect(button('Copy conversation id', actions)).toBeDefined();
   expect(actions.textContent).not.toContain('Run settings');
   expect(actions.textContent).not.toContain('Workspace');
   expect(actions.querySelector('[aria-label="Start voice call"]')).toBeNull();
@@ -285,14 +285,14 @@ it('keeps session actions independent of the team and supports legacy details li
   const target = await render('/sessions/root?pane=details');
   expect(dialog()?.textContent).toContain('Report');
   expect(dialog()?.textContent).toContain('Run settings');
-  expect(dialog()?.textContent).toContain('Session details');
+  expect(dialog()?.textContent).toContain('Conversation details');
   expect(dialog()?.textContent).not.toContain('All subagents');
   setSubagents('root', 2, []);
   await tick();
   button('Back to chat', dialog()!).click();
   await vi.waitFor(() => expect(dialog()).toBeNull());
   expect(location.search).toBe('');
-  button('Session actions', target).click();
+  button('Conversation actions', target).click();
   await tick();
   expect(location.search).toBe('?pane=session');
   history.back();

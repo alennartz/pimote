@@ -126,11 +126,11 @@
       {review}
       {feedback}
       {scrollContainer}
-      sessionName={getSessionDisplayName(sessionRegistry.sessions[review.state.sessionId]) ?? 'Session changes'}
+      sessionName={getSessionDisplayName(sessionRegistry.sessions[review.state.sessionId]) ?? 'Conversation changes'}
       onShowTranscript={openTranscript}
       bind:this={view}
     />
   {:else}
-    <p>Loading session changes…</p>
+    <p>Loading conversation changes…</p>
   {/if}
 </div>

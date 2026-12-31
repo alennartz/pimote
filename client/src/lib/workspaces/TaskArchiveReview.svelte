@@ -109,7 +109,7 @@
       {/each}
     </ul>
     <p class="text-muted-foreground text-[13px]">
-      Task worktrees are clean. Archiving removes them and their ignored files. {#if archiveSessions}It also archives all remaining task sessions.{/if}
+      Task worktrees are clean. Archiving removes them and their ignored files. {#if archiveSessions}It also archives all remaining task conversations.{/if}
     </p>
     {#if !token}
       <Button class="h-11 w-full" onclick={() => onConfirm({})}>Archive task</Button>

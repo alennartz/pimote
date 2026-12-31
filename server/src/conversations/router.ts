@@ -3,6 +3,7 @@ import { conversationMentions, isTeamSessionId, mentionChoices } from '../../../
 import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentSessionId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
+import type { ExternalSessions } from '../external-sessions.js';
 import type { ManagedSlot, PimoteSessionManager } from '../session-manager.js';
 import type { Rotation } from '../rotation.js';
 import type { ConversationDirectoryStore } from './directory.js';
@@ -57,7 +58,9 @@ function guestPrompt(directory: ConversationDirectory, recipient: Member, turns:
 
 /** Native chats own their transcripts. Only Teams append to a separate log. */
 export class Conversations {
+  externalSessions?: Pick<ExternalSessions, 'getLive' | 'has' | 'reopen'>;
   private readonly pending = new Map<string, Map<string, Promise<void>>>();
+  private readonly routing = new Map<string, number>();
   private stopping = false;
   private readonly observing = new WeakSet<AgentChat>();
   private readonly remaining = new Map<string, number>();
@@ -72,7 +75,7 @@ export class Conversations {
   }
 
   busy(id: string) {
-    return this.pending.has(id);
+    return this.pending.has(id) || this.routing.has(id);
   }
 
   stop() {
@@ -105,8 +108,7 @@ export class Conversations {
   }
 
   async list(user: string, id?: string): Promise<ConversationDirectory> {
-    const { manager } = this.options;
-    const path = id ? (manager.getSession(id)?.workspacePath ?? manager.getAgent(id)?.folder) : undefined;
+    const path = id && !isTeamSessionId(id) ? this.path(id) : undefined;
     const directory = await this.directory.list(user, path, id);
     if (id && !isTeamSessionId(id)) {
       const users = this.options.holders(id);
@@ -119,14 +121,19 @@ export class Conversations {
     return directory;
   }
 
-  async prepareCoding(slot: ManagedSlot) {
-    const id = slot.sessionState.id;
+  async codingDirectory(id: string) {
     const user = this.options.holders(id)[0] ?? 'default';
     try {
-      const directory = await this.list(user, id);
-      slot.sessionSurface?.setConversationDirectory(directory);
+      return await this.list(user, id);
     } catch (error) {
       console.warn('[conversations] Could not refresh participants', error);
+    }
+  }
+
+  async prepareCoding(slot: ManagedSlot) {
+    const directory = await this.codingDirectory(slot.sessionState.id);
+    if (directory) {
+      slot.sessionSurface?.setConversationDirectory(directory);
     }
   }
 
@@ -155,6 +162,7 @@ export class Conversations {
       return;
     }
     const users = this.options.holders(id);
+    this.routing.set(id, (this.routing.get(id) ?? 0) + 1);
     void this.list(users[0] ?? 'default', id)
       .then(async (directory) => {
         const author = directory.members.find((m) => m.kind !== 'human' && m.id === id);
@@ -164,7 +172,15 @@ export class Conversations {
         const mentions = this.targets(directory, author, message);
         await this.deliver(id, directory, author, mentions, { author: author.handle, message, id: entryId });
       })
-      .catch((error: unknown) => this.report(users, error));
+      .catch((error: unknown) => this.report(users, error))
+      .finally(() => {
+        const remaining = (this.routing.get(id) ?? 1) - 1;
+        if (remaining) {
+          this.routing.set(id, remaining);
+        } else {
+          this.routing.delete(id);
+        }
+      });
   }
 
   private targets(directory: ConversationDirectory, author: Member, text: string) {
@@ -240,7 +256,7 @@ export class Conversations {
     if (isTeamSessionId(id)) {
       return this.directory.team(id)?.workspacePath;
     }
-    return this.options.manager.getSession(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
+    return this.externalSessions?.getLive(id)?.workspacePath ?? this.options.manager.getSession(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
   }
 
   private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
@@ -291,8 +307,12 @@ export class Conversations {
         if (this.stopping) {
           return;
         }
-        if (restore && !this.path(id) && !(await restore(id))) {
-          throw new Error('Original conversation unavailable');
+        if (restore && !this.path(id)) {
+          if (this.externalSessions?.has(id)) {
+            await this.externalSessions.reopen(id);
+          } else if (!(await restore(id))) {
+            throw new Error('Original conversation unavailable');
+          }
         }
         await this.wake(job);
       })
@@ -336,7 +356,7 @@ export class Conversations {
       return this.directory.recentPosts(id, 50).map((post) => ({ id: post.id, author: post.author.handle, message: post.message }));
     }
     const { manager } = this.options;
-    return manager.messageRecipient(id)?.recentConversation() ?? [];
+    return (this.externalSessions?.getLive(id) ?? manager.messageRecipient(id))?.recentConversation() ?? [];
   }
 
   private async audience(id: string, member: Member): Promise<ConversationDirectory> {
@@ -371,7 +391,7 @@ export class Conversations {
     const addressed = turns.findIndex((turn) => turn.id === source.id || turn.requestId === source.id);
     const through = addressed < 0 ? turns.length : addressed + 1;
     const latest = turns[through - 1]?.id;
-    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, manager.getSession(id)?.workspacePath);
+    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, isTeamSessionId(id) ? undefined : this.path(id));
     const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`);
     if (this.stopping || !reply.trim()) {
       return;
@@ -387,7 +407,7 @@ export class Conversations {
     const targets = this.targets(refreshed, member, reply);
     const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
     await manager.withSessionOperation(id, async () => {
-      const recipient = manager.messageRecipient(id);
+      const recipient = this.externalSessions?.getLive(id) ?? manager.messageRecipient(id);
       if (!recipient) {
         throw new Error('The conversation closed before the Agent replied');
       }

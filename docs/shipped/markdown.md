@@ -230,7 +230,7 @@ Keep each fence within 32,768 characters, 64 statements, 32 visible controls and
 
 Use `reply("Label", value)` for each answer line. Pass a control directly to include labels, groups and estimates. The first label titles the chip. Give each fence one optional `id`: a quoted string of up to 32 ASCII letters, digits, `_`, `.`, `:` or `-`, starting with a letter or digit. Keep the combined answer within 8,192 characters.
 
-**Reset** restores the controls. Pimote saves no click history. In a live session, **Add to reply** creates one chip above the composer, combining all the fence’s `reply` lines. The reader can inspect, edit, reorder or remove chips. Each chip is a snapshot: changing or resetting the controls leaves it alone. Adding again replaces that fence’s chip in place. Nothing reaches the agent until the reader sends or steers.
+**Reset** restores the controls. Pimote saves no click history. In a live conversation, **Add to reply** creates one chip above the composer, combining all the fence’s `reply` lines. The reader can inspect, edit, reorder or remove chips. Each chip is a snapshot: changing or resetting the controls leaves it alone. Adding again replaces that fence’s chip in place. Nothing reaches the agent until the reader sends or steers.
 
 Use a short first label and give each question a distinct ID, e.g. `reply("Mobile priority", choice, id: "mobile")`. On send, Pimote escapes the attributes and body and puts each answer before the reader’s own prose:
 

@@ -83,8 +83,11 @@
       recapEligible: recapDialog.isEligible(conversation?.sessionId ?? null),
     }),
   );
-  const { noSession, acceptsImages, canSend, canCancel, recallsQueue } = $derived(policy);
+  const { noSession, acceptsImages, canCancel, recallsQueue } = $derived(policy);
   const { supportsFileReferences, supportsNativeCommands, offersSlashSuggestions } = $derived(policy);
+  const durable = $derived(conversation?.durable);
+  const team = $derived(Boolean(conversation?.team));
+  const textOnly = $derived(team ? 'Team boards only accept text.' : 'Agents only accept text.');
   const recalledImages = $derived(conversation?.chatDraftImages ?? []);
   const draftImages = $derived(acceptsImages ? [...recalledImages, ...stagedImages] : []);
   const files = $derived(conversation?.draftFiles);
@@ -102,12 +105,26 @@
   const quoteBlocked = $derived(preparingDraft === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
   const hasContent = $derived(draftMessage.trim().length > 0 || attachmentCount > 0);
   const imageOnlySteer = $derived(!policy.acceptsImageOnly && !draftMessage.trim() && !files?.items.some((item) => !item.image));
+  const isBangCommand = $derived(!chips.length && policy.isBangCommand(inputText));
+  const argumentHint = $derived(policy.argumentHint(inputText));
+  const choices = $derived(
+    !activeChild && conversations.conversationId === activeSurfaceKey
+      ? mentionChoices(conversations, 'human', team).filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName)
+      : [],
+  );
+  const suggestions = $derived(choices.filter(({ scope }) => scope !== 'explicit'));
+  const members = $derived(choices.map(({ member }) => member));
+  const mentionEnabled = $derived(members.length > 0 && !isBangCommand && !inputText.trimStart().startsWith('/'));
+  const editor = $derived(projectReferences(inputText, mentionEnabled ? members : []));
+  const directed = $derived(
+    editor.mentions.length > 0 &&
+      !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicSessionId(member.id) === activeSurfaceKey)),
+  );
+  const deliveries = $derived(policy.deliveries(inputText, directed));
+  const canSend = $derived(directed ? policy.canPost : policy.canSend);
   const canSubmit = $derived(
     canSend && hasContent && !imageOnlySteer && !unsupportedImage && !commandWithAnswers && !commandWithFiles && !quoteBlocked && !files?.busy && !files?.tooLarge,
   );
-  const isBangCommand = $derived(!chips.length && policy.isBangCommand(inputText));
-  const deliveries = $derived(policy.deliveries(inputText));
-  const argumentHint = $derived(policy.argumentHint(inputText));
   let blockedReply = $state<{ sessionId: string; command: string }>();
   let chatFailure = $state<{ sessionId: string; message: string }>();
   let handoffState = $state<{
@@ -123,12 +140,12 @@
     const list: Array<{ path: string; name: string }> = [];
     const seen = new SvelteSet<string>();
     for (const ws of workspaceStore.workspaces) {
-      if (ws.archived || ws.missing || seen.has(ws.path)) continue;
+      if (ws.archived || ws.missing || ws.nature === 'agent' || connection.managerLabel(ws.path) || seen.has(ws.path)) continue;
       seen.add(ws.path);
       list.push({ path: ws.path, name: ws.name });
     }
     for (const session of sessionRegistry.activeSessions) {
-      if (!session.workspacePath || seen.has(session.workspacePath)) continue;
+      if (session.durable || !session.workspacePath || connection.managerLabel(session.workspacePath) || seen.has(session.workspacePath)) continue;
       seen.add(session.workspacePath);
       list.push({ path: session.workspacePath, name: session.workspaceName });
     }
@@ -144,7 +161,8 @@
   let fileRefPrefix: string | null = $state(null);
   const showAutocomplete = $derived.by(() => {
     if (!autocompleteVisible) return false;
-    if (autocompleteMode === 'sessions') return true;
+    if (autocompleteMode === 'sessions') return !durable;
+    if (autocompleteMode === 'mentions') return mentionEnabled;
     if (autocompleteMode === 'fileRefs') return supportsFileReferences;
     if (autocompleteMode === 'args') return supportsNativeCommands;
     return offersSlashSuggestions;
@@ -400,7 +418,7 @@
 
   function handleDragOver(e: DragEvent) {
     e.preventDefault();
-    if (canSend) dragOver = true;
+    if (canSend && !durable) dragOver = true;
   }
 
   function handleDragLeave(e: DragEvent) {
@@ -416,6 +434,7 @@
   }
 
   function updateAutocomplete() {
+    suggestMentions = false;
     if (!textareaEl) {
       autocompleteVisible = false;
       selectedCommand = null;
@@ -433,17 +452,18 @@
       selectedCommand = null;
       return;
     }
-    const at = supportsFileReferences ? extractFileRefPrefix(textBeforeCursor) : null;
-    if (at !== null) {
+    const at = extractFileRefPrefix(textBeforeCursor);
+    suggestMentions = mentionEnabled && !!at && at === mentionPrefix(textBeforeCursor);
+    if (at !== null && (supportsFileReferences || suggestMentions)) {
       autocompleteVisible = true;
-      autocompleteMode = durable ? 'mentions' : 'fileRefs';
+      autocompleteMode = supportsFileReferences ? 'fileRefs' : 'mentions';
       fileRefPrefix = at;
       selectedCommand = null;
       return;
     }
     fileRefPrefix = null;
 
-    if (!inputText.startsWith('/')) {
+    if (durable || !inputText.startsWith('/')) {
       autocompleteVisible = false;
       selectedCommand = null;
       return;
@@ -562,10 +582,10 @@
     const origin = conversation;
     if (!origin) return;
     const sessionId = origin.sessionId;
-    if (origin.durable && (attachmentCount || /^\/(new|recap|compact|tree|login|logout)(?:\s|$)/.test(draftText))) {
+    if (origin.durable && (attachmentCount || /^\/(new|recap|compact|tree|login|logout|handoff)(?:\s|$)/.test(draftText))) {
       chatFailure = {
         sessionId,
-        message: attachmentCount ? textOnly : team ? 'Session commands are not available on Team boards.' : 'Session commands are not available in Agent conversations.',
+        message: attachmentCount ? textOnly : team ? 'Slash commands are not available on Team boards.' : 'Slash commands are not available in Agent conversations.',
       };
       return;
     }
@@ -632,7 +652,7 @@
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
     const followUp = !activeChild && !isCommand && requestedDelivery !== 'nextTurn';
     const completion = followUp ? doneRevision(origin) : undefined;
-    const plan = policy.submission(text, requestedDelivery);
+    const plan = policy.submission(text, requestedDelivery, directed);
     const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
 
     function clearSubmittedComposer(preserveImages = false): void {
@@ -733,7 +753,7 @@
           }
           return;
         }
-        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not compact session.' };
+        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not compact conversation.' };
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, true);
       }
       return;
@@ -795,11 +815,11 @@
       };
       try {
         const imageRefs = isNativeSlashCommand ? [] : (checkedImages ?? (submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : []));
-        const response = await submit(imageRefs);
+        const response = await submit(imageRefs, origin.durable ? crypto.randomUUID() : undefined);
         if (!response.success) {
           dropPill();
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
-          console.error(`${isNativeSlashCommand ? 'Prompt' : 'Steer'} rejected:`, response.error);
+          chatFailure = { sessionId, message: response.error || 'Could not send message' };
         } else {
           const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
           if (!openedTree && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
@@ -807,7 +827,7 @@
       } catch (error) {
         dropPill();
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
-        console.error('Failed to send steer:', error);
+        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not steer' };
       }
       return;
     }
@@ -827,8 +847,7 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        if (!chatDelivery) chatFailure = { sessionId, message: response.error ?? 'Could not send message' };
-        console.error('Prompt rejected:', response.error);
+        chatFailure = { sessionId, message: response.error || 'Could not send message' };
       } else {
         const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
         if (!openedTree && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
@@ -836,8 +855,7 @@
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      if (!chatDelivery) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
-      console.error('Failed to send prompt:', error);
+      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
     }
   }
 
@@ -879,7 +897,7 @@
     }
   }
 
-  function handleAutocompleteSelect(item: { name: string; value?: string; label?: string; description?: string }) {
+  function handleAutocompleteSelect(item: { name: string; value?: string; mention?: MentionChoice }) {
     if (autocompleteMode === 'command') {
       // Replace only the command name portion, preserving any text after it
       const afterSlash = inputText.slice(1);
@@ -1125,7 +1143,7 @@
     if (e.key === 'Escape' && loginStore.state.flow !== 'idle') return;
     if (e.key === 'Enter' && e.isComposing) return;
     if (e.key === 'ArrowUp' && e.altKey) return;
-    if (policy.handlesDeliveryKeys && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
+    if ((directed || policy.handlesDeliveryKeys) && e.key === 'Enter' && !e.shiftKey && (e.altKey || e.ctrlKey || e.metaKey)) {
       e.preventDefault();
       if (!e.altKey && e.ctrlKey !== e.metaKey && deliveries[1]) void sendMessage(deliveries[1]);
       return;
@@ -1197,8 +1215,10 @@
   }
 
   const placeholder = $derived(policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }));
-  const textareaClass =
-    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pr-11 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
+  const textareaClass = $derived(
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55] ' +
+      (mentionEnabled ? 'max-md:pr-[5.25rem]' : 'max-md:pr-11'),
+  );
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -1304,7 +1324,7 @@
 
       {#if !isMobileViewport()}{@render attachedReplies()}{/if}
       {#if unsupportedImage}
-        <p class="text-destructive mb-1 text-xs" role="alert">This session doesn’t support image input. Remove the image before sending.</p>
+        <p class="text-destructive mb-1 text-xs" role="alert">This conversation doesn’t support image input. Remove the image before sending.</p>
       {:else if commandWithFiles}
         <p class="text-destructive mb-1 text-xs" role="alert">Remove attached files before running a command.</p>
       {:else if commandWithAnswers}
@@ -1312,7 +1332,7 @@
           Remove attached {chips.some((chip) => chip.diff || chip.passage) ? 'replies' : 'answers'} before running a command.
         </p>
       {:else if quotes.state === 'wrongSession'}
-        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other sessions before sending.</p>
+        <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other conversations before sending.</p>
       {:else if quotes.state === 'tooMany'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Include at most {MAX_DIFF_QUOTES} diff quotes per message.</p>
       {:else if quotes.state === 'failed'}
@@ -1446,7 +1466,7 @@
               {deliveries}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               {attachmentCount}
-              streaming={policy.streamingDelivery}
+              streaming={policy.streamingDelivery && !directed && !team}
               disabled={!canSubmit}
               onsubmit={(intent) => void sendMessage(intent)}
             />

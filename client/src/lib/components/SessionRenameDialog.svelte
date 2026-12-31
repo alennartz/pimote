@@ -52,8 +52,8 @@
 <Dialog.Root bind:open>
   <Dialog.Content showCloseButton={false}>
     <Dialog.Header>
-      <Dialog.Title>Rename session</Dialog.Title>
-      <Dialog.Description>Give this session a clearer name in the sidebar.</Dialog.Description>
+      <Dialog.Title>Rename conversation</Dialog.Title>
+      <Dialog.Description>Give this conversation a clearer name in the sidebar.</Dialog.Description>
     </Dialog.Header>
     <form
       class="space-y-4"

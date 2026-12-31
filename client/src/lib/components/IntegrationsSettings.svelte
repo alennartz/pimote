@@ -81,9 +81,9 @@
         <div>
           <h3 class="font-medium">Interactive subagents</h3>
           <p class="text-muted-foreground mt-1 text-[0.8rem]">
-            {#if subagents === 'available'}Provider available in an open session.
-            {:else if subagents === 'missing'}No provider detected in open sessions. Try the my-pi subagents extension.
-            {:else}Open a session and refresh to check for a provider.{/if}
+            {#if subagents === 'available'}Provider available in an open conversation.
+            {:else if subagents === 'missing'}No provider detected in open conversations. Try the my-pi subagents extension.
+            {:else}Open a conversation and refresh to check for a provider.{/if}
           </p>
         </div>
         {#if subagents !== 'available'}
@@ -93,7 +93,7 @@
             disabled={!canAsk}
             onclick={() =>
               askManager(
-                'Check for an interactive subagents provider for Pimote. If missing, install and enable the subagents extension from my-pi (https://github.com/alennartz/my-pi). Verify it works in a new session.',
+                'Check for an interactive subagents provider for Pimote. If missing, install and enable the subagents extension from my-pi (https://github.com/alennartz/my-pi). Verify it works in a new conversation.',
               )}
           >
             Install via Manager

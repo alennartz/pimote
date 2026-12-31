@@ -7,7 +7,7 @@ import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-ag
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
 import { HARNESS_DEFAULT_MODEL_ID } from '../../shared/dist/index.js';
-import type { GetTreeResponseData, HarnessSwitchDetails, PimoteAgentMessage, PimoteEvent, SessionState, SwitchHarnessResponseData } from '../../shared/dist/index.js';
+import type { GetTreeResponseData, HarnessSwitchDetails, PimoteAgentMessage, PimoteEvent, ConversationState, SwitchHarnessResponseData } from '../../shared/dist/index.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import type { PimoteConfig } from './config.js';
 import { generateCompactionCheckpoint, generateHandoffBrief } from './conversation-distill.js';
@@ -15,13 +15,14 @@ import { buildConversationTree, fromExternalSessionRecord, getBranchEntries, get
 import type { ConversationRecord, ConversationSessionBinding, ConversationStore, ConversationTreeEntry } from './conversation-store.js';
 import type { ExternalSessionRecord } from './external-session-storage.js';
 import type { ExternalSessions } from './external-sessions.js';
+import { hasStagedWork } from './external-staged-context.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
 import { matchesSessionFile } from './session-file.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
 import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
 import { dispatchPrompt } from './session-surface.js';
 import type { SessionRecords } from './session-records.js';
-import { projectChatEntries } from './session-chat-posts.js';
+import { projectChatEntries, projectDirectedPosts } from './session-chat-posts.js';
 
 export interface CreationTarget {
   harnessId: string;
@@ -71,7 +72,7 @@ interface HandoffSource {
 }
 
 export interface ConversationOrchestratorOptions {
-  sessionManager: Pick<PimoteSessionManager, 'getSession' | 'openSession' | 'closeSession' | 'withSessionOperation' | 'getModelRuntime' | 'applySessionReset'>;
+  sessionManager: Pick<PimoteSessionManager, 'getSession' | 'openSession' | 'closeSession' | 'withSessionOperation' | 'getModelRuntime' | 'applySessionReset' | 'guestBusy'>;
   externalSessions?: ExternalSessions;
   conversationStore: ConversationStore;
   sessionRecords: Pick<SessionRecords, 'resolveSessionPath'>;
@@ -109,7 +110,7 @@ function assertPiSlotIdle(slot: ManagedSlot, action: string): void {
   }
 }
 
-function mapPiModel(model: Model<Api> | undefined): SessionState['model'] {
+function mapPiModel(model: Model<Api> | undefined): ConversationState['model'] {
   if (!model) {
     return null;
   }
@@ -120,11 +121,12 @@ function mapPiEntriesToMessages(entries: ReadonlyArray<SessionEntry>): Array<Pim
   return mapContextEntries(projectChatEntries(entries, entries));
 }
 
-function convertNewPiEntries(sessionId: string, entries: ReadonlyArray<SessionEntry>, existingByBackendId: ReadonlyMap<string, string>, fallbackParentId: string | null) {
+function convertNewPiEntries(sessionId: string, rawEntries: ReadonlyArray<SessionEntry>, existingByBackendId: ReadonlyMap<string, string>, fallbackParentId: string | null) {
   const rawById = new Map<string, SessionEntry>();
-  for (const entry of entries) {
+  for (const entry of rawEntries) {
     rawById.set(entry.id, entry);
   }
+  const entries = [...projectDirectedPosts(rawEntries)];
 
   const mappedIdByRawId = new Map<string, string>(existingByBackendId);
   const appended: Array<ConversationTreeEntry> = [];
@@ -307,7 +309,7 @@ export class ConversationOrchestrator {
   }
 
   async withTransition<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
-    if (this.transitions.has(sessionId) || this.admissions.has(sessionId)) {
+    if (this.transitions.has(sessionId) || this.admissions.has(sessionId) || this.options.sessionManager.guestBusy?.(sessionId)) {
       throw new Error('Wait for the session to become idle before switching.');
     }
     this.transitions.add(sessionId);
@@ -613,7 +615,7 @@ export class ConversationOrchestrator {
         if (savedExternalRecord?.archived) {
           throw new Error('session_archived');
         }
-        if (liveExternalSlot?.isBusy || savedExternalRecord?.stagedContext?.length) {
+        if (liveExternalSlot?.isBusy || hasStagedWork(savedExternalRecord)) {
           throw new Error('Wait for the session to become idle before switching harnesses.');
         }
         const record = savedExternalRecord;
@@ -742,7 +744,7 @@ export class ConversationOrchestrator {
         const nextSessionNumber = record.sessions.length + 1;
         const nextSessionBindingId = `session-${nextSessionNumber}`;
 
-        let resolvedModel: SessionState['model'] = null;
+        let resolvedModel: ConversationState['model'] = null;
         let newBackendRef = '';
         let switchEntryId: string = randomUUID();
         let switchBackendEntryId: string | undefined;
@@ -912,7 +914,7 @@ export class ConversationOrchestrator {
     provider?: string;
     modelId?: string;
     name?: string;
-  }): Promise<SessionState['model']> {
+  }): Promise<ConversationState['model']> {
     const { sessionId, workspacePath, fromHarnessId, toHarnessId, provider, modelId, name } = params;
     const externalSessions = this.options.externalSessions;
 
@@ -1189,7 +1191,7 @@ export class ConversationOrchestrator {
         assertPiSlotIdle(livePiSlot, 'navigating the tree');
       }
       const liveExternalSlot = this.options.externalSessions?.getLive(sessionId);
-      if (liveExternalSlot?.isBusy || this.options.externalSessions?.getRecord(sessionId)?.stagedContext?.length) {
+      if (liveExternalSlot?.isBusy || hasStagedWork(this.options.externalSessions?.getRecord(sessionId))) {
         throw new Error('Wait for the session to become idle before navigating the tree.');
       }
 

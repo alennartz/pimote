@@ -161,7 +161,7 @@ internal data class SessionAlert(
                         else -> question
                     }
                 }
-                else -> data.text("lastAgentMessage") ?: first?.let { "Session idle: $it" } ?: "Session has finished working"
+                else -> data.text("lastAgentMessage") ?: first?.let { "Conversation idle: $it" } ?: "Conversation has finished working"
             }
             return SessionAlert(key, path, workspace, title, body, sentAt, expiresAt)
         }
@@ -172,7 +172,7 @@ internal data class AlertCard(val serverId: String, val label: String, val membe
     val latest get() = members.first()
     val summary get() = members.size > 1
     val expiresAt get() = members.minOf { it.expiresAt }
-    val title get() = if (summary) "${latest.workspace} — ${members.size} sessions updated" else latest.title
+    val title get() = if (summary) "${latest.workspace} — ${members.size} conversations updated" else latest.title
     val body: String get() {
         if (!summary) return latest.body
         val names = members.take(3).joinToString("\n") { it.title }

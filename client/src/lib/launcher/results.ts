@@ -1,5 +1,7 @@
 import type { AppInfo, LauncherSessionHit, WorkspaceInfo } from '@pimote/shared';
 import { getHarnessLabel } from '../session-harness.js';
+import { matches, subtitle } from '../agents/directory.js';
+import type { DirectoryEntry } from '../agents/directory.js';
 import type { LauncherCommand, LauncherSnapshot } from './contracts.js';
 import type { LauncherMode } from './rotation-launcher.js';
 
@@ -31,7 +33,7 @@ export type LauncherHit =
       ));
 
 function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<WorkspaceHit> {
-  const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
+  const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New conversation' : 'Workspaces · New conversation';
   const destinations = new Map<string, WorkspaceHit>();
   for (const workspace of snapshot.workspaces) {
     if (workspace.nature === 'agent') {
@@ -134,7 +136,7 @@ export function launcherResults(
       kind: 'session',
       session,
       key: `session:${session.sessionId}`,
-      heading: snapshot.includeArchived ? 'Sessions' : 'Sessions · Resume',
+      heading: snapshot.includeArchived ? 'Conversations' : 'Conversations · Resume',
       hint: session.phase && phases[session.phase],
       title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
       detail: session.taskArchived ? `${detail} · Archived task · Show in Workspaces` : session.archived ? `${detail} · Archived · Unarchive & resume` : detail,

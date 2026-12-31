@@ -31,8 +31,8 @@
   const actions = $derived(
     [
       { kind: 'abort', label: 'Abort', icon: OctagonX, run: onabort },
-      { kind: 'lock', label: locked ? 'Unlock session' : 'Lock session', icon: locked ? Lock : LockOpen, run: onlock, pressed: locked },
-      { kind: 'park', label: parked ? 'Unpark session' : parkLabel, icon: Clock, run: onpark, pressed: parked },
+      { kind: 'lock', label: locked ? 'Unlock conversation' : 'Lock conversation', icon: locked ? Lock : LockOpen, run: onlock, pressed: locked },
+      { kind: 'park', label: parked ? 'Unpark conversation' : parkLabel, icon: Clock, run: onpark, pressed: parked },
       ...(hold ? [{ kind: 'hold', ...hold }] : []),
     ].filter((action) => action.run),
   );

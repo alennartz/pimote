@@ -95,7 +95,7 @@ afterEach(async () => {
 describe('task setup', () => {
   it('stacks on a sibling, keeps a shared override visible when collapsed and starts in the created checkout', async () => {
     await render();
-    expect(button(/^Create & start session/)?.disabled).toBe(true);
+    expect(button(/^Create & start conversation/)?.disabled).toBe(true);
     await type('input[name=name]', ' Polish ');
     await type('textarea[name=goal]', '   \n ');
     await press(/^Start from: Default branches/);
@@ -114,12 +114,12 @@ describe('task setup', () => {
     expect(document.body.textContent).toContain('Override');
     const disclosure = document.querySelector('details')!;
     expect(disclosure.open).toBe(false);
-    expect(disclosure.querySelector('summary')?.textContent).toBe('2 sessions');
+    expect(disclosure.querySelector('summary')?.textContent).toBe('2 conversations');
     disclosure.querySelector('summary')!.click();
     expect(disclosure.open).toBe(true);
     expect(disclosure.textContent).toContain('Release notes');
     expect(disclosure.textContent).toContain('API changes');
-    await press(/^Create & start session/);
+    await press(/^Create & start conversation/);
     expect(taskWorkspace).toHaveBeenCalledWith({ op: 'create', primary, name: 'Polish', basedOn: base.id, overrides: [{ name: 'API', mode: 'shared' }] });
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(openNewSession).toHaveBeenCalledWith(created.path);
@@ -154,12 +154,12 @@ describe('task setup', () => {
     expect(taskWorkspace).toHaveBeenCalledWith(expect.objectContaining({ op: 'index', primary, tab: 'active' }));
     expect(document.querySelector('[role=alert]')?.textContent).toContain('no longer available');
     await type('input[name=name]', 'Polish');
-    expect(button(/^Create & start session/)?.disabled).toBe(true);
+    expect(button(/^Create & start conversation/)?.disabled).toBe(true);
     await press(/^Start from:/);
     expect(button(/^Stack on Polish/)).toBeUndefined();
     await press(/^Stack on Search filters/);
     expect(taskWorkspace).toHaveBeenCalledWith({ op: 'choices', primary, basedOn: base.id });
-    expect(button(/^Create & start session/)?.disabled).toBe(false);
+    expect(button(/^Create & start conversation/)?.disabled).toBe(false);
   });
 
   it('dismisses just the open picker before returning to the launcher on Escape', async () => {
@@ -180,21 +180,21 @@ describe('task setup', () => {
     const goal = 'Improve keyboard navigation.\nKeep mobile shortcuts working.';
     await type('textarea[name=goal]', `  ${goal}  `);
     vi.mocked(taskWorkspace).mockRejectedValueOnce(new Error('Branch no longer exists'));
-    await press(/^Create & start session/);
+    await press(/^Create & start conversation/);
     expect(document.querySelector('[role=alert]')?.textContent).toBe('Branch no longer exists');
     vi.mocked(openNewSession)
       .mockResolvedValueOnce({ id: '', success: false, error: 'session_open_cancelled' })
       .mockResolvedValueOnce({ id: '', success: false, error: 'Session limit reached' });
-    await press(/^Create & start session/);
+    await press(/^Create & start conversation/);
     expect(taskWorkspace).toHaveBeenLastCalledWith({ op: 'create', primary, name: 'Polish', goal, overrides: [] });
     await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toMatch(/cancelled/i));
     expect(document.body.textContent).toContain(created.name);
-    expect(button(/^Create & start session/)).toBeUndefined();
+    expect(button(/^Create & start conversation/)).toBeUndefined();
     vi.mocked(taskWorkspace).mockClear();
-    await press(/^Retry session/);
+    await press(/^Retry conversation/);
     await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toBe('Session limit reached'));
     expect(onClose).not.toHaveBeenCalled();
-    await press(/^Retry session/);
+    await press(/^Retry conversation/);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(taskWorkspace).not.toHaveBeenCalled();
     expect(openNewSession).toHaveBeenCalledTimes(3);

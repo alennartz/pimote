@@ -697,6 +697,48 @@ describe('external sessions', () => {
     ).toEqual(['Mira note', 'Ivo note', '/compact', 'Use the notes', 'Ordinary reply']);
   });
 
+  it('keeps a guest wake during a running turn as a single attributed next turn', async () => {
+    const first = Promise.withResolvers<void>();
+    const prompts: Array<{ text: string; context?: ReadonlyArray<ExternalPromptContext> }> = [];
+    const service = await load(
+      harness(async () =>
+        session({
+          acceptsPromptContext: true,
+          prompt: async (text, _images, context) => {
+            prompts.push({ text, context });
+            if (prompts.length === 1) {
+              await first.promise;
+            }
+            return 'completed';
+          },
+        }),
+      ),
+    );
+    const slot = await service.create(folder, harnessId);
+    const { observer } = collect(slot);
+    const guest = { kind: 'agent' as const, id: 'review', handle: 'reviewer', name: 'Reviewer' };
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'First task.' });
+    await slot.appendContext('Check the contrast.', guest, 'context', false);
+    await slot.appendContext('@coding adjust it.', guest, 'wake', true);
+    await slot.appendContext('@coding adjust it.', guest, 'wake', true);
+    expect(prompts).toHaveLength(1);
+    first.resolve();
+    await settled;
+    const finished = expectEvent(slot, 'agent_settled');
+    await slot.runKickoff(observer);
+    await finished;
+    expect(prompts[1].text).toContain('From @reviewer:');
+    expect(prompts[1].context).toMatchObject([{ username: 'reviewer', text: 'Check the contrast.' }]);
+    expect(
+      slot
+        .messages()
+        .filter((row) => row.author)
+        .map((row) => row.submissionId),
+    ).toEqual(['context', 'wake']);
+    expect(service.getRecord(slot.id)?.stagedContext).toBeUndefined();
+  });
+
   it('shares an attributed kickoff, keeps it held on reopen, and starts one turn without echoing the posted messages', async () => {
     const calls: Array<{ text: string; context: ReadonlyArray<ExternalPromptContext> | undefined }> = [];
     const adapter = harness(async ({ emit }) =>
@@ -1767,6 +1809,8 @@ describe('external sessions', () => {
     await slot.submitChat({ text: 'Thanks!', archiveAfterReplyRevision: doneFact!.revision }, alice, 'Alice');
     await replySettled;
     expect(archivedReplies).toEqual([{ by: 'Alice', id: slot.id, cwd: folder }]);
+    await service.shutdown();
+    await facts.flush();
   });
 
   it('advertises promptWhileRunning only when steer exists, steers mid-turn in chronological order, and preserves follow-ups', async () => {
@@ -1915,6 +1959,7 @@ describe('external sessions', () => {
     const beforeClose = transcript(slot);
     expect(beforeClose?.filter((m) => m.content[0]?.text === 'Actually fix the typo too')).toHaveLength(1);
     await service.shutdown();
+    await facts.flush();
     const reopened = await (await load(adapter)).reopen(slot.id);
     expect(transcript(reopened)).toEqual(beforeClose);
   });

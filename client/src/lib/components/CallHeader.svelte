@@ -41,13 +41,13 @@
   let durationText = $derived(formatCallDuration(elapsedMs));
 
   let workspaceLabel = $derived.by(() => {
-    if (!workspacePath) return 'session';
+    if (!workspacePath) return 'conversation';
     const trimmed = workspacePath.replace(/\/+$/, '');
     const idx = trimmed.lastIndexOf('/');
-    return idx >= 0 ? trimmed.slice(idx + 1) : trimmed || 'session';
+    return idx >= 0 ? trimmed.slice(idx + 1) : trimmed || 'conversation';
   });
 
-  let sessionLabel = $derived(sessionDisplayName ?? 'Session');
+  let sessionLabel = $derived(sessionDisplayName ?? 'Conversation');
 </script>
 
 <div class="flex flex-col gap-2 px-4 pt-6 pb-3">

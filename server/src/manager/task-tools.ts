@@ -67,11 +67,13 @@ const override = union([
   }),
 ]);
 const searchParameters = toolObject({
-  query: opt(str({ description: 'Case-insensitive substring of task or primary name, session title or first message, or path if it contains a slash; default no filter.' })),
+  query: opt(str({ description: 'Case-insensitive substring of task or primary name, Conversation title or first message, or path if it contains a slash; default no filter.' })),
   primary: opt(str({ description: 'Exact primary path, default all eligible primaries.' })),
   tab: opt(oneOf(['active', 'ready', 'archived', 'all'], { description: 'Task state filter, default all; active includes ready.' })),
   includeArchived: opt(
-    bool({ description: 'Include archived primaries, archived sessions and archived tasks under all, default false; archived tasks always include their archived sessions.' }),
+    bool({
+      description: 'Include archived primaries, archived Conversations and archived tasks under all, default false; archived tasks always include their archived Conversations.',
+    }),
   ),
   offset: opt(int({ minimum: 0, description: 'Zero-based result offset, default 0.' })),
   limit: opt(int({ minimum: 1, maximum: 200, description: 'Maximum tasks per page, default 25.' })),
@@ -118,9 +120,9 @@ export function registerManagerTaskTools(
       name: 'pimote_search_tasks',
       label: 'Search task workspaces',
       exposure: 'direct',
-      promptSnippet: 'Find tasks across primary workspaces by name, state or conversation.',
+      promptSnippet: 'Find tasks across primary workspaces by name, state or Conversation.',
       description:
-        'Returns rows ranked by match then recent activity, with open users and matching sessions. Counts precede tab selection, total follows it, and truncated indicates another page at nextOffset. Oversized pages include a JSONL spill or warning.',
+        'Returns rows ranked by match then recent activity, with open users and matching Conversations. Counts precede tab selection, total follows it, and truncated indicates another page at nextOffset. Oversized pages include a JSONL spill or warning.',
       parameters: searchParameters,
       prepareArguments: omitBlank('tab', 'primary', 'query'),
       annotations: { readOnlyHint: true },
@@ -170,10 +172,10 @@ export function registerManagerTaskTools(
     name: 'pimote_find_tasks',
     label: 'Find task workspaces',
     exposure: 'direct',
-    promptSnippet: 'List tasks and their conversations under one primary workspace.',
-    promptGuidelines: ['For a new conversation in an existing task, get its path from pimote_find_tasks and use pimote_start_session.'],
+    promptSnippet: 'List tasks and their Conversations under one primary workspace.',
+    promptGuidelines: ['For a new Conversation in an existing task, get its path from pimote_find_tasks and use pimote_start_session.'],
     description:
-      'Returns tasks with goals, checkout revisions, state and sessions, newest task first, with a JSONL spill or warning for oversized lists. Archived tasks retain their session history but cannot be opened until restored.',
+      'Returns tasks with goals, checkout revisions, state and Conversations, newest task first, with a JSONL spill or warning for oversized lists. Archived tasks retain their Conversation history but cannot be opened until restored.',
     parameters: toolObject({ primary, taskId: opt(str({ description: 'Exact task ID, default all tasks under the primary.' })) }),
     annotations: { readOnlyHint: true },
     outputSchema: obj({ tasks: arr(obj({ ...taskFields, sessions: arr(obj(sessionFields)) })) }),
@@ -204,13 +206,13 @@ export function registerManagerTaskTools(
     name: 'pimote_task_transcript',
     label: 'Preview task transcript',
     exposure: 'direct',
-    promptSnippet: 'Read a task conversation without opening or restoring it.',
-    promptGuidelines: ['For task and session IDs to use with pimote_task_transcript, check pimote_find_tasks.'],
+    promptSnippet: 'Read a task Conversation without opening or restoring it.',
+    promptGuidelines: ['For task and Conversation IDs to use with pimote_task_transcript, check pimote_find_tasks.'],
     description:
       'Returns transcript with user and assistant text in branch order after verifying task membership. Oversized previews include a JSONL spill or warning; the reader rejects files over 64 MiB or 100,000 lines and transcripts over 8 MiB of text.',
     parameters: toolObject({
       taskId: str({ minLength: 1, description: 'Task ID, including archived tasks.' }),
-      sessionId: str({ minLength: 1, description: 'ID of a session belonging to the task.' }),
+      sessionId: str({ minLength: 1, description: 'ID of a Conversation belonging to the task.' }),
     }),
     annotations: { readOnlyHint: true },
     outputSchema: obj({ transcript: arr(obj({ role: oneOf(['user', 'assistant']), text: str() })) }),
@@ -244,7 +246,7 @@ export function registerManagerTaskTools(
     annotations: { destructiveHint: false },
     exposure: 'direct',
     executionMode: 'sequential',
-    promptSnippet: 'Create a separate task workspace and start a fresh conversation.',
+    promptSnippet: 'Create a separate task workspace and start a fresh Conversation.',
     promptGuidelines: ['Before choosing overrides in pimote_create_task, inspect pimote_task_choices.'],
     description:
       'Creates detached checkouts without copying dirty edits. Returns task, sessionId and firstMessageSent; if opening fails the task remains available and the result includes task and error.',
@@ -252,7 +254,7 @@ export function registerManagerTaskTools(
       primary,
       basedOn,
       name: str({ minLength: 1, maxLength: 160, description: 'Display name for the task.' }),
-      goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all sessions in the task, default no goal.' })),
+      goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all Conversations in the task, default no goal.' })),
       overrides: opt(arr(override, { description: 'One choice per changed checkout; code is isolated by default, hub members may be shared, and Agents are always shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
       harnessId: opt(str({ description: 'Registered harness ID from pimote_find_sessions. Omit or leave blank to use the Pimote default model and effort.' })),

@@ -160,8 +160,8 @@ describe('creating a session from the launcher', () => {
     const options = [...document.querySelectorAll('[role="option"]')];
     const destinations = [option(primary.path), ...extra.map((row) => option(row.path)), option(task.name)];
     expect(options.slice(0, destinations.length + 1)).toEqual([...destinations, option(session.name)]);
-    expect(option(task.name)?.textContent).not.toContain('2 sessions');
-    button('@ sessions')!.click();
+    expect(option(task.name)?.textContent).not.toContain('2 conversations');
+    button('@ conversations')!.click();
     await vi.waitFor(() => expect(selected()).toContain(session.name));
     expect(option(primary.path)).toBeUndefined();
     button('# workspaces')!.click();
@@ -252,14 +252,14 @@ describe('creating a session from the launcher', () => {
     const retired = { ...primary, path: '/repos/retired', name: 'Retired', archived: true };
     const send = await launch({ workspaces: [primary, emptyRepo, retired] });
     await query('> primary');
-    option('New session in primary')!.click();
+    option('New conversation in primary')!.click();
     await vi.waitFor(() => expect(option('Empty repo')).toBeDefined());
     expect(option(task.name)).toBeUndefined();
     expect(option(session.name)).toBeUndefined();
     await key('Escape');
     expect((document.activeElement as HTMLInputElement).value).toBe('> primary');
     await key('Escape');
-    await vi.waitFor(() => expect(option('New session in primary')).toBeUndefined());
+    await vi.waitFor(() => expect(option('New conversation in primary')).toBeUndefined());
     openRotationLauncher();
     await vi.waitFor(() => expect(option(task.name)).toBeDefined());
     expect(option('Empty repo')).toBeDefined();
@@ -371,9 +371,9 @@ describe('creating a session from the launcher', () => {
     sessionRegistry.addSession(session.sessionId, task.path, task.name, { harnessId });
     sessionRegistry.switchTo(session.sessionId);
     const send = await launch();
-    expect(option('New session in Offline drafts')).toBeDefined();
+    expect(option('New conversation in Offline drafts')).toBeDefined();
     expect(option('New task in Pimote')).toBeDefined();
-    expect(option('New session in Pimote (primary)')).toBeDefined();
+    expect(option('New conversation in Pimote (primary)')).toBeDefined();
     option('Stack task on Offline drafts')!.click();
     await vi.waitFor(() => expect(button('Start from: Stack on Offline drafts')).toBeDefined());
     const name = [...document.querySelectorAll('label')].find((label) => label.textContent === 'Task name')?.control;
@@ -383,7 +383,7 @@ describe('creating a session from the launcher', () => {
     name.value = 'Export presets';
     name.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    button('Create & start session')!.click();
+    button('Create & start conversation')!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created' }));
     expect(send).toHaveBeenCalledWith({
       type: 'task_workspace',

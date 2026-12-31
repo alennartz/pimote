@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
-import type { SessionMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
+import type { ConversationMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
 import MobileUsageChip from './MobileUsageChip.svelte';
 import ComposerUsage from './ComposerUsage.svelte';
 import StatusBar from './StatusBar.svelte';
@@ -90,11 +90,11 @@ function addChildUsage(): void {
   });
 }
 
-function metaUpdate(sessionId: string, cursor: number, meta: SessionMeta): SessionMetaUpdatedEvent {
+function metaUpdate(sessionId: string, cursor: number, meta: ConversationMeta): SessionMetaUpdatedEvent {
   return { type: 'session_meta_updated', sessionId, cursor, timestamp: '2026-08-20T12:00:00Z', meta };
 }
 
-function updateChildMeta(viewCursor: number, meta: SessionMeta): void {
+function updateChildMeta(viewCursor: number, meta: ConversationMeta): void {
   sessionRegistry.handleEvent({
     type: 'subagent_view_event',
     sessionId: 'root',
@@ -162,7 +162,7 @@ it.each([MobileUsageChip, StatusBar])('uses the existing usage disclosure for re
 
   const dialog = document.querySelector('[role="dialog"]');
   const tokenCount = (category: string) => [...(dialog?.querySelectorAll('dt') ?? [])].find((label) => label.textContent === category)?.nextElementSibling?.textContent;
-  expect(dialog?.textContent).toContain('Session token usage');
+  expect(dialog?.textContent).toContain('Conversation token usage');
   expect(dialog?.textContent).not.toMatch(/Cost|[$¢]/);
   expect(tokenCount('Input')).toBe('60 tok');
   expect(tokenCount('Output')).toBe('15 tok');
@@ -196,7 +196,7 @@ describe('mobile usage chip', () => {
 
     await openChip(target);
     let dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Session cost');
+    expect(dialog?.textContent).toContain('Conversation cost');
     expect(dialog?.textContent).toContain('100 tok');
     expect(dialog?.textContent).toContain('$1.23');
     expect(button.getAttribute('aria-expanded')).toBe('true');
@@ -205,7 +205,7 @@ describe('mobile usage chip', () => {
     await tick();
     await openChip(target);
     dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-    expect(dialog?.textContent).toContain('Session cost');
+    expect(dialog?.textContent).toContain('Conversation cost');
 
     sessionRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage: { percent: 73, contextWindow: 200_000 }, lifetimeCostUsd: 2.5, usageBreakdown }));
     await tick();
@@ -292,10 +292,10 @@ describe('desktop status bar usage', () => {
     try {
       sessionRegistry.viewed!.lifetimeCostUsd = 12.84;
       const target = await renderUsage(StatusBar);
-      expect(target.querySelector('[title="Total session cost"]')?.getAttribute('data-band')).toBe('high');
+      expect(target.querySelector('[title="Total conversation cost"]')?.getAttribute('data-band')).toBe('high');
       rotation.snapshot = { ...original, costBands: [10, 20, 50, 100] };
       await tick();
-      expect(target.querySelector('[title="Total session cost"]')?.getAttribute('data-band')).toBe('typical');
+      expect(target.querySelector('[title="Total conversation cost"]')?.getAttribute('data-band')).toBe('typical');
     } finally {
       rotation.snapshot = original;
     }
@@ -305,7 +305,7 @@ describe('desktop status bar usage', () => {
     const target = await renderUsage(StatusBar);
     sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: null, lifetimeCostUsd: 2 }));
     await tick();
-    expect(target.querySelector('button[aria-label^="Session: $2.00"]')).not.toBeNull();
+    expect(target.querySelector('button[aria-label^="Conversation: $2.00"]')).not.toBeNull();
 
     addChildUsage();
     openChild();

@@ -5,6 +5,7 @@ import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
+import { isTeamSessionId } from '@pimote/shared';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
 import { getHarnessLabel } from '#lib/session-harness.js';
 import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
@@ -62,7 +63,7 @@ export async function compactSession(session: PerSessionState, customInstruction
   try {
     const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'compact', customInstructions });
     if (!response.success) {
-      throw new Error(response.error ?? 'Could not compact session.');
+      throw new Error(response.error ?? 'Could not compact conversation.');
     }
   } catch (error) {
     const current = sessionRegistry.getSessionState(sessionId);
@@ -102,10 +103,10 @@ export function archiveChoices(row: RotationRow, session: PerSessionState): Entr
   if (needsAbort(row, session)) {
     return [{ label: 'Abort and archive', action: { ...base, scope: 'session', abort: true } }];
   }
-  const choices: Entry['archives'] = [{ label: 'Archive session', action: { ...base, scope: 'session' } }];
+  const choices: Entry['archives'] = [{ label: 'Archive conversation', action: { ...base, scope: 'session' } }];
   if (row.phase === 'done' && task?.allDone) {
     choices.push({
-      label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`,
+      label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} conversations)`,
       action: { ...base, scope: 'task' },
       menuOnly: task.taskGoalComplete === false,
     });
@@ -140,15 +141,15 @@ export function rotationView() {
       const taskIds = 'taskIds' in park ? park.taskIds : [];
       const names = sessionIds.map((sessionId) => {
         const target = sessions.get(sessionId);
-        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${shortSessionId(sessionId)}`;
+        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed conversation ${shortSessionId(sessionId)}`;
       });
       subtitle = `Until archived: ${[...names, ...taskIds.map((taskId) => taskNames.get(taskId))].filter(Boolean).join(', ')}`;
     }
     const entry: Entry = {
       id,
       session,
-      name: row?.followUp ?? getSessionDisplayName(session) ?? workspace,
-      subtitle: `${subtitle} · ${getHarnessLabel(session)}`,
+      name: row?.followUp ?? teamName ?? row?.teamName ?? getSessionDisplayName(session) ?? (team ? 'Team' : workspace),
+      subtitle: team || session.durable || row?.durable ? subtitle : `${subtitle} · ${getHarnessLabel(session)}`,
       row,
       archives: row && !pending.has(id) ? archiveChoices(row, session) : [],
     };

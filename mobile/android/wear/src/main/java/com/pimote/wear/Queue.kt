@@ -65,9 +65,9 @@ private class Rotation(
             } catch (_: StaleDecision) {
                 return unavailable()
             } catch (_: CommandRejected) {
-                if (requested != null) return unavailable("Can’t open this session")
+                if (requested != null) return unavailable("Can’t open this conversation")
                 Item(Decision(row.id, row.revision), row.workspace, null, row.done,
-                    "Couldn’t open this session. Check your phone.", canReply = false, canPark = false)
+                    "Couldn’t open this conversation. Check your phone.", canReply = false, canPark = false)
             }
         }
         if (requested != null && loaded != null && !loaded.canReply && loaded.options.isEmpty()) {
@@ -113,7 +113,7 @@ private class Rotation(
                         }
                     }
                 } catch (_: StaleDecision) {
-                    refresh("This session changed. Check again.")
+                    refresh("This conversation changed. Check again.")
                 } catch (_: CommandRejected) {
                     refresh("Not accepted. Check Pimote on your phone.")
                 }

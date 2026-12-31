@@ -1,4 +1,5 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
+import { ExternalSessions } from './external-sessions.js';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
 import { AgentActivity } from './agents/activity.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
@@ -591,6 +592,7 @@ function createTestHandler(
     taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
     rotation?: WsServerDependencies['rotation'];
     conversations?: Conversations;
+    externalSessions?: ExternalSessions;
     userProfiles?: UserProfiles;
     user?: string;
   },
@@ -625,6 +627,12 @@ function createTestHandler(
     { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation, conversations: opts?.conversations },
     opts?.userProfiles,
     opts?.user,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    opts?.externalSessions,
   );
 
   clientRegistry.set(clientId, handler);
@@ -783,8 +791,8 @@ describe('task workspace transport', () => {
   });
 });
 
-describe('persistent Team conversation transport', () => {
-  it('shares authored history and live posts without a session runtime, and only detaches the leaving member', async ({ onTestFinished }) => {
+describe('persistent conversation transport', () => {
+  async function setup() {
     const stateDir = mkdtempSync(join(tmpdir(), 'pimote-board-'));
     const managerRoot = join(stateDir, 'manager');
     const manager = await PimoteSessionManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
@@ -797,6 +805,42 @@ describe('persistent Team conversation transport', () => {
     const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
     const rotation = { mention: vi.fn(), messageSent: vi.fn() };
     const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed: vi.fn(), error: vi.fn() });
+    return { stateDir, directory, userProfiles, rotation, conversations };
+  }
+
+  it('publishes passive mentions without prompting an external harness and wakes it when addressed', async () => {
+    const { stateDir, conversations, rotation } = await setup();
+    const prompt = vi.fn(async () => 'Ready.');
+    const externalSessions = await ExternalSessions.load({
+      directory: join(stateDir, 'external'),
+      conversations,
+      harnesses: () => [{ id: 'fixture', label: 'Fixture', open: async () => ({ externalId: 'example', prompt, cancel: async () => {}, dispose: async () => {} }) }],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    onTestFinished(() => externalSessions.shutdown());
+    const { id: sessionId } = await externalSessions.create(stateDir, 'fixture');
+    const { handler, sent } = createTestHandler('alice', { conversations, externalSessions, user: 'alice' });
+    const send = async (id: string, command: Record<string, unknown>) => {
+      await handler.handleMessage(JSON.stringify({ id, sessionId, ...command }));
+      return findResponse(sent, id);
+    };
+    expect(await send('open', { type: 'open_session' })).toMatchObject({ success: true });
+    const post = { type: 'submit_chat_message', delivery: 'steer', message: '@bob Please review.' };
+    expect(await send('invalid', { ...post, archiveAfterReplyRevision: 'done' })).toMatchObject({ success: false });
+    expect(await send('image', { ...post, message: '@manager Please review.', images: ['image'] })).toMatchObject({ success: false, error: expect.stringMatching(/Guest Agents/) });
+    expect(rotation.mention).not.toHaveBeenCalled();
+    expect(await send('post', post)).toMatchObject({ success: true });
+    expect(rotation.mention).toHaveBeenCalledWith('bob', sessionId, stateDir);
+    expect(await send('history', { type: 'get_messages' })).toMatchObject({
+      data: { messages: [{ author: { kind: 'human', id: 'alice' }, content: [{ text: post.message }] }] },
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(await send('wake', { type: 'prompt', message: '@coding Prepare the patch.' })).toMatchObject({ success: true });
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+  });
+
+  it('shares authored history and live posts without a session runtime, and only detaches the leaving member', async () => {
+    const { directory, userProfiles, rotation, conversations } = await setup();
     const { humans, agents } = await directory.list('alice');
     const team = await directory.saveTeam('alice', { name: 'Release', members: [...humans, ...agents], workspaces: [] });
     const clientRegistry: ClientRegistry = new Map();
@@ -2556,15 +2600,25 @@ describe('WsHandler', () => {
     onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
     writeFileSync(join(folder, 'SOUL.md'), 'Research');
     const { sessionManager, handler, sent } = createTestHandler('agent');
-    sessionManager.agentFolder = async (path) => path;
+    sessionManager.agentFolder = async (path) => (path === folder ? folder : undefined);
     sessionManager.agentActivity = new AgentActivity();
     sessionManager.openAgent = vi.fn();
     const sessionId = agentSessionId(folder);
     await handler.handleMessage(JSON.stringify({ id: 'list', type: 'list_sessions', workspacePath: folder }));
     expect(findResponse(sent, 'list')).toMatchObject({ success: true, data: { sessions: [{ id: sessionId, durable: true, liveStatus: null }] } });
-    for (const type of ['archive_session', 'delete_session', 'rename_session']) {
-      await handler.handleMessage(JSON.stringify({ id: type, type, workspacePath: folder, sessionId, archived: true, name: 'Other' }));
-      expect(findResponse(sent, type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
+    for (const command of [
+      { type: 'archive_session', sessionIds: [sessionId], archived: true },
+      { type: 'delete_session', sessionId },
+      { type: 'rename_session', sessionId, name: 'Other' },
+      { type: 'handoff', sessionId, prompt: 'Continue' },
+      { type: 'switch_harness', sessionId, harnessId: 'external' },
+    ]) {
+      await handler.handleMessage(JSON.stringify({ id: command.type, workspacePath: folder, ...command }));
+      expect(findResponse(sent, command.type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
+    }
+    for (const workspacePath of [folder, '/srv/manager-home']) {
+      await handler.handleMessage(JSON.stringify({ id: workspacePath, type: 'open_session', workspacePath, harnessId: 'external' }));
+      expect(findResponse(sent, workspacePath)).toMatchObject({ success: false, error: expect.stringMatching(/pinned conversation/) });
     }
     await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_session', workspacePath: folder, sessionId: agentSessionId('/other') }));
     expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'session_not_found' });
@@ -5316,12 +5370,12 @@ describe('WsHandler', () => {
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
         commands: [
-          { name: 'new', description: 'Start a new session', hasArgCompletions: false },
+          { name: 'new', description: 'Start a new conversation', hasArgCompletions: false },
           { name: 'reload', description: 'Reload extensions and skills', hasArgCompletions: false },
-          { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
+          { name: 'tree', description: 'Navigate conversation history', hasArgCompletions: false },
           { name: 'login', description: 'Log in to a model provider', hasArgCompletions: false },
           { name: 'logout', description: 'Log out from a model provider', hasArgCompletions: false },
-          { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
+          { name: 'compact', description: 'Manually compact the conversation context', hasArgCompletions: false },
         ],
       });
     });
@@ -5402,7 +5456,7 @@ describe('WsHandler', () => {
       });
       expect(commands[2]).toEqual({
         name: 'new',
-        description: 'Start a new session',
+        description: 'Start a new conversation',
         hasArgCompletions: false,
       });
       expect(commands[3]).toEqual({
@@ -5412,7 +5466,7 @@ describe('WsHandler', () => {
       });
       expect(commands[4]).toEqual({
         name: 'tree',
-        description: 'Navigate session history tree',
+        description: 'Navigate conversation history',
         hasArgCompletions: false,
       });
       expect(commands[5]).toEqual({

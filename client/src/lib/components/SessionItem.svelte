@@ -11,7 +11,7 @@
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import Clock from '@lucide/svelte/icons/clock';
   import { resolve } from '$app/paths';
-  import type { ChangeHistorySummary, ListChangeHistoriesResponseData, SessionInfo } from '@pimote/shared';
+  import type { ChangeHistorySummary, ListChangeHistoriesResponseData, ConversationInfo } from '@pimote/shared';
   import { reviewHref } from '#lib/change-history/route.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { shortSessionId } from '#lib/session-summary.js';
@@ -34,7 +34,7 @@
   import SessionRenameDialog from './SessionRenameDialog.svelte';
 
   interface Props {
-    session: SessionInfo;
+    session: ConversationInfo;
     workspacePath: string;
     onOpen?: () => void;
     readOnly?: boolean;
@@ -94,28 +94,29 @@
 
   function sessionActions(rename: () => void): ActionItem[] {
     const items: ActionItem[] = [];
-    if (!readOnly) items.push({ label: 'Rename session', icon: Pencil, run: rename });
-    if (hasSessionFeature(session, 'changeHistory')) items.push({ label: 'View session changes', icon: GitBranch, run: () => void listSessionHistories() });
+    if (!session.durable && !readOnly) items.push({ label: 'Rename conversation', icon: Pencil, run: rename });
+    if (!session.durable && hasSessionFeature(session, 'changeHistory'))
+      items.push({ label: 'View conversation changes', icon: GitBranch, run: () => void listSessionHistories() });
     if (!readOnly && isActive) {
       const users = availableInvitees;
       if (users.length) items.push({ label: 'Invite to chat', icon: UserPlus, run: () => (invitees = users) });
       if (queueRow) {
         items.push(
           queueRow.park
-            ? { label: 'Unpark session', icon: Clock, run: () => void rotation.act({ op: 'park', sessionId: session.id, park: null }) }
-            : { label: 'Park session…', icon: Clock, run: () => (showParking = true) },
+            ? { label: 'Unpark conversation', icon: Clock, run: () => void rotation.act({ op: 'park', sessionId: session.id, park: null }) }
+            : { label: 'Park conversation…', icon: Clock, run: () => (showParking = true) },
         );
       }
-      items.push({ label: 'Close session', icon: X, run: () => closeSession(session.id) });
+      items.push({ label: 'Close conversation', icon: X, run: () => closeSession(session.id) });
     }
     if (session.durable) return items;
     items.push({
-      label: session.archived ? 'Unarchive session' : abort ? 'Abort and archive' : 'Archive session',
+      label: session.archived ? 'Unarchive conversation' : abort ? 'Abort and archive' : 'Archive conversation',
       icon: session.archived ? Undo2 : Archive,
       run: () => void setArchived(!session.archived),
     });
     if (!readOnly && !hideDelete && hasSessionFeature(session, 'delete'))
-      items.push({ label: 'Delete session', icon: Trash2, destructive: true, separator: true, run: () => (showDeleteDialog = true) });
+      items.push({ label: 'Delete conversation', icon: Trash2, destructive: true, separator: true, run: () => (showDeleteDialog = true) });
     return items;
   }
   let showHistoryDialog = $state(false);
@@ -133,13 +134,13 @@
     histories = [];
     try {
       const response = await connection.send({ type: 'list_change_histories', sessionId: rootId });
-      if (!response.success) throw new Error(response.error ?? 'Session changes are unavailable.');
+      if (!response.success) throw new Error(response.error ?? 'Conversation changes are unavailable.');
       const data = response.data as ListChangeHistoriesResponseData | undefined;
-      if (!data || !Array.isArray(data.histories)) throw new Error('Session changes are unavailable.');
+      if (!data || !Array.isArray(data.histories)) throw new Error('Conversation changes are unavailable.');
       if (historyRequest.version === version && session.id === rootId && showHistoryDialog) histories = data.histories;
     } catch (error) {
       if (historyRequest.version === version && session.id === rootId && showHistoryDialog)
-        historyError = error instanceof Error ? error.message : 'Session changes are unavailable.';
+        historyError = error instanceof Error ? error.message : 'Conversation changes are unavailable.';
     } finally {
       if (historyRequest.version === version && session.id === rootId && showHistoryDialog) historyLoading = false;
     }
@@ -150,7 +151,7 @@
     if (session.firstMessage) {
       return session.firstMessage.length > 60 ? session.firstMessage.slice(0, 60) + '…' : session.firstMessage;
     }
-    return `Session ${shortSessionId(session.id)}`;
+    return `Conversation ${shortSessionId(session.id)}`;
   }
 
   async function openSession() {
@@ -166,13 +167,13 @@
         // click is an explicit user action: unarchive first, then open.
         if (session.archived && !(await setArchived(false))) return;
         if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true, harness: session }))) {
-          actionError = 'Could not open session.';
+          actionError = 'Could not open conversation.';
           return;
         }
       }
       sessionRegistry.stageWorkspaceShare(sessionId);
     } catch (e) {
-      actionError = e instanceof Error ? e.message : 'Could not open session.';
+      actionError = e instanceof Error ? e.message : 'Could not open conversation.';
     }
   }
 
@@ -180,7 +181,7 @@
     actionError = '';
     if (archived && queueArchive) {
       const accepted = await rotation.act(queueArchive.action);
-      if (!accepted) actionError = rotation.error ?? 'Could not archive session.';
+      if (!accepted) actionError = rotation.error ?? 'Could not archive conversation.';
       return accepted;
     }
     try {
@@ -223,10 +224,10 @@
         workspacePath,
         sessionId: session.id,
       });
-      if (!response.success) throw new Error(response.error ?? 'Could not delete session.');
+      if (!response.success) throw new Error(response.error ?? 'Could not delete conversation.');
       if (isActive) closeSession(session.id);
     } catch (e) {
-      actionError = e instanceof Error ? e.message : 'Could not delete session.';
+      actionError = e instanceof Error ? e.message : 'Could not delete conversation.';
     }
     showDeleteDialog = false;
   }
@@ -268,7 +269,7 @@
                 {:else if openUsers}
                   <span class="wrap-anywhere md:truncate" title={openUsers}>{openUsers}</span>
                 {/if}
-                <span class="truncate not-first:border-l not-first:pl-1.5">{getHarnessLabel(session)}</span>
+                {#if !session.durable}<span class="truncate not-first:border-l not-first:pl-1.5">{getHarnessLabel(session)}</span>{/if}
                 <time class="shrink-0 tabular-nums not-first:border-l not-first:pl-1.5" datetime={session.modified}>{formatRelativeTime(session.modified)}</time>
               </span>
             {:else}
@@ -276,7 +277,8 @@
                 <span class="text-muted-foreground block truncate text-xs italic" title={session.cwd}>{cwdLabel}</span>
               {/if}
               <span class="text-muted-foreground block text-xs">
-                {status} · {getHarnessLabel(session)} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
+                {status}{#if !session.durable}
+                  · {getHarnessLabel(session)}{/if} · {session.messageCount} msg{session.messageCount !== 1 ? 's' : ''} · {formatRelativeTime(session.modified)}
               </span>
             {/if}
           </span>
@@ -304,7 +306,7 @@
   {#if entry}
     <Dialog.Root bind:open={showParking}>
       <Dialog.Content class="gap-2 text-sm max-md:top-auto max-md:bottom-0 max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none">
-        <Dialog.Header><Dialog.Title>Park session</Dialog.Title></Dialog.Header>
+        <Dialog.Header><Dialog.Title>Park conversation</Dialog.Title></Dialog.Header>
         <RotationParking {entry} dismiss={() => (showParking = false)} />
       </Dialog.Content>
     </Dialog.Root>
@@ -314,15 +316,15 @@
 <Dialog.Root bind:open={showHistoryDialog}>
   <Dialog.Content>
     <Dialog.Header>
-      <Dialog.Title>Session changes</Dialog.Title>
+      <Dialog.Title>Conversation changes</Dialog.Title>
       <Dialog.Description>Select a recorded checkout history.</Dialog.Description>
     </Dialog.Header>
     {#if historyLoading}
-      <p class="text-muted-foreground text-sm">Loading session changes…</p>
+      <p class="text-muted-foreground text-sm">Loading conversation changes…</p>
     {:else if historyError}
       <p role="alert" class="text-destructive text-sm">{historyError}</p>
     {:else if histories.length === 0}
-      <p class="text-muted-foreground text-sm">No session changes have been recorded yet.</p>
+      <p class="text-muted-foreground text-sm">No conversation changes have been recorded yet.</p>
     {:else}
       <ul class="grid gap-1">
         {#each histories as history (history.id)}
@@ -331,7 +333,7 @@
               class="hover:bg-accent focus-visible:ring-ring block rounded-md px-3 py-2 text-sm outline-none focus-visible:ring-2"
               href={resolve(reviewHref(session.id, history.id).slice(1) as `change-history/${string}/${string}`)}
             >
-              <span class="font-medium">{history.kind === 'root' ? 'Session changes' : history.checkouts.map((checkout) => checkout.label).join(', ')}</span>
+              <span class="font-medium">{history.kind === 'root' ? 'Conversation changes' : history.checkouts.map((checkout) => checkout.label).join(', ')}</span>
               {#if history.kind === 'checkout'}<span class="text-muted-foreground block text-xs">Outside checkout</span>{/if}
             </a>
           </li>
@@ -344,8 +346,8 @@
 <Dialog.Root bind:open={showDeleteDialog}>
   <Dialog.Content showCloseButton={false}>
     <Dialog.Header>
-      <Dialog.Title>Delete session</Dialog.Title>
-      <Dialog.Description>This will permanently delete this session file. This cannot be undone.</Dialog.Description>
+      <Dialog.Title>Delete conversation</Dialog.Title>
+      <Dialog.Description>This will permanently delete this conversation file. This cannot be undone.</Dialog.Description>
     </Dialog.Header>
     <Dialog.Footer>
       <Button variant="outline" onclick={() => (showDeleteDialog = false)}>Cancel</Button>

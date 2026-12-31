@@ -39,7 +39,10 @@
   let anchor = $state<HTMLDivElement>();
   let authorButton = $state<HTMLButtonElement>();
 
-  const author = $derived(showUsernames && 'username' in message ? message.username : undefined);
+  const author = $derived.by(() => {
+    if ('author' in message && message.author) return message.author.name;
+    if ('username' in message && (showUsernames || message.username !== userIdentity.connectionName)) return message.username;
+  });
   const hasActions = $derived(!manager && !readOnly && !!(store || onRedo || onFork));
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(

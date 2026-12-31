@@ -81,20 +81,26 @@ const pimote: Array<Section> = [
     ],
   },
   {
-    title: 'Sessions',
+    title: 'Conversations',
     icon: MessagesSquare,
     fields: [
       { type: 'harnessModel', key: 'defaultModel', label: 'Default model', hint: 'Harness, model and thinking effort for new conversations.' },
-      { type: 'modelRef', key: 'recapModel', label: 'Recap model', hint: 'Model for session recaps. Append :level to set thinking effort.', placeholder: 'Session model' },
+      {
+        type: 'modelRef',
+        key: 'recapModel',
+        label: 'Recap model',
+        hint: 'Model for conversation recaps. Append :level to set thinking effort.',
+        placeholder: 'Conversation model',
+      },
       {
         type: 'paragraph',
         key: 'sessionDoneCriteria',
         label: 'Completion criteria',
-        hint: 'Tell root agents when to mark a session done. Applies to new sessions.',
+        hint: 'Tell root agents when to mark a conversation done. Applies to new conversations.',
         placeholder: 'When requested work is complete with no plausible follow-ups, or the user says you’re done.',
       },
-      amount('idleTimeout', 'Idle timeout', 'Time before Pimote closes an idle session.', 1_800_000, 'ms'),
-      amount('bufferSize', 'Replay buffer', 'Events kept for reconnecting clients in each new session.', 1000, 'events', 1),
+      amount('idleTimeout', 'Idle timeout', 'Time before Pimote closes an idle conversation.', 1_800_000, 'ms'),
+      amount('bufferSize', 'Replay buffer', 'Events kept for reconnecting clients in each new conversation.', 1000, 'events', 1),
     ],
   },
   {
@@ -112,7 +118,7 @@ const pimote: Array<Section> = [
         type: 'modelRef',
         key: 'defaultInterpreterModel',
         label: 'Queue call model',
-        hint: 'Used for calls about your work queue. Direct calls keep the session model. Accepts provider/model:level.',
+        hint: 'Used for calls about your work queue. Direct calls keep the conversation model. Accepts provider/model:level.',
         placeholder: 'Automatic',
       },
       text('voice.speechmuxSignalUrl', 'Signalling URL', 'Public WebSocket endpoint for voice calls.', 'wss://…'),
@@ -165,7 +171,7 @@ const pi: Array<Section> = [
     ],
   },
   {
-    title: 'Sessions & context',
+    title: 'Conversations & context',
     icon: MessagesSquare,
     fields: [
       toggle('compaction.enabled', 'Automatic compaction', 'Summarize older messages as context fills up.', true),

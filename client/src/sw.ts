@@ -278,7 +278,7 @@ self.addEventListener('push', (event) => {
     }
   } else {
     // idle
-    body = data.lastAgentMessage || (data.firstMessage ? `Session idle: ${data.firstMessage}` : 'Session has finished working');
+    body = data.lastAgentMessage || (data.firstMessage ? `Conversation idle: ${data.firstMessage}` : 'Conversation has finished working');
   }
 
   event.waitUntil(

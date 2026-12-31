@@ -18,6 +18,17 @@ import { qualifyId } from './federation/identity.js';
 import { pimoteDocsSection } from './pimote-docs/index.js';
 import { createServer } from './server.js';
 
+function fixtureConfig(workspacePath: string, managerRoot = join(workspacePath, 'manager')) {
+  return {
+    roots: [workspacePath],
+    managerRoot,
+    defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
+    idleTimeout: 60_000,
+    bufferSize: 20,
+    port: 0,
+  };
+}
+
 async function browser(port: number) {
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws`);
   const messages = onMessages(socket);
@@ -69,14 +80,7 @@ it('keeps both harnesses in the workspace count across sidebar updates and clear
     },
   };
   const server = await createServer(
-    {
-      roots: [workspacePath],
-      managerRoot: workspacePath,
-      defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
-      idleTimeout: 60_000,
-      bufferSize: 20,
-      port: 0,
-    },
+    fixtureConfig(workspacePath),
     manager as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -145,14 +149,7 @@ function fixtureManager(delivery?: SessionDelivery) {
 function fixtureServer(workspacePath: string, harness: ExternalHarness, delivery?: SessionDelivery) {
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
   return createServer(
-    {
-      roots: [workspacePath],
-      managerRoot: workspacePath,
-      defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
-      idleTimeout: 60_000,
-      bufferSize: 20,
-      port: 0,
-    },
+    fixtureConfig(workspacePath),
     fixtureManager(delivery) as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,
@@ -407,14 +404,7 @@ it('keeps one MCP grant across observers and rotates it on cold reopen of the sa
   };
   const start = () =>
     createServer(
-      {
-        roots: [workspacePath],
-        managerRoot: workspacePath,
-        defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
-        idleTimeout: 60_000,
-        bufferSize: 20,
-        port: 0,
-      },
+      fixtureConfig(workspacePath),
       fixtureManager() as any,
       { listSessionRecords: async () => [] } as any,
       {} as any,
@@ -540,14 +530,7 @@ it('publishes MCP reports and one-shot downloads on normal session surfaces and 
   const start = async () => {
     const downloads = await bootstrapFileDownloads({ storeDir: join(workspacePath, 'downloads'), validSessionIds: null });
     return createServer(
-      {
-        roots: [workspacePath],
-        managerRoot: workspacePath,
-        defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' },
-        idleTimeout: 60_000,
-        bufferSize: 20,
-        port: 0,
-      },
+      fixtureConfig(workspacePath),
       fixtureManager() as any,
       { listSessionRecords: async () => [] } as any,
       { notify: async () => {} } as any,
@@ -679,7 +662,7 @@ it('supports invite_to_session, get_session_browsers, pimote_ask_manager and pim
     },
   };
   const server = await createServer(
-    { roots: [workspacePath], managerRoot, defaultModel: { harnessId: 'fixture', modelId: 'test-model', thinkingLevel: 'deep' }, idleTimeout: 60_000, bufferSize: 20, port: 0 },
+    fixtureConfig(workspacePath, managerRoot),
     manager as any,
     { listSessionRecords: async () => [] } as any,
     { notify: async () => {} } as any,

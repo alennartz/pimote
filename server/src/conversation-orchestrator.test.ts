@@ -688,6 +688,12 @@ describe('2. Harness switching (switchHarness)', () => {
     await piSlot.session.agent.waitForIdle();
     expect(await fixture.sessionRecords.resolveSessionPath(fixture.workspaceA, sessionId)).toBe(originalPiFile);
 
+    const designer = { kind: 'agent' as const, id: 'design', name: 'Designer', handle: 'designer' };
+    await piSlot.sessionSurface!.appendContext('Use a darker border.', designer, 'review', false);
+    fixture.sessionManager.guestBusy = (id) => id === sessionId;
+    await expect(fixture.orchestrator.switchHarness(sessionId, { harnessId: 'ext-a' })).rejects.toThrow(/idle/);
+    fixture.sessionManager.guestBusy = undefined;
+
     // 2. Switch Pi -> External A
     const toExternal = await fixture.orchestrator.switchHarness(sessionId, {
       harnessId: 'ext-a',
@@ -717,6 +723,7 @@ describe('2. Harness switching (switchHarness)', () => {
 
     // Run a turn in External A
     const extSlot = fixture.externalSessions.getLive(sessionId)!;
+    expect(extSlot.messages().filter((row) => row.submissionId === 'review')).toMatchObject([{ author: designer, content: [{ text: 'Use a darker border.' }] }]);
     await sendExternalTurn(extSlot, 'Continue in external');
 
     // 3. Switch External A -> Pi
@@ -1140,11 +1147,13 @@ describe('4. Handoff (handoff)', () => {
     try {
       await once(phone, 'open');
       const command = { type: 'handoff', sessionId: id, prompt: 'Send a bug fix brief.', harnessId: 'pi', provider: 'faux', modelId: 'beta' };
+      phone.send(JSON.stringify({ ...command, id: 'agent-home', workspacePath: config.managerRoot }));
+      await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'agent-home', success: false });
       phone.send(JSON.stringify({ ...command, id: 'first' }));
-      await expect.poll(() => responses).toMatchObject([{ id: 'first', success: true }]);
+      await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'first', success: true });
       expect(rotation.workRows('default')).toMatchObject([{ sessionId: id, phase: 'working' }]);
       phone.send(JSON.stringify({ ...command, id: 'duplicate' }));
-      await expect.poll(() => responses[1]).toMatchObject({ id: 'duplicate', success: false });
+      await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'duplicate', success: false });
       phone.terminate();
       await once(phone, 'close');
 

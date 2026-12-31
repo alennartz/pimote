@@ -75,7 +75,7 @@
       {:else}
         <p class="text-muted-foreground">
           {count}
-          {count === 1 ? 'session' : 'sessions'}
+          {count === 1 ? 'conversation' : 'conversations'}
           {#if children}<span class="max-[960px]:hidden">· {children} active {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
         </p>
       {/if}

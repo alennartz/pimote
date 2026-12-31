@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { UserProfiles, resolveUserName } from './user-profiles.js';
 import { agentSessionId } from './agents/id.js';
-import type { SessionRef, ViewRef } from './user-profiles.js';
+import type { ConversationRef, ViewRef } from './user-profiles.js';
 
 let tempDir: string;
 
@@ -21,8 +21,8 @@ function storePath(name = 'user-profiles.json'): string {
   return join(tempDir, name);
 }
 
-const S1: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-a' };
-const S2: SessionRef = { sessionId: 's2', workspacePath: '/home/user/project-b' };
+const S1: ConversationRef = { sessionId: 's1', workspacePath: '/home/user/project-a' };
+const S2: ConversationRef = { sessionId: 's2', workspacePath: '/home/user/project-b' };
 
 describe('UserProfiles — boot', () => {
   it('starts with an empty store when the profile file does not exist', async () => {
@@ -219,7 +219,7 @@ describe('UserProfiles — link', () => {
     await profiles.load();
 
     await profiles.link('alice', S1);
-    const moved: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-moved' };
+    const moved: ConversationRef = { sessionId: 's1', workspacePath: '/home/user/project-moved' };
     expect(await profiles.link('alice', moved)).toBe(true);
     expect(profiles.get('alice')).toEqual([moved]);
   });

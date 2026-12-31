@@ -7,6 +7,8 @@ import { DEFAULT_THEME_ID, normalizeBuiltinThemeId } from './theme-ids.js';
 import { parseAppsConfig } from './apps/validation.js';
 import type { AppsConfig } from './apps/types.js';
 import type { DefaultModelConfig } from '../../shared/dist/index.js';
+import { parseAgentConfig } from './agents/config.js';
+import type { AgentConfig } from './agents/config.js';
 
 export type { AppsConfig, DefaultModelConfig };
 

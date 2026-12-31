@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { SessionFeature } from '@pimote/shared';
+import type { ConversationFeature } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -35,7 +35,7 @@ afterEach(async () => {
   await drainBodyScrollLockCleanup();
 });
 
-function externalSession(features: ReadonlyArray<SessionFeature> = ['modelSelection']) {
+function externalSession(features: ReadonlyArray<ConversationFeature> = ['modelSelection']) {
   const session = sessionRegistry.viewed!;
   session.harnessId = 'registered-tool';
   session.harnessLabel = 'Registered Tool';

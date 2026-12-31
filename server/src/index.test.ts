@@ -1016,15 +1016,9 @@ describe('main — manager toolset port wiring', () => {
     await expect(ask.execute('blank', { message: '  ' }, undefined, undefined, ctx)).rejects.toThrow(/blank/);
     expect(mocks.sessionManager.openSession).not.toHaveBeenCalled();
 
-    const sessionManager = { getSessionId: () => 'origin-1', getSessionName: () => 'Release planning' };
-    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, { sessionManager });
-    expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot, undefined, {
-      harnessId: 'pi',
-      provider: 'local',
-      modelId: 'm1',
-      thinkingLevel: 'off',
-    });
-    expect(prompt).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
+    const result = await ask.execute('send', { message: '  Find my last release session.  ' }, undefined, undefined, ctx);
+    expect(mocks.sessionManager.openSession).toHaveBeenCalledExactlyOnceWith(mocks.config.managerRoot);
+    expect(submit).toHaveBeenCalledExactlyOnceWith(expect.stringMatching(/Release planning.*origin-1[\s\S]*Find my last release session\.$/));
     expect(result.structuredContent).toEqual({ sessionId: publicId('manager-1'), url: `/sessions/${publicId('manager-1')}` });
     expect(result.details).toEqual({ sessionId: publicId('manager-1') });
   });
@@ -1099,8 +1093,8 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_start_session').execute('call-1', { workspacePath, firstMessage: 'Hello' }, undefined, undefined, {});
 
-    expect(mocks.sessionManager.openSession).toHaveBeenCalledWith('/workspace/personas/ada', undefined, expect.objectContaining({ harnessId: 'pi', modelId: 'm1' }));
-    expect(result.structuredContent).toEqual({ sessionId: publicId('sess-10'), workspacePath: '/workspace/personas/ada', firstMessageSent: false });
+    expect(submit).toHaveBeenCalledWith('Hello');
+    expect(result.structuredContent).toEqual({ sessionId: publicId(sessionId), workspacePath, firstMessageSent: true });
   });
 
   it('wires archiveSessions for an open session: canonical archive on the slot file, slot evicted, clients notified', async () => {

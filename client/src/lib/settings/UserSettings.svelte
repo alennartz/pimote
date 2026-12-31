@@ -203,10 +203,10 @@
         {#if switchingProfile}
           <p class="text-foreground mt-2 text-xs">
             Switch this device to <b>{trimmedName}</b>.
-            {#if adoptedProfileKnown}Its session list replaces the current one.{:else}This profile’s session list starts empty.{/if}
+            {#if adoptedProfileKnown}Its conversation list replaces the current one.{:else}This profile’s conversation list starts empty.{/if}
           </p>
         {:else}
-          <p class="mt-2 text-xs text-(--settings-quiet)">Devices using the same name share open sessions and preferences. No password is required.</p>
+          <p class="mt-2 text-xs text-(--settings-quiet)">Devices using the same name share open conversations and preferences. No password is required.</p>
         {/if}
         {#if phone.settings && phone.settings.user !== (switchingProfile ? trimmedName : currentUser)}
           <p class="mt-2 text-xs break-words text-(--settings-quiet)">
@@ -229,7 +229,7 @@
               >
                 <span class="truncate">{profile.name}</span><span class="text-muted-foreground shrink-0">
                   {profile.sessionCount}
-                  {profile.sessionCount === 1 ? 'session' : 'sessions'}
+                  {profile.sessionCount === 1 ? 'conversation' : 'conversations'}
                 </span>
               </button>
             {/each}
@@ -317,14 +317,14 @@
           />
         </div>
         <p class="text-xs leading-normal text-(--settings-quiet)">
-          By default, the highest-priority sessions appear at the bottom. This setting doesn’t change which session comes next.
+          By default, the highest-priority conversations appear at the bottom. This setting doesn’t change which conversation comes next.
         </p>
       </div>
       <div class="py-3">
         <div class="font-medium"><SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = !autoAdvance)} /></div>
         <p class="text-xs leading-normal text-(--settings-quiet)">
           {#if switchingProfile}Save your profile switch before changing Auto-advance.
-          {:else}Move to the next waiting session after you send or answer, then review completed work.{/if}
+          {:else}Move to the next waiting conversation after you send or answer, then review completed work.{/if}
         </p>
       </div>
       <div class="py-4">

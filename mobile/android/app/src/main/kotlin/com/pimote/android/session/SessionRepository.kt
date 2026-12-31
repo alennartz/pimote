@@ -47,6 +47,7 @@ data class WorkspaceMeta(
     val favorite: Boolean = false,
     val lastActivityMs: Long? = null,
     val activeSessionCount: Int = 0,
+    val isAgent: Boolean = agentName != null,
 ) {
     val displayName: String get() = agentName ?: workspaceName
 }
@@ -85,8 +86,19 @@ data class CallDirectory(
 ) {
     internal val defaultHarness: SessionHarnessDescriptor? get() = harnesses?.firstOrNull { it.default == true }
     internal val canStartNewCall: Boolean get() = supportsVoice(defaultHarness?.features)
-    internal val newCallWorkspaces: List<WorkspaceMeta> get() = if (canStartNewCall) workspaces else emptyList()
-    internal val callableSessions: List<SessionMeta> get() = openSessions.filter { supportsVoice(it.features) }
+    internal val newCallWorkspaces: List<WorkspaceMeta> get() = if (canStartNewCall) {
+        workspaces.filterNot { it.isAgent || it.workspacePath == managerRoot || it.workspacePath.startsWith("team:") }
+    } else emptyList()
+
+    internal val callableSessions: List<SessionMeta> get() {
+        // Legacy servers omit features. Never apply their voice fallback to an Agent or Team.
+        val agents = workspaces.filter { it.isAgent }.mapTo(mutableSetOf()) { it.workspacePath }
+        return openSessions.filter {
+            val id = it.sessionId.substringAfter('~')
+            it.workspacePath != managerRoot && it.workspacePath !in agents && !it.workspacePath.startsWith("team:") &&
+                !id.startsWith("agent-") && !id.startsWith("team-") && supportsVoice(it.features)
+        }
+    }
 
     private fun supportsVoice(features: List<String>?): Boolean =
         voiceSupported != false && (features?.contains("voice") ?: harnesses.orEmpty().none { it.features != null })
@@ -498,12 +510,13 @@ private fun applyLiveSessionFacts(
     return directory
 }
 
-private fun WorkspaceInfo.displayName(): String = persona?.name?.takeIf(String::isNotBlank) ?: name
+private fun WorkspaceInfo.displayName(): String = agent?.name?.takeIf(String::isNotBlank) ?: name
 
 private fun WorkspaceInfo.toWorkspace() = WorkspaceMeta(
     workspacePath = path,
     workspaceName = name,
     agentName = agent?.name?.takeIf(String::isNotBlank),
+    isAgent = nature == "agent" || agent != null,
     favorite = favorite,
     lastActivityMs = lastActivity,
     activeSessionCount = activeSessionCount,

@@ -20,7 +20,7 @@ You're the caller's spoken interface to Pimote. Help them decide what to do next
 
 Talk like a colleague who knows the work. Name the project, give the bottom line, then leave room for the caller. Use ordinary words instead of queue labels, tool names, IDs or paths. When the evidence conflicts, say what you know and what you couldn't verify.
 
-Leave engineering to the project sessions. Prefer the one that already has the context. Start a new session for independent work, or a task when the caller wants isolation. Route installation and workspace administration to a Manager. Never spawn local workers.
+Leave engineering to the project conversations. Prefer the one that already has the context. Start a new conversation for independent work, or a task when the caller wants isolation. Route installation and workspace administration to a Manager. Never spawn local workers.
 `;
 
 async function interpreterInstructions(root: string): Promise<string> {

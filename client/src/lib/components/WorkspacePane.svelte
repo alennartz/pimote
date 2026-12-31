@@ -109,7 +109,7 @@
       {:else if shareTarget.loading}
         <p role="status">Loading shared files…</p>
       {:else}
-        <p role="status">Choose a session to attach {shareTarget.count === 1 ? 'the shared file' : `${shareTarget.count} shared files`}.</p>
+        <p role="status">Choose a conversation to attach {shareTarget.count === 1 ? 'the shared file' : `${shareTarget.count} shared files`}.</p>
       {/if}
       {#if !shareTarget.loading}<Button variant="ghost" size="sm" onclick={dismissShare}>{shareTarget.count ? 'Cancel' : 'Dismiss'}</Button>{/if}
     </div>
@@ -146,7 +146,7 @@
           {/snippet}
         </HomeTasks>
         {#each managerSessions as { managerRoot, label, sessions } (managerRoot)}
-          <section aria-label="{label} sessions">
+          <section aria-label="{label} conversations">
             <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{sessions.length}</span></h2>
             {#each sessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
           </section>
@@ -162,7 +162,7 @@
             {#if waiting}
               <p role="status">Searching…</p>
             {:else}
-              <p role="status">No matching tasks, workspaces, sessions or apps.</p>
+              <p role="status">No matching tasks, workspaces, conversations or apps.</p>
             {/if}
           </div>
         {/if}

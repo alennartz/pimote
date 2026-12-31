@@ -30,7 +30,7 @@ import type { PimoteServer } from './server.js';
 import { NATIVE_HARNESS_ID } from './session-features.js';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
 import { ConversationStore } from './conversation-store.js';
-import { PimoteSessionManager, resolveSessionExtensionPaths } from './session-manager.js';
+import { PimoteSessionManager } from './session-manager.js';
 import type { OpenSessionOptions } from './session-manager.js';
 import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
 import { SessionChangeRecorder } from './session-change-history/recorder.js';
@@ -43,7 +43,7 @@ import { WorkspaceRegistry } from './workspace-registry.js';
 import type { WorkspaceModelPort } from './workspace-registry.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
-import { listWorkspaceSessions } from './session-catalog.js';
+import { listWorkspaceConversations } from './session-catalog.js';
 import { taskSession } from './task-index.js';
 import { readFullTaskTranscript } from './conversation-history.js';
 import { TaskWorkspaces } from './task-workspaces.js';
@@ -226,12 +226,12 @@ export async function main(options: StartOptions = {}) {
     external: (path: string) => managerExternal.current?.listDiskSessions(path) ?? [],
   };
   const liveSessions = () => [
-    ...sessionManager.getAllSessions().map(({ sessionState, workspacePath, session }) => ({
-      sessionId: sessionState.id,
-      workspacePath,
-      name: session?.sessionName,
-      status: sessionState.status,
-      needsAttention: sessionState.needsAttention,
+    ...[...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()].map((slot) => ({
+      sessionId: slot.sessionState.id,
+      workspacePath: slot.workspacePath,
+      name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
+      status: slot.sessionState.status,
+      needsAttention: slot.sessionState.needsAttention,
     })),
     ...(managerExternal.current?.getAllSessions() ?? []),
   ];
@@ -255,7 +255,7 @@ export async function main(options: StartOptions = {}) {
         .map((slot) => slot.name || slot.sessionId);
     },
     sessions: async (path) => {
-      const rows = await listWorkspaceSessions(path, { ...catalog, live: () => sessionManager.getAllSessions() });
+      const rows = await listWorkspaceConversations(path, { ...catalog, live: () => sessionManager.getAllSessions() });
       return rows.map((row) => taskSession({ ...row, modified: new Date(row.modified) }, row.archived));
     },
     transcript: (path, id) => readFullTaskTranscript({ external: managerExternal.current, records: sessionRecords }, path, id),
@@ -278,6 +278,7 @@ export async function main(options: StartOptions = {}) {
     sessionMetadataStore,
     externalSessionsDirectory,
     conversationStore,
+    initialPimoteRegistry.sources.length ? repoIndex : undefined,
   );
   const validSessionIds = inventory?.validSessionIds ?? null;
   if (validSessionIds) {
@@ -305,6 +306,9 @@ export async function main(options: StartOptions = {}) {
       if (openIds.has(id) && (await external.read(id))?.archived) {
         inventory.archivedSessionIds.add(id);
       }
+    }
+    for (const team of directory.teams()) {
+      inventory.validSessionIds.add(team.id);
     }
     await userProfiles.gc(inventory.validSessionIds, inventory.archivedSessionIds);
   }
@@ -383,6 +387,7 @@ export async function main(options: StartOptions = {}) {
             folder,
             () => manager,
             () => directory,
+            () => conversations,
           ),
         ],
         managerExtensions: (folder, sessionId) => [
@@ -449,6 +454,7 @@ export async function main(options: StartOptions = {}) {
     listTasks: () => taskWorkspaces.listTasks(),
     openSessions: () => userProfiles.openSessions(),
     sessionPhase: (id) => sessionFacts.get(id)?.phase,
+    agentModified: (id) => rotationFacts.get(id)?.since,
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
       {
@@ -507,6 +513,9 @@ export async function main(options: StartOptions = {}) {
     teamName: (id) => directory.team(id)?.name,
     profiles: userProfiles,
     async scheduleFollowUp(user, source, workspacePath, message) {
+      if (await sessionManager.agentFolder(workspacePath)) {
+        throw new Error('Agent workspaces have one pinned conversation');
+      }
       const release = taskWorkspaces.beginOpen(workspacePath);
       try {
         const external = managerExternal.current;
@@ -535,7 +544,7 @@ export async function main(options: StartOptions = {}) {
     tasks: activeTasks,
     requiresAbort: (id) => {
       const slot = sessionManager.getSession(id);
-      return slot ? sessionManager.requiresAbort(slot) : (managerExternal.current?.requiresAbort(id) ?? false);
+      return slot ? sessionManager.requiresAbort(slot) : sessionManager.getAgent(id)?.isStreaming === true || !!managerExternal.current?.requiresAbort(id);
     },
     participants: (ids) => WsHandler.rotationParticipants(clientRegistryRef.current, ids),
     hasPeer: (user): boolean => WsHandler.hasPeer(clientRegistryRef.current, user) || subscriptions.hasPeer(user),
@@ -557,6 +566,22 @@ export async function main(options: StartOptions = {}) {
       archived,
     }),
   });
+  const conversations: Conversations = new Conversations(directory, {
+    manager: sessionManager,
+    rotation,
+    holders: (id) => userProfiles.holders(new Set([id])),
+    linked: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user),
+    changed: () => WsHandler.broadcastEvent(clientRegistryRef.current, { type: 'conversations_changed' }),
+    error: (users, message) => {
+      for (const user of users) {
+        WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_error', message });
+      }
+    },
+  });
+  sessionManager.guestBusy = (id) => conversations.busy(id);
+  sessionManager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
+  sessionManager.onCodingReply = (slot, message, id) => conversations.reply(slot.sessionState.id, message, id);
+  delivery.conversations = conversations;
   const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager, sessionRecords, () => managerExternal.current);
   userProfiles.onOpenSessionsChange = () => subscriptions.refresh();
   rotationRef.current = rotation;
@@ -614,8 +639,12 @@ export async function main(options: StartOptions = {}) {
   async function startSession(workspacePath: string, firstMessage?: string, harnessId?: string, username?: string) {
     const release = taskWorkspaces.beginOpen(workspacePath);
     try {
-      const target = defaultTarget(workspacePath, harnessId);
-      if (target.harnessId !== NATIVE_HARNESS_ID) {
+      const pinned = workspacePath === config.managerRoot || !!(await sessionManager.agentFolder(workspacePath));
+      if (pinned && harnessId && harnessId !== NATIVE_HARNESS_ID) {
+        throw new Error('Agent workspaces have one pinned conversation');
+      }
+      const target = pinned ? undefined : defaultTarget(workspacePath, harnessId);
+      if (target && target.harnessId !== NATIVE_HARNESS_ID) {
         const external = managerExternal.current;
         if (!external || workspacePath === config.managerRoot) {
           throw new Error('External harnesses are not available for this workspace');
@@ -625,7 +654,7 @@ export async function main(options: StartOptions = {}) {
       if (!taskWorkspaces.getByPath(workspacePath)) {
         await repoIndex.runOpenHooks(workspacePath);
       }
-      const sessionId = await sessionManager.openSession(workspacePath, undefined, target);
+      const sessionId = pinned ? await sessionManager.openSession(workspacePath) : await sessionManager.openSession(workspacePath, undefined, target);
       const slot = sessionManager.getSession(sessionId);
       const agent = sessionManager.getAgent(sessionId);
       await announceSession(sessionId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
@@ -650,6 +679,16 @@ export async function main(options: StartOptions = {}) {
       return external.resumeSession(sessionId, username);
     }
     return runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
+      if (isAgentSessionId(sessionId)) {
+        const folder = await sessionManager.resolveAgentFolder(sessionId);
+        const alreadyOpen = sessionManager.getAgent(sessionId);
+        const agent = alreadyOpen ?? (folder && (await sessionManager.openAgent(folder)));
+        if (!agent || agent.id !== sessionId) {
+          return { sessionId, outcome: 'not_found' };
+        }
+        await announceSession(sessionId, agent.folder, username);
+        return { sessionId, workspacePath: agent.folder, outcome: alreadyOpen ? 'already_open' : 'resumed' };
+      }
       const existing = sessionManager.getSession(sessionId);
       if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
         throw new Error('Task workspace is busy');
@@ -767,13 +806,23 @@ export async function main(options: StartOptions = {}) {
     sessions: {
       listHarnesses: () => harnessModelCatalog.describeHarnesses(pimoteExtensionHost.harnesses, configRuntime.snapshot().defaultModel?.harnessId),
       getAllSessions: liveSessions,
-      listDiskSessions: (path, signal) => listWorkspaceSessions(path, catalog, signal),
+      listDiskSessions: async (workspacePath, signal) => {
+        const folder = await sessionManager.agentFolder(workspacePath);
+        if (folder) {
+          const info = sessionManager.agentActivity.info(folder, basename(folder));
+          return [{ ...info, name: info.name ?? '', firstMessage: '', archived: false }];
+        }
+        return listWorkspaceConversations(workspacePath, catalog, signal);
+      },
       // The same open path the open_session WS command uses; a firstMessage is
       // prompted immediately and its agent run continues in the background.
       openSession: startSession,
       archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
         const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
         const archive = async (sessionId: string): Promise<SessionArchiveOutcome> => {
+          if (isAgentSessionId(sessionId)) {
+            throw new Error('Pinned Agent conversations cannot be archived');
+          }
           const external = managerExternal.current;
           if (external?.has(sessionId)) {
             return external.archiveSession(sessionId);
@@ -1271,6 +1320,7 @@ async function enumerateSessions(
   metadata: FileSessionMetadataStore,
   externalSessionsDirectory: string,
   conversationStore: ConversationStore,
+  sources?: RepoIndex,
 ) {
   try {
     const warnings: Array<WorkspaceScanWarning> = [];
@@ -1286,7 +1336,15 @@ async function enumerateSessions(
       return null;
     }
     const externalIds = await listExternalSessionIds(externalSessionsDirectory);
-    const validSessionIds = new Set([...externalIds, ...(await conversationStore.listIds())]);
+    const validSessionIds = new Set([agentSessionId(managerRoot), ...externalIds, ...(await conversationStore.listIds())]);
+    for (const entry of (await sources?.listSourceAgents({ requireComplete: true })) ?? []) {
+      validSessionIds.add(agentSessionId(await realpath(entry.path)));
+    }
+    for (const { entry } of walkWorkspaces(tree)) {
+      if (entry.nature === 'agent') {
+        validSessionIds.add(agentSessionId(entry.path));
+      }
+    }
     const archivedSessionIds = new Set<string>();
     for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.

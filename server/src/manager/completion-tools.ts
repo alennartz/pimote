@@ -9,8 +9,8 @@ import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { ManagerToolContext } from './types.js';
 
-const sessionId = str({ minLength: 1, description: 'Persistent root session ID from Pimote.' });
-const scope = oneOf(['session', 'task'], { description: 'Archive just this session or retire its entire task.' });
+const sessionId = str({ minLength: 1, description: 'Persistent root Conversation ID from Pimote.' });
+const scope = oneOf(['session', 'task'], { description: 'Archive just this Conversation or retire its entire task.' });
 const acceptFields = { sessionId, scope, reviewToken: str({ minLength: 1, description: 'Review token for the selected scope from completion inspection.' }) };
 const inspection = obj({
   sessionId: str(),
@@ -76,10 +76,10 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
     label: 'Accept completion',
     exposure: 'direct',
     executionMode: 'sequential',
-    promptSnippet: 'Accept reviewed Done work and archive its session or entire task.',
+    promptSnippet: 'Accept reviewed Done work and archive its Conversation or entire task.',
     promptGuidelines: ['Before pimote_accept_completion, review the intended scope with pimote_inspect_completion.'],
     description:
-      'Archives an idle Done session or all remaining Done sessions and removes the task checkout after safety checks. Changed work, connected participants and pending archives block acceptance. Returns sessionId, scope, archivedCount and taskId when applicable.',
+      'Archives an idle Done Conversation or all remaining Done Conversations and removes the task checkout after safety checks. Changed work, connected participants and pending archives block acceptance. Returns sessionId, scope, archivedCount and taskId when applicable.',
     parameters: toolObject(acceptFields),
     outputSchema: accepted,
     annotations: { destructiveHint: true },
@@ -97,10 +97,10 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
   }
   pi.registerTool({
     name: 'pimote_unarchive_session',
-    label: 'Unarchive session',
+    label: 'Unarchive Conversation',
     exposure: 'direct',
     executionMode: 'sequential',
-    promptSnippet: 'Restore a session to listings without opening or resuming it.',
+    promptSnippet: 'Restore a Conversation to listings without opening or resuming it.',
     description: 'Clears the archive flag without linking a profile and returns sessionId, workspacePath and a changed flag. Archived tasks must be restored first.',
     parameters: toolObject({ sessionId }),
     outputSchema: unarchived,

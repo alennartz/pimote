@@ -112,6 +112,27 @@ class SessionRepositoryImplTest {
     }
 
     @Test
+    fun `Agent homes and Team boards stay in the profile but never become call destinations without feature metadata`() = runTest {
+        val agent = WorkspaceInfo("/work/reviewer", "reviewer", nature = "agent")
+        val board = UserSessionRef("team-12e6b7da-cf8e-4e5a-a6df-cc3cbe3b11ac", "team:12e6b7da-cf8e-4e5a-a6df-cc3cbe3b11ac")
+        val profile = listOf(workSession, manager, UserSessionRef("reviewer", agent.path), board)
+        val ws = FakeWs().apply {
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work, agent), managerRoot = manager.workspacePath, epoch = 1) }
+        }
+        val repo = SessionRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(ServerCapabilitiesEvent(voice = true))
+        ws.events.emit(UserSessionsChangedEvent(profile, selectedSessionId = board.sessionId))
+        runCurrent()
+
+        val book = repo.directory.value
+        assertEquals(profile.map { it.sessionId }, book.openSessions.map { it.sessionId })
+        assertEquals(listOf(work.path), book.driveWorkspaces().map { it.destination.workspacePath })
+        assertEquals(listOf(workSession.sessionId), book.driveSessions().map { it.destination.sessionId })
+    }
+
+    @Test
     fun `a late metadata reply does not restore a session the user closed`() = runTest {
         val oldMetadata = CompletableDeferred<List<SessionInfo>>()
         val ws = FakeWs().apply { listSessions = { oldMetadata.await() } }

@@ -114,7 +114,7 @@ describe('session rotation', () => {
 
     expect(document.querySelector('[aria-label="Call"]')).toBeNull();
     if (isMobile) {
-      await swipe('New session', 0, -50);
+      await swipe('New conversation', 0, -50);
     } else {
       await render(RotationRail);
     }
@@ -126,7 +126,7 @@ describe('session rotation', () => {
     open.resolve({ id: 'test', success: true, data: { sessionId: 'private' } });
     await tick();
     if (isMobile) {
-      await swipe('New session', 0, -50);
+      await swipe('New conversation', 0, -50);
     }
     expect(button('Call')).toBeDefined();
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_voice_interpreter' }));
@@ -149,8 +149,8 @@ describe('session rotation', () => {
     add('Reading', 'waiting', 10);
     sessionRegistry.switchTo('Reading');
     await render();
-    expect(button('New session').textContent).toContain('New…');
-    await click('New session');
+    expect(button('New conversation').textContent).toContain('New…');
+    await click('New conversation');
     expect(launcher).toHaveBeenCalledOnce();
     expect(rotation.select).not.toHaveBeenCalled();
   });
@@ -165,7 +165,7 @@ describe('session rotation', () => {
     await render();
     for (const name of ['First', 'Second', 'Third', 'First']) {
       rotation.select.mockImplementationOnce((id: string) => sessionRegistry.switchTo(id));
-      await click('Next parked session');
+      await click('Next parked conversation');
       expect(rotation.select).toHaveBeenLastCalledWith(name);
     }
     await click('Next: Ready');
@@ -196,7 +196,7 @@ describe('session rotation', () => {
     expect(sheet.textContent).toMatch(/Recent.*Oldest.*Reading.*Finished/);
     expect(sheet.textContent).not.toMatch(/Later|Busy/);
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
-    await swipe('Next parked session', 0, -50);
+    await swipe('Next parked conversation', 0, -50);
     expect(sheet.textContent).toContain('Until archived: Busy');
     expect(sheet.textContent).not.toMatch(/Finished|Reading/);
     await swipe('Next: Finished', 0, -50);
@@ -254,7 +254,7 @@ describe('session rotation', () => {
     await render(SessionRotationControls);
     if (isMobile) {
       expect(document.querySelector('[aria-label="Hold results"]')).toBeNull();
-      await swipe('Lock session', 0, -50);
+      await swipe('Lock conversation', 0, -50);
     }
     expect(button('Park for 1h')).toBeDefined();
     await click('Hold results');
@@ -263,7 +263,7 @@ describe('session rotation', () => {
     sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: 'Root', sequence: 2, cursor: 2, kind: 'node_updated', node: { ...node, held: true } });
     await tick();
     if (isMobile) {
-      await swipe('Lock session', 0, -50);
+      await swipe('Lock conversation', 0, -50);
     }
     expect(button('Release hold').getAttribute('aria-pressed')).toBe('true');
     await click('Release hold');
@@ -271,7 +271,7 @@ describe('session rotation', () => {
     sessionRegistry.selectSubagentView('Root', null);
     await tick();
     if (isMobile) {
-      await swipe('Lock session', 0, -50);
+      await swipe('Lock conversation', 0, -50);
     }
     expect(document.querySelector('[aria-label="Release hold"]')).toBeNull();
     expect(rotation.act).not.toHaveBeenCalled();
@@ -279,7 +279,7 @@ describe('session rotation', () => {
 
   async function openParkingOptions() {
     if (mobile()) {
-      await swipe('Lock session', 0, -50);
+      await swipe('Lock conversation', 0, -50);
       await swipe('Park for 1h', 0, -50);
     } else {
       await click('Parking options');
@@ -332,7 +332,7 @@ describe('session rotation', () => {
     abort.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     expect(onabort).not.toHaveBeenCalled();
     expect(button('Park for 1h')).toBeDefined();
-    await click('Lock session');
+    await click('Lock conversation');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'lock', sessionId: 'Busy', locked: true });
     expect(document.querySelectorAll('button')).toHaveLength(1);
     await click('Abort');
@@ -343,11 +343,11 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    await swipe('Lock session', 0, -50);
+    await swipe('Lock conversation', 0, -50);
     pointer(document.body, 'pointerdown');
     await tick();
     expect(document.querySelector('[aria-label="Park for 1h"]')).toBeNull();
-    await swipe('Lock session', 0, -50);
+    await swipe('Lock conversation', 0, -50);
     button('Park for 1h').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
     await tick();
     expect(document.querySelector('[aria-label="Park for 1h"]')).toBeNull();
@@ -359,7 +359,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    await swipe('Lock session', 0, -50);
+    await swipe('Lock conversation', 0, -50);
     expect(document.querySelector('[role="dialog"]')).toBeNull();
     await click('Park for 1h');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 3_600_000 } });
@@ -375,7 +375,7 @@ describe('session rotation', () => {
     add('Review', 'waiting', 1);
     sessionRegistry.switchTo('Review');
     await render(SessionRotationControls);
-    await swipe('Lock session', 0, -50);
+    await swipe('Lock conversation', 0, -50);
     await swipe('Park for 45m', 0, -50);
     await click(shortcut);
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: expected.getTime() } });
@@ -438,13 +438,13 @@ describe('session rotation', () => {
       await tick();
     };
     await chooseDay('15');
-    expect(button('Park session').hasAttribute('disabled')).toBe(true);
+    expect(button('Park conversation').hasAttribute('disabled')).toBe(true);
     await chooseDay('20');
     const hour = document.querySelector<HTMLElement>('[role=spinbutton]')!;
     hour.focus();
     hour.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
     await tick();
-    await click('Park session');
+    await click('Park conversation');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: new Date(2026, 11, 20, 10).getTime() } });
   });
 
@@ -462,7 +462,7 @@ describe('session rotation', () => {
     await render(SessionRotationControls);
     await openParkingOptions();
     option('Build').click();
-    await fill('Find a task or session', 'write');
+    await fill('Find a task or conversation', 'write');
     expect(option('Build')).toBeUndefined();
     option(task.name).click();
     await tick();
@@ -472,7 +472,7 @@ describe('session rotation', () => {
     button('Back').focus();
     press('Escape');
     await tick();
-    const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a task or session"]')!;
+    const search = document.querySelector<HTMLInputElement>('input[aria-label="Find a task or conversation"]')!;
     expect(search.value).toBe('write');
     search.focus();
     press('Escape');
@@ -524,9 +524,9 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     rotation.snapshot.tasks = [task, { id: 'docs', name: 'Docs' }, { id: 'test', name: 'Tests' }].map(({ id, name }) => ({ id, name, primary: '/repo', path: `/repo/${id}` }));
     await render(SessionRotationControls);
-    await click('Lock session');
+    await click('Lock conversation');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
-    const lock = button('Lock session');
+    const lock = button('Lock conversation');
     pointer(lock, 'pointerdown');
     await vi.advanceTimersByTimeAsync(650);
     pointer(lock, 'pointerup');
@@ -551,16 +551,16 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Later');
     await render(method === 'menu' ? ActiveSessionBar : SessionRotationControls);
     if (method === 'swipe') {
-      await swipe('Unlock session', 0, -36);
+      await swipe('Unlock conversation', 0, -36);
     } else if (method === 'keyboard') {
-      button('Unlock session').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+      button('Unlock conversation').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
       await tick();
     } else {
-      await swipe('New session', 0, -50);
-      await click('Current session actions');
+      await swipe('New conversation', 0, -50);
+      await click('Current conversation actions');
     }
     expect(rotation.act).not.toHaveBeenCalled();
-    await click('Unpark session');
+    await click('Unpark conversation');
     expect(document.querySelector('[data-rotation-menu]')).toBeNull();
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Later', park: null });
   });
@@ -571,12 +571,12 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Review');
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { sessionId: 'sibling', workspacePath: '/w/Review' } });
     await render();
-    await swipe('New session', 0, -50);
+    await swipe('New conversation', 0, -50);
     expect(button('Review').textContent).toContain('External');
-    await click('Current session actions');
-    expect(document.body.textContent).not.toContain('Delete session');
+    await click('Current conversation actions');
+    expect(document.body.textContent).not.toContain('Delete conversation');
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'list_session_invitees' }));
-    await click('New session with External');
+    await click('New conversation here');
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Review' });
     await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('sibling'));
     expect(sessionRegistry.sessions.Review).toBeDefined();
@@ -592,7 +592,7 @@ describe('session rotation', () => {
     await vi.advanceTimersByTimeAsync(650);
     expect(connection.send).toHaveBeenCalledWith({ type: 'list_session_invitees', sessionId: 'Busy' });
     expect(document.body.textContent).not.toContain('Invite to chat');
-    await click('Close session');
+    await click('Close conversation');
     expect(rotation.close).toHaveBeenCalledWith('Busy');
     expect(rotation.act).not.toHaveBeenCalled();
   });
@@ -601,11 +601,11 @@ describe('session rotation', () => {
     add('Ada', 'working', 2, { durable: true });
     sessionRegistry.switchTo('Ada');
     await render();
-    await swipe('New session', 0, -50);
-    await click('Current session actions');
-    expect(document.body.textContent).not.toMatch(/archive|Delete session|Invite to chat/i);
-    expect(button('Park session…')).toBeDefined();
-    await click('Close session');
+    await swipe('New conversation', 0, -50);
+    await click('Current conversation actions');
+    expect(document.body.textContent).not.toMatch(/archive|Delete conversation|Invite to chat/i);
+    expect(button('Park conversation…')).toBeDefined();
+    await click('Close conversation');
     expect(rotation.close).toHaveBeenCalledWith('Ada');
   });
 
@@ -614,8 +614,8 @@ describe('session rotation', () => {
     sessionRegistry.sessions.Question.isStreaming = true;
     sessionRegistry.switchTo('Question');
     await render();
-    await swipe('New session', 0, -50);
-    await click('Current session actions');
+    await swipe('New conversation', 0, -50);
+    await click('Current conversation actions');
     await click('Abort and archive');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Question', scope: 'session', abort: true, revision: 'observed' });
   });
@@ -624,7 +624,7 @@ describe('session rotation', () => {
     add('Busy', 'working', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
     sessionRegistry.switchTo('Busy');
     await render();
-    await swipe('Next parked session', 0, -50);
+    await swipe('Next parked conversation', 0, -50);
     await swipe('Busy', 130);
     expect(rotation.act).not.toHaveBeenCalled();
     await click('Abort and archive');
@@ -652,9 +652,9 @@ describe('session rotation', () => {
   });
 
   it.each([
-    [false, 2, ['Archive session']],
-    [true, 2, ['Archive session', 'Archive entire task (2 sessions)']],
-    [true, 1, ['Archive session', 'Archive entire task']],
+    [false, 2, ['Archive conversation']],
+    [true, 2, ['Archive conversation', 'Archive entire task (2 conversations)']],
+    [true, 1, ['Archive conversation', 'Archive entire task']],
   ] as const)('offers safe completion choices for allDone=%s with %s remaining, even when siblings are not open', async (allDone, remaining, expected) => {
     add('Finished', 'done', 4, { task: { ...task, allDone, remaining } });
     sessionRegistry.switchTo('Finished');
@@ -675,8 +675,8 @@ describe('session rotation', () => {
     add('Finished', 'done', 4, { task });
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(button(task.remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 sessions)')).toBeTruthy();
-    expect(document.querySelector('[aria-label="Start new session"]')).toBeNull();
+    expect(button(task.remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 conversations)')).toBeTruthy();
+    expect(document.querySelector('[aria-label="Start new conversation"]')).toBeNull();
   });
 
   it('opens a new session in the unfinished task without closing or archiving the last Done session', async ({ onTestFinished }) => {
@@ -689,7 +689,7 @@ describe('session rotation', () => {
     await render();
     expect(document.querySelector('[aria-label="Archive entire task"]')).toBeNull();
     vi.mocked(connection.send).mockResolvedValueOnce({ id: 'open', success: true, data: { sessionId: 'Next' } });
-    await click('Start new session');
+    await click('Start new conversation');
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/Finished' });
     expect(sessionRegistry.viewedSessionId).toBe('Next');
     expect(sessionRegistry.isActiveSession('Finished')).toBe(true);
@@ -707,16 +707,16 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Finished');
     await render();
     expect(document.querySelector('[aria-label^="Archive entire task"]')).toBeNull();
-    expect(button('Start new session')).toBeTruthy();
+    expect(button('Start new conversation')).toBeTruthy();
     if (method === 'desktop') {
       button('Archive options').focus();
       press('Enter');
       await tick();
     } else {
       expect(document.querySelector('button[aria-label="Archive options"]')).toBeNull();
-      const archive = button('Archive session');
+      const archive = button('Archive conversation');
       if (method === 'mobile swipe') {
-        await swipe('Archive session', 0, -50);
+        await swipe('Archive conversation', 0, -50);
         archive.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
       } else {
         archive.focus();
@@ -725,7 +725,7 @@ describe('session rotation', () => {
       }
     }
     expect(rotation.act).not.toHaveBeenCalled();
-    await click(remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 sessions)');
+    await click(remaining === 1 ? 'Archive entire task' : 'Archive entire task (2 conversations)');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Finished', scope: 'task', revision: 'observed', token: task.token });
   });
 
@@ -733,7 +733,7 @@ describe('session rotation', () => {
     add('Finished', 'done', 4, { task: incompleteTask });
     sessionRegistry.switchTo('Finished');
     await render();
-    await click('Archive session');
+    await click('Archive conversation');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'archive', sessionId: 'Finished', scope: 'session', revision: 'observed', token: task.token });
   });
 
@@ -743,7 +743,7 @@ describe('session rotation', () => {
     rotation.snapshot.archives.push({ id: 'countdown', sessionIds: ['Other', 'Sibling'], by: 'Sam', scope: 'task', held, deadline: Date.now() + 12_000 });
     await render();
     expect(document.body.textContent?.replaceAll(/\s+/g, ' ')).toContain('Sam wants to archive the entire task “History export”');
-    expect(document.body.textContent).not.toContain('Archive session');
+    expect(document.body.textContent).not.toContain('Archive conversation');
     await click(held ? 'Resume' : 'Hold');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'countdown', action: held ? 'resume' : 'hold' });
     await click('Keep open');
@@ -760,14 +760,14 @@ describe('session rotation', () => {
     rotation.snapshot.archives.push({ id: 'other', sessionIds: ['Draft labels'], by: 'Maya', scope: 'session', held: true, deadline: Date.now() + 10_000 });
     await render();
     const pending = document.querySelector('[aria-label="Pending archive"]')!;
-    expect(pending.textContent?.replaceAll(/\s+/g, ' ')).toContain('Maya wants to archive the session “Draft labels”');
+    expect(pending.textContent?.replaceAll(/\s+/g, ' ')).toContain('Maya wants to archive the conversation “Draft labels”');
     expect(pending.textContent).toContain('Paused');
     await click('Keep open');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'control', id: 'other', action: 'cancel' });
-    const completion = document.querySelector('[aria-label="Session completion"]')!;
+    const completion = document.querySelector('[aria-label="Conversation completion"]')!;
     expect(completion.textContent).toContain('Marked done');
     expect(completion.textContent).not.toContain(task.name);
-    await click('Archive entire task (2 sessions)');
+    await click('Archive entire task (2 conversations)');
     expect(rotation.act).toHaveBeenCalledWith(expect.objectContaining({ op: 'archive', scope: 'task', sessionId: 'Current', token: task.token }));
     await click('Resume');
     expect(rotation.act).toHaveBeenLastCalledWith({ op: 'control', id: 'other', action: 'resume' });
@@ -787,12 +787,12 @@ describe('session rotation', () => {
     sessionRegistry.switchTo('Finished', { automatic });
     await tick();
     await tick();
-    expect(document.activeElement).toBe(button('Archive session'));
+    expect(document.activeElement).toBe(button('Archive conversation'));
 
     sessionRegistry.switchTo('Last', { automatic });
     await tick();
     await tick();
-    expect(document.activeElement).toBe(button('Archive session'));
+    expect(document.activeElement).toBe(button('Archive conversation'));
     const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
     composer.focus();
     composer.value = 'W';
@@ -811,7 +811,7 @@ describe('session rotation', () => {
     sessionRegistry.sessions.Finished.features = [];
     sessionRegistry.switchTo('Finished');
     await render();
-    expect(button('Archive session')).toBeTruthy();
+    expect(button('Archive conversation')).toBeTruthy();
     expect(document.querySelector('[aria-label="Compact and continue"]')).toBeNull();
   });
 
@@ -820,7 +820,7 @@ describe('session rotation', () => {
     add('Finished', 'done', 4);
     sessionRegistry.switchTo('Finished');
     await render();
-    button('Archive session').focus();
+    button('Archive conversation').focus();
 
     expect(press(' ')).toBe(false);
     expect(press('Enter')).toBe(true);
@@ -837,7 +837,7 @@ describe('session rotation', () => {
     await render();
     await render((await import('./InputBar.svelte')).default);
     const composer = document.getElementById('session-composer');
-    const actions = ['Archive session', 'Archive options', 'Start new session', 'Compact and continue'].map((name) => button(name));
+    const actions = ['Archive conversation', 'Archive options', 'Start new conversation', 'Compact and continue'].map((name) => button(name));
     actions[0].focus();
     for (const action of actions) {
       expect(document.activeElement).toBe(action);
@@ -874,7 +874,7 @@ describe('session rotation', () => {
     await render((await import('./InputBar.svelte')).default);
     const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
     expect(composer.placeholder).toBe('Type to continue…');
-    const review = document.querySelector('[aria-label="Session completion"] a');
+    const review = document.querySelector('[aria-label="Conversation completion"] a');
     expect(review?.textContent).toContain('Review changes');
     expect(review?.getAttribute('href')).toBe('/change-history/Finished/root');
     expect(vi.mocked(connection.send).mock.calls.filter(([command]) => command.type === 'get_change_history_preview')).toHaveLength(1);
@@ -886,7 +886,7 @@ describe('session rotation', () => {
     await click('Compact and continue');
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'compact', sessionId: 'Finished' }));
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
-    expect(document.querySelector('[aria-label="Session completion"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Conversation completion"]')).toBeNull();
     expect(document.activeElement).toBe(composer);
     expect(composer.placeholder).toBe('Message the agent…');
   });
@@ -910,7 +910,7 @@ describe('session rotation', () => {
     await click('Compact and continue');
     expect(document.body.textContent).not.toContain('Marked done');
     pending.resolve();
-    await vi.waitFor(() => expect(button('Archive session')).toBeTruthy());
+    await vi.waitFor(() => expect(button('Archive conversation')).toBeTruthy());
     expect(composer.placeholder).toBe('Type to continue…');
   });
 
@@ -927,20 +927,20 @@ describe('session rotation', () => {
     composer.value = 'One last edit';
     composer.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    expect(document.querySelector('[aria-label="Session completion"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Conversation completion"]')).toBeNull();
     composer.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }));
     await tick();
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit' }));
     expect(composer.value).toBe('');
     expect(document.body.textContent).not.toContain('Marked done');
-    expect(document.body.textContent).not.toContain('Archive session');
+    expect(document.body.textContent).not.toContain('Archive conversation');
     add('Other', 'waiting', 1);
     sessionRegistry.switchTo('Other');
     await tick();
     rotation.snapshot.rows[0].revision = 'new-completion';
     sessionRegistry.switchTo('Finished');
     await tick();
-    expect(button('Archive session')).toBeTruthy();
+    expect(button('Archive conversation')).toBeTruthy();
   });
 
   it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {
@@ -974,7 +974,7 @@ describe('session rotation', () => {
     composer.value = '';
     composer.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
-    expect(button('Archive session')).toBeTruthy();
+    expect(button('Archive conversation')).toBeTruthy();
   });
 
   it('keeps the workspace tree collapsed on hover until navigation is explicitly expanded', async () => {
@@ -1035,11 +1035,11 @@ describe('session rotation', () => {
     await tick();
     const menu = document.querySelector('[role="dialog"][aria-label="Recent"]')!;
     const invite = await vi.waitFor(() => button('Invite to chat', menu));
-    expect(document.activeElement).toBe(button('Archive session', menu));
+    expect(document.activeElement).toBe(button('Archive conversation', menu));
     press('ArrowDown');
     expect(document.activeElement).toBe(invite);
     press('ArrowUp');
-    expect(document.activeElement).toBe(button('Archive session', menu));
+    expect(document.activeElement).toBe(button('Archive conversation', menu));
     press(back);
     await vi.waitFor(() => expect(menu.isConnected).toBe(false));
     expect(document.activeElement).toBe(button('Recent'));
@@ -1130,7 +1130,7 @@ describe('session rotation', () => {
 
     expect(button('Options for Current')).toBeTruthy();
     expect(document.querySelector('[aria-label="Options for Idea"]')).toBeNull();
-    await click('Close session: Idea');
+    await click('Close conversation: Idea');
     expect(rotation.close).toHaveBeenCalledWith('Idea');
     expect(rotation.select).not.toHaveBeenCalled();
   });
@@ -1175,11 +1175,11 @@ describe('session rotation', () => {
     add('Other', 'working', 2);
     sessionRegistry.switchTo('Review');
     await render();
-    expect(document.querySelector('[aria-label="Session options"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Conversation options"]')).toBeNull();
 
     rotation.snapshot.parkMinutes = 90;
     await render(SessionRotationControls);
-    await click('Lock session');
+    await click('Lock conversation');
     expect(rotation.act).toHaveBeenCalledWith({ op: 'lock', sessionId: 'Review', locked: true });
     vi.useFakeTimers();
     await click('Park for 1h 30m');
@@ -1196,7 +1196,7 @@ describe('session rotation', () => {
     await render();
     button('Review').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
-    await click('Park session…');
+    await click('Park conversation…');
     await click('Park for 30m');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', sessionId: 'Review', park: { kind: 'until', at: Date.now() + 30 * 60_000 } });
     expect(sessionRegistry.viewedSessionId).toBe('Current');
@@ -1231,7 +1231,7 @@ describe('session rotation', () => {
     button('Root').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
     await tick();
     expect(document.querySelector('[data-dialog-overlay]')).toBeNull();
-    await click('Copy session file');
+    await click('Copy conversation file');
     expect(writeText).toHaveBeenCalledWith('/w/root.jsonl');
   });
 
@@ -1266,7 +1266,7 @@ describe('session rotation', () => {
     await click('New');
     await vi.waitFor(() => expect(button('Create workspace')).toBeDefined());
     expect(button('New task…')).toBeDefined();
-    await click('New session…');
+    await click('New conversation…');
     expect(launcher).toHaveBeenCalledOnce();
     await click('Live overview');
     expect(rotation.openOverview).toHaveBeenCalledOnce();
@@ -1295,7 +1295,7 @@ describe('session rotation', () => {
     add('Finished', 'done', 3);
     sessionRegistry.goHome();
     await render();
-    expect(document.querySelector('[aria-label="Lock session"], [aria-label="Unlock session"]')).toBeNull();
+    expect(document.querySelector('[aria-label="Lock conversation"], [aria-label="Unlock conversation"]')).toBeNull();
     expect(button('Next: Finished').textContent).toContain('1 done');
     expect(button('Live overview').textContent).toContain('1');
     await swipe('Next: Finished', 0, -50);
@@ -1372,7 +1372,7 @@ describe('session rotation', () => {
     const header = document.querySelector('header')!;
     expect(header.textContent).toContain('You’re caught up');
     expect(header.textContent).not.toContain('New…');
-    expect(document.body.textContent).toMatch(/1\s+session\b/);
+    expect(document.body.textContent).toMatch(/1\s+conversation\b/);
     expect(document.body.textContent).not.toMatch(/Parked|Later/);
     const home = vi.spyOn(sessionRegistry, 'goHome');
     button('Back to workspaces', header).click();

@@ -59,7 +59,7 @@ it('shows a single checkout with net line changes, file stats and a scoped timel
   trigger.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('src/input.ts'));
   expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'session', childSessionId: 'child', details: true });
-  for (const text of ['pimote', 'Since session start', '1 modified', '+7', '−3']) {
+  for (const text of ['pimote', 'Since conversation start', '1 modified', '+7', '−3']) {
     expect(document.body.textContent).toContain(text);
   }
   expect(document.querySelector('a')?.href).toContain('checkout');
@@ -175,7 +175,7 @@ it('retries an error on reopen and discards cached stats after a disconnect', as
   await vi.waitFor(() => expect(document.body.textContent).toContain('Modified 1'));
   connection.status = 'disconnected';
   await tick();
-  expect(document.body.textContent).toContain('Connect to view session changes.');
+  expect(document.body.textContent).toContain('Connect to view conversation changes.');
   expect(document.querySelector('a')).toBeNull();
   send.mockResolvedValue(stats(2));
   connection.status = 'connected';

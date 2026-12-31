@@ -50,7 +50,7 @@ internal class ForegroundQueue {
         }
         val item = (controller.state.value.page as? Page.Queue)?.item
         if (action is Action.Reply && (item?.key != key || !item.canReply || controller.state.value.busy)) {
-            state.value = state.value.copy(notice = "Session changed. Your reply wasn’t sent.")
+            state.value = state.value.copy(notice = "Conversation changed. Your reply wasn’t sent.")
             return
         }
         controller.act(key, action)

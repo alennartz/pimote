@@ -36,7 +36,7 @@
 
 <RotationDecision {view} />
 {#if isMobileViewport()}
-  <nav aria-label="Sessions" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
+  <nav aria-label="Conversations" data-rotation-bar class="border-border flex shrink-0 items-center gap-px border-y px-1.5 py-px text-sm font-medium">
     <button
       type="button"
       class="text-status-active"
@@ -56,7 +56,7 @@
       type="button"
       class="peek"
       data-rotation-queue
-      aria-label={next ? `Next: ${next.name}` : 'New session'}
+      aria-label={next ? `Next: ${next.name}` : 'New conversation'}
       aria-describedby={next ? `${id}-summary ${id}-gesture` : `${id}-gesture`}
       aria-haspopup="dialog"
       aria-expanded={panel?.kind === 'queue'}
@@ -76,7 +76,7 @@
     <button
       type="button"
       class="text-muted-foreground"
-      aria-label="Next parked session"
+      aria-label="Next parked conversation"
       aria-describedby="{id}-parked"
       disabled={!view.groups.parked.length}
       aria-haspopup="dialog"

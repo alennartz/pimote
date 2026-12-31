@@ -136,7 +136,7 @@ class NotificationTrayTest {
         tray.receive(one, push(4, "C"))
         tray.receive(one, push(6, "D").put("workspacePath", "/other"))
         assertEquals(3, shown.size)
-        val summary = shown.single { it.title.contains("3 sessions updated") }
+        val summary = shown.single { it.title.contains("3 conversations updated") }
         assertTrue(summary.contentIntent.isImmutable)
         assertEquals(MainActivity::class.java.name, summary.phone.component?.className)
         tray = NotificationTray(app)
@@ -162,7 +162,7 @@ class NotificationTrayTest {
         tray.receive(one, push(4, "D"))
         assertEquals(2, shown.size)
         assertTrue(shown.single { it.title == "A" }.timeoutAfter <= 60_000)
-        assertTrue(shown.single { "3 sessions updated" in it.title }.timeoutAfter > 7_000_000)
+        assertTrue(shown.single { "3 conversations updated" in it.title }.timeoutAfter > 7_000_000)
     }
 
     @Test fun `a known replacement stays silent but a fresh completion after more work can alert`() {

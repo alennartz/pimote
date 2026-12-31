@@ -108,7 +108,7 @@ class DrivePickerTest {
         assertNoDirectCallAction()
 
         compose.onNodeWithText("Review login").performClick()
-        compose.onNodeWithText("Resume session").assertExists()
+        compose.onNodeWithText("Resume conversation").assertExists()
         compose.onNodeWithText("/work/api").assertExists()
         compose.onNodeWithText("Voice requests can edit files or interrupt running work.").assertExists()
         assertTrue(placed.isEmpty())
@@ -121,10 +121,10 @@ class DrivePickerTest {
     @Test
     fun `a new call uses the exact chosen workspace even when two workspaces have the same name`() {
         openPicker()
-        compose.onNodeWithText("New session").performClick()
+        compose.onNodeWithText("New conversation").performClick()
         assertNoDirectCallAction()
         compose.onNode(hasText("api") and hasText("/work/api") and hasClickAction()).performClick()
-        compose.onNodeWithText("Start a new session in").assertExists()
+        compose.onNodeWithText("Start a new conversation in").assertExists()
         compose.onNodeWithText("/work/api").assertExists()
         assertTrue(placed.isEmpty())
         compose.onNodeWithText("Call api at /work/api").performClick()
@@ -192,7 +192,7 @@ class DrivePickerTest {
         openPicker()
         compose.onNodeWithText("Review login").performClick()
         compose.runOnIdle { status = status.copy(book = ready.copy(openSessions = listOf(current))) }
-        compose.onNodeWithText("This session is no longer available.").assertExists()
+        compose.onNodeWithText("This conversation is no longer available.").assertExists()
         compose.onNodeWithText("Call Review login").assertIsNotEnabled()
         compose.onNodeWithText("Choose another destination").performClick()
         compose.onNodeWithText("Current work").assertExists()
@@ -213,8 +213,8 @@ class DrivePickerTest {
         compose.runOnIdle {
             status = status.copy(ws = WsState.Connected, book = ready.copy(openSessions = emptyList(), workspacesLoaded = false))
         }
-        compose.onNodeWithText("No open sessions", substring = true).assertExists()
-        compose.onNodeWithText("New session").performClick()
+        compose.onNodeWithText("No open conversations", substring = true).assertExists()
+        compose.onNodeWithText("New conversation").performClick()
         compose.onNodeWithText("Loading workspaces…").assertExists()
         assertNoDirectCallAction()
 

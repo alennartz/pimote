@@ -11,7 +11,7 @@ import type {
   ViewSessionCommand,
 } from '../../../shared/dist/index.js';
 import { compareRotationRows } from '../rotation.js';
-import type { SessionRef } from '../user-profiles.js';
+import type { ConversationRef } from '../user-profiles.js';
 import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
 import type { ProfileStore } from './profile-store.js';
 import type { Origin, Reply, Request, Send } from './wire.js';
@@ -33,7 +33,7 @@ export function isRotationSnapshot(value: unknown): value is RotationSnapshot {
   );
 }
 
-function qualifySession(origin: Origin, { sessionId, workspacePath }: SessionRef): SessionRef {
+function qualifyConversation(origin: Origin, { sessionId, workspacePath }: ConversationRef): ConversationRef {
   return { sessionId: qualifyId(origin, sessionId), workspacePath: qualifyPath(origin, workspacePath) };
 }
 
@@ -60,8 +60,8 @@ function qualifyProfile(origin: Origin, contribution: UserSessionsChangedEvent):
   const id = (value: string) => qualifyId(origin, value);
   return {
     ...profile,
-    sessions: profile.sessions.map((ref) => qualifySession(origin, ref)),
-    views: profile.views.map((view) => ({ ...qualifySession(origin, view), rootSessionId: id(view.rootSessionId), path: view.path })),
+    sessions: profile.sessions.map((ref) => qualifyConversation(origin, ref)),
+    views: profile.views.map((view) => ({ ...qualifyConversation(origin, view), rootSessionId: id(view.rootSessionId), path: view.path })),
     order: profile.order.map(id),
     selectedSessionId: profile.selectedSessionId && id(profile.selectedSessionId),
   };
@@ -94,7 +94,7 @@ function qualifyRotation(origin: Origin, contribution: RotationSnapshot): Rotati
     ...snapshot,
     rows: snapshot.rows.map((row) => ({
       ...row,
-      ...qualifySession(origin, row),
+      ...qualifyConversation(origin, row),
       task: row.task && { ...row.task, id: id(row.task.id) },
       park: row.park && mapPark(row.park, id),
     })),

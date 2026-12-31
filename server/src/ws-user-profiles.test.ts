@@ -9,7 +9,7 @@ import { createSessionSurface, createSessionInteractionState } from './session-s
 import type { BorrowedAgentSession } from '@pimote/sdk/subagents';
 import { UserProfiles } from './user-profiles.js';
 import { waitForSlotUiResponse } from './session-slot.js';
-import type { SessionRef } from './user-profiles.js';
+import type { ConversationRef } from './user-profiles.js';
 import { WsHandler } from './ws-handler.js';
 import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
 import { createServer } from './server.js';
@@ -315,7 +315,7 @@ function findResponse(sent: Array<any>, id: string): PimoteResponse | undefined 
 
 /** The set-and-freshness view of profile events — what the set flows assert.
  *  Order and selection have their own assertions below. */
-function userSessionsEvents(sent: Array<any>): Array<{ type: string; sessions: Array<SessionRef>; fresh: boolean }> {
+function userSessionsEvents(sent: Array<any>): Array<{ type: string; sessions: Array<ConversationRef>; fresh: boolean }> {
   return sent.flatMap((m) => (m.type === 'user_sessions_changed' ? [{ type: m.type, sessions: m.sessions, fresh: m.fresh }] : []));
 }
 
@@ -356,7 +356,7 @@ function storePath(): string {
   return join(tempDir, 'user-profiles.json');
 }
 
-const S1: SessionRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
+const S1: ConversationRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
 
 describe('private session recaps', () => {
   it('keeps recap responses private and persists only participation and explicit progress', async () => {
@@ -794,7 +794,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     await open(bob, 'session-1', 'open-bob');
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
+    const rekeyed: ConversationRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set(['alice-a', 'bob-a']));
 
@@ -822,7 +822,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     const bob = createTestHandler('bob-a', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
+    const rekeyed: ConversationRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set(['alice-a']));
 
@@ -842,7 +842,7 @@ describe('user profile wire flows', () => {
     await open(aliceA, 'session-1', 'open-a');
     const bob = createTestHandler('bob-a', { user: 'bob', userProfiles: store, sessions, clientRegistry });
 
-    const rekeyed: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
+    const rekeyed: ConversationRef = { sessionId: 'session-2', workspacePath: '/home/user/project' };
     wireRekeyRelink(sessionManager, store, clientRegistry);
     await sessionManager.onSlotRekeyed!('session-1', 'session-2', '/home/user/project', new Set());
 
@@ -871,7 +871,7 @@ describe('user profile wire flows', () => {
 
     // The actor's profile moved to a fresh session in the same workspace.
     const newId = [...sessions.keys()].find((k) => k !== 'session-1')!;
-    const newRef: SessionRef = { sessionId: newId, workspacePath: '/home/user/project' };
+    const newRef: ConversationRef = { sessionId: newId, workspacePath: '/home/user/project' };
     expect(findResponse(aliceA.sent, 'new-a')).toMatchObject({ success: true, data: { sessionId: newId, workspacePath: '/home/user/project' } });
     // pi never saw the prompt.
     expect(slot.session.prompt).not.toHaveBeenCalled();
@@ -1087,7 +1087,7 @@ describe('chip order wire flows', () => {
   it('keeps an archived session out of the profile when a stale view arrives', async () => {
     const store = aliceTeam();
     await store.load();
-    const other: SessionRef = { sessionId: 'session-2', workspacePath: S1.workspacePath };
+    const other: ConversationRef = { sessionId: 'session-2', workspacePath: S1.workspacePath };
     await store.link('alice', other);
     await store.select('alice', other.sessionId);
     const sessionPath = '/tmp/archive-me.jsonl';
@@ -1149,8 +1149,8 @@ describe('connect burst', () => {
   it("delivers the connecting user's set with fresh true exactly when they have no profile; an omitted user param binds default", async () => {
     const store = new UserProfiles(storePath());
     await store.load();
-    const aliceSet: SessionRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
-    const defaultSet: SessionRef = { sessionId: 'session-2', workspacePath: '/home/user/other' };
+    const aliceSet: ConversationRef = { sessionId: 'session-1', workspacePath: '/home/user/project' };
+    const defaultSet: ConversationRef = { sessionId: 'session-2', workspacePath: '/home/user/other' };
     await store.link('alice', aliceSet);
     await store.link('default', defaultSet);
 

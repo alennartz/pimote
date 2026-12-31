@@ -1,11 +1,14 @@
+import { constants } from 'node:fs';
+import { open } from 'node:fs/promises';
 import { contentText } from '@earendil-works/pi-ai';
-import { truncateTail } from '@earendil-works/pi-coding-agent';
+import { parseSessionEntries, SessionManager, truncateTail } from '@earendil-works/pi-coding-agent';
+import type { AgentSession, FileEntry, SessionEntry } from '@earendil-works/pi-coding-agent';
 import { attachmentPreview } from '../../shared/dist/index.js';
-import type { PimoteAgentMessage, SessionInfo, TaskResult } from '../../shared/dist/index.js';
+import type { PimoteAgentMessage, ConversationInfo, TaskResult } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './session-manager.js';
 import { projectChatEntries } from './session-chat-posts.js';
 import type { SessionRecords } from './session-records.js';
-import { readTaskTranscript, taskTranscript } from './task-runtime.js';
+import { checkedBranch } from './session-change-history/transcript.js';
 
 export interface ConversationMessage {
   role: 'user' | 'assistant';
@@ -29,7 +32,7 @@ export interface RecapRow {
 }
 
 export interface ExternalTranscriptSource {
-  getSummary(id: string): Pick<SessionInfo, 'cwd' | 'name' | 'archived'> | undefined;
+  getSummary(id: string): Pick<ConversationInfo, 'cwd' | 'name' | 'archived'> | undefined;
   savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined;
 }
 
@@ -62,11 +65,20 @@ export function* externalMessagesNewestFirst(messages: ReadonlyArray<PimoteAgent
   }
 }
 
-export function* livePiMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
-  const branch = slot.session.sessionManager.getBranch();
+export function livePiMessagesNewestFirst(slot: ManagedSlot): Generator<ConversationMessage> {
+  return piConversationMessages(slot.session.sessionManager.getBranch(), 'newestFirst');
+}
+
+export function firstPrompt(session: Pick<AgentSession, 'messages'>): string | undefined {
+  const content = session.messages.find((message) => message.role === 'user')?.content;
+  const text = typeof content === 'string' ? content : Array.isArray(content) ? content.find((block) => block.type === 'text')?.text : undefined;
+  return text === undefined ? undefined : attachmentPreview(text);
+}
+
+export function* piConversationMessages(branch: ReadonlyArray<SessionEntry>, order: 'oldestFirst' | 'newestFirst'): Generator<ConversationMessage> {
   const entries = projectChatEntries(branch, branch);
-  for (let index = entries.length - 1; index >= 0; index--) {
-    const entry = entries[index];
+  for (let i = 0; i < entries.length; i++) {
+    const entry = entries[order === 'oldestFirst' ? i : entries.length - 1 - i];
     if (entry.type !== 'message' || (entry.message.role !== 'user' && entry.message.role !== 'assistant')) {
       continue;
     }
@@ -96,6 +108,77 @@ export function recentConversationMessages(newestFirst: Iterable<ConversationMes
   return { messages, truncated: false };
 }
 
+const MAX_SESSION_BYTES = 64 * 1024 * 1024;
+const MAX_SESSION_LINES = 100_000;
+const MAX_TRANSCRIPT_TEXT_BYTES = 8 * 1024 * 1024;
+
+async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
+  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || !info.size) {
+      throw new Error('Invalid session file');
+    }
+    if (info.size > MAX_SESSION_BYTES) {
+      throw new Error('Session file is too large to read as a transcript');
+    }
+    const entries: Array<FileEntry> = [];
+    const ids = new Set<string>();
+    let lines = 0;
+    for await (const line of file.readLines({ end: info.size - 1, autoClose: false })) {
+      if (++lines > MAX_SESSION_LINES) {
+        throw new Error('Session file is too large to read as a transcript');
+      }
+      if (!line.trim()) {
+        continue;
+      }
+      // A skipped malformed line can silently select an abandoned leaf.
+      const [entry] = parseSessionEntries(line);
+      if (!entry?.type || !entry.id || typeof entry.id !== 'string' || ids.has(entry.id) || (entries.length && entry.type === 'session')) {
+        throw new Error('Invalid session entry');
+      }
+      ids.add(entry.id);
+      entries.push(entry);
+    }
+    return entries;
+  } finally {
+    await file.close();
+  }
+}
+
+export async function readTaskTranscript(path: string, cwd: string, id: string): Promise<NonNullable<TaskResult['transcript']>> {
+  const entries = await transcriptEntries(path);
+  const header = entries[0];
+  if (header?.type !== 'session' || header.id !== id || header.cwd !== cwd) {
+    throw new Error('Session does not belong to this task');
+  }
+  const manager = SessionManager.inMemory(undefined, undefined, entries);
+  const branch = checkedBranch(manager, manager.getLeafId());
+  if (!branch) {
+    throw new Error('Invalid session branch');
+  }
+  return taskTranscript(piConversationMessages(branch, 'oldestFirst'), (message) => message.text);
+}
+
+export function taskTranscript<T extends { role: string }>(messages: Iterable<T>, textOf: (message: T) => string): NonNullable<TaskResult['transcript']> {
+  const transcript: NonNullable<TaskResult['transcript']> = [];
+  let bytes = 0;
+  for (const m of messages) {
+    if (m.role !== 'user' && m.role !== 'assistant') {
+      continue;
+    }
+    const text = textOf(m);
+    if (text) {
+      bytes += Buffer.byteLength(text);
+      if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
+        throw new Error('Conversation is too large for a transcript');
+      }
+      transcript.push({ role: m.role, text });
+    }
+  }
+  return transcript;
+}
+
 export interface RecentConversationSources {
   livePiSlot(id: string): ManagedSlot | undefined;
   isLivePiAvailable(id: string): boolean;
@@ -114,7 +197,7 @@ export async function readRecentConversation(
   const slot = sources.livePiSlot(id);
   if (slot) {
     if (slot.workspacePath !== workspacePath || !sources.isLivePiAvailable(id)) {
-      throw new Error('This session is unavailable.');
+      throw new Error('This conversation is unavailable.');
     }
     return recentConversationMessages(livePiMessagesNewestFirst(slot), limit);
   }
@@ -122,7 +205,7 @@ export async function readRecentConversation(
   if (summary) {
     const messages = sources.external?.savedTranscript(id);
     if (summary.archived || summary.cwd !== workspacePath || !messages) {
-      throw new Error('This session is unavailable.');
+      throw new Error('This conversation is unavailable.');
     }
     return recentConversationMessages(externalMessagesNewestFirst(messages), limit);
   }

@@ -407,7 +407,7 @@ export class NotificationTray {
       if (!summary && hasIdentity(current) && current.notificationId === latest.notificationId) {
         continue;
       }
-      const title = summary ? `${workspaceName || workspacePath} — ${members.length} sessions updated` : latest.title;
+      const title = summary ? `${workspaceName || workspacePath} — ${members.length} conversations updated` : latest.title;
       const body = summary ? summaryBody(members) : latest.body;
       const expiresAt = Math.min(...members.map((entry) => expiry(entry)));
       const data = { user, workspacePath, workspaceName, reason: 'idle', members, sessionId: latest.sessionId, notificationId: latest.notificationId, expiresAt };

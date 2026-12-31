@@ -175,14 +175,14 @@ describe('createStaticHostExtension', () => {
     expect(tool.description).toMatch(/already-hosted folder returns its existing slug and URL/);
     expect(tool.description).toMatch(/collisions change the returned slug/);
     expect(tool.description).toMatch(/verbatim.*source edits visible without rehosting/);
-    expect(tool.description).toMatch(/session card.*immediate browser navigation/);
+    expect(tool.description).toMatch(/Conversation card.*immediate browser navigation/);
   });
 
   it('describes removal results and preserves the returned slug as the removal identifier', () => {
     const tool = pi.toolDefs.find((t) => t.name === 'pimote_static_host_remove')!;
     expect(tool.description).toContain('{removed}');
     expect(tool.description).toMatch(/source files intact/);
-    expect(tool.description).toMatch(/false for unknown slugs.*another session/);
+    expect(tool.description).toMatch(/false for unknown slugs.*another Conversation/);
     expect(tool.parameters.properties.slug.description).toMatch(/Resolved slug returned by pimote_static_host/);
     expect(tool.parameters.additionalProperties).toBe(false);
     expect(Value.Check(tool.parameters, { slug: `${'a'.repeat(64)}-2` })).toBe(true);

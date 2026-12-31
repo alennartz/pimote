@@ -89,7 +89,9 @@ function formatMessageEntries(message: PimoteAgentMessage): Array<string> {
   if (message.role === 'user') {
     const text = textFromContent(message.content);
     if (text) {
-      parts.push(`[User]: ${text}`);
+      const author = message.author;
+      const speaker = author ? `${author.kind === 'human' ? 'User' : 'Agent'} @${author.handle}` : 'User';
+      parts.push(`[${speaker}]: ${text}`);
     }
     return parts;
   }

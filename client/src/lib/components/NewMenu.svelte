@@ -9,7 +9,7 @@
   label="New"
   class="text-muted-foreground size-10 max-md:size-11"
   items={[
-    { icon: MessageSquare, label: 'New session…', run: openRotationLauncher },
+    { icon: MessageSquare, label: 'New conversation…', run: openRotationLauncher },
     { icon: Layers, label: 'New task…', run: () => launchWorkspace({ view: 'task' }) },
     {
       icon: UserRound,

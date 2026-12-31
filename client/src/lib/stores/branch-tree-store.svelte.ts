@@ -374,7 +374,7 @@ export class BranchTreeStore {
   async navigate(entryId: string, opts?: { compactionPrompt?: string }): Promise<{ cancelled: boolean; editorText?: string } | null> {
     const sessionId = this.state.sessionId;
     if (!sessionId) {
-      this.state.error = 'No session is open.';
+      this.state.error = 'No conversation is open.';
       return null;
     }
     return this.navigateInSession(sessionId, entryId, opts);
@@ -426,7 +426,7 @@ export class BranchTreeStore {
   async setLabel(entryId: string, label: string | undefined): Promise<void> {
     const sessionId = this.state.sessionId;
     if (!sessionId) {
-      this.state.error = 'No session is open.';
+      this.state.error = 'No conversation is open.';
       return;
     }
 

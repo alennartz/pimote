@@ -132,7 +132,7 @@ internal class CallPickerScreen(
             else state.contacts.find(request.uri)
         if (target == null || target.loading) {
             confirmation = null
-            toast(if (target == null) "No longer available" else "Still checking this session")
+            toast(if (target == null) "No longer available" else "Still checking this conversation")
             invalidate()
             return
         }
@@ -227,7 +227,7 @@ internal class CallPickerScreen(
             permission != null && state.loaded -> notice("Allow $permission", "While parked, grant access in Pimote on your phone.")
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
-            state.ready && workspaces && !book.canStartNewCall -> notice("New calls unavailable", "Go back to resume a voice session.")
+            state.ready && workspaces && !book.canStartNewCall -> notice("New calls unavailable", "Go back to resume a voice conversation.")
             workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
             !state.voiceReady || (!home && !book.profileLoaded) || (workspaces && !book.workspacesLoaded) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
@@ -254,14 +254,13 @@ internal class CallPickerScreen(
                     else -> "Work queue · Search by name"
                 })
                 if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
-                else if (!workspaces && book.canStartNewCall) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
+                else if (!workspaces && book.canStartNewCall) action("New conversation") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {
                         Destination.INTERPRETER -> R.drawable.ic_call_outlined to CarColor.PRIMARY
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
                         Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
-                        Destination.MANAGER -> R.drawable.ic_dashboard_outlined to CarColor.SECONDARY
                         Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
                     val title = if (target == interpreter) SessionTarget.VoiceInterpreter.ACTION else target.title
@@ -282,7 +281,7 @@ internal class CallPickerScreen(
 }
 
 private fun CallEndReason.message() = when (this) {
-    CallEndReason.SESSION_GONE -> "Session no longer available"
+    CallEndReason.SESSION_GONE -> "Conversation no longer available"
     CallEndReason.IN_USE -> "In a call on another device"
     CallEndReason.DISPLACED -> "Call moved to another device"
     CallEndReason.PEER_FAILED -> "Voice disconnected · Try again"

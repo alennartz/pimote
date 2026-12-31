@@ -84,7 +84,7 @@ function renderDialogs(): HTMLElement {
 }
 
 function rootButton(target: HTMLElement): HTMLButtonElement {
-  const button = target.querySelector<HTMLButtonElement>('button[aria-label="Show root session"]');
+  const button = target.querySelector<HTMLButtonElement>('button[aria-label="Show root conversation"]');
   expect(button).not.toBeNull();
   return button!;
 }
@@ -377,7 +377,7 @@ describe('SubagentDialogs', () => {
     expect(target.querySelector('[role="dialog"]')).toBeNull();
     sessionRegistry.switchTo('other');
     await tick();
-    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('other-worker');
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('other-worker');
     const cancel = [...target.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
     cancel!.click();
     await tick();
@@ -441,8 +441,8 @@ describe('SubagentDialogs', () => {
     await tick();
 
     expect(target.querySelector('[role="status"]')).toBeNull();
-    expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child session');
-    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
+    expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child conversation');
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('saved-worker');
     expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(target.querySelector('[aria-label="Communication channels"]')).toBeNull();
     expect(target.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
@@ -535,7 +535,7 @@ describe('SubagentDialogs', () => {
     await tick();
 
     const dialog = target.querySelector('[role="dialog"]');
-    expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
+    expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('saved-worker');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Local ID"]')?.value).toBe('worker');
     expect(dialog?.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(dialog?.querySelector('[aria-label="Communication channels"]')).toBeNull();
@@ -556,7 +556,7 @@ describe('AgentTree identity menu', () => {
     await tick();
 
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [data-slot="context-menu-item"]')].find(
-      (candidate) => candidate.textContent?.trim() === 'Copy session ID',
+      (candidate) => candidate.textContent?.trim() === 'Copy conversation ID',
     );
     expect(item).not.toBeUndefined();
     item!.dispatchEvent(new MouseEvent('click', { bubbles: true }));

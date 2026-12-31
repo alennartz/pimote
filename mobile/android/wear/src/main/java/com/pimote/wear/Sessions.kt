@@ -236,7 +236,7 @@ private class Sessions(
         val assistant = window.message(window.string("anchorId"))
         val text = assistant?.text().orEmpty()
         val deferred = assistant?.optBoolean("deferred") == true
-        return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the session on your phone." },
+        return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the conversation on your phone." },
             canReply = !state.optBoolean("isStreaming"), canArchive = idle,
             deferred = deferred, latestReply = idle && (deferred || text.isNotBlank()))
     }

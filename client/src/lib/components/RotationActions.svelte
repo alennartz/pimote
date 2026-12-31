@@ -10,7 +10,7 @@
   import X from '@lucide/svelte/icons/x';
   import { Button } from '#lib/components/ui/button/index.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { newSessionInWorkspace } from '#lib/stores/session-registry.svelte.js';
   import { listSessionInvitees } from './session-invitees.js';
   import type { Entry } from './rotation-view.js';
@@ -42,14 +42,14 @@
       await navigator.clipboard.writeText(text);
       copied = field;
     } catch {
-      error = `Could not copy session ${field}.`;
+      error = `Could not copy conversation ${field}.`;
     }
   }
 </script>
 
 {#snippet copyField(field: string, text: string)}
   <Button variant="ghost" class={itemClass} onclick={() => void copy(field, text)}>
-    {#if copied === field}<Check /> Copied session {field}{:else}<Copy /> Copy session {field}{/if}
+    {#if copied === field}<Check /> Copied conversation {field}{:else}<Copy /> Copy conversation {field}{/if}
   </Button>
 {/snippet}
 
@@ -65,14 +65,14 @@
     <Archive />{choice.label}
   </Button>
 {/each}
-{#if hasSessionFeature(entry.session, 'sharedChat')}
+{#if !durable && hasSessionFeature(entry.session, 'sharedChat')}
   {#await listSessionInvitees(id).catch(() => []) then users}
     {#if users.length}
       <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
     {/if}
   {/await}
 {/if}
-{#if entry.row && entry.session.workspacePath}
+{#if !durable && entry.row && entry.session.workspacePath}
   <Button
     variant="ghost"
     class={itemClass}
@@ -81,14 +81,14 @@
       dismiss();
     }}
   >
-    <Plus /> New session with {getHarnessLabel(entry.session)}
+    <Plus /> New conversation here
   </Button>
 {/if}
 {#if entry.row}
   {#if !durable}<Button variant="ghost" class={itemClass} onclick={followUp}><CalendarPlus /> Schedule follow-up</Button>{/if}
   <Button variant="ghost" class={itemClass} onclick={parking}>
     <Clock />
-    {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark session' : 'Park session…'}
+    {entry.row.followUp ? 'Cancel schedule and unpark' : entry.row.park ? 'Unpark conversation' : 'Park conversation…'}
   </Button>
 {/if}
 <Button
@@ -99,12 +99,12 @@
     dismiss();
   }}
 >
-  <X /> Close session
+  <X /> Close conversation
 </Button>
 <div class="border-border my-1 border-t"></div>
 {@render copyField('ID', entry.id)}
 {#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}
 {#if error}<p role="alert" class="text-destructive px-2">{error}</p>{/if}
-{#if entry.row && !entry.row.task && hasSessionFeature(entry.session, 'delete')}
-  <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete session</Button>
+{#if !durable && entry.row && !entry.row.task && hasSessionFeature(entry.session, 'delete')}
+  <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete conversation</Button>
 {/if}

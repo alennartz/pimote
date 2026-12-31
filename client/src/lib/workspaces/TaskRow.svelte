@@ -129,7 +129,7 @@
 {#if expanded && detailError}
   <p class="text-destructive px-2 py-2 text-[13px] wrap-anywhere" role="alert">{detailError}</p>
 {:else if expanded && loading}
-  <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading sessions…</p>
+  <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading conversations…</p>
 {/if}
 
 {#if checkoutDetails}

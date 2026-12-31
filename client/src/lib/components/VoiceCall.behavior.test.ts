@@ -100,7 +100,7 @@ it('launches in the pane click and keeps native call controls alive across web d
   web.event({ type: 'call_ended', sessionId: 'session', reason: 'displaced' });
   web.disconnect();
   await tick();
-  button('Abort session work').click();
+  button('Abort conversation work').click();
   expect(abortSession).toHaveBeenCalledWith('session');
   expect(phone.send).not.toHaveBeenCalled();
   button('End voice call').click();

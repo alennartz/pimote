@@ -1,5 +1,5 @@
 import { isPimoteTokenTotals } from '@pimote/shared';
-import type { CommandInfo, FileGetResponseData, WorkspaceInfo, SessionInfo, SessionMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, WorkspaceInfo, ConversationInfo, ConversationMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -153,7 +153,7 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
   );
 }
 
-export function isSessionInfo(value: unknown): value is SessionInfo {
+export function isSessionInfo(value: unknown): value is ConversationInfo {
   return (
     isObject(value) &&
     'id' in value &&
@@ -200,7 +200,7 @@ function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
   );
 }
 
-export function isSessionMeta(value: unknown): value is SessionMeta {
+export function isSessionMeta(value: unknown): value is ConversationMeta {
   if (!isObject(value) || !('contextUsage' in value) || !('gitBranch' in value)) {
     return false;
   }

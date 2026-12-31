@@ -100,6 +100,10 @@ describe('session rotation', () => {
     expect(await row('Bob')).toMatchObject({ phase: 'waiting', mentioned: true });
     await rotation.messageSent('Bob', sessionId);
     expect(await row('Bob')).toMatchObject({ phase: 'active', mentioned: undefined });
+    expect(rotation.workRows('Bob').some((work) => work.sessionId === sessionId)).toBe(false);
+    await profiles.load();
+    expect(profiles.hasOpenSession('Bob', sessionId)).toBe(true);
+    expect(rotation.workRows('Bob').some((work) => work.sessionId === sessionId)).toBe(false);
     await rotation.action('Bob', { op: 'park', sessionId, park: { kind: 'manual' } });
     expect(await rotation.mention('Bob', sessionId, workspacePath)).toBe(false);
     expect(rotation.workRows('Bob')).toContainEqual(expect.objectContaining({ sessionId, phase: 'waiting', parked: false }));

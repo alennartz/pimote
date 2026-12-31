@@ -30,6 +30,17 @@ function memberRow(member: ConversationMember, status: 'participant' | 'availabl
   return `<${status} kind="${member.kind}" handle="@${escapeAttribute(member.handle)}" name="${escapeAttribute(member.name)}"${description} />`;
 }
 
+export function codingParticipants({ members, agents, affinity }: ConversationDirectory): string {
+  const participants = members.filter((member) => member.kind !== 'coding');
+  const available = agents.filter((agent) => affinity.includes(agent.id) && !participants.some((member) => member.id === agent.id));
+  return [
+    'You are @coding, the default coding assistant. A plain human message addresses you. Directed posts by others may be included as context.',
+    'To address a participant or invite an available Agent for this workspace, mention their @handle in your final reply. Only mentions notify humans or wake Agents. Do not mention someone unless you intend to contact them.',
+    ...participants.map((member) => memberRow(member, 'participant')),
+    ...available.map((member) => memberRow(member, 'available')),
+  ].join('\n');
+}
+
 function attributionMode(data: unknown): boolean | undefined {
   if (typeof data !== 'object' || data === null) {
     return undefined;
@@ -97,17 +108,10 @@ export class SessionChatPresence {
     return this.guests;
   }
 
-  setConversationDirectory({ members, agents, affinity }: ConversationDirectory): void {
-    const participants = members.filter((member) => member.kind !== 'coding');
-    const available = agents.filter((agent) => affinity.includes(agent.id) && !participants.some((member) => member.id === agent.id));
-    const instructions = [
-      'You are @coding, the default coding assistant. A plain human message addresses you. Directed posts by others may be included as context.',
-      'To address a participant or invite an available Agent for this workspace, mention their @handle in your final reply. Only mentions notify humans or wake Agents. Do not mention someone unless you intend to contact them.',
-      ...participants.map((member) => memberRow(member, 'participant')),
-      ...available.map((member) => memberRow(member, 'available')),
-    ].join('\n');
+  setConversationDirectory(directory: ConversationDirectory): void {
+    const instructions = codingParticipants(directory);
     if (instructions !== this.conversation) {
-      this.guests = participants.some((member) => member.kind === 'agent');
+      this.guests = directory.members.some((member) => member.kind === 'agent');
       this.conversation = instructions;
       this.applyParticipants();
     }

@@ -2,7 +2,7 @@
 
 The phone app opens Pimote in your browser, handles notifications and calls, and selects one server and profile for Drive, Android Auto and the [Wear OS companion](#wear-os).
 See the [codemap](../../codemap.md) for the module layout.
-Only sessions with voice support appear in the call pickers and Assistant shortcuts. To start a new call in a workspace, the server’s default harness must support voice. Other sessions stay in your profile and on the watch.
+Only conversations with voice support appear in the call pickers and Assistant shortcuts. Starting a new conversation by phone requires a code workspace and a default harness that supports voice. Agent chats, including Manager, and Team boards are text-only.
 
 ## Play and development installs
 
@@ -75,11 +75,11 @@ The web client runs in a Trusted Web Activity (TWA) with the browser’s cookies
 
 1. Add the HTTPS origin (no path) and your Pimote profile. Your first server is selected automatically. Choose the same profile in the browser: the app cannot set it, and multiple entries for one origin share the browser’s site data.
 2. Open **Settings → This phone**. Choose **Servers and profiles** to switch the phone, watch and Android Auto together, or to edit, remove or add connections. Removing a server does not sign you out of the browser or delete drafts there.
-3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open session that supports voice. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
-4. Under **This phone**, turn on **Session alerts**. If sign-in is required, choose **Sign in** first. **Android notification settings** applies to the whole app without changing individual subscriptions. Tapping an alert opens the original server and session without changing the selection for the car or watch. If you get duplicates, turn off site notifications in Chrome and leave notifications enabled for the native app. The phone suppresses alerts for the chat you’re viewing while it’s connected. Other sessions can still notify you. Resolved alerts clear through the verified browser connection, silent pushes or a background check while alerts are visible. Android can delay background updates.
+3. Tap **Call** in the queue for the Voice Interpreter, or start a voice call from an open conversation that supports voice. Approve Android calls for this site and profile, then allow Pimote to use the microphone and Nearby devices. To ask again next time, choose **Settings → This phone → Reset call permission**. Android keeps the call on its original server when you leave the page or lock the phone. The native call screen opens unless Android Auto is handling the call. Go back to follow the transcript, or tap the ongoing notification to return to the call.
+4. Under **This phone**, turn on **Conversation alerts**. If sign-in is required, choose **Sign in** first. **Android notification settings** applies to the whole app without changing individual subscriptions. Tapping an alert opens the original server and conversation without changing the selection for the car or watch. If you get duplicates, turn off site notifications in Chrome and leave notifications enabled for the native app. The phone suppresses alerts for the chat you’re viewing while it’s connected. Other conversations can still notify you. Resolved alerts clear through the verified browser connection, silent pushes or a background check while alerts are visible. Android can delay background updates.
 5. If the site is offline, long-press the Pimote icon and choose **Servers** to edit a connection or open a different server. If **This phone** is missing, check site verification, the APK and the browser (Chrome 115+). If the app cannot reach Android, it won’t start a browser call. Opening the site directly in a browser still supports browser calling.
 
-**Share photos and files:** Open your selected server in Pimote at least once. Then select one or more files in Photos, Files, or another app and choose **Share → Pimote**. If you have multiple servers, select the server you want in Pimote before sharing. Pimote opens the workspace tree. Choose a session to attach the files to its draft, then review them in the composer before sending.
+**Share photos and files:** Open your selected server in Pimote at least once. Then select one or more files in Photos, Files, or another app and choose **Share → Pimote**. If you have multiple servers, select the server you want in Pimote before sharing. Pimote opens the workspace tree. Choose a conversation to attach the files to its draft, then review them in the composer before sending.
 
 **Appearance:** Save a [theme](../../docs/shipped/themes.md) in the web client under **Settings → User → Appearance**. The phone and watch follow the selected server and profile, including custom themes. Each keeps its last palette offline. The watch adjusts contrast against a black background.
 
@@ -97,9 +97,9 @@ See [Hosting Pimote behind a reverse proxy](../../docs/shipped/hosting.md#match-
 
 For native sign-in with **Pimote Dev**, allow `com.pimote.android.debug:/oauth/callback` on your test authentication application.
 
-For device acceptance, start a direct call from a session, check that the native call screen opens, lock the screen and check audio in both directions. Mute through the notification’s call screen, return to the session, then reload. Check that mute, elapsed time and the original call persist. Hang up from the web controls and check that the notification clears. Repeat with a Voice Interpreter call and hang up from Android.
+For device acceptance, start a direct call from a conversation, check that the native call screen opens, lock the screen and check audio in both directions. Mute through the notification’s call screen, return to the conversation, then reload. Check that mute, elapsed time and the original call persist. Hang up from the web controls and check that the notification clears. Repeat with a Voice Interpreter call and hang up from Android.
 
-Leave unsent text in a session, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same session, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a session alert and check that it opens its own destination instead.
+Leave unsent text in a conversation, scroll up in the transcript and press Home. Tap the Pimote launcher icon, not Recents. The same conversation, draft and scroll position should still be there. Repeat after a WebSocket reconnect and after opening and dismissing the separate Pimote Drive shortcut. Tap a conversation alert and check that it opens its own destination instead.
 
 Verify browser sign-in and return to the original page, then check that phone sign-in, renewal and sign-out also apply to the watch. Switch servers during a call: the call must stay on the original server, subsequent Drive calls must use the new selection, and a stale action for the first server must not affect the second. Switch back to check grant reuse. Verify watch counts, locked-phone alert delivery, exact watch handoff, voice signaling and car audio while parked. Receiving an already-registered push does not require a live Pimote connection.
 
@@ -121,16 +121,16 @@ Open **Pimote** or **Pimote Dev** on the watch. The matching phone app supplies 
 For OAuth, open Pimote on the phone and approve any sign-in prompt. The watch requests the selected account’s access token from the paired phone over the Wear Data Layer and keeps it in memory until expiry or a change of account. The phone must be reachable to get a fresh token. Refresh tokens stay on the phone.
 
 - Add **Pimote queue** from the watch’s widget picker for separate Waiting and Done counts. The short-text complication shows their combined count and opens the queue. It refreshes from the app and Tile and requests periodic updates from Wear OS, so it can lag while idle. Icon-only slots offer a shortcut. If the picker was open during installation and Pimote is missing, use Back to close it fully and open it again. The Tile requests a refresh on entry; open the app for current work.
-- The selected server’s questions and completions get a local notification on each device once the phone has access and the watch can post notifications. The phone sends a short preview and session reference over the Wear Data Layer and suppresses Android’s mirrored copy. No credentials are included in the notification data. If you declined the watch prompt, enable notifications for Pimote in watch settings and reopen the app.
-- On the watch, tap the notification or choose **Open on watch** to work on the exact live session, even with the phone locked. Choose **Open on phone** for the browser instead. On the phone, tap for the browser or choose **Open on watch** with one watch connected. The phone alert clears after the watch validates the session. A stale or unsupported request never opens a different session. Downloads and other servers remain phone destinations. Ordinary Android mirroring may still show phone-only alerts.
+- The selected server’s questions and completions get a local notification on each device once the phone has access and the watch can post notifications. The phone sends a short preview and conversation reference over the Wear Data Layer and suppresses Android’s mirrored copy. No credentials are included in the notification data. If you declined the watch prompt, enable notifications for Pimote in watch settings and reopen the app.
+- On the watch, tap the notification or choose **Open on watch** to work on the exact live conversation, even with the phone locked. Choose **Open on phone** for the browser instead. On the phone, tap for the browser or choose **Open on watch** with one watch connected. The phone alert clears after the watch validates the conversation. A stale or unsupported request never opens a different conversation. Downloads and other servers remain phone destinations. Ordinary Android mirroring may still show phone-only alerts.
 - Replies and **Your last message** support Markdown, including checklists and tables. Each table row becomes a card with its column labels. Tap a code or diff header to expand or collapse it. Choose **Read more** to load the full message when the watch has only a preview.
 - Tap a line chart to inspect a point, or tap a Pimote image to enlarge it. Maps show a list of places. Use the web client for diagrams, typeset equations, links and full-size images. The watch does not download images from external websites.
 - Tap the microphone directly below the message to dictate, or use the keyboard button to type. Pimote sends the result returned by the system directly if the decision is still current. Speech recognition can finish automatically when you stop speaking.
 - With one-handed gestures enabled on Pixel Watch, double pinch opens dictation when the microphone is visible and scrolls through long messages to reach it. Wear OS controls when animated hints appear. Choose answers and confirm archives by touch.
-- For a Done session, **Park** and **Archive** sit together below **Reply**. For an idle Waiting session, choose **More actions → Archive session**. Confirm by touch to archive just that session, not its task. Use the PWA for unsupported dialogs.
-- Choose **More actions → Session details** to see the workspace, Git branch, total cost and context usage. The colors follow Live overview.
-- **Next** cycles through Waiting and Done without changing the queue. **Park** removes the session from your rotation on all devices until you unpark it or send a message in the PWA. It does not answer a pending question.
-- If the connection drops while sending, check the session before resending. The watch does not retry writes.
+- For a Done conversation, **Park** and **Archive** sit together below **Reply**. For an idle Waiting conversation, choose **More actions → Archive conversation**. Confirm by touch to archive just that conversation, not its task. Use the PWA for unsupported dialogs.
+- Choose **More actions → Conversation details** to see the workspace, Git branch, total cost and context usage. The colors follow Live overview.
+- **Next** cycles through Waiting and Done without changing the queue. **Park** removes the conversation from your rotation on all devices until you unpark it or send a message in the PWA. It does not answer a pending question.
+- If the connection drops while sending, check the conversation before resending. The watch does not retry writes.
 
 ## Phone configuration
 
@@ -205,26 +205,25 @@ without rewriting your configuration.
 
 ### Start on the phone
 
-Open **Settings → This phone → Drive**. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open session to resume or choose **New session** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
+Open **Settings → This phone → Drive**. Tap **Call Voice Interpreter** for a hands-free call about your work queue. For a direct call, choose an open conversation to resume or choose **New conversation** and pick a workspace. Check the destination name and full workspace path, then tap **Call** with that destination's name. This works with or without Android Auto. Opening Drive or connecting a car doesn't start a call.
 
 The optional **Pimote Drive** launcher shortcut opens the same picker. Enable it under **Drive**. If your assistant supports launching phone apps, “Hey Google, open Pimote Drive” opens the picker without placing a call. Separate Assistant call App Actions are unchanged; Pimote doesn't sync or require access to system Contacts.
 
-Ask the interpreter “What needs my attention?” or “Which sessions are waiting for me?” In a direct call, try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the session. Older servers don't understand spoken hangup; the end-call control still works.
+Ask the interpreter “What needs my attention?” or “Which conversations are waiting for me?” In a direct call, try “Give me a quick recap”, then “Run the tests and tell me what failed.” Voice requests can edit files or interrupt running work. Say **“Pimote, hang up”** or **“end the call”** by itself to disconnect without closing the conversation. Older servers don't understand spoken hangup; the end-call control still works.
 
 ### Start by voice in the car
 
-Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, sessions appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working, parked and text-only sessions stay off the list. Tap a row to call that session. After hanging up, choose the next session for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
+Tap **Call Voice Interpreter** at the top of **Pimote** to manage your work queue. Below it, conversations appear in the same order as the web app: Done, Waiting, then Drafts, oldest first within each group. Working, parked and text-only conversations stay off the list. Tap a row to call that conversation. After hanging up, choose the next conversation for a separate call. To reach a destination outside the queue, use the search microphone or type while parked. The host controls voice input and how many rows are visible.
 
-| Say in car search        | Result                                                                                         |
-| ------------------------ | ---------------------------------------------------------------------------------------------- |
-| “Call Voice Interpreter” | Manage the work queue without choosing a session.                                              |
-| “Resume”                 | Call the selected session.                                                                     |
-| “Resume login fix”       | Call the matching open conversation by name or workspace.                                      |
-| “New in song bird”       | Start a new session in `song-bird`. Use **New session** to browse workspaces, favorites first. |
-| “Call Manager”           | Resume an open Manager session or start one.                                                   |
-| “Redial”                 | Return to the last direct drive call on this server and profile.                               |
+| Say in car search        | Result                                                                                     |
+| ------------------------ | ------------------------------------------------------------------------------------------ |
+| “Call Voice Interpreter” | Manage the work queue without choosing a conversation.                                     |
+| “Resume”                 | Call the selected conversation.                                                            |
+| “Resume login fix”       | Call the matching open conversation by name or workspace.                                  |
+| “New in song bird”       | Start a conversation in `song-bird`. **New conversation** lists favorite workspaces first. |
+| “Redial”                 | Return to the last direct drive call on this server and profile.                           |
 
-Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate workspace names include the parent (“new in work cloud”). Tapping a row also calls it. A working session requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
+Only a submitted command with one exact match dials. A bare name or partial match filters the list, including destinations beyond the initial row limit. For duplicate workspace names include the parent (“new in work cloud”). Tapping a row also calls it. A working conversation requires a second confirmation: **interrupt** stops the current task to start voice mode. A call held by another client won't be taken over.
 
 Android Auto normally replaces the app with its system call screen. Use the car's mute, hold, audio route and end-call controls where supported. Muting stops voice commands too. An active car call doesn't open a full-screen phone activity.
 

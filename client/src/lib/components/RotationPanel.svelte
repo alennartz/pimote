@@ -24,7 +24,7 @@
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
   const queue = $derived(panel?.kind === 'queue' || panel?.kind === 'parked');
-  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'parked' ? 'Parked' : 'Your rotation');
+  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park conversation' : panel?.kind === 'parked' ? 'Parked' : 'Work queue');
 
   $effect(() => {
     if (panel && 'id' in panel && (!target || (panel.kind === 'park' && target.row?.park))) dismiss();
@@ -57,10 +57,10 @@
     busy = true;
     try {
       const result = await connection.send({ type: 'delete_session', sessionId: entry.id, workspacePath: entry.session.workspacePath });
-      if (!result.success) throw new Error(result.error || 'Could not delete session.');
+      if (!result.success) throw new Error(result.error || 'Could not delete conversation.');
       deleting = null;
     } catch (error) {
-      deleteError = error instanceof Error ? error.message : 'Could not delete session.';
+      deleteError = error instanceof Error ? error.message : 'Could not delete conversation.';
     } finally {
       busy = false;
     }
@@ -117,7 +117,7 @@
       <CallInterpreterButton variant="inline" {dismiss} />
       {#if view.current}
         {@const current = view.current}
-        <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
+        <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current conversation actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
     <RotationGroups {view} groups={[...queuePhases, 'active']} {menu} {dismiss} />
@@ -249,7 +249,7 @@
   >
     <Dialog.Content showCloseButton={false}>
       <Dialog.Header>
-        <Dialog.Title>Delete session</Dialog.Title>
+        <Dialog.Title>Delete conversation</Dialog.Title>
         <Dialog.Description>This will permanently delete “{entry.name}”. This cannot be undone.</Dialog.Description>
       </Dialog.Header>
       {#if deleteError}<p class="text-destructive" role="alert">{deleteError}</p>{/if}

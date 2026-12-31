@@ -405,6 +405,27 @@ describe('conversation mentions', () => {
     expect(sessionRegistry.viewed?.draftText).toBe(field.value);
   });
 
+  it('posts directly to a guest while an external harness can only queue coding prompts', async () => {
+    const session = sessionRegistry.sessions.s1;
+    session.harnessId = 'external';
+    session.features = ['sharedChat', 'queuedPrompts'];
+    session.chat = { participants: ['Ren'], pending: [] };
+    session.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, 'Review this @sa');
+    keydown(field, 'Tab');
+    await settle();
+    expect(field.value).toBe('Review this @sage ');
+    expect(target.querySelector('[aria-label="Send"]')).not.toBeNull();
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @sage', delivery: 'steer' })));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'complete_file_refs' }));
+    await enter(target, 'Run the checks');
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Run the checks', delivery: 'followUp' })));
+  });
+
   it('recognizes a typed non-affinity Agent without suggesting it or letting a matching file take over Enter', async () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
       id: 'r',
@@ -707,7 +728,7 @@ describe('composer autocomplete keyboard behavior', () => {
 
     const choice = Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Create a workspace'));
     expect(choice).toBeDefined();
-    expect(target.textContent).not.toContain('Start a new session');
+    expect(target.textContent).not.toContain('Start a new conversation');
     choice!.click();
     await settle();
     const textarea = composer(target);
@@ -801,7 +822,7 @@ describe('composer recap', () => {
     const target = await render();
     sessionRegistry.sessions.s1.chatDraftImages = ['data:image/png;base64,AAA'];
     const textarea = await enter(target, '/');
-    const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the session recap'));
+    const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the conversation recap'));
     expect(option).toBeDefined();
     option!.click();
     await settle();
@@ -824,7 +845,7 @@ describe('composer recap', () => {
     commandStore.setCommands('s1', [{ name: 'recap', description: 'Remote recap', hasArgCompletions: true }]);
     const target = await render();
     const textarea = await enter(target, '/recap');
-    expect(target.textContent).not.toMatch(/remote recap|session recap/i);
+    expect(target.textContent).not.toMatch(/remote recap|conversation recap/i);
     keydown(textarea, 'Enter');
     await settle();
 
@@ -938,17 +959,17 @@ describe('composer on session navigation', () => {
     sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
     sessionRegistry.switchTo('s2', { automatic: true });
     await settle();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss session reminder"]')!.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss conversation reminder"]')!.click();
     await settle();
     expect(target.textContent).not.toContain('Export');
     sessionRegistry.switchTo('s1', { automatic: true });
     await settle();
     target.querySelector<HTMLElement>('[role="status"]')!.click();
     await settle();
-    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).not.toBeNull();
+    expect(target.querySelector('button[aria-label="Dismiss conversation reminder"]')).not.toBeNull();
     composer(target).click();
     await settle();
-    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).toBeNull();
+    expect(target.querySelector('button[aria-label="Dismiss conversation reminder"]')).toBeNull();
   });
 
   it.each([

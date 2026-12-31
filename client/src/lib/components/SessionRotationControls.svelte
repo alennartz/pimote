@@ -93,19 +93,19 @@
 {:else if row || hold}
   <div data-rotation-controls class="flex shrink-0 items-center gap-2">
     {#if row}
-      {@const label = row.locked ? 'Unlock session' : 'Lock session'}
+      {@const label = row.locked ? 'Unlock conversation' : 'Lock conversation'}
       <button
         type="button"
         class={icon}
         aria-label={label}
-        title="{row.locked ? 'Unlock session' : 'Lock session to stay here after sending'} ({formatForDisplay('Mod+L')})"
+        title="{row.locked ? 'Unlock conversation' : 'Lock conversation to stay here after sending'} ({formatForDisplay('Mod+L')})"
         aria-pressed={!!row.locked}
         onclick={toggleLock}
       >
         {#if row.locked}<Lock size={16} />{:else}<LockOpen size={16} />{/if}
       </button>
       {#if row.park}
-        <button type="button" class={icon} aria-label="Unpark session" title="Unpark session" aria-pressed="true" onclick={toggleQuickPark}><Clock size={16} /></button>
+        <button type="button" class={icon} aria-label="Unpark conversation" title="Unpark conversation" aria-pressed="true" onclick={toggleQuickPark}><Clock size={16} /></button>
       {:else}
         <div class="flex items-center">
           <button type="button" class="{icon} rounded-r-none" aria-label={shortcut.label} title="{shortcut.label} ({formatForDisplay('Mod+Shift+P')})" onclick={toggleQuickPark}>

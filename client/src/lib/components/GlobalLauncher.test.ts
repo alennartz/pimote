@@ -194,7 +194,7 @@ describe('GlobalLauncher contract', () => {
     expect(textarea.value).toBe('keep my draft');
 
     expect(document.body.textContent).toContain('# workspaces');
-    expect(document.body.textContent).toContain('@ sessions');
+    expect(document.body.textContent).toContain('@ conversations');
     expect(document.body.textContent).toContain('> commands');
   });
 

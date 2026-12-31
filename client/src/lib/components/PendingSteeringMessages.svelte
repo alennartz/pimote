@@ -2,6 +2,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
   import type { ChatPendingMessage } from '@pimote/shared';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import AgentChip from './AgentChip.svelte';
@@ -10,7 +11,7 @@
 
   let loading = $state(false);
   const session = $derived(sessionRegistry.viewedConversation);
-  const showUsernames = $derived((session?.chat?.participants.length ?? 0) > 1);
+  const showUsernames = $derived(hasSessionFeature(session, 'sharedChat') && (session?.chat?.participants.length ?? 0) > 1);
   const pending = $derived(session?.pendingSteeringMessages ?? []);
   const steering = $derived(session?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
   const followUps = $derived(session?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);

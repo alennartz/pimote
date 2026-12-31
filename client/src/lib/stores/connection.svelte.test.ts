@@ -804,7 +804,7 @@ describe('ConnectionStore — definitive restore rejections', () => {
 
     expect(onSessionNotFound).toHaveBeenCalledWith('s-ghost');
     expect(onSessionRestoreFailed).not.toHaveBeenCalled();
-    expect(detailAtCallback).toBe('Session not found');
+    expect(detailAtCallback).toBe('Conversation not found');
     expect(c.subscribedSessions.has('s-ghost')).toBe(false);
     expect(ws.sent.map((raw) => JSON.parse(raw)).some((command) => command.type === 'detach_session')).toBe(false);
     // The dropped session must not block the connection from becoming ready.
@@ -878,7 +878,7 @@ describe('ConnectionStore — definitive restore rejections', () => {
     // cleanup rests on the server's same-id takeover eviction (DR-067).
     expect(ws.sent.map((raw) => JSON.parse(raw)).some((command) => command.type === 'detach_session')).toBe(false);
     expect(events).toContainEqual(
-      expect.objectContaining({ type: 'extension_ui_request', sessionId: 's-flaky', method: 'notify', message: 'Session restore failed', notifyType: 'error' }),
+      expect.objectContaining({ type: 'extension_ui_request', sessionId: 's-flaky', method: 'notify', message: 'Conversation restore failed', notifyType: 'error' }),
     );
 
     c.disconnect();

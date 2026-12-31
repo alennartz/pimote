@@ -16,15 +16,20 @@ import {
   isTeamSessionId,
   isTranscriptWidth,
 } from '../../shared/dist/index.js';
-import type { CostBands, NotificationStateEvent, PendingNotification, QueuePriorityPosition, RotationPark, TranscriptWidth } from '../../shared/dist/index.js';
+import type {
+  ConversationId,
+  ConversationRef,
+  CostBands,
+  NotificationStateEvent,
+  PendingNotification,
+  QueuePriorityPosition,
+  RotationPark,
+  TranscriptWidth,
+} from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 import { agentSessionId } from './agents/id.js';
 
-/** One open session in a user's profile. */
-export interface SessionRef {
-  sessionId: string;
-  workspacePath: string;
-}
+export type { ConversationRef } from '../../shared/dist/index.js';
 
 /** One open child view in a user's profile. */
 export interface ViewRef {
@@ -40,8 +45,8 @@ export interface ViewRef {
 
 const DOCUMENT_VERSION = 1;
 
-export interface SessionSchedule {
-  sessionId: string;
+export interface ConversationSchedule {
+  sessionId: ConversationId;
   park?: RotationPark;
   followUp?: string;
   locked?: boolean;
@@ -78,7 +83,7 @@ function parseCostBands(value: ProfileJsonValue | undefined): CostBands | undefi
   return isCostBands(extended) ? extended : undefined;
 }
 
-function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<SessionSchedule> {
+function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<ConversationRef>): Array<ConversationSchedule> {
   if (!isProfileJsonArray(input)) {
     return [];
   }
@@ -103,7 +108,7 @@ function isNotificationTick(value: ProfileJsonValue | undefined): value is numbe
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function parseIdleNotifications(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<PendingNotification> {
+function parseIdleNotifications(input: ProfileJsonValue | undefined, sessions: Array<ConversationRef>): Array<PendingNotification> {
   if (!isProfileJsonArray(input)) {
     return [];
   }
@@ -156,7 +161,7 @@ function pruneHistory<T>(entries: Record<string, T> | undefined, keep: (id: stri
 /** One user's persisted profile. `order` is always the same members as
  *  `sessions`; `selectedSessionId` is always one of them or null. */
 interface UserProfile {
-  sessions: Array<SessionRef>;
+  sessions: Array<ConversationRef>;
   /** Open child views. Chip order and selection stay root-only. */
   views: Array<ViewRef>;
   /** Session ids in chip order — the client owns the order, this stores it. */
@@ -170,7 +175,7 @@ interface UserProfile {
   queuePriorityPosition?: QueuePriorityPosition;
   transcriptWidth?: TranscriptWidth;
   costBands?: CostBands;
-  schedule?: Array<SessionSchedule>;
+  schedule?: Array<ConversationSchedule>;
   participation?: Record<string, string>;
   attention?: Record<string, ConversationAttention>;
   /** Only idle notifications outlive the runtime. */
@@ -346,7 +351,7 @@ export function sessionOrder(members: ReadonlySet<string>, requested: ReadonlyAr
   return [...new Set([...requested.filter((id) => members.has(id)), ...members])];
 }
 
-function normalizeOrder(sessions: ReadonlyArray<SessionRef>, order: ReadonlyArray<string> | undefined): Array<string> {
+function normalizeOrder(sessions: ReadonlyArray<ConversationRef>, order: ReadonlyArray<string> | undefined): Array<string> {
   return sessionOrder(new Set(sessions.map((session) => session.sessionId)), order);
 }
 
@@ -389,7 +394,7 @@ function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, s
 }
 
 /** Selection is either an open session or nothing — never a stale id. */
-function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: ProfileJsonValue | undefined): string | null {
+function normalizeSelection(sessions: ReadonlyArray<ConversationRef>, selected: ProfileJsonValue | undefined): string | null {
   if (typeof selected !== 'string') {
     return null;
   }
@@ -507,7 +512,7 @@ export class UserProfiles {
   }
 
   /** The user's full open-session set; empty for an unknown user. */
-  get(user: string): Array<SessionRef> {
+  get(user: string): Array<ConversationRef> {
     return (this.document.users[user]?.sessions ?? []).map((s) => ({ ...s }));
   }
 
@@ -628,7 +633,7 @@ export class UserProfiles {
     return this.document.users[user]?.autoAdvance !== false;
   }
 
-  schedule(user: string): ReadonlyArray<SessionSchedule> {
+  schedule(user: string): ReadonlyArray<ConversationSchedule> {
     return this.document.users[user]?.schedule ?? [];
   }
 
@@ -689,7 +694,7 @@ export class UserProfiles {
     }
   }
 
-  async scheduleSession(user: string, next: SessionSchedule): Promise<void> {
+  async scheduleSession(user: string, next: ConversationSchedule): Promise<void> {
     if (!this.hasOpenSession(user, next.sessionId)) {
       throw new Error('Session is no longer open');
     }
@@ -774,13 +779,13 @@ export class UserProfiles {
 
   /** Synchronous: a removed root must stop receiving queued data before persistence. */
   onOpenSessionsChange?: () => void;
-  onFollowUp?: (user: string, ref: SessionRef, message: string) => void;
+  onFollowUp?: (user: string, ref: ConversationRef, message: string) => void;
 
   hasFollowUp(sessionId: string): boolean {
     return Object.values(this.document.users).some((profile) => profile.schedule?.some((row) => row.sessionId === sessionId && row.followUp));
   }
 
-  async linkFollowUp(user: string, ref: SessionRef, source: string, message: string): Promise<void> {
+  async linkFollowUp(user: string, ref: ConversationRef, source: string, message: string): Promise<void> {
     const profile = this.ensureProfile(user);
     if (!profile.sessions.some((item) => item.sessionId === source && item.workspacePath === ref.workspacePath)) {
       throw new Error('The original session is no longer open.');
@@ -833,7 +838,7 @@ export class UserProfiles {
   }
 
   /** Link and mark a mention in one mutation, before any other post can arrive. Returns whether membership changed. */
-  async link(user: string, ref: SessionRef, mentioned = false): Promise<boolean> {
+  async link(user: string, ref: ConversationRef, mentioned = false): Promise<boolean> {
     const profile = this.ensureProfile(user);
     if (mentioned || (isTeamSessionId(ref.sessionId) && !this.attention(user, ref.sessionId))) {
       profile.attention = { ...profile.attention, [ref.sessionId]: { since: Date.now(), mentioned } };

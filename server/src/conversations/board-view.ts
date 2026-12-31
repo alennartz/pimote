@@ -2,8 +2,8 @@ import type {
   FullResyncEvent,
   MessageEndEvent,
   PimoteAgentMessage,
-  SessionMeta,
-  SessionState,
+  ConversationMeta,
+  ConversationState,
   TeamInfo,
   TeamPost,
   TranscriptAttachment,
@@ -16,7 +16,7 @@ import { lightMessage } from '../transcript-light.js';
 import { transcriptWindow } from '../transcript-window.js';
 import type { ConversationRecords } from './records.js';
 
-export const boardMeta: SessionMeta = { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+export const boardMeta: ConversationMeta = { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
 
 function role(post: TeamPost) {
   return post.author.kind === 'human' ? 'user' : 'assistant';
@@ -103,9 +103,10 @@ export class BoardView {
     return { entries, hasOlder: false, hasNewer: false };
   }
 
-  state(): SessionState {
+  state(): ConversationState {
     return {
       sessionId: this.team.id,
+      features: [],
       sessionName: this.team.name,
       sessionFile: undefined,
       model: null,

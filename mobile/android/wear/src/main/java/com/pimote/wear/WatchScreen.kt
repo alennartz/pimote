@@ -98,7 +98,7 @@ private fun Queue(
         val act: (Action) -> Unit = { watch.act(current.key, it) }
         when {
             archiving && current.canArchive -> Confirm(
-                "Archive session?", "Archive", current.title ?: current.workspace, cancel = { archiving = false },
+                "Archive conversation?", "Archive", current.title ?: current.workspace, cancel = { archiving = false },
             ) {
                 archiving = false
                 act(Action.Archive)
@@ -116,12 +116,12 @@ private fun Queue(
                 BackHandler { more = false }
                 WatchList(notice, PrimaryAction("Back") { more = false }) {
                     heading(current.title ?: current.workspace)
-                    command("Session details") { details = true }
+                    command("Conversation details") { details = true }
                     if (current.key.requestId == null && (current.canReply || current.canArchive)) command("Your last message") {
                         reading = true
                         if (current.previous == null) act(Action.Previous)
                     }
-                    if (!current.done && current.canArchive) command("Archive session") { archiving = true }
+                    if (!current.done && current.canArchive) command("Archive conversation") { archiving = true }
                 }
             }
             else -> key(current.deferred) {
@@ -148,7 +148,7 @@ private fun Queue(
                                 CommandButton("Archive", Modifier.weight(0.56f)) { archiving = true }
                             }
                         }
-                        inlineArchive -> command("Archive session") { archiving = true }
+                        inlineArchive -> command("Archive conversation") { archiving = true }
                         current.canPark && (current.canReply || page.hasNext) -> command("Park") { act(Action.Park) }
                     }
                     item {

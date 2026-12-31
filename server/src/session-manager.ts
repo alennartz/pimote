@@ -51,10 +51,9 @@ import type {
   HarnessSwitchDetails,
   WorkspaceInfo,
   GitScope,
-  SessionMeta,
+  ConversationMeta,
 } from '../../shared/dist/index.js';
 import type { PushNotificationPayload, PushNotificationService } from './push-notification.js';
-import { notifyDownloadOffer } from './file-download/notification.js';
 import { applyPanelMessage, getMergedPanelCards } from './panel-state.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import { connectedSlotUsers, makeSubagentBoardsEvent, publishSubagentEvent, resolveAllSlotPendingUi, sendObserverEvent, sendSlotEvent } from './session-slot.js';
@@ -144,7 +143,7 @@ export type SessionResetOutcome = { kind: 'unchanged' | 'compacted' } | { kind: 
 export interface SessionResetShared {
   snapshot?: SessionSurfaceSnapshot;
   workspacePromise?: Promise<WorkspaceInfo>;
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
 }
 
@@ -742,7 +741,7 @@ export function createSessionState(
     sendEvent: (event: PimoteEvent) => void;
     notify: (payload: PushNotificationPayload) => Promise<void>;
     retainDownloads?: PushNotificationService['retainDownloads'];
-    getSessionMeta?: () => SessionMeta | undefined;
+    getSessionMeta?: () => ConversationMeta | undefined;
     rotationFacts?: RotationFacts;
     rotationDispatch?: SessionManagerOptions['rotationDispatch'];
   },
@@ -1219,7 +1218,7 @@ export class PimoteSessionManager {
     return withWorkspaceOpen(this.taskWorkspaces, workspacePath, async () => {
       const folder = await this.agentFolder(workspacePath);
       if (folder) {
-        if (sessionFilePath || draftId) {
+        if (sessionFilePath || options.draftId || options.seedCompactionSummary || options.seedCompactionHarnessSwitch || options.priorDisplayMessages) {
           throw new Error('Agent workspaces have one pinned conversation');
         }
         return this.withSessionOperation(agentSessionId(folder), async () => (await this.loadAgent(folder)).id);

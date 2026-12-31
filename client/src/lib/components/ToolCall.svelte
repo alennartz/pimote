@@ -210,7 +210,7 @@
     {/if}
 
     {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
-      <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager session</a>
+      <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager conversation</a>
     {/if}
 
     <ToolCallBody

@@ -6,7 +6,7 @@
 [![publish app](https://github.com/alennartz/pimote/actions/workflows/publish-pimote.yml/badge.svg)](https://github.com/alennartz/pimote/actions/workflows/publish-pimote.yml)
 [![sdk](https://img.shields.io/npm/v/%40pimote%2Fsdk?style=flat-square&label=%40pimote%2Fsdk)](https://www.npmjs.com/package/@pimote/sdk)
 
-A full-featured web client for [Pi](https://github.com/earendil-works/pi). Use your coding agent from your phone, tablet, or any browser — with multi-session management, real-time streaming, and push notifications.
+A web client for [Pi](https://github.com/earendil-works/pi) and optional external coding harnesses. Work across projects from your phone, tablet or browser with a personal work queue, live updates and push notifications.
 
 Pimote bridges selected Pi extension UI APIs to the browser. See [Extensions](#extensions) for supported features and limits.
 
@@ -47,23 +47,19 @@ Run `pimote init` to repeat setup. Use `pimote init --root ~/projects --root ~/w
 
 ## Why
 
-Using pi through SSH on a phone doesn't work well — you can't scroll while the agent is working, and taking over sessions between devices means hunting for PIDs. Pimote gives you a dedicated UI that solves these problems and enables multi-session management across projects.
+Over SSH on a phone, scrolling through Pi’s output while it’s working is awkward, and switching devices can mean hunting for a PID. Pimote keeps your conversations open across devices.
 
 ## Architecture
 
-```
-Phone/Browser ←→ Pimote Server
-                      ↕
-                AgentSession (pi SDK)
-```
+The Pimote server connects web and native clients to Pi, installed coding harnesses and persistent Agents. It keeps the conversation history and routes messages to the participants you address.
 
 See the [codemap](codemap.md) for the repository layout and component responsibilities.
 
-The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed sessions from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
+The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed conversations from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
 
-[Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken session and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a session or workspace and start a hands-free call with or without Android Auto.
+[Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken conversation and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a conversation or workspace and start a hands-free call with or without Android Auto.
 
-Choose a model and effort in **Settings → Configuration → Sessions → Default model**. The model determines the harness for new conversations. Install an [external harness adapter](packages/sdk/docs/external-harnesses.md) to add its models alongside Pi. This repository includes two optional adapters for the web client:
+Choose a model and effort in **Settings → Configuration → Conversations → Default model**. The model determines the harness for new coding conversations. Install an [external harness adapter](packages/sdk/docs/external-harnesses.md) to add its models alongside Pi. This repository includes two optional adapters for the web client:
 
 - [Antigravity](docs/shipped/antigravity.md) uses ACP.
 - [Claude Agent](docs/shipped/claude.md) uses Anthropic’s Agent SDK. Once installed, it defaults to the Pimote service account’s Claude Code authentication, settings, plugins and skills, not Pi’s `/login`. Use only trusted workspaces: hooks can run as that account. Set `PIMOTE_CLAUDE_API_KEY_FILE` for isolated Console API key mode instead. See the [adapter setup guide](adapters/claude/README.md) for installation, credential use and permissions.
@@ -76,49 +72,49 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ### Workspaces, Agents and Teams
 
-On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#session-rotation) floats beside the composer. Press **/** to search workspaces, tasks, sessions, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
+On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#work-queue) floats beside the composer. Press **/** to search workspaces, tasks, conversations, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
 
 On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Manager is a persistent [Agent](docs/shipped/agents.md): everyone with access returns to the same conversation. [Configure memory and models](docs/shipped/settings.md#agents) before first use.
 
-Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories and hubs. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a session there.
+Workspaces come from configured scan roots and sources registered by global Pimote extensions. The workspace tree lists repositories and hubs. When creating a workspace or hub, use **Create in** to select a scan root or a [navigation folder](docs/shipped/workspaces.md#choosing-a-creation-location). You can manage hub members and favorite or archive workspaces. Expand a row to start or resume a conversation there.
 
-Switch from **Workspaces** to **Agents** for direct chats and [Teams](docs/shipped/agents.md). In a coding chat, try `@ada can you review this change?` to bring Ada into the conversation. Only Ada is asked to reply. A message without a mention goes to Pi. For an ongoing group, create a Team, choose the humans and Agents, and use its shared board. A post without a mention doesn't wake anyone.
+Switch from **Workspaces** to **Agents** for direct chats and [Teams](docs/shipped/agents.md). In a coding chat, try `@ada can you review this change?` to bring Ada into the conversation. Only Ada is asked to reply. A message without a mention goes to the coding agent. For an ongoing group, create a Team, choose the humans and Agents, and use its shared board. A post without a mention doesn't wake anyone.
 
-Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before sessions. Select a workspace and press **Enter** for a new session in that checkout or **→** for actions such as **New task** or **Stack task**.
+Choose **New task** to start an isolated [task workspace](docs/shipped/tasks.md). From anywhere, **Mod+K** searches workspaces before conversations. Select a workspace and press **Enter** for a new conversation in that checkout or **→** for actions such as **New task** or **Stack task**.
 
-The Manager Agent can help manage workspaces, hubs, sessions, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
+The Manager Agent can help manage workspaces, hubs, conversations, and themes. See the [workspace model](docs/shipped/workspaces.md) and [recipes](docs/shipped/recipes.md). Disbanding a hub deletes its directory. Back up hub history and ignored checkout files first. Review [Hubs](docs/shipped/hubs.md) before you change or disband a hub.
 
-### Sessions
+### Conversations
 
-Each **session** is tied to a workspace and a fixed harness. Available controls depend on the harness. With Pi, you can:
+A conversation can be a coding chat, an Agent’s direct chat or a Team board. In a coding conversation, [switching harnesses](docs/shipped/sessions.md#compact-switch-harness-and-handoff) keeps the conversation ID and earlier branches. A handoff starts a new conversation instead. Available controls depend on the harness. With Pi in a coding workspace, you can:
 
-- **[Work through open sessions](docs/shipped/sessions.md#session-rotation)** across workspaces — review completed work, unblock waiting agents, then return to drafts
-- **Resume existing sessions** — the session list shows all past conversations with creation date, message count, and a preview of the first message
-- **Rename sessions** for easier identification
-- **Archive sessions** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live session for all observers, and unarchiving does not reopen it
-- **Resume an archived session** through the manager by its session ID; the operation reopens the original record and never creates a replacement
-- **Delete sessions** permanently
-- **Redo from a message** to move the active branch within the same session; abandoned continuations remain available in the branch explorer
-- **Fork from a message** to create a new session without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new session.
-- **Start fresh** with a new session in the same project at any time
-- **Review session changes in the web client** from the changed-file count in the chat header. Saved and archived sessions also offer **View session changes** without reopening the session.
+- **[Review your work queue](docs/shipped/sessions.md#work-queue)** — **Done** means the coding agent thinks it has finished. Archive to accept the work or reply to continue.
+- **Resume existing conversations** — the list shows past conversations with creation date, message count, and a preview of the first message
+- **Rename conversations** for easier identification
+- **Archive conversations** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live conversation for all observers, and unarchiving does not reopen it
+- **Resume an archived conversation** through the manager by its conversation ID; the operation reopens the original record and never creates a replacement
+- **Delete conversations** permanently
+- **Redo from a message** to move the active branch within the same conversation; abandoned continuations remain available in the branch explorer
+- **Fork from a message** to create a new conversation without changing the original history. Forking from a user message restores its prompt to the composer. Forking from an assistant message keeps that response in the new conversation.
+- **Start fresh** with a new conversation in the same project at any time
+- **Review conversation changes in the web client** from the changed-file count in the chat header. Saved and archived conversations also offer **View conversation changes** without reopening the chat.
 
-When my-pi's subagents extension runs, use [subagent boards](docs/shipped/sessions.md#subagent-boards) to follow assignments and post to a parent and its children without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root session tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Sessions](docs/shipped/sessions.md#session-changes) for capture scope and limits.
+When my-pi's subagents extension runs, use [subagent boards](docs/shipped/sessions.md#subagent-boards) to follow assignments and post to a parent and its children without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root conversation tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Conversations](docs/shipped/sessions.md#conversation-changes) for capture scope and limits.
 
-Use [Session actions](docs/shipped/sessions.md#session-actions) (…) in the chat header for outputs and session details. Change run settings in the desktop composer or in **Session actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
+Use [Conversation actions](docs/shipped/sessions.md#conversation-actions) (…) in the chat header for outputs and conversation details. Change run settings in the desktop composer or in **Conversation actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
 
-Unarchived session state persists across browser restarts — reopening Pimote restores your open sessions and reconnects automatically. Archived sessions leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by session ID.
+Unarchived conversation state persists across browser restarts — reopening Pimote restores your open conversations and reconnects automatically. Archived conversations leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by conversation ID.
 
-### Conversation
+### Prompts and replies
 
-In a Pi session, you can:
+In a Pi coding chat, you can:
 
 - **Send prompts** with text and pasted/attached images
 - **Run shell commands directly** with a leading `!` (for example, `!git status`); use `!!` to show the result without adding it to the agent's context. Commands stream output in their own conversation item and can be cancelled independently of an agent turn.
 - **Steer** the agent while it's working — messages queue and deliver when the agent is ready
 - **Abort** a running agent turn
 - **Switch models** and **thinking levels** on the fly
-- See **session context usage** in the desktop composer and Pi’s complete-session cost breakdown in the desktop status bar; on mobile, use the usage chip
+- See **context usage** in the desktop composer and Pi’s whole-session cost breakdown in the desktop status bar; on mobile, use the usage chip
 - See each **assistant response's cost breakdown**, including matching tool-result usage, in the transcript
 - Costs use Pi's configured model prices, not provider invoice totals
 - **Compact** the conversation to manage context window usage (also supports auto-compaction)
@@ -128,7 +124,7 @@ In a Pi session, you can:
 - Open the **branch explorer** with `/tree` to browse branches, expand collapsed message runs, search visible messages or all conversation text, edit labels, and resume from a selected message
 - Use **Redo from here** for one-click navigation without compaction, or open **Redo with compaction…** to use pi's default summarizer or enter custom instructions
 - **Listen** to responses via per-message text-to-speech
-- **Download files** when the agent offers one — approve the native browser download from the toast or the session's Downloads inbox
+- **Download files** when the agent offers one — approve the native browser download from the toast or the conversation's Downloads inbox
 
 ### Extensions
 
@@ -140,25 +136,25 @@ Pimote bridges selected Pi UI APIs over WebSocket:
 
 Custom UI components are not supported, and several terminal-specific methods are ignored. Pi extensions that depend on those features need adaptation.
 
-The Pimote SDK also supports structured cards in **Session actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
+The Pimote SDK also supports structured cards in **Conversation actions** → **Outputs**. See the [panels guide](packages/sdk/docs/panels.md).
 
-Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in every Pi session. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pi session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
+Pimote registers Pi's `codemode`, `tool_search`, and MCP extensions in Pi coding sessions. Their activation follows Pi's settings and MCP configuration: `defaultTools` controls `codemode` and `tool_search`, while MCP servers come from `~/.pi/agent/mcp.json` or a project's `.pi/mcp.json`. MCP tool exposure follows Pi's `codemode`, `deferred`, `direct`, and `hidden` modes. Each Pi session owns its MCP connections, including any stdio server processes. See the [Pi MCP](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), [tool settings](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/settings.md#tools), and [codemode](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/codemode.md) documentation for configuration and behavior.
 
 Agents can [use Markdown in chat](docs/shipped/markdown.md) to show data, diagrams and patches or let readers explore scenarios and send structured replies.
 
-The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are session-scoped. On Android, choose a save location in the system file picker.
+The static-host and file-download extensions let agents publish reports and offer files to the browser. See [Delivering output to the browser](docs/shipped/delivery.md). Offers are conversation-scoped. On Android, choose a save location in the system file picker.
 
 ### Multi-Device and Conflict Handling
 
-- **Shared sessions** — multiple clients can observe one live session, receive the same events, and send commands
-- **[Catch me up](docs/shipped/sessions.md#catch-me-up)** — get a private recap of a conversation without interrupting the shared session
-- **Voice calls** — one client holds the call for a session; a forced call transfer ends the call for the old holder without closing the session
+- **Shared conversations** — multiple clients can observe one live conversation, receive the same events, and send commands
+- **[Catch me up](docs/shipped/sessions.md#catch-me-up)** — get a private recap without interrupting a shared conversation
+- **Voice calls** — one client holds the call for a conversation; a forced call transfer ends the call for the old holder without closing the conversation
 - **External process conflict** — if a project has an external pi process running (e.g., from a terminal), Pimote detects it and offers to kill it and continue
-- **Push notifications** — enable notifications to get alerted when a background session finishes working (useful when switching away from the browser); a file offer opens that session's Downloads inbox rather than downloading automatically
+- **Push notifications** — enable notifications to get alerted when a background conversation finishes working (useful when switching away from the browser); a file offer opens that conversation's Downloads inbox rather than downloading automatically
 
 ### Reconnect
 
-The server buffers recent events per session. On reconnect, Pimote replays available events when possible and otherwise sends a snapshot. Accepted shell commands continue on the server and are reconciled on reconnect; a context-excluded `!!` result may be omitted by the existing context-only resync.
+The server buffers recent events per conversation. On reconnect, Pimote replays available events when possible and otherwise sends a snapshot. Accepted shell commands continue on the server and are reconciled on reconnect; a context-excluded `!!` result may be omitted by the existing context-only resync.
 
 ## Install from source
 
@@ -178,11 +174,11 @@ The first-run wizard creates the native config. Use Settings to change it later,
 
 ### Server federation (experimental)
 
-[Connect trusted Pimote servers](docs/shipped/federation.md) to browse workspaces, open sessions and advance through one rotation from a single client. Sessions still execute on their original machines. Federation is disabled unless `federation.json` exists beside `config.json` at startup. Peers authenticate with a pairing token. User authentication remains external.
+[Connect trusted Pimote servers](docs/shipped/federation.md) to browse workspaces, open conversations and advance through one work queue from a single client. Conversations still execute on their original machines. Federation is disabled unless `federation.json` exists beside `config.json` at startup. Peers authenticate with a pairing token. User authentication remains external.
 
 ### Voice mode
 
-Connect an externally managed speechmux instance using the [voice settings](docs/shipped/settings.md#native-config). Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate open sessions, or place a direct call from a session. See [Voice calls](docs/shipped/sessions.md#voice-calls).
+Connect an externally managed speechmux instance using the [voice settings](docs/shipped/settings.md#native-config). Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate open conversations, or place a direct call from a conversation. See [Voice calls](docs/shipped/sessions.md#voice-calls).
 
 Usernames are profile labels, not authentication. Protect the server and its state directory accordingly.
 
@@ -239,7 +235,7 @@ make dev-server
 make dev-client
 ```
 
-For repeatable UI screenshots, run `npm run shot` after building. See [UX screenshots](tools/manual-test/ux-shots/README.md) for mobile captures, scripted model responses, and interactive sessions.
+For repeatable UI screenshots, run `npm run shot` after building. See [UX screenshots](tools/manual-test/ux-shots/README.md) for mobile captures, scripted model responses, and interactive conversations.
 
 The SvelteKit 3 client uses scoped Runed overrides for Bits UI and svelte-toolbelt. Remove them when both upstream packages accept a Kit 3-compatible Runed release. See [Bits UI’s compatibility issue](https://github.com/huntabyte/bits-ui/issues/2243).
 

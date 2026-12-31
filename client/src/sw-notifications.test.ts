@@ -264,9 +264,9 @@ it('groups three distinct sessions only in the same workspace and user, and open
   expect(app.displayed()).toHaveLength(3);
   await app.push(idle('d', 7));
   await app.push(idle('a', 6));
-  expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'App — 4 sessions updated', body: 'Work d\nWork a\nWork c\nand 1 more' }));
+  expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'App — 4 conversations updated', body: 'Work d\nWork a\nWork c\nand 1 more' }));
   await app.message(state(8, [otherWorkspace, idle('a', 6), b, c]));
-  const summary = app.displayed().find((entry) => entry.title === 'App — 3 sessions updated');
+  const summary = app.displayed().find((entry) => entry.title === 'App — 3 conversations updated');
   expect(summary).toMatchObject({ silent: true, body: 'Work a\nWork c\nWork b' });
   await app.click(summary!);
   expect(app.client.postMessage).toHaveBeenCalledWith({ type: 'notification_click', user: 'alice', sessionId: 'a', workspacePath: '/app' });

@@ -159,9 +159,9 @@
         workspacePath = (response.data as { workspacePath: string }).workspacePath;
         createdWorkspacePath = workspacePath;
       }
-      const openResponse = await openNewSession(workspacePath);
+      const openResponse = await openNewSession(workspacePath, kind === 'agent' ? 'agent' : 'code');
       if (!openResponse.success) {
-        if (!isSessionOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open session';
+        if (!isSessionOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open conversation';
         return;
       }
       creating = false;
@@ -177,23 +177,24 @@
 
 {#if workspaceStore.roots.length > 0}
   <div class="flex flex-col gap-4">
-    <!-- Kind icon row: visible on every step, selected kind highlighted. -->
-    <div class="flex flex-wrap gap-2">
-      {#each KIND_ROW as entry (entry)}
-        <button
-          type="button"
-          class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
-            ? 'bg-accent text-accent-foreground'
-            : ''}"
-          aria-label="New {entry}"
-          title="New {entry}"
-          onclick={() => selectKind(entry)}
-        >
-          <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
-          <span class="text-xs">{workspaceKindLabels[entry]}</span>
-        </button>
-      {/each}
-    </div>
+    {#if !fixedKind}
+      <div class="flex flex-wrap gap-2">
+        {#each KIND_ROW as entry (entry)}
+          <button
+            type="button"
+            class="border-border hover:bg-accent hover:text-accent-foreground flex flex-col items-center gap-1 rounded-md border px-3 py-2 transition-colors {kind === entry
+              ? 'bg-accent text-accent-foreground'
+              : ''}"
+            aria-label="New {workspaceKindLabels[entry].toLowerCase()}"
+            title="New {workspaceKindLabels[entry].toLowerCase()}"
+            onclick={() => selectKind(entry)}
+          >
+            <WorkspaceNatureIcon kind={entry} class="size-5 shrink-0" />
+            <span class="text-xs">{workspaceKindLabels[entry]}</span>
+          </button>
+        {/each}
+      </div>
+    {/if}
 
     {#if kind !== null}
       {#if step === 'identity'}

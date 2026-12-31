@@ -75,7 +75,15 @@ async function launch(name: NodeName, config: FederationConfig, port = 0) {
     await main({ loopback: true, portOverride: ${port} });`;
   const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', boot], {
     cwd: join(import.meta.dirname, '../..'),
-    env: { PATH: process.env.PATH, HOME: home, PI_OFFLINE: '1', OPENAI_API_KEY: 'offline-fixture', AWS_EC2_METADATA_DISABLED: 'true', TEST_ACCESS_SECRET: 'proxy-secret' },
+    env: {
+      PATH: process.env.PATH,
+      HOME: home,
+      OPENAI_API_KEY: 'fixture',
+      TYPESAFE_API_KEY: 'fixture',
+      PI_OFFLINE: '1',
+      AWS_EC2_METADATA_DISABLED: 'true',
+      TEST_ACCESS_SECRET: 'proxy-secret',
+    },
     stdio: ['ignore', 'pipe', 'pipe'],
   });
   const closed = once(child, 'close');

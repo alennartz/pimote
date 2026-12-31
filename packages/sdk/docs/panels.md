@@ -1,6 +1,6 @@
 # Panels
 
-The panels module pushes structured cards from a pi extension into the Pimote web client. Cards appear under **Session actions** (…) → **Outputs**. Use cards for status, build results, or links to a hosted report. Do not use them for prose answers, and do not use them for dialogs. pi's own [extension UI APIs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) cover dialogs.
+The panels module pushes structured cards from a pi extension into the Pimote web client. Cards appear under **Conversation actions** (…) → **Outputs**. Use cards for status, build results, or links to a hosted report. Do not use them for prose answers, and do not use them for dialogs. pi's own [extension UI APIs](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/extensions.md) cover dialogs.
 
 ## Detect Pimote
 

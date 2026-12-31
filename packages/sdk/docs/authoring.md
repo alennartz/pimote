@@ -1,6 +1,6 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It can add workspace sources, Settings files, themes, and external coding harnesses. It can also react to session archives.
+A Pimote extension is a process-global module. It can add workspace sources, Settings files, themes, and external coding harnesses. It can also react to Pi session archives.
 
 The factory does not run inside a session. To extend a Pi session, use a Pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
@@ -81,9 +81,9 @@ Use the factory context to register contributions and event handlers or query se
 | `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                          |
 | `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                              |
 | `sessions.registerHarness(harness)`      | Adds an external coding harness. See [External harnesses](external-harnesses.md).                    |
-| `sessions.additionalExtensionPaths(cwd)` | Returns the extra absolute extension paths Pimote would give Pi for the specified working directory. |
+| `sessions.additionalExtensionPaths(cwd)` | Resolves to `[]` for every working directory. Pimote adds no extension paths to Pi sessions.         |
 | `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                               |
-| `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives).    |
+| `on('session_archived', handler)`        | Runs a handler after a saved Pi session becomes archived. See [Session archives](#session-archives). |
 
 `registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
 
@@ -134,7 +134,7 @@ A valid module with one invalid registration fails the same way, because the thr
 
 ## Reload and shutdown
 
-`/reload` in any session reloads the host. This is the only trigger. A run in progress defers it.
+`/reload` in a Pi session reloads the host. This is the only trigger. A run in progress defers it.
 
 Reload runs these steps in order:
 
@@ -183,7 +183,7 @@ export default (async (context) => {
 ## Try it
 
 1. Put the module in `$XDG_CONFIG_HOME/pimote/extensions/team.ts`.
-2. Run Pimote, or `/reload` in a session.
+2. Run Pimote, or `/reload` in a Pi session.
 3. Search the dashboard for the repository it lists, or open the Settings tab and find the file.
 4. If nothing appears, read the server log for a `[pimote-extensions]` diagnostic.
 

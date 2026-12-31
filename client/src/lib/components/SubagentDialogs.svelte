@@ -70,9 +70,9 @@
         ...(override ? { model: override } : {}),
       });
       if (response.success) sessionRegistry.clearPendingSubagentResurrection(current.rootSessionId, current.path);
-      else if (current === request) error = response.error || 'Unable to resurrect the child session.';
+      else if (current === request) error = response.error || 'Unable to resurrect the child conversation.';
     } catch {
-      if (current === request) error = 'Unable to resurrect the child session.';
+      if (current === request) error = 'Unable to resurrect the child conversation.';
     } finally {
       busy = false;
     }
@@ -92,10 +92,10 @@
 {#if request}
   <Dialog.Root open onOpenChange={(open) => !open && dismissResurrection()}>
     <Dialog.Content showCloseButton={false} class="z-[70] sm:max-w-md" overlayClass="z-[70]">
-      <Dialog.Title>Resurrect child session</Dialog.Title>
+      <Dialog.Title>Resurrect child conversation</Dialog.Title>
       <Dialog.Description>Restore the saved conversation under its parent path.</Dialog.Description>
       <div class="grid gap-2">
-        <label class="field-label">Saved session ID<Input bind:value={savedSessionId} aria-label="Saved session ID" /></label>
+        <label class="field-label">Saved conversation ID<Input bind:value={savedSessionId} aria-label="Saved conversation ID" /></label>
         <label class="field-label">Local ID<Input bind:value={localId} aria-label="Local ID" /></label>
         <label class="field-label">Task<textarea class="field-textarea" bind:value={task} aria-label="Task"></textarea></label>
         <label class="field-label">Model <span class="text-muted-foreground normal-case">(optional)</span><Input bind:value={model} aria-label="Model" /></label>

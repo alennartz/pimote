@@ -45,7 +45,7 @@ async function renderControl(surface: string, onExit = () => {}): Promise<HTMLBu
   component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionActions, { target, props: { onClose: onExit } });
   await tick();
   if (surface === 'desktop') {
-    target.querySelector<HTMLButtonElement>('button[aria-label="Session actions"]')!.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click();
     await tick();
   }
   const button = document.querySelector<HTMLButtonElement>('button[aria-label="Edit workspace AGENTS.md"]');

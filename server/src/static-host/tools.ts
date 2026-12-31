@@ -1,8 +1,9 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
-import { obj, oneOf, opt, str } from '@earendil-works/pi-schema';
+import { oneOf, opt, str } from '@earendil-works/pi-schema';
 import type { Static } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
+import { toolObject } from '../tool-parameters.js';
 import {
   STATIC_HOST_TOOL_DESCRIPTION,
   STATIC_HOST_TOOL_GUIDELINES,
@@ -21,7 +22,7 @@ export const reportTools = {
     promptSnippet: STATIC_HOST_TOOL_SNIPPET,
     promptGuidelines: STATIC_HOST_TOOL_GUIDELINES,
     annotations: { idempotentHint: true },
-    parameters: obj({
+    parameters: toolObject({
       slug: str({ description: 'Requested URL identifier of 1–64 characters, using lowercase letters, digits, and single separating hyphens.' }),
       folder: str({ description: 'Absolute path to a bundle directory containing index.html.' }),
       title: str({ description: 'Title displayed on the panel card.' }),
@@ -40,7 +41,7 @@ export const reportTools = {
     description: STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
     promptSnippet: STATIC_HOST_REMOVE_TOOL_SNIPPET,
     promptGuidelines: [],
-    parameters: obj({
+    parameters: toolObject({
       slug: str({ description: 'Resolved slug returned by pimote_static_host.' }),
     }),
     annotations: { destructiveHint: true },

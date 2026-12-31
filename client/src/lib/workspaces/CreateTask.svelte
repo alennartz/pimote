@@ -153,7 +153,7 @@
               {#if override?.mode === 'shared'}
                 {#if member.sharing.length}
                   <details>
-                    <summary>{member.sharing.length} session{member.sharing.length === 1 ? '' : 's'}</summary>
+                    <summary>{member.sharing.length} conversation{member.sharing.length === 1 ? '' : 's'}</summary>
                     <ul class="mt-[3px] mb-1 list-disc pl-4">
                       {#each member.sharing as session, index (index)}
                         <li>{session}</li>
@@ -161,7 +161,7 @@
                     </ul>
                   </details>
                 {:else}
-                  <small>No sessions</small>
+                  <small>No conversations</small>
                 {/if}
               {/if}
             </div>
@@ -188,10 +188,10 @@
   {/if}
   <label class="mt-3 block text-[13px] leading-[18px] font-medium">
     Task goal <span class="text-muted-foreground font-normal">(optional)</span>
-    <textarea name="goal" bind:value={goalDraft} maxlength={MAX_TASK_GOAL_LENGTH} rows={3} class="resize-y" placeholder="What should all sessions work toward?"></textarea>
+    <textarea name="goal" bind:value={goalDraft} maxlength={MAX_TASK_GOAL_LENGTH} rows={3} class="resize-y" placeholder="What should all conversations work toward?"></textarea>
   </label>
   <div class="mt-[18px] flex justify-end max-md:mt-5">
-    <button type="submit" disabled={!canCreate}>Create & start session <ArrowRight /></button>
+    <button type="submit" disabled={!canCreate}>Create & start conversation <ArrowRight /></button>
   </div>
 </form>
 

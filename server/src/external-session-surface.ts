@@ -1,7 +1,7 @@
 import type { ExternalSlot } from './external-sessions.js';
 import type { ExternalRecapAccess } from './session-recap.js';
 import { SessionAbortError } from './session-surface.js';
-import type { SessionSurfaceCommand, SessionSurfaceCommandResult } from './session-surface.js';
+import type { SessionSurfaceCallerContext, SessionSurfaceCommand, SessionSurfaceCommandResult } from './session-surface.js';
 
 /** Translate a validated Pimote surface command without exposing transport or routing to the harness. */
 export async function dispatchExternalCommand(
@@ -10,6 +10,7 @@ export async function dispatchExternalCommand(
   observer: { readonly clientId: string },
   username: string,
   recap?: ExternalRecapAccess,
+  address?: Pick<SessionSurfaceCallerContext, 'chatAuthor' | 'chatRequestId'>,
 ): Promise<SessionSurfaceCommandResult> {
   switch (command.type) {
     case 'prompt':
@@ -17,6 +18,8 @@ export async function dispatchExternalCommand(
     case 'submit_chat_message': {
       const input = {
         text: command.message,
+        author: address?.chatAuthor,
+        requestId: address?.chatRequestId,
         images: command.images,
         clientMessageId: command.type === 'steer' ? undefined : command.clientMessageId,
         archiveAfterReplyRevision: command.type === 'submit_chat_message' ? command.archiveAfterReplyRevision : undefined,
@@ -34,7 +37,11 @@ export async function dispatchExternalCommand(
       }
       switch (command.delivery) {
         case 'nextTurn':
-          await slot.stageContext(input, observer, username);
+          if (input.author) {
+            await slot.postPassive(input, observer, username);
+          } else {
+            await slot.stageContext(input, observer, username);
+          }
           return undefined;
         case 'followUp':
           return { outcome: await slot.followUp(input, observer, username) };
@@ -44,7 +51,7 @@ export async function dispatchExternalCommand(
       throw new Error('Unsupported chat delivery');
     }
     case 'follow_up':
-      return { outcome: await slot.followUp({ text: command.message }, observer, username) };
+      return { outcome: await slot.followUp({ text: command.message, requestId: address?.chatRequestId }, observer, username) };
     case 'recall_chat_message':
       slot.recallFollowUp(command.submissionId, username);
       return undefined;

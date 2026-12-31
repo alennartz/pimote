@@ -6,7 +6,6 @@ import { createStaticHostSession } from './session.js';
 import type { StaticHostSession } from './session.js';
 import type { StaticHostStore } from './store.js';
 import { reportTools, RegisterToolOutputSchema, RemoveToolOutputSchema } from './tools.js';
-import type { RegisterToolInput, RemoveToolInput } from './tools.js';
 
 export { InMemoryStaticHostRegistry } from './registry.js';
 export type { StaticHostRegistry, StaticHostRegistration, StaticHostCardMetadata } from './registry.js';
@@ -56,7 +55,7 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       promptGuidelines: [PI_READ_IMAGE_GUIDELINE, ...reportTools.host.promptGuidelines],
       exposure: 'direct',
       outputSchema: RegisterToolOutputSchema,
-      execute: async (_callId, input: RegisterToolInput, _abort, _meta, ctx) => {
+      execute: async (_callId, input, _abort, _meta, ctx) => {
         const session = staticHostSession(ctx);
         const folder = opts.prepareFolder ? await opts.prepareFolder(input.folder) : input.folder;
         return jsonToolResult(await session.register({ ...input, folder }));
@@ -67,7 +66,7 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
       ...reportTools.remove,
       exposure: 'direct',
       outputSchema: RemoveToolOutputSchema,
-      execute: async (_callId, input: RemoveToolInput, _abort, _meta, ctx) => {
+      execute: async (_callId, input, _abort, _meta, ctx) => {
         return jsonToolResult(await staticHostSession(ctx).remove(input));
       },
     });
@@ -77,8 +76,11 @@ export function createStaticHostExtension(opts: CreateStaticHostExtensionOptions
     });
 
     pi.on('session_shutdown', async (_ev: unknown, ctx: ExtensionContext) => {
+      const sessionId = ctx.sessionManager.getSessionId();
+      const session = sessions.get(sessionId);
+      sessions.delete(sessionId);
       if (!opts.retainOnShutdown) {
-        await staticHostSession(ctx).deactivate();
+        await session?.deactivate();
       }
     });
   };

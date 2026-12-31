@@ -52,7 +52,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'docs/shipped/sessions.md',
-    purpose: 'Session lifecycle, queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
+    purpose: 'Conversation lifecycle, work queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
   },
   {
     path: 'docs/shipped/antigravity.md',

@@ -38,7 +38,7 @@ function isPi(member: Member): member is Member & { file: string } {
   return member.file !== undefined;
 }
 
-const stale = () => new Error('The session or task has changed. Review the archive options again.');
+const stale = () => new Error('The conversation or task has changed. Review the archive options again.');
 
 /** An archived session may be the one that finished the goal. Later sessions
  * can revise that assessment explicitly, or leave it alone. */
@@ -231,7 +231,7 @@ export class RotationCleanup {
       throw stale();
     }
     if (action.scope === 'task' && !summary?.allDone) {
-      throw new Error('Every remaining session must be Done to archive the task.');
+      throw new Error('Every remaining conversation must be Done to archive the task.');
     }
     const selected = action.scope === 'task' ? remaining : [current];
     this.requireArchivable(selected, action);

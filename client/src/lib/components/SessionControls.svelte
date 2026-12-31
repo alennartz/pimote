@@ -63,24 +63,24 @@
 
 {#if navigation}
   <Dialog.Root bind:open={() => navigation?.screen === 'session', changeActions}>
-    <Dialog.Trigger class={icon} aria-label="Session actions" title="Session actions">
+    <Dialog.Trigger class={icon} aria-label="Conversation actions" title="Conversation actions">
       {@render actionsIcon()}
     </Dialog.Trigger>
-    <SessionDrawer {viewportHeight} onBack={() => navigation?.back()} title="Session actions">
+    <SessionDrawer {viewportHeight} onBack={() => navigation?.back()} title="Conversation actions">
       <div class="border-border flex min-h-13 shrink-0 items-center gap-2 border-b px-2 pt-[env(safe-area-inset-top)]">
         <button type="button" class={icon} aria-label="Back to chat" onclick={() => navigation?.close()}><ArrowLeft class="size-5" /></button>
-        <span class="text-base font-semibold" aria-hidden="true">Session actions</span>
+        <span class="text-base font-semibold" aria-hidden="true">Conversation actions</span>
       </div>
       <SessionActions onClose={() => changeActions(false)} />
     </SessionDrawer>
   </Dialog.Root>
 {:else}
   <Popover.Root bind:open={actionsOpen}>
-    <Popover.Trigger class="{icon} aria-expanded:bg-accent aria-expanded:text-foreground" aria-label="Session actions" title="Session actions">
+    <Popover.Trigger class="{icon} aria-expanded:bg-accent aria-expanded:text-foreground" aria-label="Conversation actions" title="Conversation actions">
       {@render actionsIcon()}
     </Popover.Trigger>
     <Popover.Content
-      aria-label="Session actions"
+      aria-label="Conversation actions"
       side="bottom"
       align="end"
       sideOffset={6}

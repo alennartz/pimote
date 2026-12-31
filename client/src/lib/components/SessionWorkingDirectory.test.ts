@@ -101,14 +101,14 @@ it('renames the desktop session inline on Enter and discards edits on Escape', a
   const target = await renderHeading('desktop');
   try {
     for (const key of ['Escape', 'Enter']) {
-      target.querySelector<HTMLButtonElement>('[title="Rename session: Fix login"]')!.click();
+      target.querySelector<HTMLButtonElement>('[title="Rename conversation: Fix login"]')!.click();
       await tick();
-      const input = target.querySelector<HTMLInputElement>('input[aria-label="Session name"]')!;
+      const input = target.querySelector<HTMLInputElement>('input[aria-label="Conversation name"]')!;
       expect(document.activeElement).toBe(input);
       input.value = '  Update login  ';
       input.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
       await tick();
-      expect(target.querySelector('input[aria-label="Session name"]')).toBeNull();
+      expect(target.querySelector('input[aria-label="Conversation name"]')).toBeNull();
       if (key === 'Escape') {
         expect(send).not.toHaveBeenCalled();
       }

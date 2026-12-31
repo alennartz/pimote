@@ -67,7 +67,7 @@
   <Dialog.Content class="sm:max-w-lg">
     <Dialog.Header>
       <Dialog.Title>Switch to {toHarnessLabel}</Dialog.Title>
-      <Dialog.Description>Compacts this conversation to seed a fresh {toHarnessLabel} session. Earlier branches stay intact.</Dialog.Description>
+      <Dialog.Description>Compacts this conversation to continue with {toHarnessLabel}. Earlier branches stay intact.</Dialog.Description>
     </Dialog.Header>
 
     <div class="flex flex-wrap items-center gap-2 text-xs">

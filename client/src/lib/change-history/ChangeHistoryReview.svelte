@@ -8,7 +8,7 @@
 
   let {
     review,
-    sessionName = 'Session changes',
+    sessionName = 'Conversation changes',
     scrollContainer,
     feedback,
     onShowTranscript = () => {},
@@ -296,7 +296,7 @@
       <summary aria-label="Review details" title={scope.length > 1 ? 'Review details and repositories' : 'Review details'} data-review-focus="review-details">
         <GitCompareArrows size={19} class="text-status-active shrink-0" aria-hidden="true" />
         <h1 title={sessionName}>{sessionName}</h1>
-        {#if !compact && sessionName !== 'Session changes'}<span class="section-name">/</span><span class="section-name">Session changes</span>{/if}
+        {#if !compact && sessionName !== 'Conversation changes'}<span class="section-name">/</span><span class="section-name">Conversation changes</span>{/if}
         {#if scope.length > 1 && (!compact || review.state.repoIds.length < scope.length)}
           <span class="repo-count" title="Repositories">{review.state.repoIds.length}/{scope.length} {compact ? 'repos' : 'repositories'}</span>
         {/if}
@@ -330,7 +330,7 @@
             void review.showSummary();
           }}
         >
-          Session summary
+          Conversation summary
         </button>
       </div>
     </details>
@@ -355,7 +355,7 @@
         class="feedback"
         data-review-focus="reply"
         aria-label={`Open reply · ${pendingCount} pending ${pendingCount === 1 ? 'quote' : 'quotes'}`}
-        title="Open session reply"
+        title="Open conversation reply"
         onclick={() => feedback?.openReply()}
       >
         <MessageSquareQuote size={17} aria-hidden="true" />{#if !compact}Feedback{/if}
@@ -367,7 +367,7 @@
   {#if review.state.error && !review.state.history}
     <p role="alert" class="notice">{review.state.error}</p>
   {:else if !review.state.history || review.state.loading}
-    <p class="notice">Loading session changes…</p>
+    <p class="notice">Loading conversation changes…</p>
   {:else}
     {#if historical || abandoned}
       <div class="banner" role="status">
@@ -385,7 +385,7 @@
     {/if}
     {#if endpoint?.anchor.kind === 'unavailable'}<p class="notice">Transcript anchor unavailable</p>{/if}
     {#if review.state.error}<p role="alert" class="notice">{review.state.error}</p>{/if}
-    <section class="canvas" aria-label="Session changes">
+    <section class="canvas" aria-label="Conversation changes">
       {#if review.state.comparison}
         <ChangedFiles {review} {compact} {feedback} bind:mode={diffMode} bind:filesHidden {beforeLabel} {afterLabel} bind:query={fileQuery} />
       {:else if review.state.comparing}

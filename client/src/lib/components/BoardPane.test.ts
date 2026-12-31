@@ -302,7 +302,7 @@ it('opens the current child and parent by their full paths on mobile, not former
 
 it('shows the tree without boards and reveals the root chat from an expanded board', async () => {
   const select = vi.spyOn(sessionRegistry, 'selectSubagentView');
-  expect(button('Show root session')).toBeDefined();
+  expect(button('Show root conversation')).toBeDefined();
   vi.spyOn(connection, 'send').mockResolvedValue(page(post(1, 'Welcome', { author: 'parent' })));
   directory({ ...root, latest: 1 });
   await vi.waitFor(() => expect(messages()).toEqual(['Welcome']));
@@ -311,7 +311,7 @@ it('shows the tree without boards and reveals the root chat from an expanded boa
   await tick();
   await vi.waitFor(() => expect(document.activeElement).toBe(button('Restore right pane')));
   expect(document.querySelector('[aria-label="Close pane"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Show root conversation"]')).toBeNull();
   expect(composer().value).toBe('Wait for review');
   button('Root chat').click();
   await tick();

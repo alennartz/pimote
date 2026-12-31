@@ -1,13 +1,8 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
-import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
+import type { ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
-import type { Schema } from '@earendil-works/pi-schema';
-import type { TaskResult, TaskWorkspace } from '../../shared/dist/index.js';
+import type { Static } from '@earendil-works/pi-schema';
+import type { TaskWorkspace } from '../../shared/dist/index.js';
 import type { GoalAssessment } from './rotation-facts.js';
-import { checkedBranch } from './session-change-history/transcript.js';
-import { piConversationMessages } from './conversation-history.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
 
@@ -26,7 +21,7 @@ export function taskGoalInstruction(goal?: string): string | undefined {
     return undefined;
   }
   return [
-    'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
+    'This goal is context shared across Conversations, not an assignment to finish it in this Conversation. Follow the user’s request, even if it covers only part of the goal.',
     goal,
   ].join('\n\n');
 }
@@ -48,12 +43,9 @@ export function createTaskGoalExtension(getGoal: () => string | undefined): Exte
   };
 }
 
-export interface SessionDoneInput {
-  taskGoalComplete?: boolean;
-  landed?: Array<{ name: string; commit: string }>;
-}
+export type SessionDoneInput = Static<ReturnType<typeof sessionDoneToolSchema>>;
 
-export function sessionDoneToolSchema(assessedGoalVersion: number | undefined): Schema<SessionDoneInput> {
+export function sessionDoneToolSchema(assessedGoalVersion: number | undefined) {
   const landed = opt(
     arr(
       obj({
@@ -63,20 +55,19 @@ export function sessionDoneToolSchema(assessedGoalVersion: number | undefined): 
       { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
     ),
   );
-  if (assessedGoalVersion !== undefined) {
-    return toolObject({
+  return toolObject({
+    ...(assessedGoalVersion !== undefined && {
       taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
-      landed,
-    });
-  }
-  return toolObject({ landed });
+    }),
+    landed,
+  });
 }
 
 export function sessionDoneToolDefinition(assessedGoalVersion: number | undefined, extra?: { criteria?: string; taskGoal?: string }) {
   const baseDescription =
     assessedGoalVersion !== undefined
-      ? 'Marks this session Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
-      : 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.';
+      ? 'Marks this Conversation Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
+      : 'Records a declaration for this root Conversation only; Done takes effect when the run settles. Does not archive Conversations or remove workspaces.';
   const contextParts = [
     baseDescription,
     extra?.criteria ? `Completion criteria: ${extra.criteria}` : undefined,
@@ -84,11 +75,11 @@ export function sessionDoneToolDefinition(assessedGoalVersion: number | undefine
   ].filter(Boolean);
   return {
     name: 'pimote_session_done',
-    label: 'Declare session complete',
+    label: 'Declare Conversation complete',
     exposure: 'model-only' as const,
     executionMode: 'sequential' as const,
     promptSnippet: 'Declare the current assignment complete.',
-    promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
+    promptGuidelines: ['When the Conversation completion criteria are met, you must call pimote_session_done before your final response.'],
     description: contextParts.join(' '),
     parameters: sessionDoneToolSchema(assessedGoalVersion),
   };
@@ -99,10 +90,7 @@ export interface ParsedSessionDone {
   assessment?: GoalAssessment;
 }
 
-export function parseSessionDoneParams(
-  params: { taskGoalComplete?: boolean; landed?: ReadonlyArray<{ name: string; commit: string }> },
-  assessedGoalVersion: number | undefined,
-): ParsedSessionDone {
+export function parseSessionDoneParams(params: SessionDoneInput, assessedGoalVersion: number | undefined): ParsedSessionDone {
   const landed = new Map<string, string>();
   for (const { name, commit } of params.landed ?? []) {
     if (!name.trim() || landed.has(name)) {
@@ -153,7 +141,7 @@ export function createSessionDoneExtension(
       const def = sessionDoneToolDefinition(assessedGoalVersion);
       pi.registerTool({
         ...def,
-        execute: async (_id, params: SessionDoneInput, signal, _onUpdate, ctx) => {
+        execute: async (_id, params, signal, _onUpdate, ctx) => {
           signal?.throwIfAborted();
           if (ctx.sessionManager !== root) {
             return errorToolResult('Only the root agent can declare session completion.');
@@ -171,75 +159,4 @@ export function createSessionDoneExtension(
   };
 }
 
-const MAX_SESSION_BYTES = 64 * 1024 * 1024;
-const MAX_SESSION_LINES = 100_000;
-const MAX_TRANSCRIPT_TEXT_BYTES = 8 * 1024 * 1024;
-
-async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || !info.size) {
-      throw new Error('Invalid session file');
-    }
-    if (info.size > MAX_SESSION_BYTES) {
-      throw new Error('Session file is too large to read as a transcript');
-    }
-    const entries: Array<FileEntry> = [];
-    const ids = new Set<string>();
-    let lines = 0;
-    for await (const line of file.readLines({ end: info.size - 1, autoClose: false })) {
-      if (++lines > MAX_SESSION_LINES) {
-        throw new Error('Session file is too large to read as a transcript');
-      }
-      if (!line.trim()) {
-        continue;
-      }
-      // A skipped malformed line can silently select an abandoned leaf.
-      const [entry] = parseSessionEntries(line);
-      if (!entry?.type || !entry.id || typeof entry.id !== 'string' || ids.has(entry.id) || (entries.length && entry.type === 'session')) {
-        throw new Error('Invalid session entry');
-      }
-      ids.add(entry.id);
-      entries.push(entry);
-    }
-    return entries;
-  } finally {
-    await file.close();
-  }
-}
-
-export async function readTaskTranscript(path: string, cwd: string, id: string): Promise<NonNullable<TaskResult['transcript']>> {
-  const entries = await transcriptEntries(path);
-  const header = entries[0];
-  if (header?.type !== 'session' || header.id !== id || header.cwd !== cwd) {
-    throw new Error('Session does not belong to this task');
-  }
-  const manager = SessionManager.inMemory(undefined, undefined, entries);
-  const branch = checkedBranch(manager, manager.getLeafId());
-  if (!branch) {
-    throw new Error('Invalid session branch');
-  }
-  const messages = projectChatEntries(branch, branch).flatMap((entry) => (entry.type === 'message' ? [entry.message] : []));
-  return taskTranscript(messages, (message) => ('content' in message ? contentText(message.content) : ''));
-}
-
-export function taskTranscript<T extends { role: string }>(messages: ReadonlyArray<T>, textOf: (message: T) => string): NonNullable<TaskResult['transcript']> {
-  const transcript: NonNullable<TaskResult['transcript']> = [];
-  let bytes = 0;
-  for (const m of messages) {
-    if (m.role !== 'user' && m.role !== 'assistant') {
-      continue;
-    }
-    const text = textOf(m);
-    if (text) {
-      bytes += Buffer.byteLength(text);
-      if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
-        throw new Error('Conversation is too large for a transcript');
-      }
-      transcript.push({ role: m.role, text });
-    }
-    transcript.push(message);
-  }
-  return transcript;
-}
+export { readTaskTranscript, taskTranscript } from './conversation-history.js';

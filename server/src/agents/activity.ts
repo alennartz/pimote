@@ -1,4 +1,5 @@
-import type { SessionInfo } from '../../../shared/dist/index.js';
+import { AGENT_CONVERSATION_FEATURES } from '../../../shared/dist/index.js';
+import type { ConversationInfo } from '../../../shared/dist/index.js';
 import type { RotationFacts } from '../rotation-facts.js';
 import type { WorkspaceLiveSession } from '../workspace-live-activity.js';
 import { agentSessionId } from './id.js';
@@ -116,7 +117,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
   }
 
   /** Listing a workspace must not start the Agent or claim its runtime. */
-  info(folder: string, name: string, openUsers?: Array<string>): SessionInfo {
+  info(folder: string, name: string, openUsers?: Array<string>): ConversationInfo {
     const id = agentSessionId(folder);
     const entry = this.live.get(id);
     const saved = this.facts?.agentSummary(id);
@@ -125,6 +126,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       id,
       name,
       durable: true,
+      features: AGENT_CONVERSATION_FEATURES,
       archived: false,
       created: new Date(saved?.created ?? modified).toISOString(),
       modified: new Date(modified).toISOString(),

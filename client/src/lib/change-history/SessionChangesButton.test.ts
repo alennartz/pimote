@@ -106,7 +106,7 @@ it('links directly to the recorded hub timeline and refreshes compact file count
     listener({ type: 'change_history_changed', sessionId: 'root', historyId: 'root' });
   }
   await vi.waitFor(() => expect(link()?.textContent?.trim()).toBe('5'));
-  expect(link()?.getAttribute('aria-label')).toBe('Review session changes · 5 files');
+  expect(link()?.getAttribute('aria-label')).toBe('Review conversation changes · 5 files');
   connection.status = 'disconnected';
   await tick();
   expect(link()).toBeNull();

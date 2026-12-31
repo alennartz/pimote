@@ -282,7 +282,7 @@ export function subagentCardDetail(presentation: PimoteSubagentPresentation): st
       if (data.result.affectedAgents.length === 0) {
         return '';
       }
-      return data.result.affectedAgents.length === 1 ? 'session restored' : `${data.result.affectedAgents.length} sessions restored`;
+      return data.result.affectedAgents.length === 1 ? 'conversation restored' : `${data.result.affectedAgents.length} conversations restored`;
     default:
       return '';
   }

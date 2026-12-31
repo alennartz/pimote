@@ -77,18 +77,18 @@
           await taskWorkspace({ op: ready ? 'reopen' : 'ready', id });
         }),
       )}
-      {@render choice('New session', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
-      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View sessions and details')}
+      {@render choice('New conversation', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
+      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View conversations and details')}
     {:else if hit.kind === 'manager'}
       {@render choice('Open conversation', MessageSquare, () => onStart(hit.manager.managerRoot), hit.manager.label)}
-      {@render choice('Show Manager sessions', List, () => perform(() => showWorkspaces({ kind: 'search', query: hit.manager.label })))}
+      {@render choice('Show Manager conversations', List, () => perform(() => showWorkspaces({ kind: 'search', query: hit.manager.label })))}
     {:else}
       {@const { path, taskCount } = hit.workspace}
       {#if taskCount !== undefined && !hit.workspace.archived}
         {@render choice('New task…', Layers, () => launchWorkspace({ view: 'create', primary: path }), 'Start in an isolated checkout')}
       {/if}
-      {@render choice('New session', MessageSquare, () => onStart(path), 'Use the original files')}
-      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View sessions and details')}
+      {@render choice('New conversation', MessageSquare, () => onStart(path), 'Use the original files')}
+      {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'primary', path })), 'View conversations and details')}
       {@render choice('Manage workspace…', Settings, () => perform(() => showWorkspaces({ kind: 'primary', path, action: 'manage' })))}
     {/if}
   </div>

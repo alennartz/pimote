@@ -6,6 +6,8 @@ import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import type { Extension, ToolExecutionApi } from '@earendil-works/pi-durable';
 import { int, obj, opt, str } from '@earendil-works/pi-schema';
 import { isTeamSessionId } from '../../../shared/dist/index.js';
+import type { PimoteAgentMessage } from '../../../shared/dist/index.js';
+import type { Conversations } from './router.js';
 import { guestConversationId } from '../agents/guest.js';
 import { agentSessionId } from '../agents/id.js';
 import { recentConversation } from '../session-chat-posts.js';
@@ -44,12 +46,34 @@ function activity(messages: Array<AgentMessage>) {
     callId: call.id,
     name: call.name,
     status: !result ? 'no result' : result.isError ? 'error' : 'ok',
-    call,
-    result,
+    args: call.arguments,
+    result: result && contentText(result.content),
   }));
 }
 
-export function guestInspection(folder: string, get: () => PimoteSessionManager, teams: () => ConversationDirectoryStore): Extension {
+function externalActivity(messages: ReadonlyArray<PimoteAgentMessage>) {
+  const calls = new Map<string, { callId: string; name: string; status: string; args?: unknown; result?: unknown }>();
+  for (const message of messages.slice(-windowSize)) {
+    for (const block of message.content) {
+      const callId = block.toolCallId;
+      if (!callId) {
+        continue;
+      }
+      if (block.type === 'tool_call') {
+        calls.set(callId, { callId, name: block.toolName ?? 'Tool', status: 'no result', args: block.args });
+      } else if (block.type === 'tool_result') {
+        const call = calls.get(callId);
+        if (call) {
+          call.status = block.isError ? 'error' : 'ok';
+          call.result = block.result;
+        }
+      }
+    }
+  }
+  return [...calls.values()];
+}
+
+export function guestInspection(folder: string, get: () => PimoteSessionManager, teams: () => ConversationDirectoryStore, conversations?: () => Conversations): Extension {
   const guestId = agentSessionId(folder);
 
   async function current(api: ToolExecutionApi, context: Context) {
@@ -67,6 +91,13 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
     }
     if (!directory.members(id).includes(guestId)) {
       throw new Error('Not a participant in this conversation');
+    }
+    const external = conversations?.().externalSessions?.getLive(id);
+    if (external) {
+      return {
+        read: (limit: number) => external.recentConversation().slice(-limit),
+        activity: () => externalActivity(external.messages()),
+      };
     }
     const slot = get().getSession(id);
     if (!slot) {
@@ -126,7 +157,7 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
           if (!item) {
             throw new Error('No such recent tool call in this conversation');
           }
-          return output(JSON.stringify({ name: item.name, status: item.status, arguments: item.call.arguments, result: item.result && contentText(item.result.content) }));
+          return output(JSON.stringify({ name: item.name, status: item.status, arguments: item.args, result: item.result }));
         },
       }),
     ],

@@ -39,13 +39,15 @@ class VoiceDirectoryTest {
         assertTrue(search("resume").direct!!.busy)
         assertEquals("pimote:session:one", search("Redial.").direct?.uri)
         assertEquals("pimote:session:two", search("Resume car audio").direct?.uri)
-        assertEquals(newCall("/state/manager"), search("Call Manager").direct?.uri)
+        assertNull(search("Call Manager").direct)
     }
 
     @Test
     fun `voice reaches a workspace beyond the host limit but never guesses an ambiguous or partial name`() {
         assertEquals(newCall("/repos/song-bird"), search("New session in Song Bird!").direct?.uri)
-        assertEquals(newCall("/work/other"), search("new in reviewer").direct?.uri)
+        assertEquals(newCall("/repos/song-bird"), search("New conversation in Song Bird!").direct?.uri)
+        assertNull(search("new in reviewer").direct)
+        assertNull(search("new in other").direct)
         assertEquals(newCall("/work/cloud"), search("New in work cloud").direct?.uri)
         assertNull(search("new in cloud").direct)
         assertNull(search("resume notes").direct)

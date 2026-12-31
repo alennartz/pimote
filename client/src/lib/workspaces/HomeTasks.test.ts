@@ -246,7 +246,7 @@ describe('Home tasks', () => {
     await press(/^Stack task/);
     expect(launch).toHaveBeenCalledWith({ view: 'create', primary, stack: task.id });
     expect(control(/^Search filters/).getAttribute('aria-expanded')).toBe('false');
-    await press(/^New session in Search filters$/);
+    await press(/^New conversation in Search filters$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path });
   });
 
@@ -300,7 +300,7 @@ describe('Home tasks', () => {
     expect(control(/^Quick switcher/).getAttribute('aria-expanded')).toBe('true');
     expect(onHandled).toHaveBeenCalledOnce();
     await press(/^Options for Switch commands$/);
-    await press(/^Unarchive session$/);
+    await press(/^Unarchive conversation$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
   });
@@ -512,7 +512,7 @@ describe('Home tasks', () => {
     tasks = [{ ...archived, state: 'active', sessions: archived.sessions.map((session) => ({ ...session, archived: false })) }];
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
     listener?.({ type: 'workspaces_changed', epoch: 2, changed: [{ path: primary } as WorkspaceInfo], removedPaths: [] });
-    await press(/^Resume session$/);
+    await press(/^Resume conversation$/);
     expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' });
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
   });

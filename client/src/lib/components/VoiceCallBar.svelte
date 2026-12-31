@@ -23,7 +23,7 @@
     return call.micMuted ? 'Muted' : 'Connected';
   });
   const mute = $derived(call.micMuted ? 'Unmute microphone' : 'Mute microphone');
-  const abort = $derived(call.interpreter ? 'Abort current response' : 'Abort session work');
+  const abort = $derived(call.interpreter ? 'Abort current response' : 'Abort conversation work');
   let now = $state(Date.now());
   $effect(() => {
     if (call.startedAt === null) return;
@@ -53,7 +53,7 @@
       case 'permission_denied':
         return 'Allow Pimote to access the microphone and nearby devices in Android settings.';
       case 'session_gone':
-        return 'This session is no longer open.';
+        return 'This conversation is no longer open.';
       case 'microphone_denied':
         return 'Allow microphone access in your browser to start a call.';
       case 'call_abort_failed':

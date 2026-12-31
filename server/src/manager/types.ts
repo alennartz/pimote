@@ -71,8 +71,8 @@ export interface SessionManagerPort {
    *  rejects promptly while any shared cache fill completes (DR-072). */
   listDiskSessions(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
 
-  /** Start a new session and return its id. Omit harnessId to use the Pimote default model and effort.
-   *  When given, firstMessage starts a background run in the new session. */
+  /** Open the Agent's pinned chat or a new code session, dispatching any
+   *  firstMessage without waiting for the background run to complete. */
   openSession(workspacePath: string, firstMessage?: string, harnessId?: string): Promise<string>;
 
   /** Archive sessions on disk using the canonical archive flow; a session

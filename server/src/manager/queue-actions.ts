@@ -43,7 +43,7 @@ export function queueTarget(serverId: string, peers: QueuePeers | undefined, val
 
 export async function requestAction<T>(peers: QueuePeers | undefined, origin: string, command: Static<typeof action>, result: Validator<T>) {
   if (!peers || !peers.origins().includes(origin)) {
-    throw new Error('The session’s server is unavailable.');
+    throw new Error('The conversation’s server is unavailable.');
   }
   const { success, data, error } = await peers.request(origin, { type: 'queue_action', ...command });
   if (!success || !result.check(data)) {
@@ -193,7 +193,7 @@ export async function serveQueueAction(context: ManagerToolContext, user: string
   }
   const { sessionId } = request;
   if (!visible(sessionId) || (request.action === 'park' && 'sessionIds' in request.park && !request.park.sessionIds.every(visible))) {
-    throw new Error('Open this session in the caller’s queue first.');
+    throw new Error('Open this conversation in the caller’s queue first.');
   }
   switch (request.action) {
     case 'close':

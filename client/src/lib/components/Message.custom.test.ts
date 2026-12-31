@@ -57,8 +57,8 @@ describe('custom messages', () => {
     expect(target.textContent).toContain('The checks passed.');
     expect(target.textContent).not.toContain('sender-123');
     sender!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Copy session ID'));
-    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Copy session ID'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Copy conversation ID'));
+    const copy = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.includes('Copy conversation ID'));
     copy!.click();
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('sender-123'));
   });
@@ -77,7 +77,7 @@ describe('custom messages', () => {
     const component = mount(Message, { target, props: { message } });
     destroy = () => unmount(component);
     await tick();
-    expect(target.querySelector('a[href="/sessions/office-id~12345678-rest"]')?.textContent).toContain('Session 12345678');
+    expect(target.querySelector('a[href="/sessions/office-id~12345678-rest"]')?.textContent).toContain('Conversation 12345678');
   });
 
   it('lets the header hide and restore a short body', async () => {

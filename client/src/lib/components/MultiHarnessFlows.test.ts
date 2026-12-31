@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT, HARNESS_DEFAULT_MODEL_ID, LEGACY_SESSION_FEATURES } from '@pimote/shared';
-import type { GlobalSettingsFile, PimoteCommand, PimoteResponse, SessionHarnessDescriptor, SessionState } from '@pimote/shared';
+import type { GlobalSettingsFile, PimoteCommand, PimoteResponse, SessionHarnessDescriptor, ConversationState } from '@pimote/shared';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
@@ -50,7 +50,7 @@ const harnessesFixture: Array<SessionHarnessDescriptor> = [
   },
 ];
 
-function snapshot(harness: SessionHarnessDescriptor): SessionState {
+function snapshot(harness: SessionHarnessDescriptor): ConversationState {
   return {
     sessionId: 'root',
     sessionFile: undefined,
@@ -353,9 +353,9 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     session.harnessLabel = 'Pi';
     session.features = [...LEGACY_SESSION_FEATURES, 'pimoteNewSession', 'manualCompaction', 'switchHarness', 'handoff'];
     commandStore.setCommands('root', [
-      { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
-      { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
-      { name: 'new', description: 'Start a new session', hasArgCompletions: false },
+      { name: 'compact', description: 'Manually compact the conversation context', hasArgCompletions: false },
+      { name: 'tree', description: 'Navigate conversation history', hasArgCompletions: false },
+      { name: 'new', description: 'Start a new conversation', hasArgCompletions: false },
     ]);
 
     const sent: Array<PimoteCommand> = [];

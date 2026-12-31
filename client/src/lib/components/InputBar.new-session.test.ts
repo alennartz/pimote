@@ -96,13 +96,14 @@ afterEach(async () => {
 afterAll(() => vi.unstubAllGlobals());
 
 describe('composer-owned /new', () => {
-  it('keeps an Agent conversation pinned and leaves the unsupported command editable', async () => {
-    setupSession();
-    sessionRegistry.sessions.s1.durable = true;
+  it.each(['/new', '/handoff'])('keeps an Agent conversation pinned and leaves %s editable', async (command) => {
+    const session = setupSession();
+    session.durable = true;
+    session.features = ['pimoteNewSession', 'handoff'];
     const sent = sendSpy();
-    const textarea = await submit('/new');
+    const textarea = await submit(command);
 
-    expect(textarea.value).toBe('/new');
+    expect(textarea.value).toBe(command);
     expect(document.querySelector('[role="alert"]')?.textContent).toContain('Agent conversations');
     expect(flowVerbs(sent)).toEqual([]);
     expect(sent.some((command) => command.type === 'submit_chat_message')).toBe(false);
@@ -132,7 +133,7 @@ describe('composer-owned /new', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     expect(target.textContent).not.toContain('Reload Pi');
-    const choice = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Start a new session'));
+    const choice = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Start a new conversation'));
     expect(choice).toBeDefined();
     choice!.click();
     await tick();

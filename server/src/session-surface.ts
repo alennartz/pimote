@@ -20,9 +20,9 @@ import type {
   GetAvailableModelsCommand,
   GetTreeResponseData,
   GitScope,
-  SessionMeta,
+  ConversationMeta,
   SessionMessageDetails,
-  SessionState,
+  ConversationState,
   StreamingMessage,
   TranscriptAttachment,
   TranscriptSyncEvent,
@@ -66,17 +66,17 @@ export type SessionSurfaceCommandResult =
   | TreeNavigationResult
   | SessionRecapResult
   | SessionRecapAnchor
-  | { model: SessionState['model']; thinkingLevel: string; isScoped: boolean }
+  | { model: ConversationState['model']; thinkingLevel: string; isScoped: boolean }
   | { result: BashResult | Awaited<ReturnType<BorrowedAgentSession['compact']>> | { summary: string } }
   | { outcome: 'started' | 'queued' | 'handled' }
-  | { model: SessionState['model']; thinkingLevel: string; availableThinkingLevels: ReadonlyArray<string> }
-  | { models: ReadonlyArray<NonNullable<SessionState['model']>> }
+  | { model: ConversationState['model']; thinkingLevel: string; availableThinkingLevels: ReadonlyArray<string> }
+  | { models: ReadonlyArray<NonNullable<ConversationState['model']>> }
   | { level: string | undefined }
   | { enabled: boolean }
-  | { state: SessionState }
+  | { state: ConversationState }
   | { messages: ReadonlyArray<PimoteAgentMessage> }
   | { stats: ReturnType<BorrowedAgentSession['getSessionStats']> }
-  | { meta: SessionMeta }
+  | { meta: ConversationMeta }
   | { commands: ReadonlyArray<CommandInfo> }
   | { items: ReadonlyArray<AutocompleteResponseItem> }
   | { success: true };
@@ -134,7 +134,7 @@ export type SessionSurfaceReplay =
 export interface SessionSurfaceSync {
   cursor: number;
   replayId: string;
-  state: SessionState;
+  state: ConversationState;
   snapshot?: SessionSurfaceSnapshot;
   transcript?: TranscriptSyncEvent;
   events?: ReadonlyArray<PimoteSessionEvent>;
@@ -317,8 +317,8 @@ export interface SessionSurface {
   dispatch(command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
   receiveSessionMessage(sender: SessionMessageDetails, message: string, signal?: AbortSignal): Promise<'started' | 'queued'>;
   /** Full state/meta reads remain surface-local and do not move parent cursors. */
-  getState(): Promise<SessionState>;
-  getMeta(): Promise<SessionMeta>;
+  getState(): Promise<ConversationState>;
+  getMeta(): Promise<ConversationMeta>;
   getMessages(): Promise<ReadonlyArray<PimoteAgentMessage>>;
   getCommands(): Promise<ReadonlyArray<CommandInfo>>;
   completeArgs(commandName: string, prefix: string): Promise<ReadonlyArray<AutocompleteResponseItem>>;
@@ -381,7 +381,7 @@ function refreshModelCatalogs(runtime: ModelRuntime) {
   return refresh;
 }
 
-function mapModel(model: unknown): SessionState['model'] {
+function mapModel(model: unknown): ConversationState['model'] {
   if (typeof model !== 'object' || model === null || !('provider' in model) || typeof model.provider !== 'string' || !('id' in model) || typeof model.id !== 'string') {
     return null;
   }
@@ -417,12 +417,12 @@ function mapStreamingMessage(value: unknown): StreamingMessage | undefined {
 }
 
 const BUILTIN_COMMANDS: ReadonlyArray<CommandInfo> = [
-  { name: 'new', description: 'Start a new session', hasArgCompletions: false },
+  { name: 'new', description: 'Start a new conversation', hasArgCompletions: false },
   { name: 'reload', description: 'Reload extensions and skills', hasArgCompletions: false },
-  { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
+  { name: 'tree', description: 'Navigate conversation history', hasArgCompletions: false },
   { name: 'login', description: 'Log in to a model provider', hasArgCompletions: false },
   { name: 'logout', description: 'Log out from a model provider', hasArgCompletions: false },
-  { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
+  { name: 'compact', description: 'Manually compact the conversation context', hasArgCompletions: false },
 ];
 
 export function getSessionCommands(session: BorrowedAgentSession): Array<CommandInfo> {
@@ -509,7 +509,7 @@ function allowedOperation(options: SessionSurfaceOptions, capabilities: SessionS
   return options.kind === 'root' || capabilities.operations?.includes(operation) === true;
 }
 
-function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCapabilities, navigation?: { inProgress: boolean; summarizing: boolean }): SessionState {
+function stateFor(session: BorrowedAgentSession, capabilities: SessionSurfaceCapabilities, navigation?: { inProgress: boolean; summarizing: boolean }): ConversationState {
   const native = nativeSessionView(session);
   const settings = capabilities.getSettings();
   const model = mapModel(session.model);
@@ -705,7 +705,7 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
       }
     }
   }
-  function currentMeta(): SessionMeta {
+  function currentMeta(): ConversationMeta {
     return options.kind === 'child'
       ? makeSessionMeta(options.session, childGit.branch, childGit.scope)
       : makeSessionMeta(options.session, capabilities.getGitBranch(), options.getGitScope?.());
@@ -1568,9 +1568,9 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     }
   };
 
-  const getState = async (): Promise<SessionState> => stateFor(options.session, capabilities, navigation);
+  const getState = async (): Promise<ConversationState> => stateFor(options.session, capabilities, navigation);
 
-  const getMeta = async (): Promise<SessionMeta> => {
+  const getMeta = async (): Promise<ConversationMeta> => {
     if (options.kind === 'child' && !(await refreshChildGit())) {
       return makeSessionMeta(options.session, null, 'unavailable');
     }
@@ -1596,8 +1596,8 @@ export function createSessionSurface(options: SessionSurfaceOptions): SessionSur
     const filtered = commands.filter((command) => SAFE_CHILD_COMMANDS.has(command.name.replace(/^\//, '').toLowerCase()));
     const names = new Set(filtered.map((command) => command.name.replace(/^\//, '').toLowerCase()));
     const builtins: Array<CommandInfo> = [
-      ...(allowedOperation(options, capabilities, 'tree') ? [{ name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false }] : []),
-      ...(allowedOperation(options, capabilities, 'compact') ? [{ name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false }] : []),
+      ...(allowedOperation(options, capabilities, 'tree') ? [{ name: 'tree', description: 'Navigate conversation history', hasArgCompletions: false }] : []),
+      ...(allowedOperation(options, capabilities, 'compact') ? [{ name: 'compact', description: 'Manually compact the conversation context', hasArgCompletions: false }] : []),
     ];
     return [...filtered, ...builtins.filter((command) => !names.has(command.name))];
   };

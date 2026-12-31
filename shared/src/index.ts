@@ -1,11 +1,13 @@
 export * from './protocol.js';
 export * from './default-model.js';
 export * from './compaction.js';
+export * from './conversations.js';
 export * from './file-attachments.js';
 export * from './replies.js';
 export * from './inline-visual.js';
 export * from './assistant-row-usage.js';
 export * from './rotation.js';
+export * from './work-queue.js';
 export * from './task-workspaces.js';
 export { isTaskGoal, isTaskResult, isTaskWorkspace } from './task-workspace-validation.js';
 export * from './protocol-validation.js';

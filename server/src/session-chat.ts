@@ -416,7 +416,10 @@ export class SessionChat {
   private post(post: ChatPost, reserveStarter: boolean, clientMessageId?: string): string {
     const postLimit = MAX_CHAT_STAGED_POSTS - (reserveStarter ? 1 : 0);
     const byteLimit = MAX_CHAT_STAGED_BYTES - (reserveStarter ? MAX_CHAT_CONTENT_BYTES : 0);
-    if (this.staged.length >= postLimit || this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit) {
+    if (
+      (!post.author && this.staged.filter((item) => !item.author).length >= postLimit) ||
+      this.staged.reduce((bytes, item) => bytes + postBytes(item), postBytes(post)) > byteLimit
+    ) {
       throw new Error('Next-run chat batch is full');
     }
     const entryId = this.options.savePost(post);

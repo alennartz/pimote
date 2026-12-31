@@ -197,7 +197,7 @@ it('does not send a pasted quote or offer re-review in another session', async (
   await typeInto(field, encodeReply([{ ...quote, diff: { ...quote.diff, sessionId: 'another' } }], 'Keep my notes'));
   enter(field);
   await tick();
-  expect(document.body.textContent).toContain('other sessions');
+  expect(document.body.textContent).toContain('other conversations');
   expect(document.body.textContent).not.toContain('Review latest');
   expect(sendButton().disabled).toBe(true);
   enter(field);

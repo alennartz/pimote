@@ -25,14 +25,15 @@ import type {
   PimoteUsageBreakdown,
   PimoteTokenTotals,
   StreamingMessage,
-  SessionState,
-  SessionFeature,
+  ConversationState,
+  ConversationFeature,
   PromptCommandInfo,
   SessionChatSnapshot,
   ChatPendingMessage,
-  SessionMeta,
+  ConversationMeta,
   SwitchHarnessCommand,
   SwitchHarnessResponseData,
+  TeamInfo,
   GitScope,
   OpenSessionResponseData,
   SessionOpenedEvent,
@@ -61,7 +62,7 @@ import type {
   TranscriptQuery,
 } from '@pimote/shared';
 
-import { attachmentPreview, isPimoteCommandEnvelope, isPimoteTokenTotals, summarizeAssistantRowUsage } from '@pimote/shared';
+import { attachmentPreview, isPimoteCommandEnvelope, isPimoteTokenTotals, isTeamSessionId, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isSessionNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
@@ -159,8 +160,8 @@ function isSubagentAttachmentState(state: PerSessionState): state is SubagentAtt
   return 'rootSessionId' in state && typeof state.rootSessionId === 'string' && 'path' in state && isStringArray(state.path);
 }
 
-/** Model identity from SessionState: `{provider, id, name}` or a cleared model. */
-function isModelInfo(value: unknown): value is SessionState['model'] {
+/** Model identity from ConversationState: `{provider, id, name}` or a cleared model. */
+function isModelInfo(value: unknown): value is ConversationState['model'] {
   return (
     value === null ||
     (isObject(value) &&
@@ -182,7 +183,7 @@ function isContentBlockArray(value: unknown): value is Array<{ type?: unknown; t
   return Array.isArray(value) && value.every(isContentBlock);
 }
 
-function isContextUsage(value: unknown): value is SessionMeta['contextUsage'] {
+function isContextUsage(value: unknown): value is ConversationMeta['contextUsage'] {
   return (
     value === null ||
     (isObject(value) && 'percent' in value && (value.percent === null || typeof value.percent === 'number') && 'contextWindow' in value && typeof value.contextWindow === 'number')
@@ -204,7 +205,7 @@ function isPromptCommandInfoArray(value: unknown): value is Array<PromptCommandI
   );
 }
 
-function isSessionState(value: unknown): value is SessionState {
+function isSessionState(value: unknown): value is ConversationState {
   return (
     isObject(value) &&
     'model' in value &&
@@ -523,7 +524,7 @@ export type ViewedSurface =
   | { readonly kind: 'root'; readonly rootSessionId: string; readonly session: PerSessionState }
   | { readonly kind: 'child'; readonly rootSessionId: string; readonly path: AgentPath; readonly attachment: SubagentAttachmentState };
 
-type SessionCapabilities = Pick<SessionState, 'harnessId' | 'harnessLabel' | 'features'>;
+type ConversationCapabilities = Pick<ConversationState, 'harnessId' | 'harnessLabel' | 'features'>;
 
 function advertisedHarness(sessionId: string, harnessId?: string): SessionHarness | undefined {
   if (sessionId.includes('~') && !sessionId.startsWith(`${connection.serverId}~`)) {
@@ -532,7 +533,7 @@ function advertisedHarness(sessionId: string, harnessId?: string): SessionHarnes
   return serverCapabilities.harnesses.find((candidate) => candidate.id === harnessId);
 }
 
-function describeSessionHarness(harness: SessionHarness | undefined): SessionCapabilities {
+function describeSessionHarness(harness: SessionHarness | undefined): ConversationCapabilities {
   return { harnessId: harness?.id, harnessLabel: harness?.label, features: harness?.features };
 }
 
@@ -914,7 +915,7 @@ export interface PerSessionState {
   sessionId: string;
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   promptCommands?: ReadonlyArray<PromptCommandInfo>;
   /** Path of the session's JSONL file on the server; undefined until pi persists it. */
   sessionFile: string | undefined;
@@ -980,7 +981,7 @@ export interface PerSessionState {
   /** Pending user-approved file downloads offered for this session. */
   downloads: Array<DownloadItem>;
   widgetCards: Record<string, Card>;
-  contextUsage: SessionMeta['contextUsage'];
+  contextUsage: ConversationMeta['contextUsage'];
   /** Complete session cost in USD, or null when not reported. */
   lifetimeCostUsd: number | null;
   backgroundCostUsd?: number;
@@ -2596,7 +2597,7 @@ export class SessionRegistry {
 
       case 'full_resync': {
         const resync = event;
-        const state: SessionState = resync.state;
+        const state: ConversationState = resync.state;
         const messages: Array<PimoteAgentMessage> = resync.messages;
         const rebuilt = this.createSessionState(session.sessionId, session.workspacePath, session.workspaceName);
         if (resync.reason === 'compaction') {
@@ -2621,6 +2622,11 @@ export class SessionRegistry {
         rebuilt.isSwitchingHarness = session.isSwitchingHarness;
         rebuilt.transcriptLoaded = true;
         rebuilt.workspace = session.workspace;
+        rebuilt.durable = session.durable;
+        rebuilt.team = session.team;
+        if (session.team) {
+          rebuilt.needsAttention = session.needsAttention;
+        }
         rebuilt.contextUsage = state.contextUsage !== undefined ? state.contextUsage : session.contextUsage;
         rebuilt.tokenUsage = state.tokenUsage;
         rebuilt.lifetimeCostUsd = session.lifetimeCostUsd;
@@ -2824,7 +2830,7 @@ export class SessionRegistry {
   }
 
   /** Add a session to the registry. If it already exists, resets it. Lifecycle pushes upsert separately. */
-  addSession(sessionId: string, workspacePath: string, workspaceName: string, options?: SessionCapabilities & { restoreDraft?: boolean }): void {
+  addSession(sessionId: string, workspacePath: string, workspaceName: string, options?: ConversationCapabilities & { restoreDraft?: boolean }): void {
     this.clearBashOutputBytes(sessionId);
     const state = this.createSessionState(sessionId, workspacePath, workspaceName);
     state.harnessId = options?.harnessId;
@@ -3069,14 +3075,14 @@ export class SessionRegistry {
     return summarizeAssistantRowUsage(usage, session.messages, toolResultUsageIndex);
   }
 
-  updateMeta(sessionId: string, meta: SessionMeta): void {
+  updateMeta(sessionId: string, meta: ConversationMeta): void {
     const session = this.getSessionState(sessionId);
     if (session) {
       this.applyMeta(session, meta);
     }
   }
 
-  private applyMeta(session: PerSessionState, meta: SessionMeta): void {
+  private applyMeta(session: PerSessionState, meta: ConversationMeta): void {
     if (meta.durable) {
       session.durable = true;
     }
@@ -3086,7 +3092,8 @@ export class SessionRegistry {
     session.gitBranch = meta.gitBranch;
     session.gitScope = meta.gitScope ?? null;
     session.contextUsage = meta.contextUsage;
-    session.lifetimeCostUsd = meta.lifetimeCostUsd ?? null;
+    session.lifetimeCostUsd = session.team ? null : (meta.lifetimeCostUsd ?? null);
+    session.backgroundCostUsd = meta.backgroundCostUsd;
     session.tokenUsage = meta.tokenUsage;
     if (meta.usageBreakdown === undefined) {
       delete session.usageBreakdown;
@@ -3612,7 +3619,10 @@ export class SessionRegistry {
     };
     const origin = this.sessions[sessionId];
     if (!origin) {
-      throw new Error('Session view is closed.');
+      throw new Error('Conversation view is closed.');
+    }
+    if (origin.durable) {
+      throw new Error('Agent and Team conversations cannot switch harnesses.');
     }
     if (origin.isSwitchingHarness) {
       throw new Error('A harness switch is already in progress.');
@@ -3655,7 +3665,7 @@ export class SessionRegistry {
   async sendSurfaceCommand(sessionId: string, command: PimoteSessionSurfaceCommand): Promise<PimoteResponse> {
     const session = this.getSessionState(sessionId);
     if (!session) {
-      throw new Error('session view is closed');
+      throw new Error('conversation view is closed');
     }
     const type = command.type;
     if (session.isSwitchingHarness && (type === 'prompt' || type === 'submit_chat_message')) {
@@ -3684,7 +3694,7 @@ export class SessionRegistry {
     session.cwdRevision++;
   }
 
-  private applyRuntimeState(session: PerSessionState, state: SessionState, updateCwd = true): void {
+  private applyRuntimeState(session: PerSessionState, state: ConversationState, updateCwd = true): void {
     const { sessionId: _sessionId, cwd, ...runtime } = state;
     if (updateCwd) {
       this.applyCwd(session, cwd);
@@ -3767,6 +3777,9 @@ export class SessionRegistry {
       this.clearAssistantUsageTracking(sessionId);
       session.messages = [...data.messages];
       session.transcriptLoaded = true;
+      if ('hasOlder' in data && typeof data.hasOlder === 'boolean') {
+        session.hasOlder = data.hasOlder;
+      }
       session.messageKeys = this.generateMessageKeys(session.messages.length);
       session.messageCount = session.messages.length;
       session.firstMessage = this.firstUserMessage(session.messages);
@@ -3914,7 +3927,7 @@ export async function openTeam(team: TeamInfo): Promise<void> {
 export async function openExistingSession(
   sessionId: string,
   workspacePath: string | undefined,
-  opts?: { switchTo?: boolean; reportFailure?: boolean; harness?: SessionCapabilities },
+  opts?: { switchTo?: boolean; reportFailure?: boolean; harness?: ConversationCapabilities },
 ): Promise<boolean> {
   const workspaceName = workspacePath ? workspacePath.split('/').pop() || 'Unknown' : 'Unknown';
   const shouldSwitch = opts?.switchTo !== false;
@@ -3940,7 +3953,7 @@ export async function openExistingSession(
     const response = await connection.send({ type: 'open_session', workspacePath, sessionId });
     if (!response.success) {
       if (reportFailure) {
-        sessionRegistry.openError = response.error ? `Could not reopen session: ${response.error}` : 'Could not reopen session.';
+        sessionRegistry.openError = response.error ? `Could not reopen conversation: ${response.error}` : 'Could not reopen conversation.';
       }
       if (response.error === 'session_archived') {
         connection.removeSubscribedSession(sessionId);
@@ -3983,7 +3996,7 @@ export async function openExistingSession(
   } catch (error) {
     console.error('[SessionRegistry] Failed to open existing session:', error);
     if (reportFailure) {
-      sessionRegistry.openError = error instanceof Error ? `Could not reopen session: ${error.message}` : 'Could not reopen session.';
+      sessionRegistry.openError = error instanceof Error ? `Could not reopen conversation: ${error.message}` : 'Could not reopen conversation.';
     }
     if (!alreadyTracked) {
       dropSession(sessionId);
@@ -4088,7 +4101,7 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
 
   if (!response.success) {
     if (!request.cancelled && sessionRegistry.viewedSessionId === tempId) {
-      sessionRegistry.openError = response.error ? `Could not start session: ${response.error}` : 'Could not start session.';
+      sessionRegistry.openError = response.error ? `Could not start conversation: ${response.error}` : 'Could not start conversation.';
     }
     cleanupFailedNewSession(tempId, request);
     return response;
@@ -4119,7 +4132,8 @@ async function reconcileNewSessionResponse(tempId: string, response: PimoteRespo
     return { ...response, success: false, error: 'session_open_cancelled' };
   }
 
-  registerCreatedSession(realId, data, request.workspacePath, request.harness);
+  const durable = data.meta?.durable || data.workspace?.nature === 'agent';
+  registerCreatedSession(realId, data, request.workspacePath, durable ? undefined : request.harness);
   const placeholderWasViewed = sessionRegistry.viewedSessionId === tempId;
   if (placeholder) {
     if (placeholder.draftFiles.items.length) {
@@ -4190,7 +4204,7 @@ function bindCreatedSession(realId: string, data: ValidatedOpenSessionData, fall
 export async function forkSession(sessionId: string, entryId: string, workspacePath: string): Promise<{ sessionId: string; selectedText?: string } | null> {
   const response = await connection.send({ type: 'fork', sessionId, entryId, workspacePath });
   if (!response.success) {
-    throw new Error(response.error || 'Could not fork this session.');
+    throw new Error(response.error || 'Could not fork this conversation.');
   }
   const result = isObject(response.data) ? response.data : undefined;
   if (result && 'cancelled' in result && result.cancelled === true) {
@@ -4198,7 +4212,7 @@ export async function forkSession(sessionId: string, entryId: string, workspaceP
   }
   const data = validatedOpenSessionData(response.data);
   if (!data.sessionId || data.sessionId === sessionId) {
-    throw new Error('The server did not open a new session.');
+    throw new Error('The server did not open a new conversation.');
   }
   bindCreatedSession(data.sessionId, data, workspacePath);
   attachedSessionIds.add(data.sessionId);
@@ -4208,14 +4222,18 @@ export async function forkSession(sessionId: string, entryId: string, workspaceP
 
 /** Start a new session and return the server response. Each call owns one
  * placeholder and one continuation, so parallel opens can resolve in any order. */
-export async function openNewSession(workspacePath: string): Promise<PimoteResponse> {
+export async function openNewSession(workspacePath: string, nature?: WorkspaceInfo['nature']): Promise<PimoteResponse> {
   sessionRegistry.openError = null;
   const placeholderId = `pending-${crypto.randomUUID()}`;
   const workspaceName = workspacePath.split('/').pop() || 'Unknown';
   const previousViewedSessionId = sessionRegistry.viewedSessionId;
   const previousIdle = sessionRegistry.idle;
-  const harness = serverCapabilities.defaultHarness;
+  const agent = nature === 'agent' || !!connection.managerLabel(workspacePath);
+  const harness = agent ? undefined : serverCapabilities.defaultHarness;
   sessionRegistry.addSession(placeholderId, workspacePath, workspaceName, describeSessionHarness(harness));
+  if (agent) {
+    sessionRegistry.sessions[placeholderId].durable = true;
+  }
   const retryDraft = failedOpenDrafts.get(workspacePath);
   if (retryDraft) {
     failedOpenDrafts.delete(workspacePath);
@@ -4354,7 +4372,7 @@ connection.onSessionNotFound = (sessionId) => {
 // observers. This callback removes only the local session entry.
 connection.onSessionRestoreFailed = (sessionId) => {
   if (sessionRegistry.viewedSessionId === sessionId) {
-    sessionRegistry.openError = 'Could not restore session.';
+    sessionRegistry.openError = 'Could not restore conversation.';
   }
   dropSession(sessionId, true);
 };
@@ -4473,7 +4491,7 @@ export function closeSession(sessionId: string): void {
 /** Open another session in the same workspace. */
 export function newSessionInWorkspace(sessionId: string): Promise<PimoteResponse | undefined> {
   const session = sessionRegistry.sessions[sessionId];
-  if (!session?.workspacePath) {
+  if (!session?.workspacePath || session.durable) {
     return Promise.resolve(undefined);
   }
   return openNewSession(session.workspacePath);

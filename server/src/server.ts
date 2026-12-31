@@ -8,7 +8,7 @@ import { WebSocketServer } from 'ws';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
 import { PIMOTE_STATE_DIR } from './paths.js';
 import { serverId } from './federation/config.js';
-import { qualifyId, unqualify } from './federation/identity.js';
+import { unqualify } from './federation/identity.js';
 import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
@@ -669,13 +669,13 @@ export async function createServer(
         sendMessage:
           sessionManager.delivery &&
           ((scope, target, message) => {
-            const sender = { sessionId: qualifyId(localId, scope.sessionId), sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
+            const sender = { sessionId: scope.sessionId, sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
             return sessionManager.delivery.sendFrom(sender, target, message);
           }),
         askManager:
           sessionManager.delivery &&
           (async (scope, message) => {
-            const sender = { sessionId: qualifyId(localId, scope.sessionId), sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
+            const sender = { sessionId: scope.sessionId, sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
             const sessionId = await sessionManager.delivery.askFrom(sender, message);
             return { sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` };
           }),
@@ -700,11 +700,18 @@ export async function createServer(
         },
       })
     : undefined;
+  async function prepareCodingWorkspace(workspacePath: string) {
+    const tasks = globalSettings?.taskWorkspaces;
+    await tasks?.verify(workspacePath);
+    await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks, sessionManager);
+  }
   const conversationOrchestratorRef: OrchestratorRef = { current: undefined };
   const externalSessions: ExternalSessions | undefined =
     globalSettings?.getExternalHarnesses && globalSettings.externalSessionsDirectory && mcp
       ? await ExternalSessions.load({
           directory: globalSettings.externalSessionsDirectory,
+          conversations: globalSettings.conversations,
+          prepareExternalWorkspace: prepareCodingWorkspace,
           harnesses: globalSettings.getExternalHarnesses,
           rotation: globalSettings.rotation,
           rotationFacts: globalSettings.rotationFacts,
@@ -778,17 +785,15 @@ export async function createServer(
     modelCatalog: globalSettings?.harnessModelCatalog ?? new HarnessModelCatalog({ stateDirectory: PIMOTE_STATE_DIR, modelRuntime: sessionManager.getModelRuntime?.() }),
     preparePiWorkspace: async (workspacePath) => {
       const tasks = globalSettings?.taskWorkspaces;
-      if (tasks?.getByPath(workspacePath)) {
-        return;
+      if (!tasks?.getByPath(workspacePath)) {
+        await tasks?.verify(workspacePath);
+        await repoIndex?.runOpenHooks(workspacePath);
       }
-      await tasks?.verify(workspacePath);
-      await repoIndex?.runOpenHooks(workspacePath);
+      if (await sessionManager.agentFolder?.(workspacePath)) {
+        throw new Error('Agent workspaces have one pinned conversation');
+      }
     },
-    prepareExternalWorkspace: async (workspacePath) => {
-      const tasks = globalSettings?.taskWorkspaces;
-      await tasks?.verify(workspacePath);
-      await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks);
-    },
+    prepareExternalWorkspace: prepareCodingWorkspace,
     findPiSessionRecord: async (sessionId, workspacePath) => {
       if (workspacePath) {
         const filePath = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
@@ -859,11 +864,7 @@ export async function createServer(
     externalSessions &&
     createExternalSessionManagement(externalSessions, {
       beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
-      prepare: async (workspacePath) => {
-        const tasks = globalSettings?.taskWorkspaces;
-        await tasks?.verify(workspacePath);
-        await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks);
-      },
+      prepare: prepareCodingWorkspace,
       opened: async (slot, username) => {
         if (username === undefined) {
           await WsHandler.announceManagedExternalSession(slot, sessionManager, workspaceRegistry, clientRegistry, externalWorkspaceActivity(slot.workspacePath).length);

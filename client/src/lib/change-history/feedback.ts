@@ -88,7 +88,7 @@ export function reviewFeedback(state: ReviewState, draft: PatchDraft, replacing:
     add(lines, comment) {
       const message = reply.read();
       if (message === undefined) {
-        return 'The session is no longer open.';
+        return 'The conversation is no longer open.';
       }
       if (!target || draft.selection?.key !== selectionKey || !lines.length) {
         return 'Select lines in the latest diff.';

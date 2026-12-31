@@ -32,7 +32,7 @@
   let json = $state(untrack(() => documents.some((doc) => doc.error)));
   let list = $state<HTMLDivElement>();
   const filter = $derived(mobile || matchesConfiguration(query) ? query : '');
-  const priority = ['Sessions', 'Model & thinking', 'Workspaces', 'General'];
+  const priority = ['Conversations', 'Model & thinking', 'Workspaces', 'General'];
   function rank(title: string) {
     const index = priority.indexOf(title);
     return index < 0 ? priority.length : index;

@@ -19,7 +19,7 @@ export const defaultActions: GlobalLauncherActions = {
   async startSessionInWorkspace(path) {
     const response = await openNewSession(path);
     if (!response.success && !isSessionOpenCancelledResponse(response)) {
-      throw new Error(response.error ?? 'Could not start a session.');
+      throw new Error(response.error ?? 'Could not start a conversation.');
     }
   },
   async openSession(hit) {
@@ -36,11 +36,11 @@ export const defaultActions: GlobalLauncherActions = {
     if (archived) {
       const response = await connection.send({ type: 'archive_session', workspacePath, sessionIds: [sessionId], archived: false });
       if (!response.success) {
-        throw new Error(response.error ?? 'Could not unarchive the session.');
+        throw new Error(response.error ?? 'Could not unarchive the conversation.');
       }
     }
     if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true, harness: hit }))) {
-      throw new Error('Could not resume this session.');
+      throw new Error('Could not resume this conversation.');
     }
   },
 };
@@ -48,12 +48,12 @@ export const defaultActions: GlobalLauncherActions = {
 function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
   const commands: Array<LauncherCommand> = [];
   const current = sessionRegistry.viewed;
-  if (current?.workspacePath) {
+  if (current?.workspacePath && !current.durable) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
     const primary = task?.primary ?? current.workspacePath;
     commands.push({
       id: 'new-session-current-workspace',
-      label: `New session in ${task?.name ?? connection.managerLabel(current.workspacePath) ?? current.workspace?.name ?? current.workspaceName}`,
+      label: `New conversation in ${task?.name ?? connection.managerLabel(current.workspacePath) ?? current.workspace?.name ?? current.workspaceName}`,
       keywords: ['current workspace', 'start', 'create', 'conversation', 'chat'],
       group: 'session',
       run: () => actions.startSessionInWorkspace(current.workspacePath),
@@ -70,7 +70,7 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
       commands.push(
         {
           id: 'new-session-parent',
-          label: `New session in ${primary.split('/').at(-1)} (primary)`,
+          label: `New conversation in ${primary.split('/').at(-1)} (primary)`,
           group: 'session',
           run: () => actions.startSessionInWorkspace(primary),
         },
@@ -85,8 +85,8 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
   }
   commands.push(
     { id: 'pick-task', label: 'New task…', keywords: ['isolated', 'create'], group: 'session', run: () => launchWorkspace({ view: 'task' }) },
-    { id: 'new-in-primary', label: 'New session in primary…', keywords: ['original files'], group: 'session', run: () => launchWorkspace({ view: 'primary' }) },
-    { id: 'pick-session', label: 'New session in existing workspace…', keywords: ['create', 'chat'], group: 'session', run: openRotationLauncher },
+    { id: 'new-in-primary', label: 'New conversation in primary…', keywords: ['original files'], group: 'session', run: () => launchWorkspace({ view: 'primary' }) },
+    { id: 'pick-session', label: 'New conversation in existing workspace…', keywords: ['create', 'chat'], group: 'session', run: openRotationLauncher },
     {
       id: 'browse-workspaces',
       label: 'Show primary workspaces',
@@ -161,10 +161,10 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       label: 'Open Branch Explorer',
       keywords: ['tree', 'branches', 'history', 'fork'],
       group: 'session',
-      isAvailable: () => hasSessionFeature(sessionRegistry.viewed, 'treeNavigation'),
+      isAvailable: () => !sessionRegistry.viewed?.durable && hasSessionFeature(sessionRegistry.viewed, 'treeNavigation'),
       run: () => {
         const session = sessionRegistry.viewed;
-        if (session && hasSessionFeature(session, 'treeNavigation')) {
+        if (session && !session.durable && hasSessionFeature(session, 'treeNavigation')) {
           void branchTreeStore.open(session.sessionId);
         }
       },
@@ -190,7 +190,7 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
     },
     {
       id: 'close-current-session',
-      label: 'Close Current Session',
+      label: 'Close Current Conversation',
       keywords: ['detach', 'leave', 'exit'],
       group: 'session',
       isAvailable: () => sessionRegistry.viewedSessionId !== null,

@@ -12,7 +12,7 @@ export function taskSession(record: TaskSessionSummary, archived: boolean): Task
     id: record.id,
     ...(record.harnessId && { harnessId: record.harnessId, harnessLabel: record.harnessLabel }),
     ...(record.features && { features: record.features }),
-    name: record.name || record.firstMessage.slice(0, 120) || 'Untitled session',
+    name: record.name || record.firstMessage.slice(0, 120) || 'Untitled conversation',
     firstMessage: record.firstMessage,
     messageCount: record.messageCount,
     updatedAt: record.modified.getTime(),

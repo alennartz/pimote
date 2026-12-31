@@ -1,9 +1,9 @@
-import type { ExtensionContext, ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import type { Static } from '@earendil-works/pi-schema';
 import { obj, oneOf, str } from '@earendil-works/pi-schema';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import type { QueuePeers } from './federation/queue-link.js';
 import type { Dispatch, Reply } from './federation/wire.js';
+import { isTeamSessionId } from '../../shared/dist/index.js';
+import type { Conversations } from './conversations/router.js';
 import type { SessionMessageDetails } from '../../shared/dist/index.js';
 import { matchesSessionFile } from './session-file.js';
 import { isAgentSessionId } from './agents/id.js';
@@ -11,6 +11,7 @@ import type { SessionIdentity, ToolRegistry } from './manager/registry.js';
 import type { PimoteSessionManager } from './session-manager.js';
 import type { SessionSurface } from './session-surface.js';
 import type { SessionRecordLocation } from './session-records.js';
+import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
 
 export function sessionMessageHeader(sessionId: string, name?: string): string {
@@ -20,7 +21,6 @@ Your normal responses are visible to the user, not the sending agent. To reply t
 `;
 }
 
-type Root = ExtensionContext['sessionManager'];
 interface SessionRecipients {
   has(id: string): boolean;
   receiveSessionMessage(id: string, sender: SessionMessageDetails, message: string, allowed?: () => boolean): Promise<'started' | 'queued'>;
@@ -57,7 +57,7 @@ export class SessionDelivery {
     private readonly sessions: () => PimoteSessionManager,
     private readonly records?: SavedRecipients,
     private readonly startManager?: (message: string) => Promise<string>,
-    private readonly onSent?: (root: Root, sessionId: string) => Promise<void>,
+    private readonly onSent?: (root: SessionIdentity, sessionId: string) => Promise<void>,
     private readonly additionalRecipients?: () => SessionRecipients | undefined,
   ) {}
 
@@ -80,14 +80,16 @@ export class SessionDelivery {
     return { sessionId: qualifyId(this.serverId, id), sessionName, workspacePath };
   }
 
-  async send(root: Root, workspacePath: string, target: string, message: string, scope: MessageScope = 'server') {
-    const receipt = await this.sendFrom(this.sender(root, workspacePath), target, message, scope);
-    await this.onSent?.(root, receipt.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
-    return receipt;
+  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, scope: MessageScope = 'server') {
+    const result = await this.sendFrom(piSessionSender(root, workspacePath), recipient, message, scope);
+    await this.onSent?.(root, result.sessionId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    return result;
   }
 
-  async sendFrom(sender: SessionMessageDetails, target: string, message: string, scope: MessageScope = 'server') {
-    if (!message.trim() || !target.trim()) {
+  async sendFrom(local: SessionMessageDetails, recipient: string, message: string, scope: MessageScope = 'server') {
+    const sender = this.sender(local);
+    const target = recipient.trim();
+    if (!message.trim() || !target) {
       throw new Error('Session ID and message cannot be blank.');
     }
     const origin = originOf(target) || this.serverId;
@@ -124,15 +126,12 @@ export class SessionDelivery {
     return { sessionId, outcome: data.outcome };
   }
 
-  async ask(root: Root, workspacePath: string, message: string, origin = this.serverId) {
-    return this.askFrom(this.sender(root, workspacePath), message, origin);
-  }
-
-  async askFrom(sender: SessionMessageDetails, message: string, origin = this.serverId) {
-    if (!message.trim()) {
+  async askFrom(local: SessionMessageDetails, message: string, origin = this.serverId) {
+    const request = message.trim();
+    if (!request) {
       throw new Error('Manager message cannot be blank.');
     }
-    const data = await this.dispatch(origin, { type: 'askManager', sender, message });
+    const data = await this.dispatch(origin, { type: 'askManager', sender: this.sender(local), message: request });
     if (!data || typeof data !== 'object' || !('sessionId' in data) || typeof data.sessionId !== 'string' || originOf(data.sessionId) !== origin) {
       throw new Error('Missing Manager session acknowledgement');
     }
@@ -230,17 +229,20 @@ export class SessionDelivery {
 function messageTool(scope: MessageScope) {
   return {
     name: 'pimote_send_message',
-    label: 'Send session message',
+    label: 'Send Conversation message',
     exposure: 'direct' as const,
     executionMode: 'sequential' as const,
-    promptSnippet: 'Message another root session by its known ID.',
+    promptSnippet: 'Message another Conversation by its known ID.',
     promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
     description:
       scope === 'queue'
-        ? 'Sends text to another open session in the caller’s work queue, including federated sessions where messaging is allowed. Returns sessionId and outcome (started or queued), not the reply.'
-        : 'Sends text with your session name and ID, resuming a closed session unless archived. Returns sessionId and outcome: started a turn or queued for delivery during or after the active run. Does not wait for a reply.',
-    parameters: obj({
-      sessionId: str({ minLength: 1, description: scope === 'queue' ? 'ID of an open root in the caller’s queue.' : 'ID of another root session, local or federated.' }),
+        ? 'Sends text to another open Conversation in the caller’s work queue, including federated Conversations where messaging is allowed. Returns sessionId and outcome (started or queued), not the reply.'
+        : 'Sends text with your identity to another Conversation, reopening it unless archived, or posts to a local Team you belong to. Returns sessionId and outcome: started, queued or posted; only @mentions wake Team members.',
+    parameters: toolObject({
+      sessionId: str({
+        minLength: 1,
+        description: scope === 'queue' ? 'ID of an open Conversation in the caller’s queue.' : 'ID of a local or federated Conversation or a local Team.',
+      }),
       message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
     }),
   };
@@ -248,18 +250,17 @@ function messageTool(scope: MessageScope) {
 
 export const sessionMessageTool = messageTool('server');
 
-export function createSessionMessageExtension(root: Root, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server'): ExtensionFactory {
-  return (pi) => {
+export function createSessionMessageExtension(root: SessionIdentity, workspacePath: string, delivery: SessionDelivery, scope: MessageScope = 'server') {
+  return (pi: ToolRegistry) => {
     pi.registerTool({
       ...messageTool(scope),
-      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued']) }),
-      execute: async (_id, params: Static<typeof sessionMessageTool.parameters>, signal, _onUpdate, ctx) => {
+      outputSchema: obj({ sessionId: str(), outcome: oneOf(['started', 'queued', 'posted']) }),
+      execute: async (_id, params, signal, _onUpdate, ctx) => {
         signal?.throwIfAborted();
         if (ctx.sessionManager !== root) {
           throw new Error('Only root sessions can send messages.');
         }
-        const sessionId = params.sessionId.trim();
-        return jsonToolResult(await delivery.send(root, workspacePath, sessionId, params.message, scope));
+        return jsonToolResult(await delivery.send(root, workspacePath, params.sessionId, params.message, scope));
       },
     });
   };

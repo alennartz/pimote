@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PimoteEvent, PimoteAgentMessage, WorkspaceInfo, PimoteResponse, SubagentNodeSnapshot, SessionState, SessionOpenedEvent } from '@pimote/shared';
+import type { PimoteEvent, PimoteAgentMessage, WorkspaceInfo, PimoteResponse, SubagentNodeSnapshot, ConversationState, SessionOpenedEvent } from '@pimote/shared';
 import {
   SessionRegistry,
   routeNotificationIntent,
@@ -36,8 +36,8 @@ function makeAssistantMessage(text: string): PimoteAgentMessage {
   return { role: 'assistant', content: [{ type: 'text', text }] };
 }
 
-function makeRuntimeState(sessionId: string, cwd?: string): SessionState {
-  const state: SessionState = {
+function makeRuntimeState(sessionId: string, cwd?: string): ConversationState {
+  const state: ConversationState = {
     sessionId,
     sessionFile: undefined,
     model: null,
@@ -3314,8 +3314,13 @@ describe('parallel new sessions', () => {
       messages: [{ ...makeUserMessage('First question'), entryId: 'agent-entry-2' }, makeAssistantMessage('First answer')],
     };
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: true, data: { sessionId, workspacePath, meta, initialSnapshot } });
-    await openNewSession(workspacePath);
+    vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([{ id: 'external', label: 'External', default: true, features: ['imageInput'] }]);
+    const opening = openNewSession(workspacePath, 'agent');
     expect(sessionRegistry.viewed?.durable).toBe(true);
+    expect(sessionRegistry.viewed?.harnessId).toBeUndefined();
+    await opening;
+    expect(sessionRegistry.viewed?.durable).toBe(true);
+    expect(sessionRegistry.viewed?.harnessId).toBeUndefined();
     expect(sessionRegistry.viewed?.messages).toEqual(initialSnapshot.messages);
     sessionRegistry.setDraftText(sessionId, 'My draft');
 

@@ -19,7 +19,7 @@ internal data class DriveDestination(val target: SessionTarget, val title: Strin
         if (sameName.size < 2) return "Call $title"
         val sameWorkspace = sameName.count { it.workspacePath == workspacePath } > 1
         val disambiguator = if (sameWorkspace && sessionId != null) {
-            "session ID $sessionId"
+            "conversation ID $sessionId"
         } else {
             workspacePath
         }
@@ -35,10 +35,7 @@ internal fun CallDirectory.driveSessions(): List<DriveOption> = callableSessions
 
 internal fun CallDirectory.driveWorkspaces(): List<DriveOption> {
     if (!canStartNewCall || !workspacesLoaded || workspaceLoadFailed) return emptyList()
-    val workspaces = workspacesInCallOrder().filterNot { it.workspacePath == managerRoot }.map {
-        DriveOption(newDestination(it.workspacePath, it.displayName))
-    }
-    return managerRoot?.let { workspaces + DriveOption(newDestination(it, "Manager")) } ?: workspaces
+    return workspacesInCallOrder().map { DriveOption(newDestination(it.workspacePath, it.displayName)) }
 }
 
 /** Revalidate the exact destination shown to the user, not the selected session on the server. */
@@ -51,18 +48,18 @@ internal fun CallDirectory.driveBlocker(destination: DriveDestination): String? 
         is SessionTarget.ExistingSession -> {
             val session = callableSessions.firstOrNull { it.sessionId == target.sessionId && !it.archived }
             when {
-                session == null -> "This session is no longer available."
-                session.driveDestination() != destination -> "This session changed. Choose it again."
+                session == null -> "This conversation is no longer available."
+                session.driveDestination() != destination -> "This conversation changed. Choose it again."
                 else -> session.driveBlocker()
             }
         }
         is SessionTarget.NewSessionInWorkspace -> when {
-            !canStartNewCall -> "New sessions do not support voice calls."
+            !canStartNewCall -> "New conversations do not support voice calls."
             workspaceLoadFailed -> "Couldn’t load workspaces."
             !workspacesLoaded -> "Loading workspaces…"
             else -> {
                 val path = target.workspacePath
-                val title = if (path == managerRoot) "Manager" else workspaces.firstOrNull { it.workspacePath == path }?.displayName
+                val title = newCallWorkspaces.firstOrNull { it.workspacePath == path }?.displayName
                 when {
                     title == null -> "This workspace is no longer available."
                     newDestination(path, title) != destination -> "This workspace changed. Choose it again."
@@ -75,14 +72,14 @@ internal fun CallDirectory.driveBlocker(destination: DriveDestination): String? 
 
 private fun SessionMeta.driveDestination() = DriveDestination(
     SessionTarget.ExistingSession(sessionId),
-    name?.trim()?.takeIf(String::isNotEmpty) ?: "$workspaceName · Session ${sessionId.substringAfter('~').take(8)}",
+    name?.trim()?.takeIf(String::isNotEmpty) ?: "$workspaceName · Conversation ${sessionId.substringAfter('~').take(8)}",
     workspacePath,
 )
 
 private fun SessionMeta.driveBlocker() = when {
-    loading -> "Checking this session…"
-    detailsUnavailable -> "Couldn’t verify this session."
-    liveStatus == "working" -> "This session is working. Wait for it to finish or choose another destination."
+    loading -> "Checking this conversation…"
+    detailsUnavailable -> "Couldn’t verify this conversation."
+    liveStatus == "working" -> "This conversation is working. Wait for it to finish or choose another destination."
     else -> null
 }
 

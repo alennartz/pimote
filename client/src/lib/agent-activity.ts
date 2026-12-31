@@ -202,7 +202,7 @@ export function describeStep(step?: AgentStep, node?: SubagentNodeSnapshot): str
     return node.activity || 'Idle';
   }
   if (node?.state === 'waiting' && node.waitingFor.length) {
-    return `Waiting for ${node.waitingFor.map((path) => path.join('/') || 'Root session').join(', ')}`;
+    return `Waiting for ${node.waitingFor.map((path) => path.join('/') || 'Root conversation').join(', ')}`;
   }
   if (!step) {
     return node?.activity || (node?.state === 'waiting' ? 'Waiting…' : 'Starting…');

@@ -5,7 +5,7 @@ import type {
   WorkspaceInfo,
   WorkspacesChangedEvent,
   PimoteEvent,
-  SessionInfo,
+  ConversationInfo,
   SessionStateChangedEvent,
   SessionDeletedEvent,
   SessionRenamedEvent,
@@ -66,7 +66,7 @@ function isDisbandHubData(data: unknown): data is { removedWorktreePaths: Array<
   return isObject(data) && 'removedWorktreePaths' in data && Array.isArray(data.removedWorktreePaths) && data.removedWorktreePaths.every((path) => typeof path === 'string');
 }
 
-function isSessionListData(data: unknown): data is { sessions: Array<SessionInfo> } {
+function isSessionListData(data: unknown): data is { sessions: Array<ConversationInfo> } {
   return isObject(data) && 'sessions' in data && Array.isArray(data.sessions) && data.sessions.every(isSessionInfo);
 }
 
@@ -115,13 +115,13 @@ function toTimestamp(value: string): number {
 }
 
 interface SortedSessions {
-  readonly sorted: Array<SessionInfo>;
+  readonly sorted: Array<ConversationInfo>;
   readonly maxModified: number;
 }
 
-type SessionCapabilities = Pick<SessionInfo, 'harnessId' | 'harnessLabel' | 'features'>;
+type ConversationCapabilities = Pick<ConversationInfo, 'harnessId' | 'harnessLabel' | 'features'>;
 
-function mergedCapabilities(session: SessionInfo, update: SessionCapabilities): SessionCapabilities {
+function mergedCapabilities(session: ConversationInfo, update: ConversationCapabilities): ConversationCapabilities {
   return {
     harnessId: update.harnessId ?? session.harnessId,
     harnessLabel: update.harnessLabel ?? session.harnessLabel,
@@ -129,7 +129,7 @@ function mergedCapabilities(session: SessionInfo, update: SessionCapabilities): 
   };
 }
 
-function sortSessionsByRecency(sessions: ReadonlyArray<SessionInfo>): SortedSessions {
+function sortSessionsByRecency(sessions: ReadonlyArray<ConversationInfo>): SortedSessions {
   if (sessions.length === 0) {
     return { sorted: [], maxModified: 0 };
   }
@@ -155,7 +155,7 @@ export class WorkspaceStore {
    *  as open sessions keep a stable pointer and see metadata updates. */
   private workspaceByKey = $state(new SvelteMap<string, WorkspaceInfo>());
   roots: Array<string> = $state([]);
-  sessions = $state(new SvelteMap<string, Array<SessionInfo>>());
+  sessions = $state(new SvelteMap<string, Array<ConversationInfo>>());
   loading: boolean = $state(false);
   showArchived: boolean = $state(getShowArchived());
   hideMissing: boolean = $state(getHideMissing());
@@ -174,7 +174,7 @@ export class WorkspaceStore {
   private querySessionMatches = new SvelteMap<string, ReadonlySet<string> | undefined>();
   /** Cached max `Date.parse(session.modified)` per immutable session-list array
    *  so `visibleWorkspaces` avoids re-parsing timestamps across every workspace. */
-  private readonly maxSessionTimestampByList = new WeakMap<ReadonlyArray<SessionInfo>, number>();
+  private readonly maxSessionTimestampByList = new WeakMap<ReadonlyArray<ConversationInfo>, number>();
   private requestGeneration = 0;
   private workspaceWindowInFlight: { context: WorkspaceWindowContext; promise: Promise<void> } | null = null;
   /** A window the epoch guard discarded: re-issued once the in-flight slot
@@ -201,7 +201,7 @@ export class WorkspaceStore {
    *  these event updates in instead of replacing them wholesale. */
   private touchedSessions: Map<string, Set<string>> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
 
-  private maxSessionTimestamp(sessions: ReadonlyArray<SessionInfo>): number {
+  private maxSessionTimestamp(sessions: ReadonlyArray<ConversationInfo>): number {
     const cached = this.maxSessionTimestampByList.get(sessions);
     if (cached !== undefined) {
       return cached;
@@ -217,7 +217,7 @@ export class WorkspaceStore {
     return max;
   }
 
-  private setWorkspaceSessions(workspacePath: string, sessions: Array<SessionInfo>, maxModified?: number): void {
+  private setWorkspaceSessions(workspacePath: string, sessions: Array<ConversationInfo>, maxModified?: number): void {
     if (maxModified !== undefined) {
       this.maxSessionTimestampByList.set(sessions, maxModified);
     }
@@ -441,7 +441,7 @@ export class WorkspaceStore {
   }
 
   /** Collapsed search hits preview only the matching conversations. */
-  matchingSessions(workspacePath: string): Array<SessionInfo> {
+  matchingSessions(workspacePath: string): Array<ConversationInfo> {
     if (!this.activeQuery) {
       return [];
     }
@@ -454,7 +454,7 @@ export class WorkspaceStore {
   }
 
   /** Workspace-tier matches are unrestricted. Session-tier matches use server ids. */
-  visibleSessions(workspacePath: string): Array<SessionInfo> {
+  visibleSessions(workspacePath: string): Array<ConversationInfo> {
     const sessions = this.sessions.get(workspacePath) ?? [];
     const ids = this.activeQuery ? this.querySessionMatches.get(workspacePath) : undefined;
     return ids ? sessions.filter((session) => ids.has(session.id)) : sessions;
@@ -753,7 +753,7 @@ export class WorkspaceStore {
     this.touchSession(event.workspacePath, event.sessionId);
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString(); // eslint-disable-line svelte/prefer-svelte-reactivity -- one-shot ISO timestamp
-    const session: SessionInfo = {
+    const session: ConversationInfo = {
       id: event.sessionId,
       harnessId: event.harnessId,
       harnessLabel: event.harnessLabel,
@@ -774,7 +774,7 @@ export class WorkspaceStore {
     }
   }
 
-  applySessionCapabilities(sessionId: string, update: SessionCapabilities): void {
+  applySessionCapabilities(sessionId: string, update: ConversationCapabilities): void {
     for (const [workspacePath, sessions] of this.sessions) {
       if (!sessions.some((session) => session.id === sessionId)) {
         continue;
@@ -845,7 +845,7 @@ export class WorkspaceStore {
    *  flight: event-touched entries win over their listing rows (and survive
    *  their absence from the listing while still live). With nothing touched
    *  this is a plain replace + sort. */
-  private applySessionListing(workspacePath: string, listing: Array<SessionInfo>): void {
+  private applySessionListing(workspacePath: string, listing: Array<ConversationInfo>): void {
     const touched = this.touchedSessions.get(workspacePath);
     let rows = listing;
     if (touched && touched.size > 0) {

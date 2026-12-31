@@ -1,4 +1,4 @@
-import type { ConversationMember, SaveTeamInput } from './conversations.js';
+import type { ConversationId, ConversationMember, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
@@ -176,8 +176,18 @@ export const LEGACY_SESSION_FEATURES = [
   'cancel',
 ] as const;
 
-export type SessionFeature =
+export type ConversationFeature =
   (typeof LEGACY_SESSION_FEATURES)[number] | 'promptCommands' | 'forkConversation' | 'pimoteNewSession' | 'stageContext' | 'manualCompaction' | 'switchHarness' | 'handoff';
+
+export const AGENT_CONVERSATION_FEATURES: ReadonlyArray<ConversationFeature> = [
+  'usage',
+  'contextUsage',
+  'folderInstructions',
+  'changeHistory',
+  'cancel',
+  'promptWhileRunning',
+  'queuedPrompts',
+];
 
 export interface HarnessModelInfo {
   availableThinkingLevels?: ReadonlyArray<string>;
@@ -208,17 +218,17 @@ export interface SessionHarnessDescriptor {
   icon?: string;
   default?: boolean;
   /** Features known before open. Live state supplies the negotiated features. */
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   /** Known models for this harness (live for Pi, cached/discovered for external harnesses). */
   models?: ReadonlyArray<HarnessModelInfo>;
 }
 
-export interface SessionInfo {
+export interface ConversationInfo {
   durable?: true;
-  id: string;
+  id: ConversationId;
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   openUsers?: Array<string>;
   name?: string;
   /** ISO 8601 date string */
@@ -234,11 +244,11 @@ export interface SessionInfo {
   cwd?: string;
 }
 
-export interface SessionState {
+export interface ConversationState {
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
-  contextUsage?: SessionMeta['contextUsage'];
+  features?: ReadonlyArray<ConversationFeature>;
+  contextUsage?: ConversationMeta['contextUsage'];
   tokenUsage?: PimoteTokenTotals;
   promptCommands?: ReadonlyArray<PromptCommandInfo>;
   model: { provider: string; id: string; name: string } | null;
@@ -256,7 +266,7 @@ export interface SessionState {
   /** Whether the in-progress tree navigation will produce a branch summary. */
   treeNavigationSummarizing?: boolean;
   sessionFile: string | undefined;
-  sessionId: string;
+  sessionId: ConversationId;
   /** Working directory of this conversation's runtime. */
   cwd?: string;
   sessionName?: string;
@@ -692,7 +702,7 @@ export interface GetSessionMetaCommand extends CommandBase {
 
 export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
 
-export interface SessionMeta {
+export interface ConversationMeta {
   team?: true;
   durable?: true;
   gitBranch: string | null;
@@ -705,6 +715,8 @@ export interface SessionMeta {
   lifetimeCostUsd?: number;
   /** Tokens reported without a cost breakdown. */
   tokenUsage?: PimoteTokenTotals;
+  /** Agent memory and other background work, excluded from the conversation cost. */
+  backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries. Absent on older servers. */
   usageBreakdown?: PimoteUsageBreakdown;
 }
@@ -803,7 +815,7 @@ export interface SwitchHarnessResponseData {
   sessionId: string;
   harnessId: string;
   harnessLabel: string;
-  model: SessionState['model'];
+  model: ConversationState['model'];
 }
 
 export interface HandoffCommand extends CommandBase {
@@ -1116,7 +1128,7 @@ export interface LauncherSessionHit {
   sessionId: string;
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   /** Task conversations can be previewed but not opened after checkout retirement. */
   taskId?: string;
   primary?: string;
@@ -1326,11 +1338,11 @@ export type OpenSessionErrorCode = 'session_archived' | 'session_not_found';
 export type RestoreMode = 'transcript_sync' | 'incremental_replay' | 'full_resync_no_cursor' | 'full_resync_cursor_stale' | 'disk_full_resync';
 
 export interface OpenSessionResponseData {
-  sessionId: string;
+  sessionId: ConversationId;
   workspacePath?: string;
   restoreMode?: RestoreMode;
   /** Initial supplemental session state, included to avoid extra reads. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
   /** New-session transcript snapshot; existing-session snapshots use the event stream. */
   initialSnapshot?: FullResyncEvent;
@@ -2098,7 +2110,7 @@ export interface AgentSettledEvent extends SessionEventBase {
    *  Absent on events from older servers. */
   aborted?: boolean;
   /** Session metadata after this completed turn, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
 }
 
 /** Authoritative pending input snapshot, including explicit abort queue removal. */
@@ -2120,25 +2132,25 @@ export interface TurnStartEvent extends SessionEventBase {
 export interface TurnEndEvent extends SessionEventBase {
   type: 'turn_end';
   /** Session metadata persisted for this turn, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
 }
 
 /** Authoritative session metadata updated independently of turn boundaries. */
 export interface SessionMetaUpdatedEvent extends SessionEventBase {
   type: 'session_meta_updated';
-  meta: SessionMeta;
+  meta: ConversationMeta;
 }
 
 export interface SessionPromptCommandsEvent extends SessionEventBase {
   type: 'session_prompt_commands';
-  features: ReadonlyArray<SessionFeature>;
+  features: ReadonlyArray<ConversationFeature>;
   promptCommands: ReadonlyArray<PromptCommandInfo>;
 }
 
 export interface SessionContextUsageEvent extends SessionEventBase {
   type: 'session_context_usage';
-  features: ReadonlyArray<SessionFeature>;
-  contextUsage: NonNullable<SessionMeta['contextUsage']>;
+  features: ReadonlyArray<ConversationFeature>;
+  contextUsage: NonNullable<ConversationMeta['contextUsage']>;
 }
 
 export interface MessageStartEvent extends SessionEventBase {
@@ -2299,7 +2311,7 @@ export interface AutoCompactionEndEvent extends SessionEventBase {
   willRetry: boolean;
   errorMessage?: string;
   /** Session metadata after compaction, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
 }
 
 export interface AutoRetryStartEvent extends SessionEventBase {
@@ -2404,7 +2416,7 @@ export interface SessionOpenedEvent {
   sessionId: string;
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   workspace: WorkspaceInfo;
 }
 
@@ -2440,7 +2452,7 @@ export interface SessionReplacedEvent {
   newSessionId: string;
   workspace: WorkspaceInfo;
   /** Supplemental state piggybacked with the replacement snapshot. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
 }
 
@@ -2449,7 +2461,7 @@ export interface SessionStateChangedEvent {
   sessionId: string;
   harnessId?: string;
   harnessLabel?: string;
-  features?: ReadonlyArray<SessionFeature>;
+  features?: ReadonlyArray<ConversationFeature>;
   workspacePath: string;
   liveStatus: 'working' | 'idle' | null;
   connectedClientId: string | null;
@@ -2470,8 +2482,8 @@ export interface SessionStateChangedEvent {
 export interface SessionSettingsChangedEvent {
   type: 'session_settings_changed';
   sessionId: string;
-  features?: ReadonlyArray<SessionFeature>;
-  model: SessionState['model'];
+  features?: ReadonlyArray<ConversationFeature>;
+  model: ConversationState['model'];
   thinkingLevel: string;
   availableThinkingLevels: Array<string>;
   autoCompactionEnabled: boolean;
@@ -2489,7 +2501,7 @@ export interface ConnectionRestoredEvent {
   sessionId: string;
   cursor?: number;
   replayId?: string;
-  state?: SessionState;
+  state?: ConversationState;
 }
 
 /** Broadcast after a workspace registry/discovery mutation — a delta over the
@@ -2596,7 +2608,7 @@ export interface FullResyncEvent {
   reason?: 'compaction';
   pendingSteeringMessages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
-  state: SessionState;
+  state: ConversationState;
   messages: Array<PimoteAgentMessage>;
   /** Current native branch, including hidden and metadata-only entries. */
   branchEntryIds?: ReadonlyArray<string>;
@@ -2627,7 +2639,7 @@ export interface FullResyncStartEvent {
   reason?: FullResyncEvent['reason'];
   pendingSteeringMessages?: ReadonlyArray<string>;
   chat?: SessionChatSnapshot;
-  state: SessionState;
+  state: ConversationState;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
@@ -2739,7 +2751,7 @@ export interface SubagentOpenViewResponseData {
   viewCursor: SubagentViewCursor;
   /** `events` when the supplied cursor replayed, `snapshot` otherwise. */
   mode: 'events' | 'snapshot';
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
 }
 

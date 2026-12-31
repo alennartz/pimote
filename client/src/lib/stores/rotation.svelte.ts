@@ -399,7 +399,7 @@ class RotationStore {
         return false;
       }
       if (!response.success) {
-        this.error = response.error || 'Could not update session rotation.';
+        this.error = response.error || 'Could not update the work queue.';
         void this.refresh();
         return false;
       }
@@ -445,7 +445,7 @@ class RotationStore {
         return;
       }
       if (!response.success || !isSnapshot(response.data)) {
-        throw new Error(response.error || 'Could not load session rotation.');
+        throw new Error(response.error || 'Could not load the work queue.');
       }
       this.snapshot = archiveVersion === this.archiveVersion ? response.data : { ...response.data, archives: this.snapshot.archives };
       if (advance && advance.visit !== sessionRegistry.viewVersion) {

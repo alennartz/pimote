@@ -24,7 +24,7 @@
   const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
   const entry = $derived(!activeChild && conversationEntry(rootId));
   const selectedChildPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
-  const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New session'));
+  const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New conversation'));
   const workspace = $derived(sessionRegistry.viewed?.workspace);
   const directoryName = $derived(
     connection.managerLabel(conversation?.workspacePath) ?? getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name),
@@ -102,7 +102,7 @@
         {/key}
       {/if}
     </div>
-    {#if conversation}
+    {#if conversation && !conversation.durable}
       <span class="mx-1 max-w-32 truncate text-xs">{getHarnessLabel(conversation)}</span>
     {/if}
     {#key rootId}
@@ -120,7 +120,7 @@
         class="mx-1 shrink-0 text-[15px] font-[640] tracking-tight whitespace-nowrap tabular-nums @2xl:mx-3"
         data-band={price.band}
         style:color={price.color}
-        title={activeChild ? 'Child cost' : 'Total session cost'}
+        title={activeChild ? 'Child cost' : 'Total conversation cost'}
       >
         {#if activeChild}
           {price.label}
@@ -129,9 +129,9 @@
             {totalCostUsd}
             {breakdown}
             {tokenBreakdown}
-            contextLabel="Session"
+            contextLabel="Conversation"
             align="end"
-            triggerLabel={`Session: ${price.label}. Show cost breakdown`}
+            triggerLabel={`Conversation: ${price.label}. Show cost breakdown`}
             triggerClass="hover:bg-accent cursor-pointer rounded-md px-1 py-1"
           >
             {#snippet trigger()}{price.label}{/snippet}
@@ -139,7 +139,7 @@
         {/if}
       </span>
     {:else if tokenTotal !== undefined}
-      <CostBreakdownPopover {totalCostUsd} {tokenBreakdown} contextLabel="Session" align="end" />
+      <CostBreakdownPopover {totalCostUsd} {tokenBreakdown} contextLabel="Conversation" align="end" />
     {/if}
     {#if (!selectedChildPath || activeChild) && hasSessionFeature(conversation, 'changeHistory')}
       {#key conversation?.sessionId}

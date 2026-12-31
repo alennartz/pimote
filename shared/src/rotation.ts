@@ -1,7 +1,16 @@
+import { needsAttention } from './work-queue.js';
+import type { WorkItemState } from './work-queue.js';
+import type { ConversationRef } from './conversations.js';
+
 export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done' | 'active';
 
+/** Active is a navigation row for an open conversation with no outstanding work. */
+export function workState(phase: RotationPhase): WorkItemState {
+  return phase === 'done' ? 'review' : phase === 'active' ? 'completed' : phase;
+}
+
 export function rotationReady(phase: RotationPhase): boolean {
-  return phase === 'waiting' || phase === 'done' || phase === 'draft';
+  return needsAttention(workState(phase));
 }
 export type RotationPark =
   | { kind: 'manual' }
@@ -25,13 +34,11 @@ export interface RotationFact {
   since: number;
   revision: string;
 }
-export interface RotationRow extends RotationFact {
+export interface RotationRow extends RotationFact, ConversationRef {
   durable?: true;
   mentioned?: true;
   teamName?: string;
-  sessionId: string;
   requiresAbort?: boolean;
-  workspacePath: string;
   park?: RotationPark;
   followUp?: string;
   locked?: boolean;

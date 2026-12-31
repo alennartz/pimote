@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ChevronRight, Users } from '@lucide/svelte';
+  import { hasSessionFeature } from '#lib/session-harness.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
@@ -9,7 +10,9 @@
   const current = $derived(sessionRegistry.viewed);
   const destination = $derived(conversationEntry(current?.sessionId));
   const members = $derived(destination && 'members' in destination ? destination.members : conversations.conversationId === current?.sessionId ? conversations.members : []);
-  const names = $derived((current?.chat?.participants ?? []).filter((name) => !members.some((member) => member.kind === 'human' && member.id === name)));
+  const names = $derived(
+    hasSessionFeature(current, 'sharedChat') ? (current?.chat?.participants ?? []).filter((name) => !members.some((member) => member.kind === 'human' && member.id === name)) : [],
+  );
   function manage(id: string) {
     onClose();
     homeNavigation.dialog = { kind: 'manage', id };
@@ -25,7 +28,7 @@
 {/if}
 {#if members.length || names.length}
   <div class="flex flex-col gap-1 py-1.5" class:text-xs={desktop}>
-    <span class="text-muted-foreground">In this session</span>
+    <span class="text-muted-foreground">In this conversation</span>
     {#each members as member (member.kind + ':' + member.id)}
       {@const agent = member.kind === 'agent' && conversations.agents.find((agent) => agent.id === member.id)}
       <button

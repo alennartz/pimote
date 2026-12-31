@@ -1,16 +1,17 @@
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import type { PimoteAgentMessage, QuestionVote, RotationEvent, SessionInfo, SessionMessageDetails } from '../../shared/dist/index.js';
-import { externalSettledReply, readRecentConversation } from './conversation-history.js';
-import type { SettledReply } from './conversation-history.js';
+import { rotationReady, workState } from '../../shared/dist/index.js';
+import { nextReady } from './work-queue/index.js';
+import type { QuestionVote, RotationEvent, SessionMessageDetails } from '../../shared/dist/index.js';
+import { ConversationWorkAccess } from './conversations/work-access.js';
+import type { ExternalConversations } from './conversations/work-access.js';
 import { localSessionId, originOf, qualifyId } from './federation/identity.js';
 import { RemoteQueue } from './federation/queue.js';
 import type { QueueLink } from './federation/queue-link.js';
 import { compareRotationRows } from './rotation.js';
 import type { Rotation } from './rotation.js';
 import type { RotationFacts } from './rotation-facts.js';
-import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import { createRecapAccess } from './session-recap.js';
+import type { PimoteSessionManager } from './session-manager.js';
 import type { SessionRecords } from './session-records.js';
 import { connectedSlotUsers } from './session-slot.js';
 import type { SessionSurface } from './session-surface.js';
@@ -37,16 +38,6 @@ interface PeerFeed {
   unlocked: (sessionId: string) => void;
 }
 
-function questions(slot: ManagedSlot, username: string) {
-  return [...slot.sessionState.pendingUiResponses].flatMap(([requestId, { event, question }]) => {
-    if (!question || event.type !== 'extension_ui_request' || event.method !== 'select' || typeof event.title !== 'string' || !Array.isArray(event.options)) {
-      return [];
-    }
-    const { voteCount, ownVote } = question.snapshot(username);
-    return [{ requestId, title: event.title, options: event.options, voteCount, ownVote }];
-  });
-}
-
 type QueueRow = ReturnType<RotationSubscriptions['view']>['rows'][number];
 
 export function previewQueueRow(row: QueueRow) {
@@ -60,27 +51,12 @@ export function previewQueueRow(row: QueueRow) {
   return omitQuestions ? { ...preview, questions: [] } : preview;
 }
 
-interface PendingQuestion {
-  requestId: string;
-  title: string;
-  options: Array<string>;
-  voteCount: number;
-  ownVote?: QuestionVote;
-}
-
-interface ExternalConversations {
-  getSummary(id: string): Pick<SessionInfo, 'cwd' | 'name' | 'archived'> | undefined;
-  savedTranscript(id: string): ReadonlyArray<PimoteAgentMessage> | undefined;
-  settledReply?(id: string): SettledReply | undefined;
-  pendingQuestions?(id: string): Array<PendingQuestion>;
-  answerQuestion?(id: string, requestId: string, vote: QuestionVote): boolean;
-}
-
 /** A subscription belongs to a live root incarnation, not a saved session address. */
 export class RotationSubscriptions {
   private readonly subscriptions = new Map<string, Subscription>();
   private readonly peerFeeds = new Set<PeerFeed>();
   private link?: QueueLink;
+  private readonly conversations: ConversationWorkAccess;
 
   connect(link: QueueLink) {
     this.link = link;
@@ -115,11 +91,13 @@ export class RotationSubscriptions {
     private readonly serverId: string,
     private readonly profiles: UserProfiles,
     private readonly rotation: Rotation,
-    private readonly facts: RotationFacts,
+    facts: RotationFacts,
     private readonly sessions: PimoteSessionManager,
-    private readonly records: Pick<SessionRecords, 'resolveSessionPath'>,
-    private readonly external?: () => ExternalConversations | undefined,
-  ) {}
+    records: Pick<SessionRecords, 'resolveSessionPath'>,
+    external?: () => ExternalConversations | undefined,
+  ) {
+    this.conversations = new ConversationWorkAccess(profiles, rotation, facts, sessions, records, external);
+  }
 
   private recipient({ root, username, interpreter }: Subscription) {
     if (interpreter) {
@@ -267,7 +245,7 @@ export class RotationSubscriptions {
       if (current?.locked || (reason === 'dispatch' && current?.phase !== 'working')) {
         return;
       }
-      const next = rows.find((row) => row.sessionId !== id && !row.parked && rotationReady(row.phase));
+      const next = nextReady(rows, (row) => workState(row.phase), current);
       this.select(subscription, next ?? (current?.phase === 'working' ? undefined : current), true);
     };
     if (reason === 'unlock') {
@@ -303,45 +281,13 @@ export class RotationSubscriptions {
   }
 
   private rows(username: string, visible?: (path: string) => boolean) {
-    const locks = new Set(
-      this.profiles
-        .schedule(username)
-        .filter((pref) => pref.locked)
-        .map((pref) => pref.sessionId),
-    );
-    return this.rotation.workRows(username).flatMap(({ sessionId: id, workspacePath, teamName, phase, since, parked }) => {
+    return this.rotation.workRows(username).flatMap((row) => {
+      const { sessionId: id, workspacePath, phase, since, parked, locked } = row;
       if (this.subscriptions.has(id) || (visible && !visible(workspacePath))) {
         return [];
       }
-      const slot = this.sessions.getSession(id);
-      const external = slot ? undefined : this.external?.();
-      const summary = external?.getSummary(id);
-      if (summary && (summary.archived || summary.cwd !== workspacePath)) {
-        return [];
-      }
-      const sender = { sessionId: qualifyId(this.serverId, id), sessionName: slot?.session.sessionName ?? summary?.name, workspacePath };
-      const pending = slot ? questions(slot, username) : (external?.pendingQuestions?.(id) ?? []);
-      const reply =
-        !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
-          ? summary
-            ? external?.settledReply
-              ? external.settledReply(id)
-              : externalSettledReply(external?.savedTranscript(id))
-            : this.facts.settlement(id)
-          : undefined;
-      return [
-        {
-          sessionId: sender.sessionId,
-          name: sender.sessionName,
-          workspacePath,
-          phase,
-          since,
-          parked,
-          locked: locks.has(id),
-          message: reply?.message,
-          questions: pending,
-        },
-      ];
+      const preview = this.conversations.preview(username, row);
+      return preview ? [{ sessionId: qualifyId(this.serverId, id), workspacePath, phase, since, parked, locked, ...preview }] : [];
     });
   }
 
@@ -353,19 +299,22 @@ export class RotationSubscriptions {
     const subscription = this.current(root, username);
     const rows = this.combined(subscription);
     const id = target && !target.includes('~') ? qualifyId(this.serverId, target) : target;
-    const ready = rows.filter((row) => !row.parked && rotationReady(row.phase));
     let row = rows.find((item) => item.sessionId === (id ?? subscription.focus));
     if (id && !row) {
       throw new Error('Expected another open root in this user’s work queue.');
     }
     if (action === 'first') {
       subscription.initializing = false;
-      row = ready[0];
+      row = nextReady(rows, (entry) => workState(entry.phase));
     } else if (action === 'next') {
-      const index = ready.findIndex((item) => item.sessionId === subscription.focus);
-      row = ready[index + 1] ?? ready.find((item) => item.sessionId !== subscription.focus);
+      row = nextReady(
+        rows,
+        (entry) => workState(entry.phase),
+        rows.find((entry) => entry.sessionId === subscription.focus),
+        'cycle',
+      );
     } else if (action === 'switch' && (!row || row.parked)) {
-      throw new Error('Choose an unparked session to focus.');
+      throw new Error('Choose an unparked conversation to focus.');
     }
     if (action !== 'peek' && (row || action === 'first')) {
       clearTimeout(subscription.advance);
@@ -388,7 +337,7 @@ export class RotationSubscriptions {
     if (!auto || current?.locked || current?.phase !== 'working') {
       clearTimeout(subscription.advance);
     }
-    const next = current ?? (auto ? rows.find((row) => !row.parked && rotationReady(row.phase)) : undefined);
+    const next = current ?? (auto ? nextReady(rows, (row) => workState(row.phase)) : undefined);
     this.select(subscription, next, true);
     if (subscription.pendingAnswer && current?.phase === 'working') {
       subscription.pendingAnswer = undefined;
@@ -463,23 +412,11 @@ export class RotationSubscriptions {
   private async readLocal(subscription: Subscription | PeerFeed, target: string, limit: number, signal?: AbortSignal) {
     const { id, workspacePath } = this.target(subscription, target);
     const sessionId = qualifyId(this.serverId, id);
-    const history = await readRecentConversation(
-      {
-        livePiSlot: (sessionId) => this.sessions.getSession(sessionId),
-        isLivePiAvailable: (sessionId) => !!this.sessions.messageRecipient(sessionId),
-        external: this.external?.(),
-        records: this.records,
-      },
-      id,
-      workspacePath,
-      limit,
-      signal,
-      () => {
-        if (this.target(subscription, target).workspacePath !== workspacePath) {
-          throw new Error('The queue changed while reading this session.');
-        }
-      },
-    );
+    const history = await this.conversations.read(id, workspacePath, limit, signal, () => {
+      if (this.target(subscription, target).workspacePath !== workspacePath) {
+        throw new Error('The queue changed while reading this conversation.');
+      }
+    });
     return { sessionId, ...history };
   }
 
@@ -505,36 +442,8 @@ export class RotationSubscriptions {
 
   private async answerLocal(subscription: Subscription | PeerFeed, target: string, requestId: string, vote: QuestionVote) {
     const { username } = subscription;
-    const { id } = this.target(subscription, target);
-    const slot = this.sessions.getSession(id);
-    if (!slot) {
-      const external = this.external?.();
-      if (!external?.answerQuestion?.(id, requestId, vote)) {
-        throw new Error('This question is no longer pending.');
-      }
-      void this.rotation.messageSent(username, id).catch((error: unknown) => console.warn('[rotation] Could not unpark after answer:', error));
-      const anchor = external.savedTranscript(id)?.at(-1)?.entryId;
-      if (anchor) {
-        await this.profiles.recordParticipation(username, id, anchor).catch((error: unknown) => console.warn('[recap] Failed to persist participation:', error));
-      }
-      return { sessionId: qualifyId(this.serverId, id), requestId, outcome: 'answered' };
-    }
-    const pending = slot.sessionState.pendingUiResponses.get(requestId);
-    if (!this.sessions.messageRecipient(id) || !pending?.question || pending.event.type !== 'extension_ui_request' || pending.event.method !== 'select') {
-      throw new Error('This question is no longer pending.');
-    }
-    const anchor = slot.session.sessionManager.getLeafId();
-    const accepted = pending.question.respond({ type: 'extension_ui_response', sessionId: id, requestId, vote }, username);
-    const voting = slot.sessionState.pendingUiResponses.has(requestId);
-    if (!accepted && !voting) {
-      throw new Error('This question is no longer pending.');
-    }
-    if (accepted) {
-      void this.rotation.messageSent(username, id).catch((error: unknown) => console.warn('[rotation] Could not unpark after answer:', error));
-      if (anchor) {
-        await createRecapAccess(username, this.profiles, () => ({ modelRuntime: slot.session.modelRuntime })).participate(slot.session, anchor);
-      }
-    }
-    return { sessionId: qualifyId(this.serverId, id), requestId, outcome: voting ? 'voted' : 'answered' };
+    const { id, workspacePath } = this.target(subscription, target);
+    const { outcome } = await this.conversations.answer(username, id, workspacePath, requestId, vote);
+    return { sessionId: qualifyId(this.serverId, id), requestId, outcome };
   }
 }

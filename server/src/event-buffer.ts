@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentBoardEvent, SubagentTopologyEvent } from '@pimote/sdk/subagents';
-import type { MessageEndEvent, PimoteCodemodeCall, PimoteSessionEvent, PimoteUsage, SessionChatEvent, SessionChatSnapshot, SessionMeta } from '../../shared/dist/index.js';
+import type { MessageEndEvent, PimoteCodemodeCall, PimoteSessionEvent, PimoteUsage, SessionChatEvent, SessionChatSnapshot, ConversationMeta } from '../../shared/dist/index.js';
 import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry, toolOutputText } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
@@ -82,7 +82,7 @@ export class EventBuffer {
     /** Entry ids of the session's context messages, attached to each final
      *  agent_end so clients can target messages that arrived by streaming. */
     private readonly getMessageEntryIds?: () => Array<string> | undefined,
-    private readonly getSessionMeta?: () => SessionMeta | undefined,
+    private readonly getSessionMeta?: () => ConversationMeta | undefined,
   ) {
     this.buffer = new Array<BufferEntry | undefined>(capacity);
     this._cursor = baseCursor;

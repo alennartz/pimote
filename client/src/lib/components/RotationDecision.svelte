@@ -43,7 +43,7 @@
     rotation.error = null;
     const response = await newSessionInWorkspace(id);
     if (response && !response.success && !isSessionOpenCancelledResponse(response)) {
-      rotation.error = response.error ?? 'Could not start a session.';
+      rotation.error = response.error ?? 'Could not start a conversation.';
     }
   }
 
@@ -67,7 +67,7 @@
     try {
       await compactSession(entry.session);
     } catch (error) {
-      rotation.error = error instanceof Error ? error.message : 'Could not compact session.';
+      rotation.error = error instanceof Error ? error.message : 'Could not compact conversation.';
     }
   }
 
@@ -93,11 +93,11 @@
             <div class="min-w-0 wrap-anywhere">
               <strong class="font-semibold">
                 {archive.by} wants to {archive.abort ? 'abort and archive' : 'archive'}
-                {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this session' : `the session “${target}”`}
+                {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this conversation' : `the conversation “${target}”`}
               </strong>
               <p class="text-foreground/80 mt-0.5 text-xs">
                 <span class="tabular-nums">{archive.held ? 'Paused' : `Archiving in ${seconds}s`}</span> ·
-                {wholeTask ? 'This closes all sessions and removes the worktrees. History is kept.' : 'This closes the session for everyone and keeps the history.'}
+                {wholeTask ? 'This closes all conversations and removes the worktrees. History is kept.' : 'This closes the conversation for everyone and keeps the history.'}
               </p>
             </div>
           </div>
@@ -128,7 +128,7 @@
       {/each}
       {#if done}
         {@const hasTaskAction = done.archives.length > 1}
-        <section aria-label="Session completion" onkeydowncapture={navigateCompletion} class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
+        <section aria-label="Conversation completion" onkeydowncapture={navigateCompletion} class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
           <p class="text-status-connected mr-auto flex items-center gap-1.5 font-semibold">
             <CircleCheck class="size-4" />
             <span class={hasTaskAction ? 'max-md:@max-[28rem]:sr-only' : '@max-[21rem]:sr-only'}>Marked done</span>
@@ -181,8 +181,8 @@
                   {/if}
                 </div>
               {:else if choice.menuOnly}
-                <Button variant="outline" class={actionClass} aria-label="Start new session" disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
-                  <Plus />{isMobileViewport() ? 'New' : 'Start new session'}
+                <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
+                  <Plus />{isMobileViewport() ? 'New' : 'Start new conversation'}
                 </Button>
               {:else}
                 <Button variant="outline" class={actionClass} aria-label={choice.label} onclick={() => void rotation.act(choice.action)}>
