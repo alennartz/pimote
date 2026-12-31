@@ -442,7 +442,6 @@ export async function main(options: StartOptions = {}) {
       },
     ],
     enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
-    requestStatusRefresh: (rows) => workspaceRegistry.requestStatusRefresh(rows),
     sessionSummaries,
     archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
     listLiveSessions: () => [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()],
