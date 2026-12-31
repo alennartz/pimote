@@ -553,7 +553,7 @@ it('rejects stale completions after transcript changes or a root replacement', a
   await slot.session.waitForIdle();
   expect(facts.get(id)?.phase).toBe('done');
   const file = slot.session.sessionFile!;
-  const oldState = slot.conversationState;
+  const oldState = slot.slotState;
   await slot.runtime.newSession();
   const fresh = slot.session.sessionId;
   oldState.rotationDispatch?.(['Pat']);

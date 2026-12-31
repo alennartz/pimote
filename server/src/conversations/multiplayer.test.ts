@@ -93,7 +93,7 @@ async function collaboration() {
     }
   };
   manager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
-  manager.onCodingReply = (slot, text, id) => conversations.reply(slot.conversationState.id, text, id);
+  manager.onCodingReply = (slot, text, id) => conversations.reply(slot.slotState.id, text, id);
   const metadata = new FileConversationMetadataStore(join(root, 'metadata.json'));
   await metadata.initialize();
   const server = await createServer(

@@ -92,7 +92,7 @@ async function openQueue(external?: ConstructorParameters<typeof RotationSubscri
 function ask(slot: ManagedSlot, title = 'Where next?', allowCustomAnswer = true) {
   const options: QuestionSelectOptions = { collectVotes: true, allowCustomAnswer };
   const response = createExtensionUIBridge(slot).select(title, ['A', 'B'], options);
-  const requestId = [...slot.conversationState.pendingUiResponses.keys()].at(-1)!;
+  const requestId = [...slot.slotState.pendingUiResponses.keys()].at(-1)!;
   return { requestId, response };
 }
 
@@ -418,7 +418,7 @@ it('answers only live voting requests on open roots and preserves shared votes, 
   const snapshot = await subscribe();
   expect(snapshot.structuredContent).toMatchObject({ rows: [{ conversationId, questions: [{ title: 'Choose', options: ['A', 'B'], requestId }] }] });
   const dialog = createExtensionUIBridge(source).confirm('OK?', 'Confirm');
-  const ordinary = [...source.conversationState.pendingUiResponses.keys()].at(-1)!;
+  const ordinary = [...source.slotState.pendingUiResponses.keys()].at(-1)!;
   for (const rejected of [
     answer(ordinary, vote),
     answer(requestId, { optionIndex: 2 }),

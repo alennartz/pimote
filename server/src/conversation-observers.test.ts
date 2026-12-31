@@ -254,7 +254,7 @@ describe('conversation observer lifecycle', () => {
     vi.useFakeTimers();
     const { manager, slot } = await managedConversation();
     try {
-      slot.conversationState.idleSince = Date.now() - 400_000;
+      slot.slotState.idleSince = Date.now() - 400_000;
       await manager.attachObserver('session-1', observer('a'));
       await manager.attachObserver('session-1', observer('b'));
       manager.startIdleCheck(300_000);

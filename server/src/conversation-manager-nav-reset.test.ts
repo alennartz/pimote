@@ -55,7 +55,7 @@ describe('applyConversationReset — unchanged session (tree navigation)', () =>
       },
     };
 
-    const conversationState = {
+    const slotState = {
       id,
       eventBuffer: { replay: () => [], currentCursor: 0, onEvent: () => {}, invalidateReplay: vi.fn() } as any,
       status: 'idle' as const,
@@ -76,7 +76,7 @@ describe('applyConversationReset — unchanged session (tree navigation)', () =>
       workspacePath: '/home/user/project',
       eventBusRef: { current: null },
       observers: new Map(),
-      conversationState: conversationState as any,
+      slotState: slotState as any,
       conversationSurface: surface as any,
       get session() {
         return this.runtime.session;

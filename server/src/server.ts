@@ -749,7 +749,7 @@ export async function createServer(
             const summary = slot.summary();
             const { gitBranch, gitScope } = slot.meta();
             const native = conversationManager.getAllConversations().filter((live) => live.workspacePath === slot.workspacePath);
-            const activity = summarizeWorkspaceActivity([...native.map(({ conversationState }) => conversationState), ...externalWorkspaceActivity(slot.workspacePath)]);
+            const activity = summarizeWorkspaceActivity([...native.map(({ slotState }) => slotState), ...externalWorkspaceActivity(slot.workspacePath)]);
             workspaceListing?.invalidateConversationMetadata([slot.workspacePath]);
             for (const handler of clientRegistry.values()) {
               handler.sendToClient({
@@ -820,7 +820,7 @@ export async function createServer(
           const summary = slot.summary();
           const { gitBranch, gitScope } = slot.meta();
           const native = conversationManager.getAllConversations().filter((live) => live.workspacePath === slot.workspacePath);
-          const activity = summarizeWorkspaceActivity([...native.map(({ conversationState }) => conversationState), ...externalWorkspaceActivity(slot.workspacePath)]);
+          const activity = summarizeWorkspaceActivity([...native.map(({ slotState }) => slotState), ...externalWorkspaceActivity(slot.workspacePath)]);
           for (const handler of clientRegistry.values()) {
             handler.sendToClient({
               type: 'conversation_state_changed',

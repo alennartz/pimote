@@ -18,7 +18,7 @@ type CatalogEntry = ConversationInfo & { archived: boolean; firstMessage: string
 export async function listWorkspaceConversations(workspacePath: string, sources: Sources, signal?: AbortSignal): Promise<Array<CatalogEntry>> {
   const records = await sources.records.listConversationRecords(workspacePath, { signal });
   const archived = sources.metadata.getArchivedLookup(records.map(({ path }) => path));
-  const live = new Map(sources.live?.().map((slot) => [slot.conversationState.id, slot]));
+  const live = new Map(sources.live?.().map((slot) => [slot.slotState.id, slot]));
   const externalRows = sources.external(workspacePath);
   // Active external harness records own their conversation ID when a conversation switched from Pi to External.
   const externalIds = new Set(externalRows.map((row) => row.id));
@@ -39,7 +39,7 @@ export async function listWorkspaceConversations(workspacePath: string, sources:
       messageCount: record.messageCount,
       firstMessage: record.firstMessage,
       archived: archived.get(record.path) === true,
-      liveStatus: slot?.conversationState.status ?? null,
+      liveStatus: slot?.slotState.status ?? null,
       cwd: record.cwd,
     });
   }
@@ -57,7 +57,7 @@ export async function listWorkspaceConversations(workspacePath: string, sources:
       messageCount: slot.session.messages.length,
       firstMessage: firstPrompt(slot.session) ?? '',
       archived: false,
-      liveStatus: slot.conversationState.status,
+      liveStatus: slot.slotState.status,
       cwd: workspacePath,
     });
   }

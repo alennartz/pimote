@@ -207,7 +207,7 @@ export interface ManagedSlot {
   workspacePath: string;
   eventBusRef: { current: EventBusController | null };
   observers: Map<string, ConversationObserver>;
-  conversationState: SlotState;
+  slotState: SlotState;
   /** Shared root conversation surface used by root and child routing. */
   conversationSurface?: ConversationSurface;
   guestActive?: () => boolean;
@@ -643,7 +643,7 @@ function isDownloadUpdateEvent(value: unknown): value is DownloadUpdateEvent {
   return value.cause === 'restored' || value.cause === 'consumed' || value.cause === 'revoked';
 }
 
-/** Subscribe one conversation state to extension download updates. */
+/** Subscribe one slot to extension download updates. */
 export function setupSlotDownloadListener(eventBus: DownloadEventBus, options: RouteSlotDownloadUpdateOptions): () => void {
   const unsubscribe = eventBus.on('pimote:downloads', async (update) => {
     if (!isDownloadUpdateEvent(update) || update.conversationId !== options.conversationId) {
@@ -684,7 +684,7 @@ export async function routeSlotDownloadUpdate(update: DownloadUpdateEvent, optio
 
 /** Ask the extension side to re-project its steady panel state (ordinary
  *  `pimote:panels` messages). Emitted when a client (re)claims a conversation or the
- *  conversation state is reset: pimote's panel snapshot is in-memory and can be empty
+ *  slot state is reset: pimote's panel snapshot is in-memory and can be empty
  *  or stale after a restart, and extension repaints are otherwise driven by state
  *  transitions. Fire-and-forget; extensions that don't know the channel ignore it. */
 export function requestSlotPanelResync(slot: ManagedSlot, reason: 'claim' | 'reset'): void {
@@ -725,12 +725,12 @@ export function createCommandContextActions(slot: ManagedSlot, conversationManag
   };
 }
 
-// Slot-based conversation state lifecycle helpers
+// Slot state lifecycle helpers
 
 /** Construct a SlotState from an AgentSession and EventBus.
  *  Subscribes to conversation events and sets up panel listeners. */
 /** @internal Exported for lifecycle contract tests. */
-export function createConversationState(
+export function createSlotState(
   session: AgentSession,
   eventBus: EventBusController,
   config: PimoteConfig,
@@ -791,7 +791,7 @@ export function createConversationState(
   }
 
   const rotation = callbacks.rotationFacts?.bind(session, {
-    replaced: slotRef.slot?.conversationState.id === conversationId,
+    replaced: slotRef.slot?.slotState.id === conversationId,
     hasPendingChildren: () => !slotRef.slot || hasPendingChildren(slotRef.slot),
   });
   if (rotation) {
@@ -873,7 +873,7 @@ export function createConversationState(
 }
 
 /** Clean up a SlotState: resolve pending UI, clear timers, unsubscribe listeners. */
-function teardownConversationState(state: SlotState): void {
+function teardownSlotState(state: SlotState): void {
   // Resolve all pending UI responses
   for (const [, pending] of state.pendingUiResponses) {
     pending.resolve(undefined);
@@ -1330,7 +1330,7 @@ export class PimoteConversationManager {
     }
     const source = slot.session;
     const assertStableHistory = () => {
-      if (source.isCompacting || slot.conversationState.treeNavigationInProgress) {
+      if (source.isCompacting || slot.slotState.treeNavigationInProgress) {
         throw new Error('Wait for compaction or tree navigation to finish before forking.');
       }
     };
@@ -1427,15 +1427,15 @@ export class PimoteConversationManager {
       return slot.conversationSurface;
     }
     const surface = createConversationSurface({
-      conversationId: slot.conversationState.id,
+      conversationId: slot.slotState.id,
       session: slot.session,
       kind: 'root',
-      eventBuffer: slot.conversationState.eventBuffer,
-      interaction: slot.conversationState.interaction,
-      rotationPending: slot.conversationState.rotationPending,
-      rotationDispatch: slot.conversationState.rotationDispatch,
+      eventBuffer: slot.slotState.eventBuffer,
+      interaction: slot.slotState.interaction,
+      rotationPending: slot.slotState.rotationPending,
+      rotationDispatch: slot.slotState.rotationDispatch,
       doneRevision: () => {
-        const fact = this.rotationFacts?.get(slot.conversationState.id);
+        const fact = this.rotationFacts?.get(slot.slotState.id);
         return fact?.phase === 'done' ? fact.revision : undefined;
       },
       connectedUsers: () => connectedSlotUsers(slot),
@@ -1449,8 +1449,8 @@ export class PimoteConversationManager {
         const observer = slot.observers.get(clientId);
         return observer ? sendObserverEvent(slot, observer, event) : false;
       },
-      getGitBranch: () => this.getLastKnownGitBranch(slot.conversationState.id),
-      getGitScope: () => this.getLastKnownGitScope(slot.conversationState.id),
+      getGitBranch: () => this.getLastKnownGitBranch(slot.slotState.id),
+      getGitScope: () => this.getLastKnownGitScope(slot.slotState.id),
       onCompaction: () => {
         // The compacted context replaces rows the live stream never removes.
         const observers = [...slot.observers.values()];
@@ -1530,7 +1530,7 @@ export class PimoteConversationManager {
     try {
       const snapshot = await host.start();
       if (slot.subagentHost === host) {
-        sendSlotEvent(slot, { type: 'subagent_snapshot', conversationId: slot.conversationState.id, ...snapshot });
+        sendSlotEvent(slot, { type: 'subagent_snapshot', conversationId: slot.slotState.id, ...snapshot });
         sendSlotEvent(slot, makeSubagentBoardsEvent(slot));
       }
     } catch (error) {
@@ -1632,7 +1632,7 @@ export class PimoteConversationManager {
       throw new Error('Conversation slot is no longer live');
     }
     const session = slot.session;
-    const state = slot.conversationState;
+    const state = slot.slotState;
     if (state.extensionsBound && state.sessionIdentity === session) {
       await slot.subagentTransition;
       return;
@@ -1641,7 +1641,7 @@ export class PimoteConversationManager {
     const existing = this.extensionBindFlights.get(session);
     if (existing) {
       await existing;
-      if (slot.session === session && slot.conversationState === state && state.extensionsBound && state.sessionIdentity === session) {
+      if (slot.session === session && slot.slotState === state && state.extensionsBound && state.sessionIdentity === session) {
         await slot.subagentTransition;
         return;
       }
@@ -1656,7 +1656,7 @@ export class PimoteConversationManager {
       await session.bindExtensions({ uiContext, commandContextActions });
       // A session_start handler can synchronously trigger a replacement. Do
       // not mark the old state as bound after that replacement wins the slot.
-      if (this.findMapKeyForSlot(slot) === undefined || slot.session !== session || slot.conversationState !== state) {
+      if (this.findMapKeyForSlot(slot) === undefined || slot.session !== session || slot.slotState !== state) {
         return;
       }
       state.extensionsBound = true;
@@ -1881,7 +1881,7 @@ export class PimoteConversationManager {
       const conversationId = session.sessionId;
       console.log(`[pimote] openConversation: session model: ${session.model ? `${session.model.provider}/${session.model.id}` : 'none'}`);
 
-      // Create the slot object. Use a slotRef so createConversationState callbacks can reference the slot.
+      // The callbacks need to reference the slot before its construction finishes.
       const slotRef: SlotRef = { slot: null };
       const eventBus = eventBusRef.current;
       let createdSlot: ManagedSlot | undefined;
@@ -1889,7 +1889,7 @@ export class PimoteConversationManager {
         if (!eventBus) {
           throw new Error('Conversation event bus is not bound');
         }
-        const conversationState = createConversationState(
+        const slotState = createSlotState(
           session,
           eventBus,
           this.currentConfig(),
@@ -1916,7 +1916,7 @@ export class PimoteConversationManager {
         );
 
         const slot: ManagedSlot = {
-          guestActive: () => !this.runtimeTeardown && !!this.guestBusy?.(slot.conversationState.id),
+          guestActive: () => !this.runtimeTeardown && !!this.guestBusy?.(slot.slotState.id),
           runtime: guardSlotRuntime(
             () => slot,
             runtime,
@@ -1925,7 +1925,7 @@ export class PimoteConversationManager {
           workspacePath: effectiveWorkspacePath,
           eventBusRef,
           observers: new Map(),
-          conversationState,
+          slotState,
           subagentClosed: false,
           get session() {
             return this.runtime.session;
@@ -1938,7 +1938,7 @@ export class PimoteConversationManager {
         try {
           await runtime.dispose();
         } catch (cleanupError) {
-          throw new AggregateError([error, cleanupError], 'Conversation state creation and cleanup failed', { cause: cleanupError });
+          throw new AggregateError([error, cleanupError], 'Slot state creation and cleanup failed', { cause: cleanupError });
         }
         throw error;
       }
@@ -1973,7 +1973,7 @@ export class PimoteConversationManager {
     });
 
     // Git branch and scope queries do not touch the shared ModelRuntime — run outside the startup mutex.
-    const liveConversationId = slot.conversationState.id;
+    const liveConversationId = slot.slotState.id;
     try {
       const branch = await getGitBranch(slot.workspacePath);
       const scope = await this.readGitScope(liveConversationId, slot.workspacePath, branch);
@@ -1998,12 +1998,12 @@ export class PimoteConversationManager {
   }
 
   private handleConversationIdle(conversationId: string, slot: ManagedSlot): void {
-    const by = slot.conversationState.archiveAfterReplyBy;
+    const by = slot.slotState.archiveAfterReplyBy;
     const last = by ? slot.session.messages.at(-1) : undefined;
     if (by && this.onArchiveAfterReply && last?.role === 'assistant' && last.stopReason === 'stop') {
       void this.onArchiveAfterReply(by, conversationId, slot.workspacePath).catch((error: unknown) => {
         console.warn('[rotation] Could not archive after reply', error);
-        if (this.getConversation(conversationId) === slot && slot.conversationState.status === 'idle') {
+        if (this.getConversation(conversationId) === slot && slot.slotState.status === 'idle') {
           this.notifyIdle(conversationId, slot);
         }
       });
@@ -2071,7 +2071,7 @@ export class PimoteConversationManager {
 
       await this.shutdownSubagentIntegration(slot, 'unavailable', true);
       this.closeRootConversationSurface(slot);
-      teardownConversationState(slot.conversationState);
+      teardownSlotState(slot.slotState);
       slot.eventBusRef.current?.clear();
 
       const workspacePath = slot.workspacePath;
@@ -2156,15 +2156,15 @@ export class PimoteConversationManager {
   }> {
     const newSession = slot.runtime.session;
     const newId = newSession.sessionId;
-    const oldId = slot.conversationState.id;
+    const oldId = slot.slotState.id;
     const observers = [...slot.observers.values()];
-    const sessionChanged = slot.conversationState.sessionIdentity !== newSession;
+    const sessionChanged = slot.slotState.sessionIdentity !== newSession;
 
     // navigateTree keeps the same AgentSession. It still emits the historical
     // unchanged reset notification, but it does not rebuild or bind anything.
     if (newId === oldId && !sessionChanged) {
-      slot.conversationState.rotationReset?.();
-      slot.conversationState.eventBuffer.invalidateReplay();
+      slot.slotState.rotationReset?.();
+      slot.slotState.eventBuffer.invalidateReplay();
       // Navigation mutates the branch without conversation events, so the surface
       // projection still holds the abandoned branch. Rebuild it from the new
       // branch before the unchanged reset reaches observers.
@@ -2188,7 +2188,7 @@ export class PimoteConversationManager {
     // old runtime and must close before its EventBus is replaced.
     await this.shutdownSubagentIntegration(slot, 'replaced');
     this.closeRootConversationSurface(slot);
-    this.rebuildConversationState(slot);
+    this.rebuildSlotState(slot);
     this.ensureRootConversationSurface(slot);
 
     // Collision: another live slot already holds newId. This happens when an
@@ -2282,12 +2282,12 @@ export class PimoteConversationManager {
    *  Also refreshes slot.workspacePath from the new conversation's header cwd, since fork-from
    *  (e.g. the worktree extension) can rebind the slot to a conversation whose cwd differs
    *  from the original. */
-  rebuildConversationState(slot: ManagedSlot): void {
+  rebuildSlotState(slot: ManagedSlot): void {
     const eventBus = slot.eventBusRef.current;
     if (!eventBus) {
       throw new Error('Conversation event bus is not bound');
     }
-    teardownConversationState(slot.conversationState);
+    teardownSlotState(slot.slotState);
 
     const newCwd = slot.runtime.session.sessionManager.getCwd();
     if (newCwd) {
@@ -2295,7 +2295,7 @@ export class PimoteConversationManager {
     }
 
     const slotRef = { slot: slot as ManagedSlot | null };
-    slot.conversationState = createConversationState(
+    slot.slotState = createSlotState(
       slot.runtime.session,
       eventBus,
       this.currentConfig(),
@@ -2309,9 +2309,7 @@ export class PimoteConversationManager {
         notify: (payload) => this.pushNotificationService.notify(payload),
         retainDownloads: (id, ids) => this.pushNotificationService.retainDownloads?.(id, ids),
         getConversationMeta: () =>
-          slot.observers.size
-            ? makeConversationMeta(slot.runtime.session, this.getLastKnownGitBranch(slot.conversationState.id), this.getLastKnownGitScope(slot.conversationState.id))
-            : undefined,
+          slot.observers.size ? makeConversationMeta(slot.runtime.session, this.getLastKnownGitBranch(slot.slotState.id), this.getLastKnownGitScope(slot.slotState.id)) : undefined,
       },
       slotRef,
       slot.workspacePath,
@@ -2400,7 +2398,7 @@ export class PimoteConversationManager {
             return;
           }
           // Only settled conversations reap; the busy rule already kept working slots.
-          const idleSince = slot.conversationState.idleSince;
+          const idleSince = slot.slotState.idleSince;
           if (idleSince === null || Date.now() - idleSince <= effectiveIdleTimeout) {
             return;
           }
@@ -2479,7 +2477,7 @@ export class PimoteConversationManager {
 
   /** Queue snapshots must not poll extension reap guards. */
   requiresAbort(slot: ManagedSlot): boolean {
-    return hasPendingChildren(slot) || this.hasActiveWork(slot, this.callActiveCheck?.(slot.conversationState.id) === true);
+    return hasPendingChildren(slot) || this.hasActiveWork(slot, this.callActiveCheck?.(slot.slotState.id) === true);
   }
 
   canArchive(slot: ManagedSlot): boolean {
@@ -2491,14 +2489,14 @@ export class PimoteConversationManager {
       isCallActive ||
       slot.guestActive?.() === true ||
       this.isVoiceModeActive?.(slot) === true ||
-      slot.conversationState.pendingUiResponses.size > 0 ||
+      slot.slotState.pendingUiResponses.size > 0 ||
       slot.session.isIdle === false ||
       slot.session.pendingMessageCount > 0 ||
       slot.session.isBashRunning ||
       slot.conversationSurface?.isBashDispatching === true ||
       slot.conversationSurface?.hasUncommittedChat === true ||
-      slot.conversationState.treeNavigationInProgress ||
-      slot.conversationState.idleSince === null
+      slot.slotState.treeNavigationInProgress ||
+      slot.slotState.idleSince === null
     );
   }
 
@@ -2574,7 +2572,7 @@ export class PimoteConversationManager {
     // An idle root closes its own children. Surviving roots anywhere can
     // still own a child here, even when it is idle or held without a view.
     for (const slot of this.conversations.values()) {
-      if (except?.has(slot.conversationState.id)) {
+      if (except?.has(slot.slotState.id)) {
         continue;
       }
       const topology = slot.subagentHost?.snapshot();

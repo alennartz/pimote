@@ -129,7 +129,7 @@ type MockConversationFixture = Mutable<
 
 interface MockConversationManagerFixture {
   openConversation: WsConversationManager['openConversation'];
-  rebuildConversationState: WsConversationManager['rebuildConversationState'];
+  rebuildSlotState: WsConversationManager['rebuildSlotState'];
   getLastKnownGitBranch: WsConversationManager['getLastKnownGitBranch'];
   getLoginOrchestrator: () => Partial<ReturnType<WsConversationManager['getLoginOrchestrator']>>;
 }
@@ -142,11 +142,11 @@ function mockConversationManagerFixture(manager: WsConversationManager): MockCon
     set openConversation(value) {
       manager.openConversation = value;
     },
-    get rebuildConversationState() {
-      return manager.rebuildConversationState;
+    get rebuildSlotState() {
+      return manager.rebuildSlotState;
     },
-    set rebuildConversationState(value) {
-      manager.rebuildConversationState = value;
+    set rebuildSlotState(value) {
+      manager.rebuildSlotState = value;
     },
     get getLastKnownGitBranch() {
       return manager.getLastKnownGitBranch;
@@ -245,7 +245,7 @@ function createMockSlot(
     runtime.rebind = callback;
   };
 
-  const conversationState: SlotState = {
+  const slotState: SlotState = {
     id,
     eventBuffer: overrides.eventBuffer ?? createMockEventBuffer(),
     status: overrides.status ?? 'idle',
@@ -272,7 +272,7 @@ function createMockSlot(
     workspacePath: overrides.workspacePath ?? '/home/user/project',
     eventBusRef: { current: overrides.eventBus ?? null },
     observers: observer ? new Map([[observer.clientId, observer]]) : new Map(),
-    conversationState,
+    slotState,
     get session() {
       return this.runtime.session;
     },
@@ -280,7 +280,7 @@ function createMockSlot(
 
   mockConversationFixtures.set(slot, mockConversation);
   mockRuntimeFixtures.set(slot, runtime);
-  slot.conversationState.sessionIdentity = slot.session;
+  slot.slotState.sessionIdentity = slot.session;
   return slot;
 }
 
@@ -315,16 +315,16 @@ const mockSurfaceBindings = new WeakMap<ManagedSlot, { session: unknown; buffer:
 function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null = () => null): void {
   slot.session.sessionManager.getCwd ??= () => slot.workspacePath;
   const previous = mockSurfaceBindings.get(slot);
-  if (slot.conversationSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.conversationState.eventBuffer))) {
+  if (slot.conversationSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.slotState.eventBuffer))) {
     return;
   }
   slot.conversationSurface?.close();
   slot.conversationSurface = createConversationSurface({
-    conversationId: slot.conversationState.id,
+    conversationId: slot.slotState.id,
     session: slot.session,
     kind: 'root',
-    eventBuffer: slot.conversationState.eventBuffer,
-    interaction: slot.conversationState.interaction,
+    eventBuffer: slot.slotState.eventBuffer,
+    interaction: slot.slotState.interaction,
     connectedUsers: () => [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : [])),
     getGitBranch,
     beforeAbort: () => {
@@ -336,7 +336,7 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
       return observer ? sendObserverEvent(slot, observer, event) : false;
     },
   });
-  mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.conversationState.eventBuffer });
+  mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.slotState.eventBuffer });
   slot.conversationSurface.subscribe((event) => sendSlotEvent(slot, event));
   void slot.conversationSurface.ensureInitialized();
 }
@@ -360,18 +360,18 @@ function createMockConversationManager(conversations: Map<string, ManagedSlot> =
   const managerRef = new MockConversationManagerRef();
   const requireManager = (): WsConversationManager => managerRef.get();
   const bindStartup = async (slot: ManagedSlot): Promise<void> => {
-    if (slot.conversationState.extensionsBound) {
+    if (slot.slotState.extensionsBound) {
       return;
     }
     await slot.session.bindExtensions({ commandContextActions: createCommandContextActions(slot, requireManager()) });
-    slot.conversationState.extensionsBound = true;
+    slot.slotState.extensionsBound = true;
     slot.runtime.setRebindSession(async () => mockManager.applyConversationReset(slot));
   };
   const mockManager = {
     getConversation: (id: string) => {
       const slot = conversations.get(id);
       if (slot) {
-        ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.conversationState.id));
+        ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.slotState.id));
       }
       if (slot && !mockRuntimeFixture(slot).rebind) {
         slot.runtime.setRebindSession(async () => mockManager.applyConversationReset(slot));
@@ -389,7 +389,7 @@ function createMockConversationManager(conversations: Map<string, ManagedSlot> =
     startIdleCheck: () => {},
     stopIdleCheck: () => {},
     dispose: async () => {},
-    rebuildConversationState: () => {},
+    rebuildSlotState: () => {},
     reKeyConversation: (slot: ManagedSlot, oldId: string, newId: string) => {
       conversations.delete(oldId);
       conversations.set(newId, slot);
@@ -420,17 +420,17 @@ function createMockConversationManager(conversations: Map<string, ManagedSlot> =
     },
     applyConversationReset: async (slot: ManagedSlot) => {
       const newId = slot.runtime.session.sessionId;
-      const oldId = slot.conversationState.id;
+      const oldId = slot.slotState.id;
       const observers = [...slot.observers.values()];
       if (newId === oldId) {
-        slot.conversationState.eventBuffer.invalidateReplay?.();
+        slot.slotState.eventBuffer.invalidateReplay?.();
         for (const observer of observers) {
           await observer.onConversationReset?.(slot, { kind: 'unchanged' });
         }
         return;
       }
       const manager = requireManager();
-      manager.rebuildConversationState(slot);
+      manager.rebuildSlotState(slot);
       const occupant = conversations.get(newId);
       if (occupant && occupant !== slot) {
         manager.onSlotEvicted?.(newId);
@@ -978,7 +978,7 @@ describe('windowed transcript attachment', () => {
 
   it('replays lightweight finals, pending UI and the requested window independently', async () => {
     const { sent, send, slot } = conversation();
-    const buffer = slot.conversationState.eventBuffer;
+    const buffer = slot.slotState.eventBuffer;
     const position = { lastReplayId: buffer.replayId, lastCursor: buffer.currentCursor };
     const question = { type: 'extension_ui_request', conversationId: 'history', requestId: 'confirm', method: 'confirm', title: 'Proceed?' } as const;
     const answer = waitForSlotUiResponse(slot, question.requestId, question);
@@ -1600,7 +1600,7 @@ describe('global settings wire command', () => {
     };
     try {
       await check('unknown');
-      slot.conversationState.extensionsBound = true;
+      slot.slotState.extensionsBound = true;
       await check('missing');
       slot.subagentProvider = subagentProvider({});
       await check('available');
@@ -1796,7 +1796,7 @@ describe('observer command boundary', () => {
     return { slot, conversations, first, second };
   }
   async function open(ctx: TestContext, lastCursor = 0) {
-    const lastReplayId = ctx.conversations.get('session-1')?.conversationState.eventBuffer.replayId;
+    const lastReplayId = ctx.conversations.get('session-1')?.slotState.eventBuffer.replayId;
     await ctx.handler.handleMessage(
       JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }),
     );
@@ -2148,7 +2148,7 @@ describe('observer command boundary', () => {
   it('replays independently and resyncs only the observer past buffer eviction', async () => {
     const { slot, first, second } = pair();
     const events: Array<PimoteConversationEvent> = [{ type: 'agent_start', conversationId: 'session-1', cursor: 5 }];
-    slot.conversationState.eventBuffer.replay = (cursor: number) => (cursor === 4 ? events : null);
+    slot.slotState.eventBuffer.replay = (cursor: number) => (cursor === 4 ? events : null);
     await open(first, 4);
     await open(second, 0);
     expect(findEvents(first.sent, 'buffered_events')).toContainEqual(expect.objectContaining({ events }));
@@ -2186,7 +2186,7 @@ describe('observer command boundary', () => {
     const prompt = promptWith('started');
     const expectPromptEcho = vi.fn();
     mockConversationFixture(slot).prompt = prompt;
-    slot.conversationState.eventBuffer.expectPromptEcho = expectPromptEcho;
+    slot.slotState.eventBuffer.expectPromptEcho = expectPromptEcho;
     await open(first);
 
     await first.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: 'hello', clientMessageId: 'c1', id: 'p' }));
@@ -2203,10 +2203,10 @@ describe('observer command boundary', () => {
     const { slot, second } = pair();
     const prompt = promptWith('queued');
     const expectPromptEcho = vi.fn();
-    const ownership = slot.conversationState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     mockConversationFixture(slot).isStreaming = true;
     mockConversationFixture(slot).prompt = prompt;
-    slot.conversationState.eventBuffer.expectPromptEcho = expectPromptEcho;
+    slot.slotState.eventBuffer.expectPromptEcho = expectPromptEcho;
     await open(second);
 
     await second.handler.handleMessage(
@@ -2249,7 +2249,7 @@ describe('observer command boundary', () => {
   it('steer reports pi\u2019s outcome and releases its queue intent when pi does not queue it', async () => {
     const { slot, first } = pair();
     const prompt = promptWith('handled');
-    const cancel = vi.spyOn(slot.conversationState.interaction.queueOwnership, 'cancel');
+    const cancel = vi.spyOn(slot.slotState.interaction.queueOwnership, 'cancel');
     mockConversationFixture(slot).isStreaming = true;
     mockConversationFixture(slot).prompt = prompt;
     await open(first);
@@ -2368,7 +2368,7 @@ describe('observer command boundary', () => {
     expect(findEvents(second.sent, 'extension_ui_request')).toContainEqual(request);
     await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId: 'dialog', confirmed: true, id: 'answer-a' }));
     await expect(result).resolves.toBe(true);
-    expect(slot.conversationState.pendingUiResponses.has('dialog')).toBe(false);
+    expect(slot.slotState.pendingUiResponses.has('dialog')).toBe(false);
     expect(findEvents(second.sent, 'extension_ui_resolved')).toEqual([{ type: 'extension_ui_resolved', conversationId: 'session-1', requestId: 'dialog' }]);
     expect(findEvents(first.sent, 'extension_ui_resolved')).toEqual([]);
     await second.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId: 'dialog', confirmed: false, id: 'answer-b' }));
@@ -2565,9 +2565,9 @@ describe('WsHandler', () => {
       const slot = createMockSlot();
       const getAvailable = vi.fn(() => modelsGate);
       mockConversationFixture(slot).modelRuntime = { getAvailable };
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      const handling = handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.conversationState.id, id: 'req-model-list' }));
+      const handling = handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.slotState.id, id: 'req-model-list' }));
       await Promise.resolve();
       expect(getAvailable).toHaveBeenCalledOnce();
       expect(findResponse(sent, 'req-model-list')).toBeUndefined();
@@ -2590,8 +2590,8 @@ describe('WsHandler', () => {
         return { aborted: false, errors: new Map<string, Error>() };
       });
       mockConversationFixture(slot).modelRuntime = { getAvailable: async () => [], getAvailableSnapshot: () => models, refresh };
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
-      const list = (id: string, catalog: string) => handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.conversationState.id, id, catalog }));
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+      const list = (id: string, catalog: string) => handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.slotState.id, id, catalog }));
 
       const first = list('first', 'refresh');
       const second = list('second', 'refresh');
@@ -2616,9 +2616,9 @@ describe('WsHandler', () => {
       });
       mockConversationFixture(slot).modelRuntime = { getAvailable: vi.fn(async () => [model]) };
       mockConversationFixture(slot).setModel = setModel;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'set_model', conversationId: slot.conversationState.id, provider: 'anthropic', modelId: 'claude', id: 'req-set-model' }));
+      await handler.handleMessage(JSON.stringify({ type: 'set_model', conversationId: slot.slotState.id, provider: 'anthropic', modelId: 'claude', id: 'req-set-model' }));
 
       expect(setModel).toHaveBeenCalledWith(model);
       expect(findResponse(sent, 'req-set-model')).toMatchObject({
@@ -2791,7 +2791,7 @@ describe('WsHandler', () => {
           workspacePath: '/home/user/project',
           conversationId: 'session-1',
           lastCursor: 4,
-          lastReplayId: session.conversationState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-2',
         }),
       );
@@ -2825,7 +2825,7 @@ describe('WsHandler', () => {
 
       await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', lastCursor: 4, lastReplayId, id: 'open' }));
 
-      expect(findEvents(sent, 'full_resync')).toContainEqual(expect.objectContaining({ replayId: session.conversationState.eventBuffer.replayId }));
+      expect(findEvents(sent, 'full_resync')).toContainEqual(expect.objectContaining({ replayId: session.slotState.eventBuffer.replayId }));
       expect(findEvents(sent, 'buffered_events')).toEqual([]);
       expect(findResponse(sent, 'open')).toMatchObject({ success: true, data: { restoreMode: 'full_resync_cursor_stale' } });
     });
@@ -3016,7 +3016,7 @@ describe('WsHandler', () => {
           workspacePath: '/home/user/project',
           conversationId: 'session-1',
           lastCursor: 0,
-          lastReplayId: session.conversationState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-4',
         }),
       );
@@ -3588,11 +3588,11 @@ describe('WsHandler', () => {
       const abort = vi.fn(async () => {});
       const file = '/tmp/background.jsonl';
       Object.assign(mockConversationFixture(slot), { sessionFile: file, abort });
-      const conversations = new Map([[slot.conversationState.id, slot]]);
+      const conversations = new Map([[slot.slotState.id, slot]]);
       const conversationMetadataStore = createMockConversationMetadataStore();
       const { handler, sent, conversationManager } = createTestHandler('client-1', { conversations, conversationMetadataStore });
       conversationManager.canArchive = () => false;
-      const command = { type: 'archive_conversation', workspacePath: slot.workspacePath, conversationIds: [slot.conversationState.id], archived: true };
+      const command = { type: 'archive_conversation', workspacePath: slot.workspacePath, conversationIds: [slot.slotState.id], archived: true };
       await handler.handleMessage(JSON.stringify({ ...command, id: 'ordinary' }));
       await handler.handleMessage(JSON.stringify({ ...command, abort: true, conversationIds: [...command.conversationIds, 'other'], id: 'batch' }));
       expect(findResponse(sent, 'ordinary')?.success).toBe(false);
@@ -3658,7 +3658,7 @@ describe('WsHandler', () => {
       mockConversationFixture(slot).state = { streamingMessage: undefined, pendingToolCalls: new Set(['tool-1']) };
       mockConversationFixture(slot).bindExtensions = async () => {
         sendSlotEvent(slot, { type: 'tool_execution_update', conversationId: 'session-1', cursor: 0, toolCallId: 'tool-1', content: 'still running' });
-        slot.conversationState.interaction.queueOwnership.holdDrafts('client-1', { steering: ['my draft'], followUp: [] });
+        slot.slotState.interaction.queueOwnership.holdDrafts('client-1', { steering: ['my draft'], followUp: [] });
         slot.conversationSurface?.restoreQueuedDrafts('client-1');
       };
       const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['session-1', slot]]) });
@@ -4002,9 +4002,9 @@ describe('WsHandler', () => {
       const conversations = new Map([['old-session', slot]]);
       const conversationManager = createMockConversationManager(conversations);
 
-      // Mock rebuildConversationState — just update the conversation state ID
-      mockConversationManagerFixture(conversationManager).rebuildConversationState = (s: ManagedSlot) => {
-        s.conversationState = { ...s.conversationState, id: s.runtime.session.sessionId };
+      // Only the slot ID changes in this fixture.
+      mockConversationManagerFixture(conversationManager).rebuildSlotState = (s: ManagedSlot) => {
+        s.slotState = { ...s.slotState, id: s.runtime.session.sessionId };
       };
 
       const clientRegistry: ClientRegistry = new Map();
@@ -4856,13 +4856,13 @@ describe('WsHandler', () => {
           type: 'open_conversation',
           workspacePath: '/home/user/project',
           conversationId: 'conversation-tree-reconnect',
-          lastCursor: session.conversationState.eventBuffer.currentCursor,
+          lastCursor: session.slotState.eventBuffer.currentCursor,
           id: 'req-offline-claim',
         }),
       );
 
       // Seed a real pre-navigation cursor, then disconnect only the second observer.
-      session.conversationState.eventBuffer.onEvent({ type: 'agent_start' }, 'conversation-tree-reconnect', (event) => sendSlotEvent(session, event));
+      session.slotState.eventBuffer.onEvent({ type: 'agent_start' }, 'conversation-tree-reconnect', (event) => sendSlotEvent(session, event));
       live.sent.length = 0;
       offline.sent.length = 0;
       const offlineCursorBeforeNavigation = session.observers.get('client-tree-offline')!.cursor;
@@ -4893,7 +4893,7 @@ describe('WsHandler', () => {
           workspacePath: '/home/user/project',
           conversationId: 'conversation-tree-reconnect',
           lastCursor: offlineCursorBeforeNavigation,
-          lastReplayId: session.conversationState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-reconnect',
         }),
       );
@@ -4926,7 +4926,7 @@ describe('WsHandler', () => {
     it('emits lifecycle events for cancelled navigation and skips full_resync', async () => {
       const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
-        expect(refs.slot?.conversationState.treeNavigationInProgress).toBe(true);
+        expect(refs.slot?.slotState.treeNavigationInProgress).toBe(true);
         return { cancelled: true };
       });
 
@@ -4952,7 +4952,7 @@ describe('WsHandler', () => {
       );
 
       expect(navigateTree).toHaveBeenCalledWith('entry-cancel', expect.any(Object));
-      expect(slot.conversationState.treeNavigationInProgress).toBe(false);
+      expect(slot.slotState.treeNavigationInProgress).toBe(false);
 
       const startEvents = findEvents(sent, 'tree_navigation_start');
       const endEvents = findEvents(sent, 'tree_navigation_end');
@@ -4986,7 +4986,7 @@ describe('WsHandler', () => {
     it('reports navigation as finished in the surface-path reset resync', async () => {
       const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
-        expect(refs.slot?.conversationState.treeNavigationInProgress).toBe(true);
+        expect(refs.slot?.slotState.treeNavigationInProgress).toBe(true);
         return { cancelled: false };
       });
 
@@ -5022,7 +5022,7 @@ describe('WsHandler', () => {
       );
 
       expect(navigateTree).toHaveBeenCalledWith('entry-target', expect.any(Object));
-      expect(slot.conversationState.treeNavigationInProgress).toBe(false);
+      expect(slot.slotState.treeNavigationInProgress).toBe(false);
 
       const endIndex = sent.findIndex((event) => 'type' in event && event.type === 'tree_navigation_end');
       const resyncs = findEvents(sent, 'full_resync');
@@ -6518,13 +6518,13 @@ describe('WsHandler', () => {
       mockConversationFixture(slot).extensionRunner = { emitUserBash };
       mockConversationFixture(slot).isBashRunning = false;
       mockConversationFixture(slot).isStreaming = true;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'bash',
           id: 'bash-request-1',
-          conversationId: slot.conversationState.id,
+          conversationId: slot.slotState.id,
           command: String.raw`printf 'hello\n'`,
           excludeFromContext: false,
         }),
@@ -6564,9 +6564,9 @@ describe('WsHandler', () => {
         }),
       };
       mockConversationFixture(slot).isBashRunning = false;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-throws', conversationId: slot.conversationState.id, command: 'pwd' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-throws', conversationId: slot.slotState.id, command: 'pwd' }));
 
       // Fail-closed: neither local execution nor extension result recording runs.
       expect(executeBash).not.toHaveBeenCalled();
@@ -6583,9 +6583,9 @@ describe('WsHandler', () => {
       mockConversationFixture(slot).executeBash = executeBash;
       mockConversationFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ operations })) };
       mockConversationFixture(slot).isBashRunning = false;
-      const { handler } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-operations', conversationId: slot.conversationState.id, command: 'pwd' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-operations', conversationId: slot.slotState.id, command: 'pwd' }));
 
       expect(executeBash).toHaveBeenCalledWith('pwd', undefined, expect.objectContaining({ operations }));
     });
@@ -6605,13 +6605,13 @@ describe('WsHandler', () => {
       mockConversationFixture(slot).recordBashResult = recordBashResult;
       mockConversationFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ result })) };
       mockConversationFixture(slot).isBashRunning = false;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'bash',
           id: 'bash-request-2',
-          conversationId: slot.conversationState.id,
+          conversationId: slot.slotState.id,
           command: 'printf secret',
           excludeFromContext: true,
         }),
@@ -6629,9 +6629,9 @@ describe('WsHandler', () => {
       mockConversationFixture(slot).executeBash = executeBash;
       mockConversationFixture(slot).extensionRunner = { emitUserBash };
       mockConversationFixture(slot).isBashRunning = true;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-3', conversationId: slot.conversationState.id, command: 'echo second' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-3', conversationId: slot.slotState.id, command: 'echo second' }));
 
       expect(emitUserBash).not.toHaveBeenCalled();
       expect(executeBash).not.toHaveBeenCalled();
@@ -6644,9 +6644,9 @@ describe('WsHandler', () => {
       const abort = vi.fn(async () => {});
       mockConversationFixture(slot).abortBash = abortBash;
       mockConversationFixture(slot).abort = abort;
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'abort_bash', id: 'bash-abort-1', conversationId: slot.conversationState.id }));
+      await handler.handleMessage(JSON.stringify({ type: 'abort_bash', id: 'bash-abort-1', conversationId: slot.slotState.id }));
 
       expect(abortBash).toHaveBeenCalledOnce();
       expect(abort).not.toHaveBeenCalled();
@@ -6673,8 +6673,8 @@ describe('abort queue recovery', () => {
         finishAbort = resolve;
       });
     });
-    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
-    const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-queue', conversationId: slot.conversationState.id }));
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-queue', conversationId: slot.slotState.id }));
     await vi.waitFor(() => expect(mockConversationFixture(slot).abort).toHaveBeenCalledOnce());
     expect(findResponse(sent, 'abort-queue')).toBeUndefined();
     finishAbort();
@@ -6684,36 +6684,36 @@ describe('abort queue recovery', () => {
 
   it('returns only the aborting client’s queued messages', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.conversationState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('steering', 'client-1', 'mine');
     ownership.syncFromPi('steering', ['mine']);
     ownership.intend('steering', 'client-2', 'theirs');
     ownership.syncFromPi('steering', ['mine', 'theirs']);
     mockConversationFixture(slot).clearQueue = () => ({ steering: ['mine', 'theirs'], followUp: [] });
     mockConversationFixture(slot).abort = async () => {};
-    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-own', conversationId: slot.conversationState.id }));
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-own', conversationId: slot.slotState.id }));
     expect(findResponse(sent, 'abort-own')).toMatchObject({ success: true, data: { steering: ['mine'], followUp: [] } });
   });
 
   it('sends each other sender its own queued messages as drafts', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.conversationState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('steering', 'client-1', 'mine');
     ownership.syncFromPi('steering', ['mine']);
     ownership.intend('followUp', 'client-2', 'theirs-later');
     ownership.syncFromPi('followUp', ['theirs-later']);
     mockConversationFixture(slot).clearQueue = () => ({ steering: ['mine'], followUp: ['theirs-later'] });
     mockConversationFixture(slot).abort = async () => {};
-    const conversations = new Map([[slot.conversationState.id, slot]]);
+    const conversations = new Map([[slot.slotState.id, slot]]);
     const other = createTestHandler('client-2', { conversations });
-    await other.handler.claimConversation(slot.conversationState.id, slot);
+    await other.handler.claimConversation(slot.slotState.id, slot);
     const { handler } = createTestHandler('client-1', { conversations });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-drafts', conversationId: slot.conversationState.id }));
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-drafts', conversationId: slot.slotState.id }));
     expect(findEvents(other.sent, 'queued_drafts_restored')).toEqual([
       {
         type: 'queued_drafts_restored',
-        conversationId: slot.conversationState.id,
+        conversationId: slot.slotState.id,
         steering: [],
         followUp: ['theirs-later'],
       },
@@ -6722,24 +6722,22 @@ describe('abort queue recovery', () => {
 
   it('holds an offline sender\u2019s drafts and delivers them on its next claim', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.conversationState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('followUp', 'client-2', 'theirs-later');
     ownership.syncFromPi('followUp', ['theirs-later']);
     mockConversationFixture(slot).clearQueue = () => ({ steering: [], followUp: ['theirs-later'] });
     mockConversationFixture(slot).abort = async () => {};
-    const conversations = new Map([[slot.conversationState.id, slot]]);
+    const conversations = new Map([[slot.slotState.id, slot]]);
     const { handler } = createTestHandler('client-1', { conversations });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-offline', conversationId: slot.conversationState.id }));
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-offline', conversationId: slot.slotState.id }));
 
     const returning = createTestHandler('client-2', { conversations });
-    await returning.handler.handleMessage(
-      JSON.stringify({ type: 'open_conversation', id: 'reopen', conversationId: slot.conversationState.id, workspacePath: slot.workspacePath }),
-    );
+    await returning.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'reopen', conversationId: slot.slotState.id, workspacePath: slot.workspacePath }));
 
     expect(findEvents(returning.sent, 'queued_drafts_restored')).toEqual([
-      expect.objectContaining({ conversationId: slot.conversationState.id, steering: [], followUp: ['theirs-later'] }),
+      expect.objectContaining({ conversationId: slot.slotState.id, steering: [], followUp: ['theirs-later'] }),
     ]);
-    await returning.handler.claimConversation(slot.conversationState.id, slot);
+    await returning.handler.claimConversation(slot.slotState.id, slot);
     expect(findEvents(returning.sent, 'queued_drafts_restored')).toHaveLength(1);
   });
 
@@ -6750,8 +6748,8 @@ describe('abort queue recovery', () => {
     mockConversationFixture(slot).abort = async () => {
       throw new Error('abort failed');
     };
-    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-error', conversationId: slot.conversationState.id }));
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-error', conversationId: slot.slotState.id }));
     expect(findResponse(sent, 'abort-error')).toMatchObject({ success: false, data: queued, error: 'abort failed' });
   });
 
@@ -6762,12 +6760,12 @@ describe('abort queue recovery', () => {
       const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
       mockConversationFixture(slot).abort = () => new Promise(() => {});
       mockConversationFixture(slot).clearQueue = () => ({ steering: ['unsent'], followUp: [] });
-      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.conversationState.id, slot]]) });
-      const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-timeout', conversationId: slot.conversationState.id }));
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+      const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-timeout', conversationId: slot.slotState.id }));
       await vi.advanceTimersByTimeAsync(30_000);
       await pending;
       expect(findResponse(sent, 'abort-timeout')).toMatchObject({ success: false, error: 'abort_timeout', data: { steering: ['unsent'], followUp: [] } });
-      expect(slot.conversationState.status).toBe('working');
+      expect(slot.slotState.status).toBe('working');
     } finally {
       error.mockRestore();
       vi.useRealTimers();
@@ -6850,8 +6848,8 @@ describe('panel resync requests', () => {
 
     const conversations = new Map([['old-session', slot]]);
     const { handler, conversationManager } = createTestHandler('my-client', { conversations });
-    mockConversationManagerFixture(conversationManager).rebuildConversationState = (s: ManagedSlot) => {
-      s.conversationState = { ...s.conversationState, id: s.runtime.session.sessionId };
+    mockConversationManagerFixture(conversationManager).rebuildSlotState = (s: ManagedSlot) => {
+      s.slotState = { ...s.slotState, id: s.runtime.session.sessionId };
     };
 
     await handler.handleMessage(
@@ -6995,7 +6993,7 @@ describe('call_bind — dormant conversation reopen', () => {
       });
       conversations.set('session-1', slot);
       await slot.session.bindExtensions({});
-      slot.conversationState.extensionsBound = true;
+      slot.slotState.extensionsBound = true;
       return 'session-1';
     };
 

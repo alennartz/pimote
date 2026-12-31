@@ -40,7 +40,7 @@ function createSlot(runtime: any): ManagedSlot {
     workspacePath: '/tmp/project',
     eventBusRef: { current: null },
     observers: new Map(),
-    conversationState: state,
+    slotState: state,
     get session() {
       return this.runtime.session;
     },

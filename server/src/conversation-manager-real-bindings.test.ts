@@ -411,7 +411,7 @@ describe('real SDK manager extension startup', () => {
       const id = await manager.openConversation(root);
       expect(starts).toBe(1);
       expect(discoveries).toBe(1);
-      expect(manager.getSlot(id)?.conversationState.extensionsBound).toBe(true);
+      expect(manager.getSlot(id)?.slotState.extensionsBound).toBe(true);
       await manager.attachObserver(id, {
         clientId: 'real-test-client',
         ws: { readyState: 1, send: vi.fn() },
@@ -425,7 +425,7 @@ describe('real SDK manager extension startup', () => {
       expect(starts).toBe(2);
       expect(discoveries).toBe(2);
       expect(rendered.map(stripVTControlCharacters)).toEqual(['Ready', 'Ready']);
-      expect(slot.conversationState.extensionsBound).toBe(true);
+      expect(slot.slotState.extensionsBound).toBe(true);
     } finally {
       await manager.dispose();
       await rm(root, { recursive: true, force: true });

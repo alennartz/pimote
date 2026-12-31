@@ -75,7 +75,7 @@ function createMockEventBuffer(opts?: { replayResult?: Array<PimoteConversationE
 function createMockSlot(id: string, workspacePath = '/home/user/project'): ManagedSlot {
   const mockConversation = createMockAgentSession(id, workspacePath);
 
-  const conversationState: SlotState = {
+  const slotState: SlotState = {
     id,
     eventBuffer: createMockEventBuffer(),
     status: 'idle',
@@ -101,7 +101,7 @@ function createMockSlot(id: string, workspacePath = '/home/user/project'): Manag
     workspacePath,
     eventBusRef: { current: null },
     observers: new Map(),
-    conversationState,
+    slotState,
     get session() {
       return this.runtime.session;
     },
@@ -110,8 +110,8 @@ function createMockSlot(id: string, workspacePath = '/home/user/project'): Manag
     conversationId: id,
     session: mockConversation,
     kind: 'root',
-    eventBuffer: conversationState.eventBuffer,
-    interaction: conversationState.interaction,
+    eventBuffer: slotState.eventBuffer,
+    interaction: slotState.interaction,
   });
   void slot.conversationSurface.initialize();
   return slot;
@@ -1057,12 +1057,12 @@ describe('chip order wire flows', () => {
     const store = aliceTeam();
     await store.load();
     const { conversations, aliceA, aliceB } = await openTwo(store);
-    conversations.get('conversation-2')!.conversationState.needsAttention = true;
+    conversations.get('conversation-2')!.slotState.needsAttention = true;
 
     await aliceA.handler.handleMessage(JSON.stringify({ type: 'view_conversation', conversationId: 'conversation-2', id: 'view-1' }));
 
     expect(store.selection('alice')).toBe('conversation-2');
-    expect(conversations.get('conversation-2')!.conversationState.needsAttention).toBe(false);
+    expect(conversations.get('conversation-2')!.slotState.needsAttention).toBe(false);
     expect(profileEvents(aliceA.sent)).toEqual([]);
     expect(profileEvents(aliceB.sent).at(-1)).toMatchObject({ selectedConversationId: 'conversation-2' });
 

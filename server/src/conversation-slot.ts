@@ -213,7 +213,7 @@ function deliverObserverEvent(slot: ManagedSlot, observer: ConversationObserver,
 
 /** An empty directory clears boards when a provider disappears. */
 export function makeSubagentBoardsEvent(slot: ManagedSlot): SubagentBoardsEvent {
-  return { type: 'subagent_boards', conversationId: slot.conversationState.id, boards: slot.subagentHost?.boards?.list() ?? [] };
+  return { type: 'subagent_boards', conversationId: slot.slotState.id, boards: slot.subagentHost?.boards?.list() ?? [] };
 }
 
 /** Directories are replaced on reconnect. Individual posts and topology changes replay in order. */
@@ -221,7 +221,7 @@ export function publishSubagentEvent(slot: ManagedSlot, event: SubagentHostEvent
   if (event.kind === 'changed') {
     sendSlotEvent(slot, makeSubagentBoardsEvent(slot));
   } else {
-    slot.conversationState.eventBuffer.appendSubagentEvent(event, slot.conversationState.id, (mapped) => sendSlotEvent(slot, mapped));
+    slot.slotState.eventBuffer.appendSubagentEvent(event, slot.slotState.id, (mapped) => sendSlotEvent(slot, mapped));
   }
 }
 
@@ -272,7 +272,7 @@ export function waitForSlotUiResponse(
           questionOptions.choices,
           () => connectedSlotUsers(slot),
           (question) => {
-            slot.conversationState.rotationInputChanged?.();
+            slot.slotState.rotationInputChanged?.();
             for (const observer of slot.observers.values()) {
               sendObserverEvent(slot, observer, { ...requestEvent, question: question.snapshot(observer.username) });
             }
@@ -286,7 +286,7 @@ export function waitForSlotUiResponse(
         )
       : undefined;
   return new Promise<ExtensionUiResponseValue>((resolve) => {
-    slot.conversationState.pendingUiResponses.set(requestId, {
+    slot.slotState.pendingUiResponses.set(requestId, {
       event: requestEvent,
       question,
       resolve(value) {
@@ -294,7 +294,7 @@ export function waitForSlotUiResponse(
         resolve(value);
       },
     });
-    slot.conversationState.rotationInputChanged?.();
+    slot.slotState.rotationInputChanged?.();
   });
 }
 
@@ -304,22 +304,22 @@ export function dismissSlotUi(
   value: ExtensionUiResponseValue,
   { exceptClientId, answeredBy }: { exceptClientId?: string; answeredBy?: ReadonlyArray<string> } = {},
 ): void {
-  const pending = slot.conversationState.pendingUiResponses.get(requestId);
+  const pending = slot.slotState.pendingUiResponses.get(requestId);
   if (!pending) {
     return;
   }
-  slot.conversationState.pendingUiResponses.delete(requestId);
+  slot.slotState.pendingUiResponses.delete(requestId);
   pending.resolve(value);
-  sendSlotEvent(slot, { type: 'extension_ui_resolved', conversationId: slot.conversationState.id, requestId }, { exceptClientId });
+  sendSlotEvent(slot, { type: 'extension_ui_resolved', conversationId: slot.slotState.id, requestId }, { exceptClientId });
   if (answeredBy?.length) {
-    slot.conversationState.rotationDispatch?.(answeredBy);
+    slot.slotState.rotationDispatch?.(answeredBy);
   }
-  slot.conversationState.rotationInputChanged?.();
+  slot.slotState.rotationInputChanged?.();
 }
 
 export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseCommand, clientId: string, attachedUsername?: string): 'answered' | undefined {
   const { requestId, cancelled, confirmed, value } = command;
-  const pending = slot.conversationState.pendingUiResponses.get(requestId);
+  const pending = slot.slotState.pendingUiResponses.get(requestId);
   if (!pending) {
     return;
   }
@@ -343,22 +343,22 @@ export function respondToSlotUi(slot: ManagedSlot, command: ExtensionUiResponseC
 
 /** Resolve all pending UI responses with undefined. Used on abort, conversation close, or conversation reset. */
 export function resolveAllSlotPendingUi(slot: ManagedSlot): void {
-  const requestIds = [...slot.conversationState.pendingUiResponses.keys()];
-  for (const [, pending] of slot.conversationState.pendingUiResponses) {
+  const requestIds = [...slot.slotState.pendingUiResponses.keys()];
+  for (const [, pending] of slot.slotState.pendingUiResponses) {
     pending.resolve(undefined);
   }
-  slot.conversationState.pendingUiResponses.clear();
+  slot.slotState.pendingUiResponses.clear();
   if (requestIds.length) {
-    slot.conversationState.rotationInputChanged?.();
+    slot.slotState.rotationInputChanged?.();
   }
   for (const requestId of requestIds) {
-    sendSlotEvent(slot, { type: 'extension_ui_resolved', conversationId: slot.conversationState.id, requestId });
+    sendSlotEvent(slot, { type: 'extension_ui_resolved', conversationId: slot.slotState.id, requestId });
   }
 }
 
 /** Re-send all pending UI request events to the current client. Called on reconnect to recover lost dialogs. */
 export function replaySlotPendingUiRequests(slot: ManagedSlot, send: (event: PimoteEvent) => void, username?: string): void {
-  for (const { event, question } of slot.conversationState.pendingUiResponses.values()) {
+  for (const { event, question } of slot.slotState.pendingUiResponses.values()) {
     send(question && event.type === 'extension_ui_request' ? { ...event, question: question.snapshot(username) } : event);
   }
 }

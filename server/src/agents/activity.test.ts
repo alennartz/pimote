@@ -34,7 +34,7 @@ it('lists a pinned conversation when cold and follows the run through continuati
   expect(facts.get(id)?.phase).toBe('working');
   expect(activity.info(folder, 'Pat', ['Alice'])).toMatchObject({ liveStatus: 'working', messageCount: 1, openUsers: ['Alice'] });
   emit({ type: 'agent_settled', aborted: false });
-  expect(summarizeWorkspaceActivity(activity.listLiveConversations().map(({ conversationState }) => conversationState))).toEqual({
+  expect(summarizeWorkspaceActivity(activity.listLiveConversations().map(({ slotState }) => slotState))).toEqual({
     workspaceActiveConversationCount: 1,
     workspaceActiveStatus: 'attention',
   });

@@ -45,7 +45,7 @@ describe('archiving from conversation rotation', () => {
     tasks = await TaskWorkspaces.load(join(root, 'tasks'), {
       discover: async () => [{ path: primary, nature: 'code' }],
       closeIdle: async (paths, except) =>
-        paths.filter((path) => external.has(path) || [...live.values()].some((slot) => slot.workspacePath === path && !except?.has(slot.conversationState.id))),
+        paths.filter((path) => external.has(path) || [...live.values()].some((slot) => slot.workspacePath === path && !except?.has(slot.slotState.id))),
       sharing: () => [],
       conversations: async () => [],
       transcript: async () => [],
@@ -62,7 +62,7 @@ describe('archiving from conversation rotation', () => {
       manager: {
         getConversation: (id) => live.get(id),
         getAllConversations: () => [...live.values()],
-        canArchive: (slot) => !busy.has(slot.conversationState.id),
+        canArchive: (slot) => !busy.has(slot.slotState.id),
         withConversationOperation: (_, run) => run(),
         closeConversation: (id) =>
           runSlotLifecycle(live.get(id)!, 'close', async () => {
@@ -116,7 +116,7 @@ describe('archiving from conversation rotation', () => {
           ['alice', {}],
           ['bob', {}],
         ]),
-        conversationState: { id, pendingUiResponses: new Map() },
+        slotState: { id, pendingUiResponses: new Map() },
         session: { sessionFile: file },
       } as unknown as ManagedSlot);
     }

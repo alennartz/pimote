@@ -212,7 +212,7 @@ describe('manager-owned extension startup', () => {
         return true;
       },
     });
-    slot.conversationState.interaction.queueOwnership.holdDrafts('tab', { steering: ['draft'], followUp: [] });
+    slot.slotState.interaction.queueOwnership.holdDrafts('tab', { steering: ['draft'], followUp: [] });
 
     slot.conversationSurface!.restoreQueuedDrafts('tab');
     expect(wire).toEqual([]);
@@ -301,7 +301,7 @@ describe('manager-owned extension startup', () => {
     let withSessionSawBound = false;
     await actions.newSession({
       withSession: async () => {
-        withSessionSawBound = slot.conversationState.extensionsBound && slot.conversationState.sessionIdentity === slot.session;
+        withSessionSawBound = slot.slotState.extensionsBound && slot.slotState.sessionIdentity === slot.session;
       },
     });
 
@@ -309,8 +309,8 @@ describe('manager-owned extension startup', () => {
     expect(replacement).not.toBe(firstSession);
     expect(withSessionSawBound).toBe(true);
     expect(manager.getSlot('replacement')).toBe(slot);
-    expect(slot.conversationState.extensionsBound).toBe(true);
-    expect(slot.conversationState.sessionIdentity).toBe(replacement);
+    expect(slot.slotState.extensionsBound).toBe(true);
+    expect(slot.slotState.sessionIdentity).toBe(replacement);
     expect(harness.bindCalls.map((entry) => entry.session)).toEqual([firstSession, replacement]);
   });
 
@@ -322,7 +322,7 @@ describe('manager-owned extension startup', () => {
     const slot = manager.getSlot(id)!;
     const { uiContext, commandContextActions } = harness.bindCalls[0].bindings;
     const answer = uiContext.editor('Edit');
-    const [requestId] = slot.conversationState.pendingUiResponses.keys();
+    const [requestId] = slot.slotState.pendingUiResponses.keys();
     expect(notifications.notify).toHaveBeenCalledWith(expect.objectContaining({ conversationId: id, requestId, reason: 'interaction' }));
 
     const old = { id: 'old', filename: 'old.txt', sizeBytes: 1, href: '/d/old' };
@@ -450,19 +450,19 @@ describe('manager-owned extension startup', () => {
     const manager = await PimoteConversationManager.create(config, push);
     const id = await manager.openConversation('/project');
     const slot = manager.getSlot(id)!;
-    const state = slot.conversationState;
+    const state = slot.slotState;
     const actions = harness.bindCalls[0].bindings.commandContextActions;
     const navigateTree = vi.fn(async () => ({ cancelled: false }));
     (slot.session as any).navigateTree = navigateTree;
     const invalidateReplay = vi.spyOn(state.eventBuffer, 'invalidateReplay');
-    const rebuildConversationState = vi.spyOn(manager, 'rebuildConversationState');
+    const rebuildSlotState = vi.spyOn(manager, 'rebuildSlotState');
 
     await actions.navigateTree('entry-1');
 
     expect(navigateTree).toHaveBeenCalledWith('entry-1', undefined);
     expect(invalidateReplay).toHaveBeenCalled();
-    expect(rebuildConversationState).not.toHaveBeenCalled();
-    expect(slot.conversationState).toBe(state);
+    expect(rebuildSlotState).not.toHaveBeenCalled();
+    expect(slot.slotState).toBe(state);
     expect(harness.bindCalls).toHaveLength(1);
   });
 
@@ -473,14 +473,14 @@ describe('manager-owned extension startup', () => {
     const actions = harness.bindCalls[0].bindings.commandContextActions;
     const navigateTree = vi.fn(async () => ({ cancelled: true }));
     (slot.session as any).navigateTree = navigateTree;
-    const invalidateReplay = vi.spyOn(slot.conversationState.eventBuffer, 'invalidateReplay');
-    const rebuildConversationState = vi.spyOn(manager, 'rebuildConversationState');
+    const invalidateReplay = vi.spyOn(slot.slotState.eventBuffer, 'invalidateReplay');
+    const rebuildSlotState = vi.spyOn(manager, 'rebuildSlotState');
 
     await actions.navigateTree('entry-cancel');
 
     expect(navigateTree).toHaveBeenCalledWith('entry-cancel', undefined);
     expect(invalidateReplay).not.toHaveBeenCalled();
-    expect(rebuildConversationState).not.toHaveBeenCalled();
+    expect(rebuildSlotState).not.toHaveBeenCalled();
     expect(harness.bindCalls).toHaveLength(1);
   });
 
@@ -505,7 +505,7 @@ describe('manager-owned extension startup', () => {
     const seenIds: Array<string> = [];
     const manager = await PimoteConversationManager.create(config, push, {
       isVoiceModeActive: (slot) => {
-        seenIds.push(slot.conversationState.id);
+        seenIds.push(slot.slotState.id);
         return true;
       },
     });
@@ -519,7 +519,7 @@ describe('manager-owned extension startup', () => {
     await expect(harness.bindCalls[1].bindings.uiContext.select('Pick', ['one'])).rejects.toThrow();
 
     expect(seenIds).toEqual([id, 'voice-replacement']);
-    expect(slot.conversationState.id).toBe('voice-replacement');
+    expect(slot.slotState.id).toBe('voice-replacement');
   });
 
   it('disposes a published slot when startup binding fails', async () => {

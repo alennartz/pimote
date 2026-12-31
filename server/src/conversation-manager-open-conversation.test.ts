@@ -220,7 +220,7 @@ describe('PimoteConversationManager.openConversation', () => {
     expect(runtimeArgs[0]?.cwd).toBe('/tmp/pi-repro-resume-cwd/demo');
     expect(slot?.workspacePath).toBe('/tmp/pi-repro-resume-cwd/demo');
     expect(gitBranchSpy).toHaveBeenCalledWith('/tmp/pi-repro-resume-cwd/demo');
-    expect(slot?.conversationState.downloads).toEqual([]);
+    expect(slot?.slotState.downloads).toEqual([]);
     expect(serviceArgs[0]?.modelRuntime).toBe(modelRuntime);
   });
 

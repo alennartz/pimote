@@ -331,7 +331,7 @@ it('reflects a shared remote vote immediately but advances only after the agent 
     local.subscriptions.view(root, 'Alice', 'switch', conversationId);
     source.observers.set('bob', { clientId: 'bob', username: 'Bob', cursor: 0, onConversationReset: null, ws: { readyState: 1, send: () => {} } });
     const dialog = createExtensionUIBridge(source).select('Which?', ['A', 'B'], { collectVotes: true });
-    const requestId = [...source.conversationState.pendingUiResponses.keys()][0];
+    const requestId = [...source.slotState.pendingUiResponses.keys()][0];
     await vi.waitFor(() => expect(receiveConversationMessage).toHaveBeenCalledTimes(1));
     const vote = { optionIndex: 1 };
     expect(await local.subscriptions.answer(root, 'Alice', conversationId, requestId, vote)).toMatchObject({ outcome: 'voted' });
@@ -384,7 +384,7 @@ it('uses the mapped peer queue for a call, reads only on request, and answers th
   local.faux.setResponses([fauxAssistantMessage(fauxToolCall('speak', { text: 'Which migration?' })), capture]);
   const dialog = createExtensionUIBridge(source);
   const first = dialog.select('Which migration?', ['A', 'B'], { collectVotes: true });
-  const requestId = [...source.conversationState.pendingUiResponses.keys()][0];
+  const requestId = [...source.slotState.pendingUiResponses.keys()][0];
   await vi.waitFor(() => expect(contexts[2]).toContain(requestId));
   expect(audio.join('')).toContain('Which migration?');
   local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_answer_question', { conversationId, requestId, vote: { customAnswer: 'Neither' } })), capture]);
@@ -397,7 +397,7 @@ it('uses the mapped peer queue for a call, reads only on request, and answers th
   local.faux.setResponses([fauxAssistantMessage(fauxToolCall('pimote_answer_question', { conversationId, requestId, vote: { optionIndex: 0 } })), capture]);
   peer.send(JSON.stringify({ type: 'user', text: 'Actually use A' }));
   await vi.waitFor(() => expect(contexts[5]).toContain('no longer pending'));
-  expect(source.conversationState.pendingUiResponses.size).toBe(1);
+  expect(source.slotState.pendingUiResponses.size).toBe(1);
   await local.voice.endCall({ conversationId: interpreter, reason: 'user_hangup' });
 });
 
@@ -464,7 +464,7 @@ it('receives a live question and submits the spoken choice to the original conve
     fauxAssistantMessage(''),
   ]);
   const answer = createExtensionUIBridge(alice).select('Keep a backup?', ['No', 'Yes'], { collectVotes: true });
-  const requestId = [...alice.conversationState.pendingUiResponses.keys()][0];
+  const requestId = [...alice.slotState.pendingUiResponses.keys()][0];
   await vi.waitFor(() => expect(audio.join('')).toContain('Keep a backup?'));
   expect(inputs[0]).toContain(requestId);
   faux.setResponses([
@@ -481,7 +481,7 @@ it('receives a live question and submits the spoken choice to the original conve
     fauxAssistantMessage(''),
   ]);
   peer.send(JSON.stringify({ type: 'user', text: 'Yes please' }));
-  await vi.waitFor(() => expect(alice.conversationState.pendingUiResponses.size).toBe(0));
+  await vi.waitFor(() => expect(alice.slotState.pendingUiResponses.size).toBe(0));
   await expect(answer).resolves.toBe('Yes');
   expect(inputs[1]).toContain('Yes please');
 });

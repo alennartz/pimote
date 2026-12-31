@@ -465,7 +465,7 @@ export interface WsConversationManager {
   getSlot: PimoteConversationManager['getSlot'];
   openConversation: PimoteConversationManager['openConversation'];
   forkConversation: PimoteConversationManager['forkConversation'];
-  rebuildConversationState: PimoteConversationManager['rebuildConversationState'];
+  rebuildSlotState: PimoteConversationManager['rebuildSlotState'];
   reKeyConversation: PimoteConversationManager['reKeyConversation'];
   withConversationOperation: PimoteConversationManager['withConversationOperation'];
   onSlotEvicted?: PimoteConversationManager['onSlotEvicted'];
@@ -669,7 +669,7 @@ export async function closeConversationForObservers(
         handler.forgetClosedSlot(slot);
       }
     }
-    if (slot.conversationState) {
+    if (slot.slotState) {
       resolveAllSlotPendingUi(slot);
     }
     await conversationManager.closeConversation(conversationId);
@@ -839,13 +839,13 @@ export class WsHandler {
     }
     const agent = this.conversationManager.agentActivity?.get(command.conversationId);
     if (agent) {
-      agent.conversationState.needsAttention = false;
+      agent.slotState.needsAttention = false;
     }
     const viewedSlot = this.conversationManager.getConversation(command.conversationId);
     if (viewedSlot) {
-      viewedSlot.conversationState.needsAttention = false;
+      viewedSlot.slotState.needsAttention = false;
       // Always send current panel state so the client syncs after switching conversations
-      this.sendEvent({ type: 'panel_update', conversationId: command.conversationId, cards: getMergedPanelCards(viewedSlot.conversationState.panelState) });
+      this.sendEvent({ type: 'panel_update', conversationId: command.conversationId, cards: getMergedPanelCards(viewedSlot.slotState.panelState) });
       this.sendSilentDownloadSnapshot(viewedSlot);
     }
     await this.selectConversationForUser(command.conversationId, command.workspacePath, command.automatic === true);
@@ -1843,10 +1843,10 @@ export class WsHandler {
               throw new Error('Conversation is closing');
             }
             const attached = this.isAttachedTo(uiSlot);
-            const active = uiSlot.conversationState.pendingUiResponses.has(command.requestId);
+            const active = uiSlot.slotState.pendingUiResponses.has(command.requestId);
             const anchor = active && attached && this.userProfiles ? uiSlot.session.sessionManager.getLeafId() : null;
             if (respondToSlotUi(uiSlot, command, this.clientId, attached ? this.user : undefined) === 'answered') {
-              this.unparkAfterSubmission(uiSlot.conversationState.id);
+              this.unparkAfterSubmission(uiSlot.slotState.id);
             }
             if (anchor) {
               await this.recapAccess(uiSlot)?.participate(uiSlot.session, anchor);
@@ -1940,7 +1940,7 @@ export class WsHandler {
           const conversations = this.conversationManager.getAllConversations();
           const subagents = conversations.some((slot) => slot.subagentProvider)
             ? 'available'
-            : conversations.some((slot) => slot.conversationState.extensionsBound)
+            : conversations.some((slot) => slot.slotState.extensionsBound)
               ? 'missing'
               : 'unknown';
           this.sendResponse(id, true, { browser, subagents } satisfies GetIntegrationsResponseData);
@@ -2374,7 +2374,7 @@ export class WsHandler {
 
   private forgetClosedConversationId(conversationId: string): void {
     for (const slot of this.observedSlots()) {
-      if (slot.conversationState?.id === conversationId) {
+      if (slot.slotState?.id === conversationId) {
         this.forgetClosedSlot(slot);
       }
     }
@@ -2421,7 +2421,7 @@ export class WsHandler {
     viewCursor: number,
     viewGeneration: string,
   ): boolean {
-    const rootConversationId = slot.conversationState.id;
+    const rootConversationId = slot.slotState.id;
     if (change.type === 'generation') {
       return this.sendEvent({
         type: 'subagent_view_generation',
@@ -2528,7 +2528,7 @@ export class WsHandler {
           command.viewCursor,
           async (childConversationId) => {
             this.assertCurrentConnection();
-            await this.linkViewForUser(slot.conversationState.id, command.path, childConversationId);
+            await this.linkViewForUser(slot.slotState.id, command.path, childConversationId);
           },
           command.viewGeneration,
         );
@@ -2551,7 +2551,7 @@ export class WsHandler {
     }
 
     if (command.type === 'subagent_close_view') {
-      const unlink = () => this.unlinkViewForUser(slot.conversationState.id, command.path);
+      const unlink = () => this.unlinkViewForUser(slot.slotState.id, command.path);
       const observer = this.viewObservers.get(slot);
       if (host && observer) {
         await host.closeView(observer, command.path, unlink);
@@ -2677,10 +2677,10 @@ export class WsHandler {
       (surfaceCommand.type === 'prompt' || surfaceCommand.type === 'steer' || surfaceCommand.type === 'follow_up' || surfaceCommand.type === 'submit_chat_message') &&
       !(surfaceCommand.type === 'submit_chat_message' && surfaceCommand.delivery === 'nextTurn') &&
       !/^[!/]/.test(surfaceCommand.message.trimStart()) &&
-      ('conversationState' in slot ? this.isAttachedTo(slot) : slot.isAttached(this))
+      ('slotState' in slot ? this.isAttachedTo(slot) : slot.isAttached(this))
     ) {
       route = await this.conversations.address(conversationId, this.user, surfaceCommand.message);
-      if (!('conversationState' in slot) && !slot.isAttached(this)) {
+      if (!('slotState' in slot) && !slot.isAttached(this)) {
         throw new Error('Open the conversation before sending commands');
       }
       if (route?.invitesGuest && 'images' in surfaceCommand && surfaceCommand.images?.length) {
@@ -2695,7 +2695,7 @@ export class WsHandler {
     }
     const address = { chatAuthor: route?.passive ? route.author : undefined, chatRequestId: route?.requestId };
     const result =
-      'conversationState' in slot
+      'slotState' in slot
         ? await this.dispatchNativeCommand(slot, delivery, address, promptWireBytes)
         : await dispatchExternalCommand(slot, delivery, this, this.user, this.externalRecapAccess(), address);
     if (route) {
@@ -2729,26 +2729,26 @@ export class WsHandler {
     };
     if (surfaceCommand.type === 'navigate_tree') {
       return runSlotLifecycle(slot, 'reset', async () => {
-        slot.conversationState.treeNavigationInProgress = true;
-        slot.conversationState.treeNavigationSummarizing = surfaceCommand.summarize === true;
+        slot.slotState.treeNavigationInProgress = true;
+        slot.slotState.treeNavigationSummarizing = surfaceCommand.summarize === true;
         try {
           const targetId = surface.history.actionTarget(surfaceCommand.targetId);
           const result = await surface.dispatch({ ...surfaceCommand, targetId }, caller);
-          slot.conversationState.treeNavigationInProgress = false;
-          slot.conversationState.treeNavigationSummarizing = false;
+          slot.slotState.treeNavigationInProgress = false;
+          slot.slotState.treeNavigationSummarizing = false;
           if (!isCancelledResult(result)) {
             await this.conversationManager.applyConversationReset(slot);
           }
           return result;
         } finally {
-          slot.conversationState.treeNavigationInProgress = false;
-          slot.conversationState.treeNavigationSummarizing = false;
+          slot.slotState.treeNavigationInProgress = false;
+          slot.slotState.treeNavigationSummarizing = false;
         }
       });
     }
     const result = await surface.dispatch(surfaceCommand, caller);
     if (['set_model', 'cycle_model', 'set_thinking_level', 'cycle_thinking_level', 'set_auto_compaction'].includes(surfaceCommand.type)) {
-      this.sendConversationSettingsToObservers(slot.conversationState.id, slot);
+      this.sendConversationSettingsToObservers(slot.slotState.id, slot);
     }
     return result;
   }
@@ -2910,7 +2910,7 @@ export class WsHandler {
           aborted: false,
           willRetry: false,
           meta,
-          cursor: slot.conversationState.eventBuffer.currentCursor,
+          cursor: slot.slotState.eventBuffer.currentCursor,
           timestamp: new Date().toISOString(),
         });
       }
@@ -3208,7 +3208,7 @@ export class WsHandler {
       // locally, so the detach broadcast excludes no one and the response
       // carries the new conversation pointer — otherwise the actor would display a
       // conversation it no longer receives until its next reconnect.
-      const oldId = slot.conversationState.id;
+      const oldId = slot.slotState.id;
       const open: OpenConversationCommand = {
         type: 'open_conversation',
         workspacePath: slot.workspacePath,
@@ -3242,7 +3242,7 @@ export class WsHandler {
       ws: this.ws,
       clientId: this.clientId,
       username: this.user,
-      cursor: slot.conversationState.eventBuffer.currentCursor,
+      cursor: slot.slotState.eventBuffer.currentCursor,
       onConversationReset: (s, outcome, isFirstObserver, shared) => this.handleConversationReset(s, outcome, isFirstObserver, shared),
     };
   }
@@ -3420,7 +3420,7 @@ export class WsHandler {
     }
     if (outcome.kind !== 'rekeyed') {
       const snapshot = shared && !slot.observers.get(this.clientId)?.windowed ? (shared.snapshot ??= slot.conversationSurface?.snapshot()) : undefined;
-      this.sendConversationBaseline(slot.conversationState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined, snapshot);
+      this.sendConversationBaseline(slot.slotState.id, slot, outcome.kind === 'compacted' ? 'compaction' : undefined, snapshot);
       this.sendSilentDownloadSnapshot(slot);
       return;
     }
@@ -4055,7 +4055,7 @@ export class WsHandler {
       delete observer.deliver;
       observer.cursor = Math.max(observer.cursor, result.cursor);
       this.sendSubagentSnapshot(slot);
-      this.sendEvent({ type: 'panel_update', conversationId, cards: getMergedPanelCards(slot.conversationState.panelState) });
+      this.sendEvent({ type: 'panel_update', conversationId, cards: getMergedPanelCards(slot.slotState.panelState) });
       this.replayRootUi(slot);
       return result.mode;
     } catch (error) {
@@ -4200,7 +4200,7 @@ export class WsHandler {
 
   /** Send the current download state without treating any item as newly offered. */
   private sendSilentDownloadSnapshot(slot: ManagedSlot): void {
-    this.sendEvent(makeDownloadSnapshot(slot.conversationState.id, slot.conversationState.downloads));
+    this.sendEvent(makeDownloadSnapshot(slot.slotState.id, slot.slotState.downloads));
   }
 
   private makeFullResyncEvent(pimoteConversationId: string, slot: ManagedSlot): FullResyncEvent {
@@ -4212,7 +4212,7 @@ export class WsHandler {
 
   /** Refresh the hierarchy and board directory even after an incremental replay. */
   private sendSubagentSnapshot(slot: ManagedSlot): void {
-    this.sendEvent({ type: 'subagent_snapshot', conversationId: slot.conversationState.id, ...(slot.subagentHost?.snapshot() ?? EMPTY_TOPOLOGY) });
+    this.sendEvent({ type: 'subagent_snapshot', conversationId: slot.slotState.id, ...(slot.subagentHost?.snapshot() ?? EMPTY_TOPOLOGY) });
     this.sendEvent(makeSubagentBoardsEvent(slot));
   }
 
@@ -4232,7 +4232,7 @@ export class WsHandler {
       sendFullResync(reason === undefined ? snapshot : { ...snapshot, reason }, (event) => this.sendEvent(event), this.projectSnapshot);
     }
     this.sendSubagentSnapshot(slot);
-    this.sendEvent({ type: 'panel_update', conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.conversationState.panelState) });
+    this.sendEvent({ type: 'panel_update', conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.slotState.panelState) });
   }
 
   /** Fan out settings and panel state without replacing each observer's
@@ -4242,7 +4242,7 @@ export class WsHandler {
     if (!slot.observers.has(this.clientId)) {
       this.sendEvent(makeConversationSettingsEvent(pimoteConversationId, slot.session));
     }
-    const panelUpdate = { type: 'panel_update' as const, conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.conversationState.panelState) };
+    const panelUpdate = { type: 'panel_update' as const, conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.slotState.panelState) };
     this.sendEvent(panelUpdate);
     sendSlotEvent(slot, panelUpdate, { exceptClientId: this.clientId });
   }
@@ -4304,7 +4304,7 @@ export class WsHandler {
     }
     const settings = makeConversationSettingsEvent(pimoteConversationId, slot.session);
     const commands = this.makeConversationCommandsEvent(pimoteConversationId, slot);
-    const panelUpdate = { type: 'panel_update' as const, conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.conversationState.panelState) };
+    const panelUpdate = { type: 'panel_update' as const, conversationId: pimoteConversationId, cards: getMergedPanelCards(slot.slotState.panelState) };
     sendSlotEvent(slot, settings, { exceptClientId: requester });
     sendSlotEvent(slot, commands);
     sendSlotEvent(slot, panelUpdate, { exceptClientId: requester });
@@ -4505,7 +4505,7 @@ export class WsHandler {
     const workspaceConversations = [...conversationManager.getAllConversations(), ...(conversationManager.agentActivity?.listLiveConversations() ?? [])].filter(
       (s) => s.workspacePath === workspacePath,
     );
-    const activity = summarizeWorkspaceActivity([...workspaceConversations.map(({ conversationState }) => conversationState), ...external]);
+    const activity = summarizeWorkspaceActivity([...workspaceConversations.map(({ slotState }) => slotState), ...external]);
 
     // Extract conversation metadata for sidebar display
     let conversationName: string | undefined;
@@ -4526,7 +4526,7 @@ export class WsHandler {
         ? { features: AGENT_CONVERSATION_FEATURES }
         : { harnessId: NATIVE_HARNESS_ID, harnessLabel: 'Pi', features: NATIVE_CONVERSATION_FEATURES }),
       workspacePath,
-      liveStatus: slot?.conversationState.status ?? agent?.conversationState.status ?? null,
+      liveStatus: slot?.slotState.status ?? agent?.slotState.status ?? null,
       connectedClientId: null,
       ...activity,
       conversationName,

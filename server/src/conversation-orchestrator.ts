@@ -105,7 +105,7 @@ function assertPiSlotIdle(slot: ManagedSlot, action: string): void {
     slot.conversationSurface?.hasUncommittedChat ||
     slot.session.isStreaming ||
     slot.session.isCompacting ||
-    slot.conversationState.treeNavigationInProgress ||
+    slot.slotState.treeNavigationInProgress ||
     slot.session.isBashRunning ||
     hasLivePiSubagents(slot)
   ) {

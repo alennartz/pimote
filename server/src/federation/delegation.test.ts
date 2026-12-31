@@ -128,7 +128,7 @@ it.each([true, false])(
     await expect(list.execute('list', {})).resolves.toMatchObject({ structuredContent: { managers: [{ name: 'Laptop', serverId: remote }] } });
     const result = await ask.execute('ask', { serverId: remote, message: 'Check disk usage.' });
     const recipient = laptop.conversations.getAllConversations()[0];
-    const remoteId = `${remote}~${recipient.conversationState.id}`;
+    const remoteId = `${remote}~${recipient.slotState.id}`;
     expect(result).toMatchObject({ structuredContent: { conversationId: remoteId, url: `/conversations/${remoteId}` } });
     const address = `${local}~${id}`;
     expect(laptop.requests).toEqual([expect.stringContaining(`(conversationId: ${address})`)]);

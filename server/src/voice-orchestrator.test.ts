@@ -47,7 +47,7 @@ function fakeBus(): EventBusController & { emitted: Array<{ type: string; payloa
 }
 
 function fakeSlot(id: string): ManagedSlot {
-  return { conversationState: { id } } as unknown as ManagedSlot;
+  return { slotState: { id } } as unknown as ManagedSlot;
 }
 
 function makeOrchestrator(options?: {

@@ -45,7 +45,7 @@ async function main() {
   // 1. orchestrator boot
   console.log('\n[mock] 1. orchestrator lifecycle');
   const bus = makeBus();
-  const slot = { conversationState: { id: 's-1' } };
+  const slot = { slotState: { id: 's-1' } };
 
   const displaceCalls = [];
 

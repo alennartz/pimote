@@ -901,8 +901,8 @@ describe('main — manager toolset port wiring', () => {
       { path: '/workspace/agents/ada', name: 'ada', nature: 'agent', agent: { name: 'Ada' } },
     ]);
     mocks.conversationManager.getAllConversations.mockReturnValue([
-      { conversationState: { id: 's1', status: 'idle', needsAttention: false }, workspacePath: '/workspace/alpha' },
-      { conversationState: { id: 's2', status: 'working', needsAttention: true }, workspacePath: '/workspace/alpha' },
+      { slotState: { id: 's1', status: 'idle', needsAttention: false }, workspacePath: '/workspace/alpha' },
+      { slotState: { id: 's2', status: 'working', needsAttention: true }, workspacePath: '/workspace/alpha' },
     ]);
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_find_workspaces').execute('call-1', {}, undefined, undefined, {});
@@ -1527,7 +1527,7 @@ describe('main — manager toolset port wiring', () => {
     const slot = {
       session: { sessionFile: '/conversations/s3.jsonl', sessionName: 'old', messages: [] },
       workspacePath: '/workspace/alpha',
-      conversationState: { status: 'idle', needsAttention: false },
+      slotState: { status: 'idle', needsAttention: false },
     };
     mocks.conversationManager.getConversation.mockReturnValueOnce(undefined).mockReturnValue(slot);
     const broadcast = vi.fn();
@@ -1690,7 +1690,7 @@ describe('main — manager toolset port wiring', () => {
     const slot = {
       session: { sessionFile: '/conversations/s4.jsonl', sessionName: 'live', messages: [] },
       workspacePath: '/workspace/alpha',
-      conversationState: { status: 'idle', needsAttention: false },
+      slotState: { status: 'idle', needsAttention: false },
     };
     mocks.conversationManager.getConversation.mockReturnValue(slot);
     mocks.conversationMetadataStore.isArchived.mockReturnValue(false);

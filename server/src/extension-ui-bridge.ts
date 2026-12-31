@@ -101,7 +101,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   function sendRequest(requestId: string, fields: ExtensionUiRequestFields): ExtensionUiRequestEvent {
     const event: ExtensionUiRequestEvent = {
       type: 'extension_ui_request',
-      conversationId: slot.conversationState.id,
+      conversationId: slot.slotState.id,
       requestId,
       ...fields,
     };

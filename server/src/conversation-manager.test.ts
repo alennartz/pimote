@@ -15,7 +15,7 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionRuntime, EventBusController, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import {
-  createConversationState,
+  createSlotState,
   createSettingsWatchExtension,
   makeDownloadSnapshot,
   PimoteConversationManager,
@@ -65,7 +65,7 @@ function conversationsMap(manager: PimoteConversationManager): Map<string, Manag
  * Insert a fake ManagedSlot directly into the manager's internal conversations Map.
  */
 function injectConversation(manager: PimoteConversationManager, slot: ManagedSlot): void {
-  conversationsMap(manager).set(slot.conversationState.id, slot);
+  conversationsMap(manager).set(slot.slotState.id, slot);
 }
 
 let fakeSlotSequence = 0;
@@ -125,7 +125,7 @@ function createFakeSlot(
   const id = overrides.id ?? 'test-conversation-' + String(++fakeSlotSequence);
   const mockSession = createAgentSessionMock({ sessionId: id, ...overrides.session });
 
-  const conversationState: SlotState = {
+  const slotState: SlotState = {
     id,
     eventBuffer: new EventBuffer(100),
     status: overrides.status ?? 'idle',
@@ -150,7 +150,7 @@ function createFakeSlot(
     workspacePath: overrides.workspacePath ?? '/home/user/project',
     eventBusRef: { current: null },
     observers: overrides.observers ?? new Map(),
-    conversationState,
+    slotState,
     get session() {
       return this.runtime.session;
     },
@@ -165,8 +165,7 @@ describe('conversation replay after buffer recreation', () => {
     try {
       const session = createAgentSessionMock({ sessionId: 'recreated-session' });
       const eventBus: EventBusController = { on: () => () => {}, emit: () => {}, clear: () => {} };
-      const createState = () =>
-        createConversationState(session, eventBus, createTestConfig(), { sendEvent: () => {}, notify: async () => {} }, { slot: null }, '/home/user/project');
+      const createState = () => createSlotState(session, eventBus, createTestConfig(), { sendEvent: () => {}, notify: async () => {} }, { slot: null }, '/home/user/project');
       const publish = (state: SlotState) => state.eventBuffer.onEvent({ type: 'agent_start' }, session.sessionId, () => {});
 
       const first = createState();
@@ -215,7 +214,7 @@ describe('conversation settings fan-out', () => {
     });
     const sendEvent = vi.fn();
     const slotRef = { slot: createFakeSlot({ id: 'settings-test' }) };
-    const state = createConversationState(session, eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, slotRef, '/home/user/project');
+    const state = createSlotState(session, eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, slotRef, '/home/user/project');
     slotRef.slot.conversationSurface = createConversationSurface({
       conversationId: session.sessionId,
       session,
@@ -303,7 +302,7 @@ describe('conversation panel EventBus boundary', () => {
   it('does not schedule a timer for malformed bus data, then processes a valid update', () => {
     const eventBus = createPanelEventBus();
     const sendEvent = vi.fn();
-    const state = createConversationState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
+    const state = createSlotState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
     eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [null] });
     expect(state.panelThrottleTimer).toBeNull();
@@ -324,7 +323,7 @@ describe('conversation panel EventBus boundary', () => {
   it('keeps a pending valid timer when a malformed update arrives', () => {
     const eventBus = createPanelEventBus();
     const sendEvent = vi.fn();
-    const state = createConversationState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
+    const state = createSlotState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
     eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [{ id: 'valid', header: { title: 'Valid' } }] });
     const pendingTimer = state.panelThrottleTimer;
@@ -351,7 +350,7 @@ describe('conversation panel EventBus boundary', () => {
       .mockImplementation(() => {});
     const errorLog = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
-      const state = createConversationState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
+      const state = createSlotState(createPanelSession(), eventBus, createTestConfig(), { sendEvent, notify: vi.fn(async () => {}) }, { slot: null }, '/home/user/project');
 
       eventBus.emit('pimote:panels', { type: 'cards', namespace: 'agents', cards: [{ id: 'first', header: { title: 'First' } }] });
       vi.advanceTimersByTime(200);
@@ -391,7 +390,7 @@ describe('conversation lifecycle idle boundary', () => {
     const sendEvent = vi.fn();
     const slotRef = { slot: null as ManagedSlot | null };
 
-    const state = createConversationState(
+    const state = createSlotState(
       session,
       eventBus,
       createTestConfig(),
@@ -442,7 +441,7 @@ describe('conversation lifecycle idle boundary', () => {
     const manager = await PimoteConversationManager.create(createTestConfig(), Object.assign(createMockPushService(), { invalidateIdle }));
     const slot = createFakeSlot({ id: 'running', session: { isStreaming: true, sessionManager: { getCwd: () => '/project' } } });
     slot.eventBusRef.current = { on: () => () => {}, emit: () => {}, clear: () => {} };
-    manager.rebuildConversationState(slot);
+    manager.rebuildSlotState(slot);
     expect(invalidateIdle).toHaveBeenCalledExactlyOnceWith('running');
     await manager.dispose();
   });
@@ -466,7 +465,7 @@ describe('conversation lifecycle idle boundary', () => {
     const onConversationIdle = vi.fn();
     const slotRef = { slot: null as ManagedSlot | null };
 
-    const state = createConversationState(
+    const state = createSlotState(
       session,
       eventBus,
       createTestConfig(),
@@ -505,7 +504,7 @@ describe('conversation lifecycle idle boundary', () => {
     } as any;
     const onStatusChange = vi.fn();
 
-    createConversationState(
+    createSlotState(
       session,
       { on: vi.fn(() => vi.fn()) } as any,
       createTestConfig(),
@@ -536,7 +535,7 @@ describe('conversation lifecycle idle boundary', () => {
       }),
     } as any;
     const onConversationIdle = vi.fn();
-    const state = createConversationState(
+    const state = createSlotState(
       session,
       { on: vi.fn(() => vi.fn()) } as any,
       createTestConfig(),
@@ -654,10 +653,10 @@ describe('PimoteConversationManager — idle reaper', () => {
       slot.observers.set('client', {} as ConversationObserver);
     }
     if (change === 'working') {
-      slot.conversationState.idleSince = null;
+      slot.slotState.idleSince = null;
     }
     if (change === 'navigation') {
-      slot.conversationState.treeNavigationInProgress = true;
+      slot.slotState.treeNavigationInProgress = true;
     }
     if (change === 'bash') {
       Object.assign(slot.session, { isBashRunning: true });
@@ -669,7 +668,7 @@ describe('PimoteConversationManager — idle reaper', () => {
       slot.conversationSurface = { hasUncommittedChat: true } as ConversationSurface;
     }
     if (change === 'fresh') {
-      slot.conversationState.idleSince = Date.now();
+      slot.slotState.idleSince = Date.now();
     }
     if (change === 'call') {
       activeCall = true;
@@ -910,7 +909,7 @@ describe('PimoteConversationManager — idle reaper', () => {
     await vi.advanceTimersByTimeAsync(60_000);
     expect(closeConversationSpy).not.toHaveBeenCalled();
 
-    navigatingSlot.conversationState.treeNavigationInProgress = false;
+    navigatingSlot.slotState.treeNavigationInProgress = false;
     await vi.advanceTimersByTimeAsync(60_000);
 
     expect(closeConversationSpy).toHaveBeenCalledWith('navigating-2');
@@ -1206,14 +1205,14 @@ describe('PimoteConversationManager — download delivery seam', () => {
   it('starts rebuilt slot state without registrations from the prior session identity', async () => {
     const manager = await PimoteConversationManager.create(createTestConfig(), createMockPushService());
     const slot = createFakeSlot({ id: 'old-session' });
-    slot.conversationState.downloads = [offered];
+    slot.slotState.downloads = [offered];
     slot.eventBusRef.current = { on: vi.fn(() => () => {}), emit: vi.fn() } as any;
     (slot.runtime.session as any).sessionManager = { getCwd: () => '/home/user/replaced-project' };
 
-    manager.rebuildConversationState(slot);
+    manager.rebuildSlotState(slot);
 
-    expect(slot.conversationState.id).toBe('old-session');
-    expect(slot.conversationState.downloads).toEqual([]);
+    expect(slot.slotState.id).toBe('old-session');
+    expect(slot.slotState.downloads).toEqual([]);
   });
 });
 
@@ -1268,10 +1267,10 @@ describe('PimoteConversationManager — closeIdleConversationsAt', () => {
       slot.observers.set('client', {} as ConversationObserver);
     }
     if (busy === 'working') {
-      slot.conversationState.idleSince = null;
+      slot.slotState.idleSince = null;
     }
     if (busy === 'navigation') {
-      slot.conversationState.treeNavigationInProgress = true;
+      slot.slotState.treeNavigationInProgress = true;
     }
     if (busy === 'bash') {
       Object.assign(slot.session, { isBashRunning: true });

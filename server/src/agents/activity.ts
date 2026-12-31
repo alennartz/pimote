@@ -10,7 +10,7 @@ type ActivitySource = Pick<AgentChat, 'folder' | 'id' | 'isStreaming' | 'subscri
 interface LiveAgent<Chat extends ActivitySource> {
   workspacePath: string;
   chat: Chat;
-  conversationState: WorkspaceLiveConversation & { id: string };
+  slotState: WorkspaceLiveConversation & { id: string };
   messageCount: number;
   observers: number;
   touched: number;
@@ -48,7 +48,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
 
   idle(chat: Chat, timeout: number): boolean {
     const entry = this.live.get(chat.id);
-    return !!entry && entry.chat === chat && !entry.observers && !chat.isStreaming && entry.conversationState.status === 'idle' && Date.now() - entry.touched > timeout;
+    return !!entry && entry.chat === chat && !entry.observers && !chat.isStreaming && entry.slotState.status === 'idle' && Date.now() - entry.touched > timeout;
   }
 
   track(chat: Chat, messageCount: number): void {
@@ -66,7 +66,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       messageCount: Math.max(messageCount, this.facts?.agentSummary(id)?.messageCount ?? 0),
       observers: 0,
       touched: Date.now(),
-      conversationState: { id, status: chat.isStreaming ? 'working' : 'idle', needsAttention: false },
+      slotState: { id, status: chat.isStreaming ? 'working' : 'idle', needsAttention: false },
       unsubscribe: () => {
         unsubscribe();
         offClose();
@@ -77,7 +77,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       if (this.live.get(id) !== entry) {
         return;
       }
-      const state = entry.conversationState;
+      const state = entry.slotState;
       entry.touched = Date.now();
       if (event.type === 'message_end') {
         entry.messageCount++;
@@ -106,14 +106,14 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
     }
     this.live.delete(id);
     entry.unsubscribe();
-    entry.conversationState.status = 'idle';
+    entry.slotState.status = 'idle';
     this.publish(entry);
   }
 
-  private publish({ conversationState, workspacePath, messageCount }: LiveAgent<Chat>) {
-    const phase = conversationState.status === 'working' ? 'working' : messageCount ? 'waiting' : 'draft';
-    this.facts?.recordAgent(conversationState.id, workspacePath, phase, messageCount);
-    this.changed?.(conversationState.id, workspacePath);
+  private publish({ slotState, workspacePath, messageCount }: LiveAgent<Chat>) {
+    const phase = slotState.status === 'working' ? 'working' : messageCount ? 'waiting' : 'draft';
+    this.facts?.recordAgent(slotState.id, workspacePath, phase, messageCount);
+    this.changed?.(slotState.id, workspacePath);
   }
 
   /** Listing a workspace must not start the Agent or claim its runtime. */
@@ -131,7 +131,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       created: new Date(saved?.created ?? modified).toISOString(),
       modified: new Date(modified).toISOString(),
       messageCount: entry?.messageCount ?? saved?.messageCount ?? 0,
-      liveStatus: entry?.conversationState.status ?? null,
+      liveStatus: entry?.slotState.status ?? null,
       openUsers,
     };
   }

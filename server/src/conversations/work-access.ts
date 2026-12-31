@@ -25,7 +25,7 @@ export interface ExternalConversations {
 }
 
 function questions(slot: ManagedSlot, username: string) {
-  return [...slot.conversationState.pendingUiResponses].flatMap(([requestId, { event, question }]) => {
+  return [...slot.slotState.pendingUiResponses].flatMap(([requestId, { event, question }]) => {
     if (!question || event.type !== 'extension_ui_request' || event.method !== 'select' || typeof event.title !== 'string' || !Array.isArray(event.options)) {
       return [];
     }
@@ -52,7 +52,7 @@ export class ConversationWorkAccess {
       return;
     }
     const reply =
-      !slot?.conversationState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
+      !slot?.slotState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
         ? summary
           ? external?.settledReply
             ? external.settledReply(id)
@@ -97,7 +97,7 @@ export class ConversationWorkAccess {
       }
       return { outcome: 'answered' };
     }
-    const pending = slot.conversationState.pendingUiResponses.get(requestId);
+    const pending = slot.slotState.pendingUiResponses.get(requestId);
     if (
       slot.workspacePath !== workspacePath ||
       !this.conversations.messageRecipient(id) ||
@@ -109,7 +109,7 @@ export class ConversationWorkAccess {
     }
     const anchor = slot.session.sessionManager.getLeafId();
     const accepted = pending.question.respond({ type: 'extension_ui_response', conversationId: id, requestId, vote }, username);
-    const voting = slot.conversationState.pendingUiResponses.has(requestId);
+    const voting = slot.slotState.pendingUiResponses.has(requestId);
     if (!accepted && !voting) {
       throw new Error('This question is no longer pending.');
     }

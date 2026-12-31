@@ -131,7 +131,7 @@ export class Conversations {
   }
 
   async prepareCoding(slot: ManagedSlot) {
-    const directory = await this.codingDirectory(slot.conversationState.id);
+    const directory = await this.codingDirectory(slot.slotState.id);
     if (directory) {
       slot.conversationSurface?.setConversationDirectory(directory);
     }

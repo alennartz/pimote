@@ -64,7 +64,7 @@ function onMessages(socket: WebSocket) {
 it('keeps both harnesses in the workspace count across sidebar updates and clears viewed attention', async () => {
   const workspacePath = await mkdtemp(join(await realpath(tmpdir()), 'pimote-mixed-sidebar-'));
   const workspace = { path: workspacePath, name: 'Test', nature: 'code', tags: [], missing: false, activeConversationCount: 0 };
-  const native = { workspacePath, conversationState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [], sessionManager: { getEntries: () => [] } } };
+  const native = { workspacePath, slotState: { id: 'native', status: 'idle', needsAttention: false }, session: { messages: [], sessionManager: { getEntries: () => [] } } };
   const manager = {
     getAllConversations: () => [native],
     getConversation: (id: string) => (id === 'native' ? native : undefined),

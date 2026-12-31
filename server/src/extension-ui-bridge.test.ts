@@ -35,7 +35,7 @@ function createMockSlot(): MockSlotFixture {
     workspacePath: '/test',
     eventBusRef: { current: null },
     observers: new Map([[observer.clientId, observer]]),
-    conversationState: {
+    slotState: {
       id: 'test-session',
       eventBuffer: {} as any,
       status: 'idle' as const,
@@ -62,9 +62,9 @@ function createMockSlot(): MockSlotFixture {
 
 /** Resolve a pending UI response by requestId. */
 function resolveUi(slot: ManagedSlot, requestId: string, value: unknown): void {
-  const pending = slot.conversationState.pendingUiResponses.get(requestId);
+  const pending = slot.slotState.pendingUiResponses.get(requestId);
   if (pending) {
-    slot.conversationState.pendingUiResponses.delete(requestId);
+    slot.slotState.pendingUiResponses.delete(requestId);
     pending.resolve(value);
   }
 }
@@ -105,8 +105,8 @@ describe('createExtensionUIBridge', () => {
       }
       const dispatch: Array<Array<string>> = [];
       const outstanding: Array<number> = [];
-      slot.conversationState.rotationDispatch = (users) => dispatch.push([...users].sort());
-      slot.conversationState.rotationInputChanged = () => outstanding.push(slot.conversationState.pendingUiResponses.size);
+      slot.slotState.rotationDispatch = (users) => dispatch.push([...users].sort());
+      slot.slotState.rotationInputChanged = () => outstanding.push(slot.slotState.pendingUiResponses.size);
       const reply = (username: string, data: Partial<ExtensionUiResponseCommand>) => {
         const request = sent.findLast((event) => event.type === 'extension_ui_request')!;
         respondToSlotUi(slot, { type: 'extension_ui_response', requestId: request.requestId, ...data }, username, username);
@@ -188,7 +188,7 @@ describe('createExtensionUIBridge', () => {
       expect(event.requestId.length).toBeGreaterThan(0);
 
       // Pending promise should exist
-      expect(slot.conversationState.pendingUiResponses.has(event.requestId)).toBe(true);
+      expect(slot.slotState.pendingUiResponses.has(event.requestId)).toBe(true);
 
       // Resolve it
       resolveUi(slot, event.requestId, 'option-b');
@@ -603,13 +603,13 @@ describe('createExtensionUIBridge', () => {
 
       // Event not sent (connection is null), but pending promise exists for replay
       expect(sent).toHaveLength(0);
-      expect(slot.conversationState.pendingUiResponses.size).toBe(1);
+      expect(slot.slotState.pendingUiResponses.size).toBe(1);
 
       // Resolve it (simulating reconnect + replay + user response)
-      const [requestId] = [...slot.conversationState.pendingUiResponses.keys()];
-      const pending = slot.conversationState.pendingUiResponses.get(requestId)!;
+      const [requestId] = [...slot.slotState.pendingUiResponses.keys()];
+      const pending = slot.slotState.pendingUiResponses.get(requestId)!;
       pending.resolve('a');
-      slot.conversationState.pendingUiResponses.delete(requestId);
+      slot.slotState.pendingUiResponses.delete(requestId);
 
       expect(await promise).toBe('a');
     });
@@ -620,7 +620,7 @@ describe('createExtensionUIBridge', () => {
 
       void ui.select('Pick one', ['a', 'b']);
 
-      const [, entry] = [...slot.conversationState.pendingUiResponses.entries()][0];
+      const [, entry] = [...slot.slotState.pendingUiResponses.entries()][0];
       expect(entry.event).toBeDefined();
       expect((entry.event as any).method).toBe('select');
       expect((entry.event as any).title).toBe('Pick one');

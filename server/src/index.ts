@@ -227,11 +227,11 @@ export async function main(options: StartOptions = {}) {
   };
   const liveConversations = () => [
     ...[...conversationManager.getAllConversations(), ...conversationManager.agentActivity.listLiveConversations()].map((slot) => ({
-      conversationId: slot.conversationState.id,
+      conversationId: slot.slotState.id,
       workspacePath: slot.workspacePath,
       name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
-      status: slot.conversationState.status,
-      needsAttention: slot.conversationState.needsAttention,
+      status: slot.slotState.status,
+      needsAttention: slot.slotState.needsAttention,
     })),
     ...(managerExternal.current?.getAllConversations() ?? []),
   ];
@@ -420,7 +420,7 @@ export async function main(options: StartOptions = {}) {
     },
     changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
-    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.conversationState.id) ?? false,
+    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.isCallActive(slot.slotState.id) ?? false,
   });
 
   conversationManagerRef.current = conversationManager;
@@ -580,7 +580,7 @@ export async function main(options: StartOptions = {}) {
   });
   conversationManager.guestBusy = (id) => conversations.busy(id);
   conversationManager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
-  conversationManager.onCodingReply = (slot, message, id) => conversations.reply(slot.conversationState.id, message, id);
+  conversationManager.onCodingReply = (slot, message, id) => conversations.reply(slot.slotState.id, message, id);
   delivery.conversations = conversations;
   const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, conversationManager, conversationRecords, () => managerExternal.current);
   userProfiles.onOpenConversationsChange = () => subscriptions.refresh();

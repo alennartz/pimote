@@ -162,7 +162,7 @@ export class RotationCleanup {
         };
         try {
           if (action.scope === 'task') {
-            if (!task || !retire || this.deps.manager.getAllConversations().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.conversationState.id))) {
+            if (!task || !retire || this.deps.manager.getAllConversations().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.slotState.id))) {
               throw stale();
             }
             await retire(
@@ -284,7 +284,7 @@ export class RotationCleanup {
     // Even untouched task conversations have a durable header. A live slot absent
     // from the listing means membership could not be proved, not an empty task.
     for (const slot of manager.getAllConversations()) {
-      if (slot.workspacePath === task.path && !files.has(slot.conversationState.id)) {
+      if (slot.workspacePath === task.path && !files.has(slot.slotState.id)) {
         throw stale();
       }
     }
