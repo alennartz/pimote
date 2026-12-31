@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contentText } from '@earendil-works/pi-ai';
-import type { ClassifierModel, ClassifierResult } from '@earendil-works/pi-ai';
+import type { ClassifierModel, ClassifierResult, Message } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage as reply, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux';
@@ -21,6 +21,14 @@ const question = `Where are the spare camera batteries for the ${topic}?`;
 const soul = 'You are the field archivist for the Raven survey.';
 const inherited = 'Always answer in rhyming couplets.';
 const vector = (input: string) => (input.includes(topic) ? [1, 0, 0] : [0, 1, 0]);
+
+function memoryChunks(messages: Array<Message>, callId: string, key: 'unprocessed' | 'chunks'): Array<{ id: string; content: string }> {
+  const result = messages.find((m) => m.role === 'toolResult' && m.toolCallId === callId);
+  if (result?.role !== 'toolResult' || result.isError) {
+    return [];
+  }
+  return JSON.parse(contentText(result.content))[key];
+}
 
 function provider() {
   const faux = fauxProvider({ provider: 'fixture', models: [{ id: 'chat', contextWindow: 8192, maxTokens: 400 }] });
@@ -166,6 +174,7 @@ it('recalls an evicted source through Second Brain after reconnecting to a resta
   const recent = 'Your new packing form is ready.';
   const first = await start(directory, folder);
   let id: string;
+  let sourceId = '';
   try {
     id = await first.open();
     let working = '';
@@ -176,16 +185,20 @@ it('recalls an evicted source through Second Brain after reconnecting to a resta
     expect(working).toContain(soul);
     expect(working).not.toContain(inherited);
     expect(working).toContain(fact);
-    let searchable = false;
+    let searchId: string | undefined;
     let searches = 0;
     await first.submit(id, 'Check whether the field note is on file.', ({ messages }) => {
-      searchable = messages.some((m) => m.role === 'toolResult' && contentText(m.content).includes(topic));
-      if (searchable || ++searches > 10) {
+      if (searchId) {
+        sourceId = memoryChunks(messages, searchId, 'unprocessed').find((chunk) => chunk.content.includes(topic))?.id ?? '';
+      }
+      if (sourceId || ++searches > 10) {
         return reply('Checked.');
       }
-      return reply(fauxToolCall('search_brain', { query: topic }), { stopReason: 'toolUse' });
+      const call = fauxToolCall('memory_search', { query: topic });
+      searchId = call.id;
+      return reply(call, { stopReason: 'toolUse' });
     });
-    expect(searchable).toBe(true);
+    expect(sourceId, 'The original note should be searchable before shutdown').toBeTruthy();
     await first.submit(id, pressure, ({ messages }) => {
       working = messages.map((m) => contentText(m.content)).join('\n');
       return reply(recent);
@@ -206,24 +219,19 @@ it('recalls an evicted source through Second Brain after reconnecting to a resta
     let rounds = 0;
     await next.submit(id, question, ({ messages }) => {
       if (readId) {
-        const result = messages.find((m) => m.role === 'toolResult' && m.toolCallId === readId);
-        evidence = result ? contentText(result.content) : '';
+        evidence = memoryChunks(messages, readId, 'chunks').find((chunk) => chunk.id === sourceId)?.content ?? '';
         return reply(evidence.includes(fact) ? locker : 'Not found.');
       }
       beforeRead += messages.map((m) => contentText(m.content)).join('\n');
-      const pointer = messages
-        .filter((m) => m.role === 'user')
-        .map((m) => contentText(m.content))
-        .find((text) => text.includes(topic) && text.includes('intake_chunk:'));
-      const source = pointer?.match(/intake_chunk:⟨?[\w-]+⟩?/)?.[0];
-      if (!source) {
+      const pointer = messages.some((m) => m.role === 'user' && contentText(m.content).includes(sourceId));
+      if (!pointer) {
         // Passive recall can arrive after the first model request; tool rounds provide another boundary.
         if (++rounds > 10) {
           return reply('No memory pointer arrived.');
         }
-        return reply(fauxToolCall('read_brain', { id: 'article:unrelated' }), { stopReason: 'toolUse' });
+        return reply(fauxToolCall('memory_get_node', { id: 'article:unrelated' }), { stopReason: 'toolUse' });
       }
-      const call = fauxToolCall('read_brain', { id: source });
+      const call = fauxToolCall('memory_get_evidence', { ids: [sourceId] });
       readId = call.id;
       return reply(call, { stopReason: 'toolUse' });
     });
