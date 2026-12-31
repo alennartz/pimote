@@ -4,25 +4,25 @@ import { mount, tick, unmount } from 'svelte';
 import type { ComponentProps } from 'svelte';
 import type { PimoteAgentMessage, PimoteResponse } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import MessageList from './MessageList.svelte';
 
 const workspacePath = '/workspace/project';
 const question: PimoteAgentMessage = { role: 'user', entryId: 'question', content: [{ type: 'text', text: 'Saved prompt' }] };
 const earlier: PimoteAgentMessage = { role: 'assistant', entryId: 'earlier', content: [{ type: 'text', text: 'Earlier answer' }] };
 const answer: PimoteAgentMessage = { role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Final answer' }] };
-const forked = { id: 'fork', success: true, data: { sessionId: 'forked', workspacePath } };
-const opened = { id: 'open', success: true, data: { sessionId: 'forked', workspacePath } };
+const forked = { id: 'fork', success: true, data: { conversationId: 'forked', workspacePath } };
+const opened = { id: 'open', success: true, data: { conversationId: 'forked', workspacePath } };
 const forkSelector = 'button[aria-label="Fork from this message"]';
 
 function setup(messages = [question, earlier, answer]) {
-  sessionRegistry.addSession('source', workspacePath, 'project', { features: ['forkConversation'] });
-  sessionRegistry.switchTo('source');
-  const session = sessionRegistry.sessions.source;
-  session.messages = messages;
-  session.messageKeys = sessionRegistry.generateMessageKeys(messages.length);
-  session.draftText = 'Keep this draft';
-  return session;
+  conversationRegistry.addConversation('source', workspacePath, 'project', { features: ['forkConversation'] });
+  conversationRegistry.switchTo('source');
+  const conversation = conversationRegistry.conversations.source;
+  conversation.messages = messages;
+  conversation.messageKeys = conversationRegistry.generateMessageKeys(messages.length);
+  conversation.draftText = 'Keep this draft';
+  return conversation;
 }
 
 let component: ReturnType<typeof mount> | undefined;
@@ -45,10 +45,10 @@ function mockCommands(fork: Promise<PimoteResponse> = Promise.resolve(forked), o
     if (command.type === 'fork_conversation') {
       return fork;
     }
-    if (command.type === 'open_session') {
+    if (command.type === 'open_conversation') {
       return open;
     }
-    if (command.type === 'view_session' || command.type === 'fork') {
+    if (command.type === 'view_conversation' || command.type === 'fork') {
       return { id: 'ack', success: true };
     }
     throw new Error(`Unexpected command: ${command.type}`);
@@ -61,17 +61,17 @@ afterEach(async () => {
   }
   component = undefined;
   vi.restoreAllMocks();
-  sessionRegistry.clearSubagentRoot('source');
-  sessionRegistry.sessions = {};
-  sessionRegistry.sessionOrder = [];
-  sessionRegistry.viewedSessionId = null;
-  sessionRegistry.selectedSessionId = null;
-  sessionRegistry.openError = null;
-  connection.removeSubscribedSession('forked');
+  conversationRegistry.clearSubagentRoot('source');
+  conversationRegistry.conversations = {};
+  conversationRegistry.conversationOrder = [];
+  conversationRegistry.viewedConversationId = null;
+  conversationRegistry.selectedConversationId = null;
+  conversationRegistry.openError = null;
+  connection.removeSubscribedConversation('forked');
 });
 
 describe('whole-conversation fork from the message menu', () => {
-  it('offers the action only on the final assistant and attaches a separate session', async () => {
+  it('offers the action only on the final assistant and attaches a separate conversation', async () => {
     setup();
     const send = mockCommands();
     const buttons = await openMenus(render());
@@ -79,12 +79,12 @@ describe('whole-conversation fork from the message menu', () => {
     expect(buttons[0].closest('[data-message-key]')?.textContent).toContain('Final answer');
     buttons[0].click();
 
-    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('forked'));
-    expect(send).toHaveBeenCalledWith({ type: 'fork_conversation', sessionId: 'source', entryId: 'answer' });
-    expect(send).toHaveBeenCalledWith({ type: 'open_session', sessionId: 'forked', workspacePath });
-    expect(sessionRegistry.activeSessions.map((session) => session.sessionId)).toEqual(['source', 'forked']);
-    expect(sessionRegistry.sessions.source.draftText).toBe('Keep this draft');
-    expect(sessionRegistry.sessions.forked.draftText).toBe('');
+    await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('forked'));
+    expect(send).toHaveBeenCalledWith({ type: 'fork_conversation', conversationId: 'source', entryId: 'answer' });
+    expect(send).toHaveBeenCalledWith({ type: 'open_conversation', conversationId: 'forked', workspacePath });
+    expect(conversationRegistry.activeConversations.map((conversation) => conversation.conversationId)).toEqual(['source', 'forked']);
+    expect(conversationRegistry.conversations.source.draftText).toBe('Keep this draft');
+    expect(conversationRegistry.conversations.forked.draftText).toBe('');
   });
 
   it('offers the action on earlier assistant messages marked canFork', async () => {
@@ -95,8 +95,8 @@ describe('whole-conversation fork from the message menu', () => {
     expect(buttons[0].closest('[data-message-key]')?.textContent).toContain('Earlier answer');
     buttons[0].click();
 
-    await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('forked'));
-    expect(send).toHaveBeenCalledWith({ type: 'fork_conversation', sessionId: 'source', entryId: 'earlier' });
+    await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('forked'));
+    expect(send).toHaveBeenCalledWith({ type: 'fork_conversation', conversationId: 'source', entryId: 'earlier' });
   });
 
   it.each([
@@ -112,28 +112,28 @@ describe('whole-conversation fork from the message menu', () => {
   });
 
   it('withholds the action during an active turn', async () => {
-    const session = setup();
-    session.isStreaming = true;
+    const conversation = setup();
+    conversation.isStreaming = true;
     expect(await openMenus(render())).toHaveLength(0);
   });
 
   it.each(['readonly', 'detached'] as const)('withholds the action on a %s transcript', async (surface) => {
-    const session = setup();
-    const target = render(surface === 'readonly' ? { readOnly: true } : { source: session });
+    const conversation = setup();
+    const target = render(surface === 'readonly' ? { readOnly: true } : { source: conversation });
     expect(await openMenus(target)).toHaveLength(0);
   });
 
   it('withholds the action on a child transcript even if the child advertises it', async () => {
     setup();
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_view_snapshot',
-      sessionId: 'source',
-      childSessionId: 'child',
+      conversationId: 'source',
+      childConversationId: 'child',
       path: ['worker'],
       incarnation: 'worker-1',
       viewCursor: 0,
       state: {
-        sessionId: 'child',
+        conversationId: 'child',
         features: ['forkConversation'],
         sessionFile: undefined,
         model: null,
@@ -146,7 +146,7 @@ describe('whole-conversation fork from the message menu', () => {
       },
       messages: [answer],
     });
-    sessionRegistry.selectSubagentView('source', ['worker']);
+    conversationRegistry.selectSubagentView('source', ['worker']);
     const target = render();
     expect(await openMenus(target)).toHaveLength(0);
     expect(target.textContent).toContain('Final answer');
@@ -160,41 +160,41 @@ describe('whole-conversation fork from the message menu', () => {
     buttons.find((button) => button.closest('[data-message-key]')?.textContent?.includes('Final answer'))!.click();
     await tick();
     document.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!.click();
-    expect(send).toHaveBeenCalledWith({ type: 'fork', sessionId: 'source', entryId: 'answer', workspacePath });
+    expect(send).toHaveBeenCalledWith({ type: 'fork', conversationId: 'source', entryId: 'answer', workspacePath });
   });
 
   it('does not follow the fork if the user leaves and returns before confirmation', async () => {
     setup();
-    sessionRegistry.addSession('other', workspacePath, 'project');
+    conversationRegistry.addConversation('other', workspacePath, 'project');
     const request = Promise.withResolvers<PimoteResponse>();
     const send = mockCommands(request.promise);
     const target = render();
     const [button] = await openMenus(target);
     button.click();
-    sessionRegistry.switchTo('other');
+    conversationRegistry.switchTo('other');
     await tick();
-    sessionRegistry.switchTo('source');
+    conversationRegistry.switchTo('source');
     await tick();
     expect(await openMenus(target)).toHaveLength(0);
 
     request.resolve(forked);
     await vi.waitFor(() => expect(target.querySelector(forkSelector)).not.toBeNull());
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
-    expect(sessionRegistry.viewedSessionId).toBe('source');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
+    expect(conversationRegistry.viewedConversationId).toBe('source');
   });
 
   it('does not switch views if the user leaves while the fork is attaching', async () => {
     setup();
-    sessionRegistry.addSession('other', workspacePath, 'project');
+    conversationRegistry.addConversation('other', workspacePath, 'project');
     const request = Promise.withResolvers<PimoteResponse>();
     const send = mockCommands(Promise.resolve(forked), request.promise);
     const [button] = await openMenus(render());
     button.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', sessionId: 'forked', workspacePath }));
-    sessionRegistry.switchTo('other');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', conversationId: 'forked', workspacePath }));
+    conversationRegistry.switchTo('other');
     request.resolve({ ...opened, data: { ...opened.data, workspacePath: '/workspace/canonical-project' } });
-    await vi.waitFor(() => expect(sessionRegistry.sessions.forked?.workspacePath).toBe('/workspace/canonical-project'));
-    expect(sessionRegistry.viewedSessionId).toBe('other');
+    await vi.waitFor(() => expect(conversationRegistry.conversations.forked?.workspacePath).toBe('/workspace/canonical-project'));
+    expect(conversationRegistry.viewedConversationId).toBe('other');
   });
 
   it('reports a server rejection and keeps the original conversation open', async () => {
@@ -202,9 +202,9 @@ describe('whole-conversation fork from the message menu', () => {
     const send = mockCommands(Promise.resolve({ id: 'fork', success: false, error: 'The conversation has moved on.' }));
     const [button] = await openMenus(render());
     button.click();
-    await vi.waitFor(() => expect(sessionRegistry.openError).toContain('The conversation has moved on.'));
-    expect(sessionRegistry.viewedSessionId).toBe('source');
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    await vi.waitFor(() => expect(conversationRegistry.openError).toContain('The conversation has moved on.'));
+    expect(conversationRegistry.viewedConversationId).toBe('source');
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
   it('reports lost confirmation and sends no second fork request', async () => {
@@ -214,8 +214,8 @@ describe('whole-conversation fork from the message menu', () => {
     const [button] = await openMenus(render());
     button.click();
     request.reject(new Error('Disconnected'));
-    await vi.waitFor(() => expect(sessionRegistry.openError).toContain('Could not confirm'));
-    expect(sessionRegistry.viewedSessionId).toBe('source');
+    await vi.waitFor(() => expect(conversationRegistry.openError).toContain('Could not confirm'));
+    expect(conversationRegistry.viewedConversationId).toBe('source');
     expect(send).toHaveBeenCalledTimes(1);
   });
 });

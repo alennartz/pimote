@@ -9,9 +9,9 @@
 //
 // Workspace-UX flows under test: repository, hub, and Agent creation,
 // hub member add/remove ("Manage members…"), the guarded
-// legacy worktree-hub disband (dirty, observed-session, and
+// legacy worktree-hub disband (dirty, observed-conversation, and
 // detached-HEAD reachability rejections, then a successful disband that
-// closes the idle observerless hub session itself), and workspace
+// closes the idle observerless hub conversation itself), and workspace
 // archive/restore from the row context menu.
 //
 // Discovery semantics under test: sparse scan with no depth bound (nested
@@ -38,7 +38,7 @@ const execFile = promisify(execFileCb);
 import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, writeAgent, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { WORKSPACE_INPUT, MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { WORKSPACE_INPUT, MANAGER_INPUT, makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 import { seedLegacyWorktreeHub } from '../../../server/test-utils/legacy-worktree-hub.ts';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
@@ -49,7 +49,7 @@ const {
   browser,
   evalBrowser,
   fillSelector,
-  closeRotationSession,
+  closeRotationConversation,
   wait,
   revealWorkspace,
   rowText,
@@ -109,9 +109,9 @@ export default function smokeSourceExtension(context) {
 `;
 }
 
-/** Prompt the viewed session through the ordinary conversation composer
- *  (manager sessions are ordinary sessions on the conversation surface). */
-async function sendSessionPrompt(text) {
+/** Prompt the viewed conversation through the ordinary conversation composer
+ *  (manager conversations are ordinary conversations on the conversation surface). */
+async function sendConversationPrompt(text) {
   const filled = await fillSelector('textarea[aria-label="Message"]', text);
   if (filled !== true) {
     return false;
@@ -120,8 +120,8 @@ async function sendSessionPrompt(text) {
   return true;
 }
 
-/** Close any other smoke sessions the client adopts until we reach Home. */
-async function closeViewedSession() {
+/** Close any other smoke conversations the client adopts until we reach Home. */
+async function closeViewedConversation() {
   for (let attempt = 0; attempt < 5; attempt++) {
     if (await evalBrowser(`Boolean(document.querySelector('${MANAGER_INPUT}'))`)) {
       if (await evalBrowser('innerWidth >= 768')) {
@@ -129,11 +129,11 @@ async function closeViewedSession() {
       }
       return true;
     }
-    if (await evalBrowser("location.pathname === '/sessions'")) {
+    if (await evalBrowser("location.pathname === '/conversations'")) {
       await browser(['press', 'Control+/']);
       await browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     } else {
-      await closeRotationSession();
+      await closeRotationConversation();
     }
     await wait(1000);
   }
@@ -143,7 +143,7 @@ async function closeViewedSession() {
 async function openManagerChat() {
   await browser(['find', 'role', 'button', 'click', '--name', 'Agents', '--exact']);
   await browser(['click', 'section[aria-label="Agents"] button[data-home-result]:has-text("Manager")']);
-  return waitForSessionSurface();
+  return waitForConversationSurface();
 }
 
 // flow primitives
@@ -172,21 +172,21 @@ async function exists(path) {
   }
 }
 
-/** Wait for a resolved session, not the Home field or the wizard's textarea. */
-async function waitForSessionSurface(timeoutMs = 15_000) {
+/** Wait for a resolved conversation, not the Home field or the wizard's textarea. */
+async function waitForConversationSurface(timeoutMs = 15_000) {
   const startedAt = Date.now();
   let lastDetail = '';
   const mounted = await waitUntil(async () => {
     const state = await evalBrowser(`(() => ({
-        composer: Boolean(document.querySelector('#session-composer:not(:disabled)')),
+        composer: Boolean(document.querySelector('#conversation-composer:not(:disabled)')),
         url: location.pathname,
       }))()`);
     const detail = JSON.stringify(state);
     if (detail !== lastDetail) {
-      log(`session-surface t=${Date.now() - startedAt}ms ${detail}`);
+      log(`conversation-surface t=${Date.now() - startedAt}ms ${detail}`);
       lastDetail = detail;
     }
-    return state?.composer && state.url.startsWith('/sessions/') && !state.url.includes('pending-');
+    return state?.composer && state.url.startsWith('/conversations/') && !state.url.includes('pending-');
   }, timeoutMs);
   if (mounted !== true) {
     const state = await evalBrowser(`(() => ({
@@ -195,7 +195,7 @@ async function waitForSessionSurface(timeoutMs = 15_000) {
       dialogText: document.querySelector('[role="dialog"]')?.innerText?.slice(0, 400) ?? null,
       pageHead: document.body.innerText.slice(0, 200),
     }))()`);
-    log('session-surface timeout state:', JSON.stringify(state));
+    log('conversation-surface timeout state:', JSON.stringify(state));
   }
   return mounted;
 }
@@ -387,7 +387,7 @@ async function main() {
         f.archived !== false ||
         !Array.isArray(f.tags) ||
         typeof f.missing !== 'boolean' ||
-        typeof f.activeSessionCount !== 'number' ||
+        typeof f.activeConversationCount !== 'number' ||
         typeof f.externalProcessCount !== 'number',
     );
     assert(badDefaults.length === 0, `every WorkspaceInfo row carries required defaults + basename names (${workspaces1.length} rows)`);
@@ -476,7 +476,7 @@ async function main() {
     );
     assert(vane?.shortcutCount === 1, 'shortcutCount counts symlink members only (the Agent link)');
 
-    section('W — disband_hub guards (dirty, observed session, unreachable HEAD) and success with idle-session close');
+    section('W — disband_hub guards (dirty, observed conversation, unreachable HEAD) and success with idle-conversation close');
     // Dirty guard: an untracked file rejects before any disk change.
     await writeFile(join(alphaWorktree, 'scratch.txt'), 'uncommitted\n');
     const dirtyDisband = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
@@ -490,22 +490,22 @@ async function main() {
     );
     await rm(join(alphaWorktree, 'scratch.txt'), { force: true });
 
-    // Activity guard, observed side: a session with a live observer rejects.
+    // Activity guard, observed side: a conversation with a live observer rejects.
     // A dedicated probe holds the observation so the main probes stay free.
     const observerProbe = new WsProbe(port, `pm-probe-c-${randomUUID().slice(0, 8)}`);
     await observerProbe.open();
-    const busyOpen = await observerProbe.send({ type: 'open_session', workspacePath: vaneDir });
-    assert(busyOpen.success === true && Boolean(busyOpen.data?.sessionId), 'a session opens inside the hub for the activity guard');
+    const busyOpen = await observerProbe.send({ type: 'open_conversation', workspacePath: vaneDir });
+    assert(busyOpen.success === true && Boolean(busyOpen.data?.conversationId), 'a conversation opens inside the hub for the activity guard');
     const busyDisband = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
-    assert(busyDisband.success === false && String(busyDisband.error ?? '').includes('in use'), 'disband rejects while an observed session lives in the hub subtree');
-    assert(await exists(vaneDir), 'the observed-session-rejected hub stays on disk');
+    assert(busyDisband.success === false && String(busyDisband.error ?? '').includes('in use'), 'disband rejects while an observed conversation lives in the hub subtree');
+    assert(await exists(vaneDir), 'the observed-conversation-rejected hub stays on disk');
     // The observer leaves: the slot stays open but idle and observerless.
     observerProbe.close();
 
     // Reachability guard: a detached HEAD no branch ref reaches. The idle
-    // observerless session from the last step is still live here — this
+    // observerless conversation from the last step is still live here — this
     // disband attempt proves the guard closed it, because the activity check
-    // passed and the rejection names the checkout, not the session.
+    // passed and the rejection names the checkout, not the conversation.
     await writeFile(join(alphaWorktree, 'lonely.txt'), 'detached work\n');
     await gitIn(alphaWorktree, 'add', '.');
     await gitIn(alphaWorktree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'lonely detached work');
@@ -518,7 +518,7 @@ async function main() {
 
     // Branch creation is user-owned: naming the detached commit keeps the work.
     await gitIn(alphaWorktree, 'branch', 'feature/keep');
-    // The final disband also closes the idle hub session left open above.
+    // The final disband also closes the idle hub conversation left open above.
     const disbandMark = Date.now();
     const disbandResp = await probeB.send({ type: 'disband_hub', hubPath: vaneDir });
     assert(disbandResp.success === true, 'disband succeeds once HEAD is reachable from a branch ref');
@@ -601,27 +601,27 @@ async function main() {
       'workspaces_changed carries the members drop',
     );
 
-    section('W — unscanned-cwd session fallback (classifyWorkspace)');
-    // Sessions may live in cwds outside the scan roots (voice, takeover,
-    // session-replacement flows): list/open must work there and serve a
+    section('W — unscanned-cwd conversation fallback (classifyWorkspace)');
+    // Conversations may live in cwds outside the scan roots (voice, takeover,
+    // conversation-replacement flows): list/open must work there and serve a
     // synthetic workspace row classified on the fly — without listing or
-    // curating the cwd merely because a session was opened in it.
+    // curating the cwd merely because a conversation was opened in it.
     const strayCode = join(sandboxHome, 'stray-code'); // no git, no marker
     const strayAgent = join(sandboxHome, 'stray-agent');
     await mkdir(strayCode, { recursive: true });
     await writeAgent(strayAgent, 'Stray Agent', 'Agent outside the scan roots');
-    await seedSession(join(agentDir, 'sessions'), strayCode, 'Session in an unscanned cwd', 'Answer from the fallback.');
+    await seedSession(join(agentDir, 'sessions'), strayCode, 'Conversation in an unscanned cwd', 'Answer from the fallback.');
 
-    const straySessions = await probeA.send({ type: 'list_sessions', workspacePath: strayCode });
+    const strayConversations = await probeA.send({ type: 'list_conversations', workspacePath: strayCode });
     assert(
-      straySessions.success === true && straySessions.data.sessions.some((s) => s.firstMessage === 'Session in an unscanned cwd'),
-      'list_sessions lists sessions in an unscanned cwd',
+      strayConversations.success === true && strayConversations.data.conversations.some((s) => s.firstMessage === 'Conversation in an unscanned cwd'),
+      'list_conversations lists conversations in an unscanned cwd',
     );
 
-    const codeOpen = await probeA.send({ type: 'open_session', workspacePath: strayCode });
-    assert(codeOpen.success === true && Boolean(codeOpen.data?.sessionId), 'open_session succeeds in an unscanned plain cwd');
+    const codeOpen = await probeA.send({ type: 'open_conversation', workspacePath: strayCode });
+    assert(codeOpen.success === true && Boolean(codeOpen.data?.conversationId), 'open_conversation succeeds in an unscanned plain cwd');
     // The acting connection applies its own open locally: classification
-    // arrives in the command response's `workspace` (session_opened goes to
+    // arrives in the command response's `workspace` (conversation_opened goes to
     // other clients only).
     const codeWorkspace = codeOpen.data?.workspace;
     assert(
@@ -641,24 +641,27 @@ async function main() {
       'fallback workspace row carries plain defaults (favorite/archived/missing false, tags empty)',
     );
 
-    const agentOpen = await probeA.send({ type: 'open_session', workspacePath: strayAgent });
+    const agentOpen = await probeA.send({ type: 'open_conversation', workspacePath: strayAgent });
     if (agents) {
       const workspace = agentOpen.data?.workspace;
       assert(
         agentOpen.success && workspace?.nature === 'agent' && workspace.name === 'stray-agent' && workspace.agent?.name === 'Stray Agent',
         'an unscanned Agent opens its own chat with the configured identity',
       );
-      await probeA.send({ type: 'close_session', sessionId: agentOpen.data?.sessionId });
+      await probeA.send({ type: 'close_conversation', conversationId: agentOpen.data?.conversationId });
     } else {
       assert(!agentOpen.success && /embedding/i.test(agentOpen.error), 'an unconfigured Agent does not fall back to a Pi session');
     }
 
     const afterFallback = await probeA.listWorkspaces({ repin: true });
-    assert(!afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayAgent), 'unscanned cwds are never listed merely because a session was opened there');
-    // Close the fallback sessions: an open profile session makes the
-    // browser's next viewed-session close adopt it instead of returning to
-    // the dashboard (the shared per-user open-session set).
-    await probeA.send({ type: 'close_session', sessionId: codeOpen.data?.sessionId });
+    assert(
+      !afterFallback.data.workspaces.some((f) => f.path === strayCode || f.path === strayAgent),
+      'unscanned cwds are never listed merely because a conversation was opened there',
+    );
+    // Close the fallback conversations: an open profile conversation makes the
+    // browser's next viewed-conversation close adopt it instead of returning to
+    // the dashboard (the shared per-user open-conversation set).
+    await probeA.send({ type: 'close_conversation', conversationId: codeOpen.data?.conversationId });
 
     section('W — legacy registry read-compat (multiRepo → hubs)');
     // A registry.json written before the rename (legacy `multiRepo` key)
@@ -763,9 +766,9 @@ async function main() {
 
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
-    section('B — new-session dialog search (coding workspaces only)');
+    section('B — new-conversation dialog search (coding workspaces only)');
     await browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
-    await browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
+    await browser(['find', 'role', 'menuitem', 'click', '--name', 'New conversation…', '--exact']);
     const picker = '[role="dialog"] input[role="combobox"][aria-label="Search workspaces"]';
     const options = '[role="dialog"] [role="listbox"][aria-busy="false"] [role="option"]';
     await browser(['fill', picker, 'alp']);
@@ -775,45 +778,45 @@ async function main() {
     assert(searchText.includes('alpha') && !searchText.includes('delta'), 'picker keeps matching workspace alpha and filters out delta');
     await browser(['fill', picker, 'launch checklist']);
     await browser(['wait', '[role="dialog"] [role="listbox"][aria-busy="false"]']);
-    assert(!(await optionText()).includes('launch checklist'), 'the New… picker does not offer matching sessions');
+    assert(!(await optionText()).includes('launch checklist'), 'the New… picker does not offer matching conversations');
     await browser(['fill', picker, 'Sigma Agent']);
     await browser(['wait', '[role="dialog"] [role="listbox"][aria-busy="false"]']);
-    assert(!(await optionText()).includes('Sigma Agent'), 'Agent homes are not coding session destinations');
+    assert(!(await optionText()).includes('Sigma Agent'), 'Agent homes are not coding conversation destinations');
     await browser(['screenshot', join(shotsDir, '02-search.png')], { allowFailure: true });
     await browser(['press', 'Escape']);
     await browser(['wait', 300]);
 
-    section('B — new session from a workspace (journey 1) + warm cache');
+    section('B — new conversation from a workspace (journey 1) + warm cache');
     await revealWorkspace(join(rootA, 'alpha'));
     await browser(['click', `[data-workspace-path="${join(rootA, 'alpha')}"]`]);
-    await browser(['click', 'button[aria-label="New session in alpha"]']);
-    assert(await waitForSessionSurface(), 'New session in alpha opens the conversation and selects it in the rail');
-    assert(await evalBrowser(`Boolean(document.querySelector('[aria-label="Edit workspace AGENTS.md"]'))`), 'session StatusBar visible');
-    assert(await closeViewedSession(), 'Close session returns to Home');
-    assert((await rowText(join(rootA, 'beta'))).includes('beta'), 'warm cache: workspace list survives session navigation without a reload');
+    await browser(['click', 'button[aria-label="New conversation in alpha"]']);
+    assert(await waitForConversationSurface(), 'New conversation in alpha opens the conversation and selects it in the rail');
+    assert(await evalBrowser(`Boolean(document.querySelector('[aria-label="Edit workspace AGENTS.md"]'))`), 'conversation StatusBar visible');
+    assert(await closeViewedConversation(), 'Close conversation returns to Home');
+    assert((await rowText(join(rootA, 'beta'))).includes('beta'), 'warm cache: workspace list survives conversation navigation without a reload');
     // The primary's open count follows changes from another client.
-    const betaOpen = await probeA.send({ type: 'open_session', workspacePath: join(rootA, 'beta') });
+    const betaOpen = await probeA.send({ type: 'open_conversation', workspacePath: join(rootA, 'beta') });
     await revealWorkspace(join(rootA, 'beta'));
     const betaActive = await waitUntil(() =>
-      evalBrowser(`Boolean(document.querySelector('[data-workspace-path="${join(rootA, 'beta')}"]')?.closest('.group')?.querySelector('[title^="1 open session"]'))`),
+      evalBrowser(`Boolean(document.querySelector('[data-workspace-path="${join(rootA, 'beta')}"]')?.closest('.group')?.querySelector('[title^="1 open conversation"]'))`),
     );
-    assert(betaActive, 'beta row shows the session opened by another client');
-    // Close the probe's beta session now: an open profile session would make
-    // the browser's next viewed-session close adopt it instead of returning
-    // to the dashboard (the shared per-user open-session set).
-    await probeA.send({ type: 'close_session', sessionId: betaOpen.data?.sessionId });
+    assert(betaActive, 'beta row shows the conversation opened by another client');
+    // Close the probe's beta conversation now: an open profile conversation would make
+    // the browser's next viewed-conversation close adopt it instead of returning
+    // to the dashboard (the shared per-user open-conversation set).
+    await probeA.send({ type: 'close_conversation', conversationId: betaOpen.data?.conversationId });
 
-    section('B — resume fabricated session (journey 1/2 settled half)');
-    // One row tap expands the workspace to its full session history.
+    section('B — resume fabricated conversation (journey 1/2 settled half)');
+    // One row tap expands the workspace to its full conversation history.
     await revealWorkspace(join(rootA, 'alpha'));
-    await browser(['click', await revealHomeSession(browser, join(rootA, 'alpha'), 'launch checklist')]);
-    assert(await waitForSessionSurface(), 'the fabricated session reopens from primary history');
+    await browser(['click', await revealHomeConversation(browser, join(rootA, 'alpha'), 'launch checklist')]);
+    assert(await waitForConversationSurface(), 'the fabricated conversation reopens from primary history');
     await browser(['wait', '--text', 'Fuel the rocket']);
     const resumeText = String(await evalBrowser('document.body.innerText'));
     assert(resumeText.includes('What is the launch checklist?'), 'resume renders the fabricated user message');
     assert(resumeText.includes('Fuel the rocket'), 'resume renders the fabricated assistant message');
     await browser(['screenshot', join(shotsDir, '03-resume.png')], { allowFailure: true });
-    await closeViewedSession();
+    await closeViewedConversation();
 
     section('B — favorite + reload persistence (reconnect refetch)');
     await revealWorkspace(join(rootA, 'alpha'));
@@ -896,8 +899,8 @@ async function main() {
     assert((await clickDialogButton('Next')) === true, 'identity step advances with Next');
     assert((await textStepTitle()) === 'Vision', 'repository text step is titled Vision');
     assert((await clickDialogButton('Create')) === true, 'skippable text step: Create without a vision body');
-    assert((await waitForSessionSurface()) === true, 'repository flow opens the new session');
-    await closeViewedSession();
+    assert((await waitForConversationSurface()) === true, 'repository flow opens the new conversation');
+    await closeViewedConversation();
     assert((await rowText(epsilon)).includes('epsilon'), 'created workspace appears in the dashboard');
     const epsilonGit = await stat(join(epsilon, '.git')).then(
       () => true,
@@ -919,8 +922,8 @@ async function main() {
     await fillSelector('[role="dialog"] textarea', 'You are Nova, the wizard-seeded guide.');
     assert((await clickDialogButton('Create')) === true, 'Create saves the Agent');
     if (agents) {
-      assert((await waitForSessionSurface()) === true, 'Agent creation opens its direct chat');
-      await closeViewedSession();
+      assert((await waitForConversationSurface()) === true, 'Agent creation opens its direct chat');
+      await closeViewedConversation();
     } else {
       await browser(['wait', '[role="dialog"] p:has-text("embedding")']);
       await browser(['press', 'Escape']);
@@ -941,8 +944,8 @@ async function main() {
     await fillSelector('[role="dialog"] textarea', 'Shared hub for the kappa workstream.');
     assert((await textStepTitle()) === 'Vision', 'hub text step is titled Vision');
     assert((await clickDialogButton('Create')) === true, 'hub flow creates from the Vision text step');
-    assert((await waitForSessionSurface()) === true, 'hub flow opens the new session');
-    await closeViewedSession();
+    assert((await waitForConversationSurface()) === true, 'hub flow opens the new conversation');
+    await closeViewedConversation();
     assert((await readlink(join(kappaDir, 'alpha')).catch(() => null)) === join(rootA, 'alpha'), 'hub symlink points at alpha');
     assert((await readlink(join(kappaDir, 'delta')).catch(() => null)) === join(rootB, 'delta'), 'hub symlink points at delta');
     const kappaAgents = await readFile(join(kappaDir, 'AGENTS.md'), 'utf8').catch(() => '');
@@ -1050,7 +1053,7 @@ async function main() {
 
     // Dirty guard through the dialog: the blocking state stays visible.
     assert(
-      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
+      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeConversationCount ?? 1) === 0, 10_000),
       'the hub is idle before the guarded disband journey',
     );
     await writeFile(join(onyxDir, 'alpha', 'uncommitted.txt'), 'uncommitted\n');
@@ -1075,9 +1078,9 @@ async function main() {
     await browser(['wait', 300]);
     await rm(join(onyxDir, 'alpha', 'uncommitted.txt'), { force: true });
 
-    // Activity guard through the dialog: a live session in the hub blocks.
-    const onyxOpen = await probeA.send({ type: 'open_session', workspacePath: onyxDir });
-    assert(onyxOpen.success === true && Boolean(onyxOpen.data?.sessionId), 'a session opens in the hub for the activity-guard journey');
+    // Activity guard through the dialog: a live conversation in the hub blocks.
+    const onyxOpen = await probeA.send({ type: 'open_conversation', workspacePath: onyxDir });
+    assert(onyxOpen.success === true && Boolean(onyxOpen.data?.conversationId), 'a conversation opens in the hub for the activity-guard journey');
     assert((await openRowMenu(onyxDir)) === true, 'the row menu reopens for the activity-guard attempt');
     assert((await clickMenuItem('Disband worktree hub…')) === true, 'the disband item reopens the dialog');
     await browser(['wait', 400]);
@@ -1086,15 +1089,15 @@ async function main() {
       async () => String(await evalBrowser(`(() => { const a = document.querySelector('[role="dialog"] p[role="alert"]'); return a ? a.textContent : ''; })()`)).includes('in use'),
       8000,
     );
-    assert(busyAlert, 'a live hub session blocks disband with the in-use error');
-    await probeA.send({ type: 'close_session', sessionId: onyxOpen.data.sessionId });
+    assert(busyAlert, 'a live hub conversation blocks disband with the in-use error');
+    await probeA.send({ type: 'close_conversation', conversationId: onyxOpen.data.conversationId });
     assert(
-      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeSessionCount ?? 1) === 0, 10_000),
-      'the hub session released before the retry',
+      await waitUntil(async () => ((await probeA.listWorkspaces({ repin: true })).data.workspaces.find((f) => f.path === onyxDir)?.activeConversationCount ?? 1) === 0, 10_000),
+      'the hub conversation released before the retry',
     );
     // The dialog stayed open; the same Disband button retries and succeeds
-    // once the hub session closed.
-    assert((await clickDialogButton('Disband')) === true, 'retrying disband after the hub session closed');
+    // once the hub conversation closed.
+    assert((await clickDialogButton('Disband')) === true, 'retrying disband after the hub conversation closed');
     const rowGone = await waitUntil(async () => !(await probeA.listWorkspaces({ repin: true })).data.workspaces.some((f) => f.path === onyxDir), 10_000);
     assert(rowGone, 'the disbanded hub row leaves the workspace listing');
     assert(!(await exists(onyxDir)), 'the hub directory is gone after the UI disband');
@@ -1108,12 +1111,15 @@ async function main() {
     );
 
     section('B — Archive workspace / Restore workspace (workspace curation only)');
-    // Exercise on alpha: its fabricated session record is a real persisted
-    // record (wizard-opened sessions stay empty and write no jsonl).
+    // Exercise on alpha: its fabricated conversation record is a real persisted
+    // record (wizard-opened conversations stay empty and write no jsonl).
     const alphaDir = join(rootA, 'alpha');
-    const sessionsBefore = await probeA.send({ type: 'list_sessions', workspacePath: alphaDir });
-    const sessionIdsBefore = (sessionsBefore.data?.sessions ?? []).map((s) => s.id).sort();
-    assert(sessionIdsBefore.length > 0 && (sessionsBefore.data?.sessions ?? []).every((s) => s.archived !== true), 'alpha session records start present and unarchived');
+    const conversationsBefore = await probeA.send({ type: 'list_conversations', workspacePath: alphaDir });
+    const conversationIdsBefore = (conversationsBefore.data?.conversations ?? []).map((s) => s.id).sort();
+    assert(
+      conversationIdsBefore.length > 0 && (conversationsBefore.data?.conversations ?? []).every((s) => s.archived !== true),
+      'alpha conversation records start present and unarchived',
+    );
     assert((await openRowMenu(alphaDir)) === true, 'row context menu opens on alpha');
     assert((await clickMenuItem('Archive workspace')) === true, 'row menu exposes Archive workspace');
     let alphaHidden = false;
@@ -1140,11 +1146,11 @@ async function main() {
     await clickMenuItem('Hide archived');
     await browser(['wait', 600]);
     assert((await rowText(alphaDir)).includes('alpha'), 'restored row stays visible without show-archived');
-    const sessionsAfter = await probeA.send({ type: 'list_sessions', workspacePath: alphaDir });
-    const sessionIdsAfter = (sessionsAfter.data?.sessions ?? []).map((s) => s.id).sort();
+    const conversationsAfter = await probeA.send({ type: 'list_conversations', workspacePath: alphaDir });
+    const conversationIdsAfter = (conversationsAfter.data?.conversations ?? []).map((s) => s.id).sort();
     assert(
-      JSON.stringify(sessionIdsAfter) === JSON.stringify(sessionIdsBefore) && (sessionsAfter.data?.sessions ?? []).every((s) => s.archived !== true),
-      'workspace archive/restore leaves session records unarchived and unchanged',
+      JSON.stringify(conversationIdsAfter) === JSON.stringify(conversationIdsBefore) && (conversationsAfter.data?.conversations ?? []).every((s) => s.archived !== true),
+      'workspace archive/restore leaves conversation records unarchived and unchanged',
     );
 
     section('B — source hooks: missing source repo provisions on open');
@@ -1176,8 +1182,8 @@ async function main() {
     assert(hookRan, 'onWorkspaceOpen hook ran for the opened workspace path');
     const listAfterHook = await probeA.listWorkspaces({ repin: true });
     assert(listAfterHook.data.workspaces.find((f) => f.path === sourceRepoDir)?.missing === false, 'provisioned repo no longer reports missing');
-    assert(await waitForSessionSurface(), 'opening the missing source reaches the session');
-    await closeViewedSession();
+    assert(await waitForConversationSurface(), 'opening the missing source reaches the conversation');
+    await closeViewedConversation();
 
     section('B — manager chat: streamed response (live LLM)');
     if (agents) {
@@ -1195,7 +1201,7 @@ async function main() {
         }
       }
       soft(sawAbort, 'Send swaps to Abort while the manager is working', 'local model answered too fast to observe');
-      assert(await waitForSessionSurface(), 'Enter in the Manager composer opens Manager on the ordinary conversation surface');
+      assert(await waitForConversationSurface(), 'Enter in the Manager composer opens Manager on the ordinary conversation surface');
       let replied = false;
       for (let i = 0; i < 90; i++) {
         await wait(1000);
@@ -1223,7 +1229,7 @@ async function main() {
     if (agents) {
       const listNow = await probeA.listWorkspaces({ includeArchived: true, repin: true });
       const expectedCount = listNow.data.workspaces.length;
-      await sendSessionPrompt('Call the pimote_find_workspaces tool now. After it returns, reply with ONLY the number of workspaces, nothing else.');
+      await sendConversationPrompt('Call the pimote_find_workspaces tool now. After it returns, reply with ONLY the number of workspaces, nothing else.');
       let sawToolCall = false;
       let answer = null;
       for (let i = 0; i < 90; i++) {
@@ -1256,7 +1262,7 @@ async function main() {
 
     section('B — manager tool use (pimote_find_workspaces nature filter)');
     if (agents) {
-      await sendSessionPrompt('Call the pimote_find_workspaces tool now with nature "agent". After it returns, reply with ONLY the word LISTDONE, nothing else.');
+      await sendConversationPrompt('Call the pimote_find_workspaces tool now with nature "agent". After it returns, reply with ONLY the word LISTDONE, nothing else.');
       let sawListCall = false;
       let listDone = false;
       for (let i = 0; i < 90; i++) {
@@ -1287,7 +1293,7 @@ async function main() {
 
     section('B — manager abort');
     if (agents) {
-      await sendSessionPrompt('Count from 1 to 300 slowly, writing every number on its own line. Do not stop early.');
+      await sendConversationPrompt('Count from 1 to 300 slowly, writing every number on its own line. Do not stop early.');
       let abortClicked = false;
       for (let i = 0; i < 40; i++) {
         await wait(500);
@@ -1323,8 +1329,8 @@ async function main() {
       }
     }
 
-    section('B — manager session persists across connections (reload reattach)');
-    // Sessions are server-owned: reload drops only the viewer, and the
+    section('B — manager conversation persists across connections (reload reattach)');
+    // Conversations are server-owned: reload drops only the viewer, and the
     // reconnect restores the same persisted transcript. Needs an admitted
     // manager prompt, so it runs only with a reachable local model.
     if (agents) {
@@ -1336,7 +1342,7 @@ async function main() {
 
     if (agents) {
       section('B — disconnect during a run keeps processing (reconnect mid-run)');
-      await sendSessionPrompt('Count from 1 to 30, one number per line, no other text. Do not stop early.');
+      await sendConversationPrompt('Count from 1 to 30, one number per line, no other text. Do not stop early.');
       await wait(2500);
       await browser(['reload']);
       await browser(['wait', 2000]);
@@ -1354,12 +1360,12 @@ async function main() {
 
     section('B — reopening Manager');
     if (agents) {
-      await closeViewedSession();
+      await closeViewedConversation();
       assert(await openManagerChat(), 'the Agent directory reopens Manager');
       const resumedText = String(await evalBrowser(`Array.from(document.querySelectorAll('.assistant-message')).map((e) => e.innerText).join(' ')`));
       assert(/PONG/i.test(resumedText), 'Manager resumes its transcript');
       await browser(['screenshot', join(shotsDir, '07b-manager-history.png')], { allowFailure: true });
-      await closeViewedSession();
+      await closeViewedConversation();
     }
 
     section('B — manager workspace tools (create_workspace kind agent → workspaces_changed)');
@@ -1367,7 +1373,7 @@ async function main() {
       const agentName = 'zeta-guide';
       const agentPathC = join(await realpath(rootA), agentName);
       assert(await openManagerChat(), 'Manager reopens for the Agent tool run');
-      await sendSessionPrompt(
+      await sendConversationPrompt(
         `Call the pimote_create_workspace tool now with kind "agent", name "${agentName}", parentPath ${JSON.stringify(rootA)}, description "Agent created through the manager chat". ` +
           'Then reply with ONLY the word CREATED, nothing else.',
       );
@@ -1398,11 +1404,11 @@ async function main() {
           .waitForEvent('workspaces_changed', (e) => (e.changed ?? []).some((row) => row.path === agentPathC && row.nature === 'agent'), 15_000)
           .catch(() => null);
         assert(Boolean(delta), 'workspaces_changed delta broadcasts the new Agent');
-        await closeViewedSession();
+        await closeViewedConversation();
 
         // Find the Agent through the same nature filter.
         assert(await openManagerChat(), 'Manager reopens for the follow-up tool run');
-        await sendSessionPrompt(
+        await sendConversationPrompt(
           `Call the pimote_find_workspaces tool now with nature "agent". After it returns, reply with ONLY the path value of the Agent named "${agentName}", nothing else.`,
         );
         let sawListCall = false;
@@ -1429,9 +1435,9 @@ async function main() {
         }
         soft(sawListCall, 'manager rendered a pimote_find_workspaces tool call', 'model chose not to call the tool');
         assert(directory.includes(agentPathC), `list_workspaces (nature agent) reply carries the Agent canonical path (${directory.slice(0, 80).replaceAll('\n', ' ')})`);
-        await closeViewedSession();
+        await closeViewedConversation();
       } else {
-        await closeViewedSession();
+        await closeViewedConversation();
       }
     } else {
       console.log('  ⊝ Manager Agent tools skipped — PM_AGENTS_CONFIG not set');
@@ -1474,10 +1480,10 @@ async function main() {
     await browser(['wait', 'button[aria-label="Send"]:enabled']);
     if (agents) {
       await browser(['click', 'button[aria-label="Send"]']);
-      await browser(['wait', '#session-composer:not(:disabled)']);
-      assert(await evalBrowser(`Boolean(document.querySelector('#session-composer')?.offsetParent)`), 'mobile manager submission opens the ordinary conversation surface');
+      await browser(['wait', '#conversation-composer:not(:disabled)']);
+      assert(await evalBrowser(`Boolean(document.querySelector('#conversation-composer')?.offsetParent)`), 'mobile manager submission opens the ordinary conversation surface');
       await browser(['screenshot', join(shotsDir, '10-mobile-manager.png')], { allowFailure: true });
-      await closeViewedSession();
+      await closeViewedConversation();
     } else {
       soft(false, 'mobile Manager submission', 'PM_AGENTS_CONFIG not set');
     }

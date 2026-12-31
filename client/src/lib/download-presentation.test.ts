@@ -17,11 +17,11 @@ const olderItem: DownloadItem = {
 };
 
 function offeredUpdate(downloads: Array<DownloadItem> = [item], offeredDownloadId = item.id): DownloadUpdateEvent {
-  return { type: 'download_update', sessionId: 'session-1', cause: 'offered', offeredDownloadId, downloads };
+  return { type: 'download_update', conversationId: 'conversation-1', cause: 'offered', offeredDownloadId, downloads };
 }
 
 function silentUpdate(cause: Exclude<DownloadUpdateEvent['cause'], 'offered'>, downloads: Array<DownloadItem> = [item]): DownloadUpdateEvent {
-  return { type: 'download_update', sessionId: 'session-1', cause, downloads };
+  return { type: 'download_update', conversationId: 'conversation-1', cause, downloads };
 }
 
 describe('download presentation', () => {
@@ -57,29 +57,29 @@ describe('download presentation', () => {
   });
 
   describe('buildDownloadInbox', () => {
-    it('shows pending native links only for the currently viewed session', () => {
-      expect(buildDownloadInbox({ viewedSessionId: 'session-1', sessionId: 'session-1', downloads: [item] })).toEqual({
+    it('shows pending native links only for the currently viewed conversation', () => {
+      expect(buildDownloadInbox({ viewedConversationId: 'conversation-1', conversationId: 'conversation-1', downloads: [item] })).toEqual({
         visible: true,
         items: [item],
       });
     });
 
-    it('hides a background session inbox even when it has pending registrations', () => {
-      expect(buildDownloadInbox({ viewedSessionId: 'session-2', sessionId: 'session-1', downloads: [item] })).toEqual({
+    it('hides a background conversation inbox even when it has pending registrations', () => {
+      expect(buildDownloadInbox({ viewedConversationId: 'conversation-2', conversationId: 'conversation-1', downloads: [item] })).toEqual({
         visible: false,
         items: [],
       });
     });
 
-    it('hides the control when the viewed session has no pending registrations', () => {
-      expect(buildDownloadInbox({ viewedSessionId: 'session-1', sessionId: 'session-1', downloads: [] })).toEqual({
+    it('hides the control when the viewed conversation has no pending registrations', () => {
+      expect(buildDownloadInbox({ viewedConversationId: 'conversation-1', conversationId: 'conversation-1', downloads: [] })).toEqual({
         visible: false,
         items: [],
       });
     });
 
-    it('hides the inbox when no session is viewed', () => {
-      expect(buildDownloadInbox({ viewedSessionId: null, sessionId: 'session-1', downloads: [item] })).toEqual({
+    it('hides the inbox when no conversation is viewed', () => {
+      expect(buildDownloadInbox({ viewedConversationId: null, conversationId: 'conversation-1', downloads: [item] })).toEqual({
         visible: false,
         items: [],
       });

@@ -1,8 +1,8 @@
 import { AGENT_CONVERSATION_FEATURES } from '../../../shared/dist/index.js';
 import type { ConversationInfo } from '../../../shared/dist/index.js';
 import type { RotationFacts } from '../rotation-facts.js';
-import type { WorkspaceLiveSession } from '../workspace-live-activity.js';
-import { agentSessionId } from './id.js';
+import type { WorkspaceLiveConversation } from '../workspace-live-activity.js';
+import { agentConversationId } from './id.js';
 import type { AgentChat } from './runtime.js';
 
 type ActivitySource = Pick<AgentChat, 'folder' | 'id' | 'isStreaming' | 'subscribe' | 'onClose'>;
@@ -10,7 +10,7 @@ type ActivitySource = Pick<AgentChat, 'folder' | 'id' | 'isStreaming' | 'subscri
 interface LiveAgent<Chat extends ActivitySource> {
   workspacePath: string;
   chat: Chat;
-  sessionState: WorkspaceLiveSession & { id: string };
+  conversationState: WorkspaceLiveConversation & { id: string };
   messageCount: number;
   observers: number;
   touched: number;
@@ -30,7 +30,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
     return this.live.get(id);
   }
 
-  listLiveSessions() {
+  listLiveConversations() {
     return [...this.live.values()];
   }
 
@@ -48,7 +48,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
 
   idle(chat: Chat, timeout: number): boolean {
     const entry = this.live.get(chat.id);
-    return !!entry && entry.chat === chat && !entry.observers && !chat.isStreaming && entry.sessionState.status === 'idle' && Date.now() - entry.touched > timeout;
+    return !!entry && entry.chat === chat && !entry.observers && !chat.isStreaming && entry.conversationState.status === 'idle' && Date.now() - entry.touched > timeout;
   }
 
   track(chat: Chat, messageCount: number): void {
@@ -66,7 +66,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       messageCount: Math.max(messageCount, this.facts?.agentSummary(id)?.messageCount ?? 0),
       observers: 0,
       touched: Date.now(),
-      sessionState: { id, status: chat.isStreaming ? 'working' : 'idle', needsAttention: false },
+      conversationState: { id, status: chat.isStreaming ? 'working' : 'idle', needsAttention: false },
       unsubscribe: () => {
         unsubscribe();
         offClose();
@@ -77,7 +77,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       if (this.live.get(id) !== entry) {
         return;
       }
-      const state = entry.sessionState;
+      const state = entry.conversationState;
       entry.touched = Date.now();
       if (event.type === 'message_end') {
         entry.messageCount++;
@@ -106,19 +106,19 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
     }
     this.live.delete(id);
     entry.unsubscribe();
-    entry.sessionState.status = 'idle';
+    entry.conversationState.status = 'idle';
     this.publish(entry);
   }
 
-  private publish({ sessionState, workspacePath, messageCount }: LiveAgent<Chat>) {
-    const phase = sessionState.status === 'working' ? 'working' : messageCount ? 'waiting' : 'draft';
-    this.facts?.recordAgent(sessionState.id, workspacePath, phase, messageCount);
-    this.changed?.(sessionState.id, workspacePath);
+  private publish({ conversationState, workspacePath, messageCount }: LiveAgent<Chat>) {
+    const phase = conversationState.status === 'working' ? 'working' : messageCount ? 'waiting' : 'draft';
+    this.facts?.recordAgent(conversationState.id, workspacePath, phase, messageCount);
+    this.changed?.(conversationState.id, workspacePath);
   }
 
   /** Listing a workspace must not start the Agent or claim its runtime. */
   info(folder: string, name: string, openUsers?: Array<string>): ConversationInfo {
-    const id = agentSessionId(folder);
+    const id = agentConversationId(folder);
     const entry = this.live.get(id);
     const saved = this.facts?.agentSummary(id);
     const modified = this.facts?.get(id)?.since ?? Date.now();
@@ -131,7 +131,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
       created: new Date(saved?.created ?? modified).toISOString(),
       modified: new Date(modified).toISOString(),
       messageCount: entry?.messageCount ?? saved?.messageCount ?? 0,
-      liveStatus: entry?.sessionState.status ?? null,
+      liveStatus: entry?.conversationState.status ?? null,
       openUsers,
     };
   }

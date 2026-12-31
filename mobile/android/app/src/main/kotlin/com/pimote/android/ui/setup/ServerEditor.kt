@@ -130,7 +130,7 @@ internal fun ServerEditor(
                                 selected = user.name == normalizeUserName(draft.user),
                                 onClick = { draft = draft.copy(user = user.name) },
                                 enabled = enabled,
-                                label = { Text("${user.name} (${user.sessionCount})") },
+                                label = { Text("${user.name} (${user.conversationCount})") },
                             )
                         }
                     }

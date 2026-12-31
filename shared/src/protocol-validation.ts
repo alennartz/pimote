@@ -1,4 +1,4 @@
-import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteSessionEvent, PimoteTokenTotals } from './protocol.js';
+import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteConversationEvent, PimoteTokenTotals } from './protocol.js';
 import { isRotationAction } from './rotation.js';
 import { isTaskWorkspaceCommand } from './task-workspace-validation.js';
 
@@ -23,12 +23,12 @@ const commandTypeList = [
   'set_auto_compaction',
   'get_state',
   'get_messages',
-  'get_session_stats',
-  'get_session_meta',
+  'get_conversation_stats',
+  'get_conversation_meta',
   'get_commands',
   'complete_args',
   'complete_file_refs',
-  'set_session_name',
+  'set_conversation_name',
   'dequeue_steering',
   'get_tree',
   'get_transcript_window',
@@ -46,7 +46,7 @@ const commandTypeList = [
   'navigate_tree',
   'set_tree_label',
   'client_log',
-  'new_session',
+  'new_conversation',
   'fork',
   'fork_conversation',
   'switch_harness',
@@ -63,21 +63,21 @@ const commandTypeList = [
   'add_hub_member',
   'remove_hub_member',
   'disband_hub',
-  'rename_session',
-  'list_sessions',
-  'open_session',
-  'detach_session',
+  'rename_conversation',
+  'list_conversations',
+  'open_conversation',
+  'detach_conversation',
   'expire_draft',
-  'close_session',
+  'close_conversation',
   'list_users',
-  'list_session_invitees',
-  'invite_to_session',
-  'delete_session',
-  'archive_session',
+  'list_conversation_invitees',
+  'invite_to_conversation',
+  'delete_conversation',
+  'archive_conversation',
   'takeover_workspace',
-  'view_session',
-  'reorder_sessions',
-  'get_session_browsers',
+  'view_conversation',
+  'reorder_conversations',
+  'get_conversation_browsers',
   'get_rotation',
   'rotation_action',
   'get_global_settings',
@@ -100,7 +100,7 @@ const commandTypeList = [
   'register_push',
   'unregister_push',
   'kill_conflicting_processes',
-  'kill_conflicting_sessions',
+  'kill_conflicting_conversations',
   'extension_ui_response',
   'open_voice_interpreter',
   'call_abort',
@@ -131,8 +131,8 @@ const commandTypeList = [
   'subagent_set_auto_compaction',
   'subagent_get_state',
   'subagent_get_messages',
-  'subagent_get_session_stats',
-  'subagent_get_session_meta',
+  'subagent_get_conversation_stats',
+  'subagent_get_conversation_meta',
   'subagent_get_commands',
   'subagent_complete_args',
   'subagent_complete_file_refs',
@@ -151,17 +151,17 @@ const commandTypeList = [
 ] as const satisfies ReadonlyArray<PimoteCommand['type']>;
 const commandTypes = new Set<string>(commandTypeList);
 
-const sessionEventTypeList = [
+const conversationEventTypeList = [
   'agent_start',
   'agent_end',
   'agent_settled',
   'queue_update',
-  'session_chat',
+  'conversation_chat',
   'turn_start',
   'turn_end',
-  'session_meta_updated',
-  'session_context_usage',
-  'session_prompt_commands',
+  'conversation_meta_updated',
+  'conversation_context_usage',
+  'conversation_prompt_commands',
   'message_start',
   'message_update',
   'message_end',
@@ -182,24 +182,24 @@ const sessionEventTypeList = [
   'subagent_event',
   'subagent_board_post',
 ] as const satisfies ReadonlyArray<PimoteEvent['type']>;
-const sessionEventTypes = new Set<string>(sessionEventTypeList);
+const conversationEventTypes = new Set<string>(conversationEventTypeList);
 
 const eventTypeList = [
-  ...sessionEventTypeList,
+  ...conversationEventTypeList,
   'event_batch',
   'extension_ui_request',
   'extension_ui_resolved',
-  'session_conflict',
+  'conversation_conflict',
   'queued_drafts_restored',
-  'session_opened',
-  'session_closed',
-  'session_deleted',
-  'session_renamed',
-  'session_archived',
-  'session_replaced',
-  'session_state_changed',
-  'session_settings_changed',
-  'session_commands_changed',
+  'conversation_opened',
+  'conversation_closed',
+  'conversation_deleted',
+  'conversation_renamed',
+  'conversation_archived',
+  'conversation_replaced',
+  'conversation_state_changed',
+  'conversation_settings_changed',
+  'conversation_commands_changed',
   'connection_restored',
   'workspaces_changed',
   'theme_catalog_changed',
@@ -207,14 +207,14 @@ const eventTypeList = [
   'apps_changed',
   'change_history_changed',
   'notification_state',
-  'user_sessions_changed',
+  'user_conversations_changed',
   'rotation_changed',
   'rotation_archives',
   'rotation_restore',
   'rotation_advance',
   'rotation_error',
-  'session_invitation',
-  'session_restore',
+  'conversation_invitation',
+  'conversation_restore',
   'buffered_events',
   'transcript_sync',
   'full_resync',
@@ -246,7 +246,7 @@ const eventTypes = new Set<string>(eventTypeList);
 
 type AssertNever<T extends never> = T;
 type _UnlistedCommandType = AssertNever<Exclude<PimoteCommand['type'], (typeof commandTypeList)[number]>>;
-type _UnlistedSessionEventType = AssertNever<Exclude<PimoteSessionEvent['type'], (typeof sessionEventTypeList)[number]>>;
+type _UnlistedConversationEventType = AssertNever<Exclude<PimoteConversationEvent['type'], (typeof conversationEventTypeList)[number]>>;
 type _UnlistedEventType = AssertNever<Exclude<PimoteEvent['type'], (typeof eventTypeList)[number]>>;
 
 interface PimoteEnvelopeFields {
@@ -259,10 +259,10 @@ interface PimoteEnvelopeFields {
   success?: unknown;
   error?: unknown;
   type?: unknown;
-  sessionId?: unknown;
+  conversationId?: unknown;
   historyId?: unknown;
   workspacePath?: unknown;
-  sessionName?: unknown;
+  conversationName?: unknown;
   fromUser?: unknown;
   cursor?: unknown;
   timestamp?: unknown;
@@ -310,7 +310,7 @@ function isLauncherContext(value: unknown): boolean {
       (row: unknown) =>
         isEnvelopeObject(row) &&
         typeof row.workspacePath === 'string' &&
-        typeof row.sessionId === 'string' &&
+        typeof row.conversationId === 'string' &&
         typeof row.phase === 'string' &&
         ['current', 'waiting', 'done', 'draft', 'working', 'active', 'parked'].includes(row.phase) &&
         Number.isFinite(row.since),
@@ -333,7 +333,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
     (value.id === undefined || typeof value.id === 'string') &&
-    (value.sessionId === undefined || typeof value.sessionId === 'string')
+    (value.conversationId === undefined || typeof value.conversationId === 'string')
   );
 }
 
@@ -352,7 +352,7 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
   if (!isEventType(value.type)) {
     return false;
   }
-  if (value.sessionId !== undefined && typeof value.sessionId !== 'string') {
+  if (value.conversationId !== undefined && typeof value.conversationId !== 'string') {
     return false;
   }
   if (value.cursor !== undefined && (typeof value.cursor !== 'number' || !Number.isFinite(value.cursor))) {
@@ -361,21 +361,21 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
   if (value.timestamp !== undefined && typeof value.timestamp !== 'string') {
     return false;
   }
-  if (sessionEventTypes.has(value.type) && typeof value.sessionId !== 'string') {
+  if (conversationEventTypes.has(value.type) && typeof value.conversationId !== 'string') {
     return false;
   }
-  if (sessionEventTypes.has(value.type) && value.type !== 'bash_execution_update' && value.type !== 'presentation_update' && typeof value.cursor !== 'number') {
+  if (conversationEventTypes.has(value.type) && value.type !== 'bash_execution_update' && value.type !== 'presentation_update' && typeof value.cursor !== 'number') {
     return false;
   }
-  if (value.type === 'subagent_boards' && (typeof value.sessionId !== 'string' || !Array.isArray(value.boards))) {
+  if (value.type === 'subagent_boards' && (typeof value.conversationId !== 'string' || !Array.isArray(value.boards))) {
     return false;
   }
-  if (value.type === 'change_history_changed' && (typeof value.sessionId !== 'string' || typeof value.historyId !== 'string')) {
+  if (value.type === 'change_history_changed' && (typeof value.conversationId !== 'string' || typeof value.historyId !== 'string')) {
     return false;
   }
   if (
-    value.type === 'session_invitation' &&
-    (typeof value.sessionId !== 'string' || typeof value.workspacePath !== 'string' || typeof value.sessionName !== 'string' || typeof value.fromUser !== 'string')
+    value.type === 'conversation_invitation' &&
+    (typeof value.conversationId !== 'string' || typeof value.workspacePath !== 'string' || typeof value.conversationName !== 'string' || typeof value.fromUser !== 'string')
   ) {
     return false;
   }

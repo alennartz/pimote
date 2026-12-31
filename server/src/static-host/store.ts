@@ -1,24 +1,24 @@
 import type { CardColor } from '../../../shared/dist/index.js';
-import { FileSessionJsonStore } from '../session-json-store.js';
-import type { SessionJsonStore } from '../session-json-store.js';
+import { FileConversationJsonStore } from '../conversation-json-store.js';
+import type { ConversationJsonStore } from '../conversation-json-store.js';
 
-/** One persisted entry; the in-memory `StaticHostRegistration.sessionId` is implicit from the filename. */
+/** One persisted entry; the in-memory `StaticHostRegistration.conversationId` is implicit from the filename. */
 export interface StaticHostStoreEntry {
   slug: string;
   folderPath: string;
   cardMetadata: { title: string; tag?: string; color?: CardColor };
 }
 
-/** The on-disk shape of `<storeDir>/<sessionId>.json`. */
+/** The on-disk shape of `<storeDir>/<conversationId>.json`. */
 export interface StaticHostStoreFile {
   version: 1;
   entries: Array<StaticHostStoreEntry>;
 }
 
 /**
- * Per-session JSON persistence for the static-host extension.
+ * Per-conversation JSON persistence for the static-host extension.
  *
- * Static hosting owns the persisted document shape while the common session
+ * Static hosting owns the persisted document shape while the common conversation
  * store owns filesystem mechanics such as atomic replacement and corrupt-file
  * handling.
  */
@@ -59,25 +59,25 @@ function isStaticHostStoreFile(value: unknown): value is StaticHostStoreFile {
   return isRecord(value) && 'version' in value && value.version === 1 && 'entries' in value && isUnknownArray(value.entries) && value.entries.every(isStaticHostStoreEntry);
 }
 
-export type StaticHostStore = SessionJsonStore<StaticHostStoreFile>;
+export type StaticHostStore = ConversationJsonStore<StaticHostStoreFile>;
 
 /** Filesystem-backed adapter for the static-host persistence contract. */
 export class FileStaticHostStore implements StaticHostStore {
-  private readonly delegate: SessionJsonStore<StaticHostStoreFile>;
+  private readonly delegate: ConversationJsonStore<StaticHostStoreFile>;
 
   constructor(storeDir: string) {
-    this.delegate = new FileSessionJsonStore<StaticHostStoreFile>(storeDir, isStaticHostStoreFile);
+    this.delegate = new FileConversationJsonStore<StaticHostStoreFile>(storeDir, isStaticHostStoreFile);
   }
 
-  read(sessionId: string): Promise<StaticHostStoreFile | undefined> {
-    return this.delegate.read(sessionId);
+  read(conversationId: string): Promise<StaticHostStoreFile | undefined> {
+    return this.delegate.read(conversationId);
   }
 
-  write(sessionId: string, file: StaticHostStoreFile): Promise<void> {
-    return this.delegate.write(sessionId, file);
+  write(conversationId: string, file: StaticHostStoreFile): Promise<void> {
+    return this.delegate.write(conversationId, file);
   }
 
-  remove(sessionId: string): Promise<void> {
-    return this.delegate.remove(sessionId);
+  remove(conversationId: string): Promise<void> {
+    return this.delegate.remove(conversationId);
   }
 }

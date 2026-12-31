@@ -106,7 +106,7 @@ describe('Apps server integration', () => {
   async function startServer(): Promise<void> {
     server = await createServer(
       { roots: [dir], managerRoot: join(dir, 'manager'), idleTimeout: 60_000, bufferSize: 100, port: 0 },
-      { getAllSessions: () => [], getSession: () => undefined } as any,
+      { getAllConversations: () => [], getConversation: () => undefined } as any,
       {} as any,
       {} as any,
       {} as any,

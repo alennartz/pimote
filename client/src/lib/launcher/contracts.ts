@@ -1,7 +1,7 @@
 import type { LauncherMode } from './rotation-launcher.js';
-import type { LauncherContextRow, LauncherSearchScope, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
+import type { LauncherContextRow, LauncherSearchScope, LauncherConversationHit, SearchLauncherResponseData } from '@pimote/shared';
 
-export type LauncherCategory = 'all' | 'workspaces' | 'sessions' | 'commands';
+export type LauncherCategory = 'all' | 'workspaces' | 'conversations' | 'commands';
 export type LauncherPrefix = '>' | '@' | '#';
 
 export interface ParsedLauncherQuery {
@@ -16,7 +16,7 @@ export interface LauncherCommand {
   readonly label: string;
   readonly keywords?: ReadonlyArray<string>;
   readonly shortcut?: string;
-  readonly group: 'navigation' | 'session' | 'app';
+  readonly group: 'navigation' | 'conversation' | 'app';
   readonly isAvailable?: () => boolean;
   run(): void | Promise<void>;
 }
@@ -41,7 +41,7 @@ export interface LauncherSnapshot {
   readonly workspaces: SearchLauncherResponseData['workspaces'];
   readonly tasks: NonNullable<SearchLauncherResponseData['tasks']>;
   readonly archivedTasks: NonNullable<SearchLauncherResponseData['archivedTasks']>;
-  readonly sessions: ReadonlyArray<LauncherSessionHit>;
+  readonly conversations: ReadonlyArray<LauncherConversationHit>;
   readonly commands: ReadonlyArray<LauncherCommand>;
 }
 
@@ -63,8 +63,8 @@ export interface LauncherSearchController {
 }
 
 export interface GlobalLauncherActions {
-  startSessionInWorkspace(workspacePath: string): void | Promise<void>;
-  openSession(hit: LauncherSessionHit): void | Promise<void>;
+  startConversationInWorkspace(workspacePath: string): void | Promise<void>;
+  openConversation(hit: LauncherConversationHit): void | Promise<void>;
 }
 
 export interface GlobalLauncherProps {

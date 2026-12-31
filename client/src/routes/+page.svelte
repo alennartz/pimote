@@ -1,6 +1,6 @@
 <script lang="ts">
   import AlertTriangle from '@lucide/svelte/icons/alert-triangle';
-  import ActiveSessionBar from '#lib/components/ActiveSessionBar.svelte';
+  import ActiveConversationBar from '#lib/components/ActiveConversationBar.svelte';
   import ManagerApps from '#lib/components/ManagerApps.svelte';
   import ManagerDraft from '#lib/components/ManagerDraft.svelte';
   import ManagerToolbar from '#lib/components/ManagerToolbar.svelte';
@@ -26,7 +26,7 @@
 {#if mobile}
   <WorkspacePane />
   {#if !shareTarget.loading && !shareTarget.count}
-    <div class="pb-[env(safe-area-inset-bottom)]"><ActiveSessionBar /></div>
+    <div class="pb-[env(safe-area-inset-bottom)]"><ActiveConversationBar /></div>
   {/if}
 {:else}
   {@const view = rotationView()}

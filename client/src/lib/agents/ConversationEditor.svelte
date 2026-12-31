@@ -3,7 +3,7 @@
   import type { ConversationMember, TeamInfo } from '@pimote/shared';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { matches, openConversation } from './directory.js';
 
@@ -12,7 +12,7 @@
   const key = (member: ConversationMember) => member.kind + ':' + member.id;
   const self = (member: ConversationMember) => member.kind === 'human' && member.id === userIdentity.connectionName;
   const people = $derived.by(() => {
-    const directory = [...conversations.humans, ...conversations.agents];
+    const directory = [...conversationDirectory.humans, ...conversationDirectory.agents];
     const known = new Set(directory.map(key));
     return [...directory, ...(team?.members ?? []).filter((member) => !known.has(key(member)))];
   });
@@ -41,11 +41,11 @@
     );
     try {
       if (agent) {
-        await conversations.saveAgentAffinity(agent.id, workspaces);
+        await conversationDirectory.saveAgentAffinity(agent.id, workspaces);
       } else if (draftTeam) {
-        await conversations.saveTeam({ teamId: draftTeam.id, revision: draftTeam.revision, name: name.trim(), members, workspaces });
+        await conversationDirectory.saveTeam({ teamId: draftTeam.id, revision: draftTeam.revision, name: name.trim(), members, workspaces });
       } else {
-        created ??= await conversations.saveTeam({ name: name.trim(), members, workspaces });
+        created ??= await conversationDirectory.saveTeam({ name: name.trim(), members, workspaces });
         await openConversation(created);
       }
       onClose();
@@ -93,7 +93,7 @@
               <span class="text-muted-foreground max-w-1/2 truncate text-xs">@{member.handle} · {self(member) ? 'You' : member.kind === 'human' ? 'Human' : 'Agent'}</span>
             </label>
           {:else}
-            <p class="text-muted-foreground p-2">{conversations.loading ? 'Loading…' : 'No matches'}</p>
+            <p class="text-muted-foreground p-2">{conversationDirectory.loading ? 'Loading…' : 'No matches'}</p>
           {/each}
         </div>
       </fieldset>
@@ -110,9 +110,11 @@
       <span class="text-muted-foreground text-xs font-normal">One workspace path glob per line.</span>
     </label>
   {/if}
-  {#if error || conversations.error}<p class="text-destructive" role="alert">{error || conversations.error}</p>{/if}
+  {#if error || conversationDirectory.error}<p class="text-destructive" role="alert">{error || conversationDirectory.error}</p>{/if}
   <div class="flex justify-end gap-2">
     <Button type="button" variant="outline" onclick={onClose} disabled={busy}>Cancel</Button>
-    <Button type="submit" disabled={busy || !conversations.loaded || !!conversations.error}>{created ? 'Open conversation' : creating ? 'Create team' : 'Save'}</Button>
+    <Button type="submit" disabled={busy || !conversationDirectory.loaded || !!conversationDirectory.error}>
+      {created ? 'Open conversation' : creating ? 'Create team' : 'Save'}
+    </Button>
   </div>
 </form>

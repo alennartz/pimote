@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { conversationRegistry as ConversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 
@@ -27,12 +27,12 @@ vi.stubGlobal(
   })),
 );
 
-let sessionRegistry!: typeof SessionRegistry;
+let conversationRegistry!: typeof ConversationRegistry;
 let connection!: typeof ConnectionStore;
 let InputBar: typeof InputBarComponent;
 
 beforeAll(async () => {
-  ({ sessionRegistry } = await import('#lib/stores/session-registry.svelte.js'));
+  ({ conversationRegistry } = await import('#lib/stores/conversation-registry.svelte.js'));
   ({ connection } = await import('#lib/stores/connection.svelte.js'));
   ({ default: InputBar } = await import('./InputBar.svelte'));
 });
@@ -44,9 +44,9 @@ function setMobile(matches: boolean) {
   }
 }
 
-function setupSession() {
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
+function setupConversation() {
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
   connection.ready = true;
 }
 
@@ -70,8 +70,8 @@ function bashTextarea(target: HTMLElement): HTMLTextAreaElement {
 }
 
 afterEach(() => {
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
 });
 
@@ -81,7 +81,7 @@ afterAll(() => {
 
 describe('InputBar mobile spellcheck', () => {
   it('disables web spellcheck on the message textarea on mobile viewports', async () => {
-    setupSession();
+    setupConversation();
     setMobile(true);
     const { target, destroy } = render();
     await tick();
@@ -95,7 +95,7 @@ describe('InputBar mobile spellcheck', () => {
   });
 
   it('keeps web spellcheck on the message textarea on desktop viewports', async () => {
-    setupSession();
+    setupConversation();
     setMobile(false);
     const { target, destroy } = render();
     await tick();
@@ -105,7 +105,7 @@ describe('InputBar mobile spellcheck', () => {
   });
 
   it('follows the breakpoint when the viewport crosses it while mounted', async () => {
-    setupSession();
+    setupConversation();
     setMobile(true);
     const { target, destroy } = render();
     await tick();

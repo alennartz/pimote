@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fauxAssistantMessage, fauxToolCall } from '@earendil-works/pi-ai';
 import type { FauxContentBlock } from '@earendil-works/pi-ai';
 import type { PimoteSubagentPresentation } from '@pimote/shared';
-import { SessionEventGate } from '../../../server/src/session-resync.js';
+import { ConversationEventGate } from '../../../server/src/conversation-resync.js';
 import { SEND_TOOL } from './fixture.js';
 import { createChildViews, createFixtureSession, createRoundTrip, deliver, drive, expectChildConverged, flushCoalescing, toolCallCard, until } from './harness.js';
 import type { RoundTrip } from './harness.js';
@@ -70,7 +70,7 @@ describe('subagent presentation replay', () => {
     call.complete('Partial answer.');
     await trip.idle();
 
-    const gate = new SessionEventGate((event) => deliver(client, event));
+    const gate = new ConversationEventGate((event) => deliver(client, event));
     expect(gate.synchronize(trip.surface, 'reconnect', cursor, undefined, trip.surface.replayId).mode).toBe('incremental_replay');
     expect(toolCallCard(trip.view(client), 'miss')?.presentation).toEqual(card('miss'));
     expect(card('miss')?.state).toBe('complete');
@@ -91,7 +91,7 @@ describe('subagent presentation replay', () => {
     await flushCoalescing();
     expect(trip.surface.currentCursor).toBe(sameCursor);
 
-    const gate = new SessionEventGate((event) => deliver(stale, event));
+    const gate = new ConversationEventGate((event) => deliver(stale, event));
     expect(gate.synchronize(trip.surface, 'same-cursor', sameCursor, undefined, trip.surface.replayId).mode).not.toBe('incremental_replay');
     const unsubscribe = trip.surface.subscribe((event) => gate.send(event));
     call.progress({ phase: 'responding', response: 'abc' });
@@ -105,7 +105,7 @@ describe('subagent presentation replay', () => {
   it('replays a disconnected child view with its matching generation', async () => {
     const { child, views } = await childViews();
     const opened = await views.open(trip.live);
-    const generation = trip.live.getSubagentAttachment(trip.sessionId, views.path)?.viewGeneration;
+    const generation = trip.live.getSubagentAttachment(trip.conversationId, views.path)?.viewGeneration;
     expect(generation).toBeDefined();
     await views.disconnect(trip.live);
     child.faux.setResponses([fauxAssistantMessage('Answer while disconnected.')]);
@@ -181,7 +181,7 @@ describe('subagent presentation replay', () => {
     const gate = Promise.withResolvers<void>();
     const id = 'shell';
     const command = 'fixture command';
-    trip.live.startBash(trip.sessionId, { id, command, excludeFromContext: false });
+    trip.live.startBash(trip.conversationId, { id, command, excludeFromContext: false });
     const bash = trip.root.session.executeBash(command, undefined, {
       id,
       operations: {
@@ -194,7 +194,7 @@ describe('subagent presentation replay', () => {
       },
     });
     try {
-      await until(() => trip.live.sessions[trip.sessionId]?.bashExecutions[id]?.output === 'before\n', 'first shell output');
+      await until(() => trip.live.conversations[trip.conversationId]?.bashExecutions[id]?.output === 'before\n', 'first shell output');
       trip.root.faux.setResponses([fauxAssistantMessage('Compaction summary.')]);
       await trip.compact();
       expect(trip.view(trip.live).messages[0]?.role).toBe('compactionSummary');
@@ -202,7 +202,7 @@ describe('subagent presentation replay', () => {
       gate.resolve();
     }
     const result = await drive(bash, 'finish shell command');
-    trip.live.completeBash(trip.sessionId, id, result);
+    trip.live.completeBash(trip.conversationId, id, result);
 
     const output = (registry: typeof trip.live) =>
       trip

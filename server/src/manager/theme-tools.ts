@@ -22,7 +22,7 @@ const SetThemeOutput = obj({
   colorScheme: nullable(oneOf(['light', 'dark'])),
   source: nullable(ThemeSource),
   error: nullable(str()),
-  users: arr(obj({ name: str(), sessionCount: int({ minimum: 0 }) })),
+  users: arr(obj({ name: str(), conversationCount: int({ minimum: 0 }) })),
 });
 
 const DemoOutput = obj({
@@ -148,7 +148,7 @@ export function registerManagerThemeDemo(pi: ToolRegistry, context: ManagerToolC
         return demoResult('Theme file contains no valid themes.', bundle);
       }
       if (!ctx?.executeTool) {
-        return demoResult('Static host is unavailable in this manager session.', bundle);
+        return demoResult('Static host is unavailable in this manager conversation.', bundle);
       }
       let hosted: Awaited<ReturnType<typeof ctx.executeTool>>;
       try {

@@ -71,7 +71,7 @@ export function reduce(prev: RuntimeState, event: Event, reducers: Reducers): Re
   // Cross-cutting: incoming `user` frame → prompt or steer
   if (event.type === 'ws:incoming' && event.frame.type === 'user' && state.lifecycle.kind !== 'dormant') {
     if (state.lifecycle.car && isHangup(event.frame.text)) {
-      actions.push({ kind: 'emit_deactivate_request', sessionId: state.lifecycle.sessionId, reason: 'user_hangup' });
+      actions.push({ kind: 'emit_deactivate_request', conversationId: state.lifecycle.conversationId, reason: 'user_hangup' });
     } else {
       actions.push({ kind: 'send_user_message', text: event.frame.text });
     }

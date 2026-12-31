@@ -8,17 +8,17 @@
   import { previewReviewPath } from './route.js';
 
   interface Props {
-    sessionId: string;
-    childSessionId?: string;
+    conversationId: string;
+    childConversationId?: string;
     label: string;
     desktop?: boolean;
     workspace?: string;
     changes?: { badge: string; summary: string };
   }
-  let { sessionId, childSessionId, label, desktop = false, workspace, changes }: Props = $props();
+  let { conversationId, childConversationId, label, desktop = false, workspace, changes }: Props = $props();
   let open = $state(false);
   const history = watchBranchPreview(
-    () => ({ sessionId, childSessionId, ...(desktop && { details: true }) }),
+    () => ({ conversationId, childConversationId, ...(desktop && { details: true }) }),
     () => open,
   );
   const preview = $derived(history.preview);
@@ -51,7 +51,7 @@
     align="end"
   >
     {#if desktop && preview}
-      <BranchPreview {preview} {label} {workspace} {sessionId} />
+      <BranchPreview {preview} {label} {workspace} {conversationId} />
     {:else}
       <div class:p-4={desktop}>
         <h2 class="text-sm font-semibold">Git branch info</h2>
@@ -65,7 +65,7 @@
           <p class="text-muted-foreground mt-1 text-xs">Loading conversation changes…</p>
         {:else if preview === null}
           <p class="text-muted-foreground mt-1 text-xs">
-            {childSessionId ? 'No recorded history is available for this checkout.' : 'No conversation changes have been recorded yet.'}
+            {childConversationId ? 'No recorded history is available for this checkout.' : 'No conversation changes have been recorded yet.'}
           </p>
         {:else}
           <div class="mt-2 grid gap-2">
@@ -84,7 +84,7 @@
               </div>
             {/each}
           </div>
-          <a class="text-primary mt-3 inline-block text-sm font-medium underline" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
+          <a class="text-primary mt-3 inline-block text-sm font-medium underline" href={resolve(previewReviewPath(conversationId, preview))} data-sveltekit-preload-data="off">
             View conversation changes →
           </a>
         {/if}

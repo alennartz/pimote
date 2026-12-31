@@ -3,8 +3,8 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { ConversationMember, TeamInfo } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { conversations } from '#lib/stores/conversations.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
 import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -15,8 +15,8 @@ import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
 import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
 import RotationRail from '#lib/components/RotationRail.svelte';
 import StatusBar from '#lib/components/StatusBar.svelte';
-import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
-import SessionActions from '#lib/components/SessionActions.svelte';
+import MobileConversationHeading from '#lib/components/MobileConversationHeading.svelte';
+import ConversationActions from '#lib/components/ConversationActions.svelte';
 import Home from '../../routes/+page.svelte';
 import ConversationDialogs from './ConversationDialogs.svelte';
 
@@ -81,13 +81,13 @@ beforeEach(async () => {
         return { ...response, data: { paths: ['/agents'] } };
       case 'save_team':
         return { ...response, data: { ...team, name: command.name, members: command.members, workspaces: command.workspaces } };
-      case 'open_session':
-        return { ...response, data: { sessionId: command.sessionId ?? 'local~' + ada.id, workspacePath: command.workspacePath } };
+      case 'open_conversation':
+        return { ...response, data: { conversationId: command.conversationId ?? 'local~' + ada.id, workspacePath: command.workspacePath } };
       default:
         return response;
     }
   });
-  await conversations.load();
+  await conversationDirectory.load();
   mounted.push(mount(ConversationDialogs, { target: document.body }));
 });
 
@@ -95,12 +95,12 @@ afterEach(async () => {
   for (const app of mounted.splice(0)) {
     await unmount(app);
   }
-  for (const id of Object.keys(sessionRegistry.sessions)) {
-    sessionRegistry.removeSession(id);
-    connection.removeSubscribedSession(id);
+  for (const id of Object.keys(conversationRegistry.conversations)) {
+    conversationRegistry.removeConversation(id);
+    connection.removeSubscribedConversation(id);
   }
   connection.serverId = undefined;
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.viewedConversationId = null;
   homeNavigation.agents = false;
   homeNavigation.dialog = undefined;
   homeNavigation.target = undefined;
@@ -131,12 +131,12 @@ it.each([true, false])('opens a team from a roster search without creating a wor
   for (const key of ['ArrowDown', 'Enter']) {
     search.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
   }
-  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + team.id));
-  expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', sessionId: 'local~' + team.id, workspacePath: team.workspacePath });
+  await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('local~' + team.id));
+  expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', conversationId: 'local~' + team.id, workspacePath: team.workspacePath });
 });
 
 it('finds a direct conversation and the agent’s teams in the launcher by name', async () => {
-  const transport = { search: async () => ({ workspaces: [], sessions: [] }) };
+  const transport = { search: async () => ({ workspaces: [], conversations: [] }) };
   mounted.push(mount(GlobalLauncher, { target: document.body, props: { transport, debounceMs: 0, getCommands: () => [] } }));
   await tick();
   launchWorkspace({ view: 'global' });
@@ -148,12 +148,12 @@ it('finds a direct conversation and the agent’s teams in the launcher by name'
   expect(hits[0].textContent).toContain('Interaction design');
   expect(hits[1].textContent).toContain('Launch');
   hits[0].click();
-  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + ada.id));
-  expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: ada.workspacePath });
+  await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('local~' + ada.id));
+  expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: ada.workspacePath });
 });
 
 it('keeps an unavailable team member when changing workspace affinity', async () => {
-  conversations.agents = [];
+  conversationDirectory.agents = [];
   await browse();
   await click('Manage Launch');
   await click('Edit workspace affinity');
@@ -176,7 +176,7 @@ it('keeps the revision that the user actually edited across a directory refresh'
   await click('Manage Launch');
   await click('Edit workspace affinity');
   await fill('textarea', '**/releases');
-  conversations.teams = [{ ...team, revision: team.revision + 1, members: [me] }];
+  conversationDirectory.teams = [{ ...team, revision: team.revision + 1, members: [me] }];
   await tick();
   await click('Save');
   expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'save_team', teamId: team.id, revision: team.revision }));
@@ -192,27 +192,27 @@ it('creates a team with humans, agents and workspace affinity, then opens its bo
   await fill('textarea', '**/app\n  ~/src/*  \n');
   await click('Create team');
   await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'save_team', name: 'Launch', members: [me, sam, ada], workspaces: ['**/app', '~/src/*'] }));
-  await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('local~' + team.id));
+  await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('local~' + team.id));
 });
 
-it.each([true, false])('opens agent details from the active title instead of renaming a workspace session (mobile: %s)', async (isMobile) => {
+it.each([true, false])('opens agent details from the active title instead of renaming a workspace conversation (mobile: %s)', async (isMobile) => {
   const id = 'local~' + ada.id;
-  sessionRegistry.addSession(id, '/agents/ada', 'Ada');
-  sessionRegistry.switchTo(id);
-  sessionRegistry.viewed!.durable = true;
-  mounted.push(mount(isMobile ? MobileSessionHeading : StatusBar, { target: document.body }));
+  conversationRegistry.addConversation(id, '/agents/ada', 'Ada');
+  conversationRegistry.switchTo(id);
+  conversationRegistry.viewed!.durable = true;
+  mounted.push(mount(isMobile ? MobileConversationHeading : StatusBar, { target: document.body }));
   await tick();
   await click('Manage Ada');
   expect(document.querySelector('[role=dialog]')?.textContent).toContain('Interaction design');
   expect(button('Edit workspace affinity')).toBeDefined();
 });
 
-it('edits membership in place from session actions', async () => {
+it('edits membership in place from conversation actions', async () => {
   const id = 'local~' + team.id;
-  sessionRegistry.addSession(id, team.workspacePath, team.name);
-  sessionRegistry.switchTo(id);
+  conversationRegistry.addConversation(id, team.workspacePath, team.name);
+  conversationRegistry.switchTo(id);
   const onClose = vi.fn();
-  mounted.push(mount(SessionActions, { target: document.body, props: { onClose, desktop: true } }));
+  mounted.push(mount(ConversationActions, { target: document.body, props: { onClose, desktop: true } }));
   await tick();
   expect(document.body.textContent).toContain('@ada');
   await click('Manage Launch');

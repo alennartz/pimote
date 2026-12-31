@@ -15,14 +15,14 @@
 
   let {
     disabled,
-    sessionId,
+    conversationId,
     policy,
     onopen,
     onfiles,
     oninsert,
   }: {
     disabled: boolean;
-    sessionId: string;
+    conversationId: string;
     policy: ComposerPolicy;
     onopen: () => void;
     onfiles: (files: File[]) => void;
@@ -164,7 +164,7 @@
           query={page === 'files' ? `@${search.replace(/^@/, '')}` : search.replace(/^\//, '')}
           visible={open}
           mode={page === 'files' ? 'fileRefs' : 'command'}
-          {sessionId}
+          {conversationId}
           commandName=""
           onselect={select}
         />

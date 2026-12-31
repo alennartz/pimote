@@ -6,8 +6,8 @@ End-to-end smoke for the server-side static-host pipeline:
   `InMemoryStaticHostRegistry` + `FileStaticHostStore`.
 - Live `http.Server` running `serveStaticHostRoute` — exercised via
   real `fetch` requests (URL `/s/<slug>/`).
-- Session evict / rehydrate simulated by calling
-  `registry.unregisterAllForSession` and then replaying the on-disk
+- Conversation evict / rehydrate simulated by calling
+  `registry.unregisterAllForConversation` and then replaying the on-disk
   store file through the same code path the extension's
   `session_start` handler uses.
 - `gcStaticHostStore` against a populated store directory.

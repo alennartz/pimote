@@ -1,32 +1,32 @@
 class RecapDialog {
-  private requestedSession = $state<string | null>(null);
+  private requestedConversation = $state<string | null>(null);
 
-  private eligibleSession = $state<string | null>(null);
+  private eligibleConversation = $state<string | null>(null);
 
-  setEligible(sessionId: string, eligible: boolean): void {
+  setEligible(conversationId: string, eligible: boolean): void {
     if (eligible) {
-      this.eligibleSession = sessionId;
-    } else if (this.eligibleSession === sessionId) {
-      this.eligibleSession = null;
-      this.requestedSession = null;
+      this.eligibleConversation = conversationId;
+    } else if (this.eligibleConversation === conversationId) {
+      this.eligibleConversation = null;
+      this.requestedConversation = null;
     }
   }
 
-  isEligible(sessionId: string | null): boolean {
-    return sessionId !== null && this.eligibleSession === sessionId;
+  isEligible(conversationId: string | null): boolean {
+    return conversationId !== null && this.eligibleConversation === conversationId;
   }
 
-  request(sessionId: string): void {
-    if (this.isEligible(sessionId)) {
-      this.requestedSession = sessionId;
+  request(conversationId: string): void {
+    if (this.isEligible(conversationId)) {
+      this.requestedConversation = conversationId;
     }
   }
 
-  take(sessionId: string): boolean {
-    if (this.requestedSession !== sessionId) {
+  take(conversationId: string): boolean {
+    if (this.requestedConversation !== conversationId) {
       return false;
     }
-    this.requestedSession = null;
+    this.requestedConversation = null;
     return true;
   }
 }

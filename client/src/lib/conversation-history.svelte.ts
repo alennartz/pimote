@@ -1,12 +1,12 @@
 import type { TranscriptQuery } from '@pimote/shared';
 import { findInConversation } from './conversation-find.js';
 import type { FindMatch } from './conversation-find.js';
-import { loadHistoryPage, projectToolExecutions, sessionRegistry } from './stores/session-registry.svelte.js';
+import { loadHistoryPage, projectToolExecutions, conversationRegistry } from './stores/conversation-registry.svelte.js';
 
 type Page = Awaited<ReturnType<typeof loadHistoryPage>>;
 
 function renderPage(page: Page) {
-  const messageKeys = sessionRegistry.generateMessageKeys(page.messages.length);
+  const messageKeys = conversationRegistry.generateMessageKeys(page.messages.length);
   return { ...page, messageKeys, toolExecutions: projectToolExecutions(page.messages, messageKeys) };
 }
 
@@ -19,7 +19,7 @@ export class ConversationHistory {
   error = $state('');
   private request?: AbortController;
 
-  constructor(private readonly sessionId: string) {}
+  constructor(private readonly conversationId: string) {}
 
   cancel() {
     this.request?.abort();
@@ -45,7 +45,7 @@ export class ConversationHistory {
     this.loading = true;
     try {
       while (!signal.aborted) {
-        const page = await loadHistoryPage(this.sessionId, anchor, signal);
+        const page = await loadHistoryPage(this.conversationId, anchor, signal);
         if (signal.aborted) {
           return;
         }

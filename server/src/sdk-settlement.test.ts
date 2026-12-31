@@ -5,7 +5,7 @@ import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
 import { AgentSession, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
 import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-agent';
 import type { PimoteSurfaceEvent } from '../../shared/dist/index.js';
-import { createSessionSurface, createSessionCapabilities } from './session-surface.js';
+import { createConversationSurface, createConversationCapabilities } from './conversation-surface.js';
 
 // Exercise the installed SDK, not a copy of its lifecycle implementation.
 // All model responses, resources, settings, and session storage are local/in-memory.
@@ -161,7 +161,7 @@ function runResult(session: AgentSession) {
 
 it('streams saved message IDs before the run ends', async () => {
   const { session, started } = makeSession();
-  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root' });
+  const surface = createConversationSurface({ conversationId: session.sessionId, session, kind: 'root' });
   const messages: Array<{ role: string; entryId?: string }> = [];
   surface.subscribe((event) => {
     if (event.type === 'message_end') {
@@ -205,8 +205,8 @@ it('restores a queued prompt only to its sender when two clients send identical 
   );
   const { session } = makeSession({ extensions: [extension] });
   const delivered: Array<{ clientId: string; event: PimoteSurfaceEvent }> = [];
-  const surface = createSessionSurface({
-    sessionId: session.sessionId,
+  const surface = createConversationSurface({
+    conversationId: session.sessionId,
     session,
     kind: 'root',
     sendToClient: (clientId, event) => {
@@ -239,7 +239,7 @@ it('restores a queued prompt only to its sender when two clients send identical 
 
 it.each(['root', 'child'] as const)('streams and replays native usage while the %s session is idle', async (kind) => {
   const { session, extensionRuntime } = makeSession({ extensions: [makeExtension(new Map())] });
-  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind });
+  const surface = createConversationSurface({ conversationId: session.sessionId, session, kind });
   const live: Array<PimoteSurfaceEvent> = [];
   surface.subscribe((event) => live.push(event));
   try {
@@ -253,14 +253,14 @@ it.each(['root', 'child'] as const)('streams and replays native usage while the 
         usage: { input: 0, output, cacheRead: 0, cacheWrite: 0, totalTokens: output, cost: { input: 0, output: output / 10, cacheRead: 0, cacheWrite: 0, total: output / 10 } },
       });
     }
-    await vi.waitFor(() => expect(live.some((event) => event.type === 'session_meta_updated')).toBe(true));
+    await vi.waitFor(() => expect(live.some((event) => event.type === 'conversation_meta_updated')).toBe(true));
 
     expect(session.isIdle).toBe(true);
     expect(surface.snapshot().messages).toHaveLength(0);
-    const update = live.find((event) => event.type === 'session_meta_updated');
-    expect(live.filter((event) => event.type === 'session_meta_updated')).toHaveLength(1);
+    const update = live.find((event) => event.type === 'conversation_meta_updated');
+    expect(live.filter((event) => event.type === 'conversation_meta_updated')).toHaveLength(1);
     expect(update).toMatchObject({
-      sessionId: session.sessionId,
+      conversationId: session.sessionId,
       meta: { lifetimeCostUsd: 0.5, usageBreakdown: { tokens: { output: 5 }, cost: { output: 0.5 } } },
     });
     expect(surface.replay(cursor)).toMatchObject({ kind: 'events', events: [update] });
@@ -273,11 +273,11 @@ it.each(['root', 'child'] as const)('streams and replays native usage while the 
 describe('installed SDK child steering', () => {
   it('starts a child that became idle before a steer arrived', async () => {
     const { session, started } = makeSession();
-    const surface = createSessionSurface({
-      sessionId: session.sessionId,
+    const surface = createConversationSurface({
+      conversationId: session.sessionId,
       session,
       kind: 'child',
-      capabilities: { ...createSessionCapabilities(session), operations: ['steer'] },
+      capabilities: { ...createConversationCapabilities(session), operations: ['steer'] },
     });
     try {
       await surface.initialize();
@@ -297,11 +297,11 @@ describe('installed SDK child steering', () => {
 
   it('queues a child surface steer and delivers it to the running child', async () => {
     const { session, started, streams } = makeSession();
-    const surface = createSessionSurface({
-      sessionId: session.sessionId,
+    const surface = createConversationSurface({
+      conversationId: session.sessionId,
       session,
       kind: 'child',
-      capabilities: { ...createSessionCapabilities(session), operations: ['steer'] },
+      capabilities: { ...createConversationCapabilities(session), operations: ['steer'] },
     });
     const events: Array<PimoteSurfaceEvent> = [];
     surface.subscribe((event) => events.push(event));

@@ -35,7 +35,7 @@ type ReceivedData = Extract<SubagentPresentationData, { operation: 'message_rece
 
 /** A `fixture_send` execution the test drives. */
 export interface FixtureCall {
-  readonly sessionId: string;
+  readonly conversationId: string;
   readonly toolCallId: string;
   readonly to: string;
   readonly message: string;
@@ -130,7 +130,7 @@ function progressJson(progress: SendProgress): SubagentJsonObject {
 
 export function createFixture(): Fixture {
   const calls: Array<FixtureCall> = [];
-  /** Last `onUpdate` details per `sessionId:toolCallId`, cleared when the call ends. */
+  /** Last `onUpdate` details per `conversationId:toolCallId`, cleared when the call ends. */
   const running = new Map<string, SubagentJsonObject>();
 
   const presenters: SubagentPresenters = {
@@ -138,7 +138,7 @@ export function createFixture(): Fixture {
     customTypes: [SUBAGENTS_TYPE],
     presentToolCall: (input) => (input.toolName === SEND_TOOL ? presentSend(input) : undefined),
     presentMessage: (input) => (input.customType === SUBAGENTS_TYPE ? presentReceived(input) : undefined),
-    runningToolProgress: ({ sessionId, toolCallId }) => running.get(`${sessionId}:${toolCallId}`),
+    runningToolProgress: ({ conversationId, toolCallId }) => running.get(`${conversationId}:${toolCallId}`),
   };
 
   const extension =
@@ -151,8 +151,8 @@ export function createFixture(): Fixture {
         description: 'Send a message to another agent and wait for the response.',
         parameters: Type.Object({ to: Type.String(), message: Type.String() }),
         execute: (toolCallId, params, signal, onUpdate, ctx) => {
-          const sessionId = ctx.sessionManager.getSessionId();
-          const key = `${sessionId}:${toolCallId}`;
+          const conversationId = ctx.sessionManager.getSessionId();
+          const key = `${conversationId}:${toolCallId}`;
           return new Promise((resolve, reject) => {
             let ended = false;
             const end = (): boolean => {
@@ -173,7 +173,7 @@ export function createFixture(): Fixture {
               { once: true },
             );
             calls.push({
-              sessionId,
+              conversationId,
               toolCallId,
               to: params.to,
               message: params.message,
@@ -237,7 +237,7 @@ export function createFixtureProvider(presenters: SubagentPresenters, path: Agen
   const node: SubagentNodeSnapshot = {
     path,
     incarnation,
-    sessionId: child.sessionId,
+    conversationId: child.sessionId,
     state: 'running',
     usage: ZERO_USAGE,
     channels: [],

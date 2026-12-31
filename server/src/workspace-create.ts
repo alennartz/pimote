@@ -18,7 +18,7 @@ import { seedCodeWorkspaceAgents } from './manager/seed.js';
  */
 export async function createCodeWorkspace(root: string, name: string, body?: string): Promise<{ workspacePath: string }> {
   const created = await createBuiltinCreator().create({ root, name });
-  // Resolve the lexical path before any seed, broadcast, or session open so
+  // Resolve the lexical path before any seed, broadcast, or conversation open so
   // every downstream workspace identity matches traversal's canonical path.
   const workspacePath = await realpath(created.path);
   await seedCodeWorkspaceAgents(workspacePath, name, body ?? '').catch((error: unknown) => {

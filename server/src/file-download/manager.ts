@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { DownloadItem, DownloadUpdateEvent } from '../../../shared/dist/index.js';
-import type { SessionJsonStore } from '../session-json-store.js';
+import type { ConversationJsonStore } from '../conversation-json-store.js';
 import { validateDownloadSource } from './source.js';
 
 export type { DownloadItem, DownloadOfferedUpdateEvent, DownloadSnapshotUpdateEvent, DownloadUpdateCause, DownloadUpdateEvent } from '../../../shared/dist/index.js';
@@ -14,40 +14,40 @@ export interface DownloadStoreEntry {
   sizeBytes: number;
 }
 
-/** On-disk document for one owning session. */
+/** On-disk document for one owning conversation. */
 export interface DownloadStoreDocument {
   version: 1;
   downloads: Array<DownloadStoreEntry>;
 }
 
 export interface OfferDownloadInput {
-  sessionId: string;
+  conversationId: string;
   workspaceRoot: string;
   path: string;
 }
 
 /** Server-only result of atomically consuming one registration. */
 export interface DownloadClaim {
-  sessionId: string;
+  conversationId: string;
   sourcePath: string;
   workspaceRoot: string;
   filename: string;
 }
 
 export interface DownloadManager {
-  activate(sessionId: string, publish: (update: DownloadUpdateEvent) => void): Promise<void>;
-  deactivate(sessionId: string): void;
+  activate(conversationId: string, publish: (update: DownloadUpdateEvent) => void): Promise<void>;
+  deactivate(conversationId: string): void;
   /** Detach an ephemeral chat's publisher while keeping its offers claimable. */
-  detach(sessionId: string): void;
+  detach(conversationId: string): void;
   offer(input: OfferDownloadInput): Promise<DownloadItem>;
-  cancel(sessionId: string, id: string): Promise<{ cancelled: boolean }>;
+  cancel(conversationId: string, id: string): Promise<{ cancelled: boolean }>;
   /** Rejects when durable single-use removal cannot complete; callers must serve no bytes. */
   claim(id: string): Promise<DownloadClaim | undefined>;
-  snapshot(sessionId: string): Array<DownloadItem>;
+  snapshot(conversationId: string): Array<DownloadItem>;
 }
 
 export interface CreateDownloadManagerOptions {
-  store: SessionJsonStore<DownloadStoreDocument>;
+  store: ConversationJsonStore<DownloadStoreDocument>;
 }
 
 type SnapshotCause = 'restored' | 'consumed' | 'revoked';
@@ -96,126 +96,126 @@ function toDownloadItem(entry: DownloadStoreEntry): DownloadItem {
 
 /** Build the process-lifetime manager used by the extension and HTTP route. */
 export function createDownloadManager(options: CreateDownloadManagerOptions): DownloadManager {
-  const activeEntriesBySession = new Map<string, Array<DownloadStoreEntry>>();
-  const publishersBySession = new Map<string, (update: DownloadUpdateEvent) => void>();
-  const activeSessionById = new Map<string, string>();
+  const activeEntriesByConversation = new Map<string, Array<DownloadStoreEntry>>();
+  const publishersByConversation = new Map<string, (update: DownloadUpdateEvent) => void>();
+  const activeConversationById = new Map<string, string>();
   const persistenceQueues = new Map<string, Promise<void>>();
   const reservedClaimIds = new Set<string>();
   const lifecycleVersions = new Map<string, number>();
-  const detachedSessions = new Set<string>();
+  const detachedConversations = new Set<string>();
 
-  function serializeSession<T>(sessionId: string, operation: () => Promise<T>): Promise<T> {
-    const previous = persistenceQueues.get(sessionId) ?? Promise.resolve();
+  function serializeConversation<T>(conversationId: string, operation: () => Promise<T>): Promise<T> {
+    const previous = persistenceQueues.get(conversationId) ?? Promise.resolve();
     const result = previous.then(operation, operation);
     const settled = result.then(
       () => undefined,
       () => undefined,
     );
-    persistenceQueues.set(sessionId, settled);
+    persistenceQueues.set(conversationId, settled);
     void settled.then(() => {
-      if (persistenceQueues.get(sessionId) === settled) {
-        persistenceQueues.delete(sessionId);
+      if (persistenceQueues.get(conversationId) === settled) {
+        persistenceQueues.delete(conversationId);
       }
     });
     return result;
   }
 
-  function advanceLifecycle(sessionId: string): number {
-    const version = (lifecycleVersions.get(sessionId) ?? 0) + 1;
-    lifecycleVersions.set(sessionId, version);
+  function advanceLifecycle(conversationId: string): number {
+    const version = (lifecycleVersions.get(conversationId) ?? 0) + 1;
+    lifecycleVersions.set(conversationId, version);
     return version;
   }
 
-  function removeActiveEntries(sessionId: string): void {
-    const entries = activeEntriesBySession.get(sessionId);
+  function removeActiveEntries(conversationId: string): void {
+    const entries = activeEntriesByConversation.get(conversationId);
     if (entries) {
       for (const entry of entries) {
-        if (activeSessionById.get(entry.id) === sessionId) {
-          activeSessionById.delete(entry.id);
+        if (activeConversationById.get(entry.id) === conversationId) {
+          activeConversationById.delete(entry.id);
         }
       }
     }
-    activeEntriesBySession.delete(sessionId);
+    activeEntriesByConversation.delete(conversationId);
   }
 
-  function replaceActiveEntries(sessionId: string, entries: Array<DownloadStoreEntry>): void {
-    removeActiveEntries(sessionId);
+  function replaceActiveEntries(conversationId: string, entries: Array<DownloadStoreEntry>): void {
+    removeActiveEntries(conversationId);
     const copiedEntries = entries.map(cloneEntry);
-    activeEntriesBySession.set(sessionId, copiedEntries);
+    activeEntriesByConversation.set(conversationId, copiedEntries);
     for (const entry of copiedEntries) {
-      activeSessionById.set(entry.id, sessionId);
+      activeConversationById.set(entry.id, conversationId);
     }
   }
 
-  function activeSnapshot(sessionId: string): Array<DownloadItem> {
-    return (activeEntriesBySession.get(sessionId) ?? []).map(toDownloadItem);
+  function activeSnapshot(conversationId: string): Array<DownloadItem> {
+    return (activeEntriesByConversation.get(conversationId) ?? []).map(toDownloadItem);
   }
 
-  function publishSnapshot(sessionId: string, cause: SnapshotCause): void {
-    const publish = publishersBySession.get(sessionId);
+  function publishSnapshot(conversationId: string, cause: SnapshotCause): void {
+    const publish = publishersByConversation.get(conversationId);
     if (!publish) {
       return;
     }
-    publish({ type: 'download_update', sessionId, cause, downloads: activeSnapshot(sessionId) });
+    publish({ type: 'download_update', conversationId, cause, downloads: activeSnapshot(conversationId) });
   }
 
-  function publishOffer(sessionId: string, offeredDownloadId: string): void {
-    const publish = publishersBySession.get(sessionId);
+  function publishOffer(conversationId: string, offeredDownloadId: string): void {
+    const publish = publishersByConversation.get(conversationId);
     if (!publish) {
       return;
     }
-    publish({ type: 'download_update', sessionId, cause: 'offered', offeredDownloadId, downloads: activeSnapshot(sessionId) });
+    publish({ type: 'download_update', conversationId, cause: 'offered', offeredDownloadId, downloads: activeSnapshot(conversationId) });
   }
 
-  async function persistEntries(sessionId: string, entries: Array<DownloadStoreEntry>): Promise<void> {
+  async function persistEntries(conversationId: string, entries: Array<DownloadStoreEntry>): Promise<void> {
     if (entries.length === 0) {
-      await options.store.remove(sessionId);
+      await options.store.remove(conversationId);
       return;
     }
-    await options.store.write(sessionId, { version: 1, downloads: entries.map(cloneEntry) });
+    await options.store.write(conversationId, { version: 1, downloads: entries.map(cloneEntry) });
   }
 
   function nextOpaqueId(entries: Array<DownloadStoreEntry>): string {
     let id: string;
     do {
       id = randomUUID();
-    } while (activeSessionById.has(id) || reservedClaimIds.has(id) || entries.some((entry) => entry.id === id));
+    } while (activeConversationById.has(id) || reservedClaimIds.has(id) || entries.some((entry) => entry.id === id));
     return id;
   }
 
   return {
-    async activate(sessionId, publish): Promise<void> {
-      const lifecycleVersion = advanceLifecycle(sessionId);
-      detachedSessions.delete(sessionId);
-      await serializeSession(sessionId, async () => {
-        const entries = entriesFrom(await options.store.read(sessionId));
-        if (lifecycleVersions.get(sessionId) !== lifecycleVersion) {
+    async activate(conversationId, publish): Promise<void> {
+      const lifecycleVersion = advanceLifecycle(conversationId);
+      detachedConversations.delete(conversationId);
+      await serializeConversation(conversationId, async () => {
+        const entries = entriesFrom(await options.store.read(conversationId));
+        if (lifecycleVersions.get(conversationId) !== lifecycleVersion) {
           return;
         }
-        replaceActiveEntries(sessionId, entries);
-        if (!detachedSessions.has(sessionId)) {
-          publishersBySession.set(sessionId, publish);
+        replaceActiveEntries(conversationId, entries);
+        if (!detachedConversations.has(conversationId)) {
+          publishersByConversation.set(conversationId, publish);
         }
-        publishSnapshot(sessionId, 'restored');
+        publishSnapshot(conversationId, 'restored');
       });
     },
 
-    deactivate(sessionId): void {
-      advanceLifecycle(sessionId);
-      detachedSessions.delete(sessionId);
-      publishersBySession.delete(sessionId);
-      removeActiveEntries(sessionId);
+    deactivate(conversationId): void {
+      advanceLifecycle(conversationId);
+      detachedConversations.delete(conversationId);
+      publishersByConversation.delete(conversationId);
+      removeActiveEntries(conversationId);
     },
 
-    detach(sessionId): void {
-      detachedSessions.add(sessionId);
-      publishersBySession.delete(sessionId);
+    detach(conversationId): void {
+      detachedConversations.add(conversationId);
+      publishersByConversation.delete(conversationId);
     },
 
     async offer(input): Promise<DownloadItem> {
       const source = await validateDownloadSource({ sourcePath: input.path, workspaceRoot: input.workspaceRoot });
-      return serializeSession(input.sessionId, async () => {
-        const entries = entriesFrom(await options.store.read(input.sessionId));
+      return serializeConversation(input.conversationId, async () => {
+        const entries = entriesFrom(await options.store.read(input.conversationId));
         const entry: DownloadStoreEntry = {
           id: nextOpaqueId(entries),
           sourcePath: input.path,
@@ -224,45 +224,45 @@ export function createDownloadManager(options: CreateDownloadManagerOptions): Do
           sizeBytes: source.sizeBytes,
         };
         const nextEntries = [...entries, entry];
-        await persistEntries(input.sessionId, nextEntries);
+        await persistEntries(input.conversationId, nextEntries);
 
-        if (activeEntriesBySession.has(input.sessionId)) {
-          replaceActiveEntries(input.sessionId, nextEntries);
-          publishOffer(input.sessionId, entry.id);
+        if (activeEntriesByConversation.has(input.conversationId)) {
+          replaceActiveEntries(input.conversationId, nextEntries);
+          publishOffer(input.conversationId, entry.id);
         }
         return toDownloadItem(entry);
       });
     },
 
-    async cancel(sessionId, id): Promise<{ cancelled: boolean }> {
-      return serializeSession(sessionId, async () => {
-        const entries = entriesFrom(await options.store.read(sessionId));
+    async cancel(conversationId, id): Promise<{ cancelled: boolean }> {
+      return serializeConversation(conversationId, async () => {
+        const entries = entriesFrom(await options.store.read(conversationId));
         const entryIndex = entries.findIndex((entry) => entry.id === id);
         if (entryIndex === -1) {
           return { cancelled: false };
         }
 
         const nextEntries = entries.filter((entry) => entry.id !== id);
-        await persistEntries(sessionId, nextEntries);
+        await persistEntries(conversationId, nextEntries);
 
-        if (activeEntriesBySession.has(sessionId)) {
-          replaceActiveEntries(sessionId, nextEntries);
-          publishSnapshot(sessionId, 'revoked');
+        if (activeEntriesByConversation.has(conversationId)) {
+          replaceActiveEntries(conversationId, nextEntries);
+          publishSnapshot(conversationId, 'revoked');
         }
         return { cancelled: true };
       });
     },
 
     claim(id): Promise<DownloadClaim | undefined> {
-      const sessionId = activeSessionById.get(id);
-      if (!sessionId || reservedClaimIds.has(id)) {
+      const conversationId = activeConversationById.get(id);
+      if (!conversationId || reservedClaimIds.has(id)) {
         return Promise.resolve(undefined);
       }
 
       reservedClaimIds.add(id);
-      return serializeSession(sessionId, async () => {
+      return serializeConversation(conversationId, async () => {
         try {
-          const entries = entriesFrom(await options.store.read(sessionId));
+          const entries = entriesFrom(await options.store.read(conversationId));
           const entryIndex = entries.findIndex((entry) => entry.id === id);
           if (entryIndex === -1) {
             return undefined;
@@ -270,17 +270,17 @@ export function createDownloadManager(options: CreateDownloadManagerOptions): Do
 
           const entry = entries[entryIndex];
           const nextEntries = entries.filter((candidate) => candidate.id !== id);
-          await persistEntries(sessionId, nextEntries);
+          await persistEntries(conversationId, nextEntries);
 
-          if (activeEntriesBySession.has(sessionId)) {
-            replaceActiveEntries(sessionId, nextEntries);
-            publishSnapshot(sessionId, 'consumed');
-          } else if (activeSessionById.get(id) === sessionId) {
-            activeSessionById.delete(id);
+          if (activeEntriesByConversation.has(conversationId)) {
+            replaceActiveEntries(conversationId, nextEntries);
+            publishSnapshot(conversationId, 'consumed');
+          } else if (activeConversationById.get(id) === conversationId) {
+            activeConversationById.delete(id);
           }
 
           return {
-            sessionId,
+            conversationId,
             sourcePath: entry.sourcePath,
             workspaceRoot: entry.workspaceRoot,
             filename: entry.filename,
@@ -291,8 +291,8 @@ export function createDownloadManager(options: CreateDownloadManagerOptions): Do
       });
     },
 
-    snapshot(sessionId): Array<DownloadItem> {
-      return activeSnapshot(sessionId);
+    snapshot(conversationId): Array<DownloadItem> {
+      return activeSnapshot(conversationId);
     },
   };
 }

@@ -3,7 +3,7 @@ import type { PimoteResponse } from '@pimote/shared';
 import { ChangeHistoryReview } from './review.svelte.js';
 import { fullHistory, history, transport } from './fixtures.test-support.js';
 
-const target = { sessionId: 's', historyId: 'root' };
+const target = { conversationId: 's', historyId: 'root' };
 const source = history();
 const original = { through: 18, digest: '1'.repeat(64) };
 const next = { through: 19, digest: '2'.repeat(64) };

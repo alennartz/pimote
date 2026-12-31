@@ -1,9 +1,9 @@
-import type { EventSocket } from '../session-manager.js';
+import type { EventSocket } from '../conversation-manager.js';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import { fromOrigin } from './frames.js';
 
 /** Native observers share serialized events, including buffered and batched
- * frames. Only the last hop to an external client uses public session IDs. */
+ * frames. Only the last hop to an external client uses public conversation IDs. */
 export class ClientSocket implements EventSocket {
   constructor(
     private readonly socket: EventSocket & { close(): void },

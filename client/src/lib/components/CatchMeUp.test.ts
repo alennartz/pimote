@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
 import CatchMeUp from './CatchMeUp.svelte';
@@ -31,17 +31,17 @@ async function click(label: string) {
 beforeEach(() => {
   connection.ready = true;
   for (const id of ['a', 'b']) {
-    sessionRegistry.addSession(id, '/work', id);
+    conversationRegistry.addConversation(id, '/work', id);
   }
-  sessionRegistry.adoptRouteView('a');
+  conversationRegistry.adoptRouteView('a');
 });
 afterEach(async () => {
   if (mounted) {
     await unmount(mounted);
   }
   document.body.replaceChildren();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
   vi.restoreAllMocks();
 });
@@ -76,12 +76,12 @@ it('freezes the anchor before a contribution, keeps the recap private, and marks
   expect(document.body.textContent).toContain('Only visible to you');
   expect(anchors).toEqual(['before-visit']);
   expect(marks).toEqual([]);
-  expect(sessionRegistry.viewed?.messages).toHaveLength(0);
+  expect(conversationRegistry.viewed?.messages).toHaveLength(0);
   await click('Mark caught up');
   expect(marks).toEqual(['covered']);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Marked caught up'));
   expect(recapDialog.isEligible('a')).toBe(false);
-  const navigate = vi.spyOn(sessionRegistry, 'showTranscriptEntry').mockReturnValue(true);
+  const navigate = vi.spyOn(conversationRegistry, 'showTranscriptEntry').mockReturnValue(true);
   expect(document.querySelector('details')?.open).toBe(false);
   document.querySelector('summary')!.click();
   await click('Decision');
@@ -121,16 +121,16 @@ it.each([true, false])('resolves early intent only for an eligible visit (eligib
   await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
 });
 
-it('ignores a late eligible anchor after leaving the session', async () => {
+it('ignores a late eligible anchor after leaving the conversation', async () => {
   const anchor = Promise.withResolvers<PimoteResponse>();
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-    if (command.type === 'get_recap_anchor' && command.sessionId === 'a') {
+    if (command.type === 'get_recap_anchor' && command.conversationId === 'a') {
       return anchor.promise;
     }
     return ok({ anchorId: null, eligible: true });
   });
   await render();
-  sessionRegistry.adoptRouteView('b');
+  conversationRegistry.adoptRouteView('b');
   await vi.waitFor(() => expect(recapDialog.isEligible('b')).toBe(true));
   anchor.resolve(ok({ anchorId: null, eligible: true }));
   await tick();
@@ -152,11 +152,11 @@ it('starts a new visit when switching back and never shows the previous visit’
   });
   await render();
   await openRecap();
-  sessionRegistry.adoptRouteView('b');
+  conversationRegistry.adoptRouteView('b');
   await tick();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
   marker = 'before-return';
-  sessionRegistry.adoptRouteView('a');
+  conversationRegistry.adoptRouteView('a');
   await tick();
   await openRecap();
   pending.resolve(ok(recap('obsolete reply')));

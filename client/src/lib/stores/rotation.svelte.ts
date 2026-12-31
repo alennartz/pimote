@@ -2,7 +2,7 @@ import { defaultAdvanceDelay, rotationReady } from '@pimote/shared';
 import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
-import { closeSession, sessionRegistry, switchToSession } from './session-registry.svelte.js';
+import { closeConversation, conversationRegistry, switchToConversation } from './conversation-registry.svelte.js';
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
@@ -67,38 +67,38 @@ class RotationStore {
     const now = Date.now();
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch index for this rotation pass
     const unused = new Map<string, number>();
-    for (const { sessionId, phase, park, locked, task, durable } of this.snapshot.rows) {
-      const session = sessionRegistry.sessions[sessionId];
+    for (const { conversationId, phase, park, locked, task, durable } of this.snapshot.rows) {
+      const conversation = conversationRegistry.conversations[conversationId];
       if (
         phase !== 'draft' ||
         durable ||
         park ||
         locked ||
         task ||
-        !session ||
-        sessionRegistry.viewedSessionId === sessionId ||
-        session.draftText ||
-        session.chatDraftImages?.length ||
-        session.draftFiles.items.length ||
-        Object.values(session.bashExecutions).some((execution) => execution.status === 'running')
+        !conversation ||
+        conversationRegistry.viewedConversationId === conversationId ||
+        conversation.draftText ||
+        conversation.chatDraftImages?.length ||
+        conversation.draftFiles.items.length ||
+        Object.values(conversation.bashExecutions).some((execution) => execution.status === 'running')
       ) {
         continue;
       }
-      const since = this.unusedSince.get(sessionId) ?? now;
-      unused.set(sessionId, since);
+      const since = this.unusedSince.get(conversationId) ?? now;
+      unused.set(conversationId, since);
       if (now - since >= 5 * 60_000) {
         // Wait for the authoritative profile update; the server can veto cleanup.
-        void connection.send({ type: 'expire_draft', sessionId }).catch(() => undefined);
+        void connection.send({ type: 'expire_draft', conversationId }).catch(() => undefined);
       }
     }
     this.unusedSince = unused;
   }
 
   private trackSubmission(id: string, key: string | symbol): void {
-    if (sessionRegistry.viewedSessionId !== id || sessionRegistry.getSelectedSubagentPath(id)) {
+    if (conversationRegistry.viewedConversationId !== id || conversationRegistry.getSelectedSubagentPath(id)) {
       return;
     }
-    const visit = sessionRegistry.viewVersion;
+    const visit = conversationRegistry.viewVersion;
     if (this.submissions?.visit !== visit) {
       this.submissions = { visit, ids: new Set() };
     }
@@ -116,15 +116,15 @@ class RotationStore {
       }
       if ('failed' in data && data.failed) {
         this.submissions?.ids.delete(data.id);
-      } else if ('sessionId' in data && typeof data.sessionId === 'string') {
-        this.trackSubmission(data.sessionId, data.id);
+      } else if ('conversationId' in data && typeof data.conversationId === 'string') {
+        this.trackSubmission(data.conversationId, data.id);
         channel.postMessage({ acknowledged: data.id });
       }
     };
     return () => channel.close();
   }
 
-  async submitFeedback(from: string | null, sessionId: string, send: (id: string) => Promise<void>) {
+  async submitFeedback(from: string | null, conversationId: string, send: (id: string) => Promise<void>) {
     const id = crypto.randomUUID();
     if (!from || typeof BroadcastChannel === 'undefined') {
       return send(id);
@@ -140,7 +140,7 @@ class RotationStore {
             resolve();
           }
         };
-        channel.postMessage({ sessionId, id });
+        channel.postMessage({ conversationId, id });
       });
       await send(id);
     } catch (error) {
@@ -152,23 +152,23 @@ class RotationStore {
   }
 
   constructor() {
-    sessionRegistry.onViewedSessionRemoved = (sourceId) => {
+    conversationRegistry.onViewedConversationRemoved = (sourceId) => {
       this.cancelAdvance();
       if (!connection.ready) {
         this.showQueueOrHome();
         return;
       }
       // Resolve the destination from a post-removal read, not the old task membership.
-      this.advance = { sourceId, reason: 'removed', visit: sessionRegistry.viewVersion };
+      this.advance = { sourceId, reason: 'removed', visit: conversationRegistry.viewVersion };
       void this.refresh();
     };
-    sessionRegistry.onSessionLeave = (sessionId) => {
-      this.unusedSince.delete(sessionId);
-      if (this.pendingLocks.has(sessionId) || this.snapshot.rows.some((row) => row.sessionId === sessionId && row.locked)) {
-        void this.act({ op: 'lock', sessionId, locked: false, leaving: true });
+    conversationRegistry.onConversationLeave = (conversationId) => {
+      this.unusedSince.delete(conversationId);
+      if (this.pendingLocks.has(conversationId) || this.snapshot.rows.some((row) => row.conversationId === conversationId && row.locked)) {
+        void this.act({ op: 'lock', conversationId, locked: false, leaving: true });
       }
     };
-    connection.onSessionRestoreComplete(() => {
+    connection.onConversationRestoreComplete(() => {
       void this.refresh();
     });
     connection.onSubmission = (id, outcome) => {
@@ -216,19 +216,19 @@ class RotationStore {
           }
           break;
         case 'rotation_advance': {
-          if (event.sourceId !== sessionRegistry.viewedSessionId || !sessionRegistry.isActiveSession(event.sourceId)) {
+          if (event.sourceId !== conversationRegistry.viewedConversationId || !conversationRegistry.isActiveConversation(event.sourceId)) {
             return;
           }
           // Profile-wide receipts only advance the submitting visit, including
           // submissions from a browser opened by this conversation tab.
-          if (event.reason === 'dispatch' && (this.submissions?.visit !== sessionRegistry.viewVersion || !this.submissions.ids.size)) {
+          if (event.reason === 'dispatch' && (this.submissions?.visit !== conversationRegistry.viewVersion || !this.submissions.ids.size)) {
             return;
           }
           this.cancelAdvance();
           if (event.reason === 'dispatch' || event.reason === 'unlock') {
             this.submissions = undefined;
           }
-          const advance: Advance = { ...event, visit: sessionRegistry.viewVersion };
+          const advance: Advance = { ...event, visit: conversationRegistry.viewVersion };
           if (event.reason === 'park' && this.parking?.visit === advance.visit) {
             advance.parkedDraft = this.parking.draft;
           }
@@ -249,17 +249,17 @@ class RotationStore {
   }
 
   private showQueueOrHome(): void {
-    if (this.snapshot.rows.some((row) => !row.park && row.phase !== 'active' && sessionRegistry.isActiveSession(row.sessionId))) {
-      sessionRegistry.goIdle();
+    if (this.snapshot.rows.some((row) => !row.park && row.phase !== 'active' && conversationRegistry.isActiveConversation(row.conversationId))) {
+      conversationRegistry.goIdle();
     } else if (this.launching) {
       this.launching = false;
     } else {
-      sessionRegistry.goHome({ replace: true });
+      conversationRegistry.goHome({ replace: true });
     }
   }
 
   private fallbackAfterRemoval(): void {
-    if (this.advance?.reason === 'removed' && this.advance.visit === sessionRegistry.viewVersion) {
+    if (this.advance?.reason === 'removed' && this.advance.visit === conversationRegistry.viewVersion) {
       this.showQueueOrHome();
     }
   }
@@ -282,7 +282,7 @@ class RotationStore {
     if (!this.countingDown || !this.advance) {
       return;
     }
-    void this.act({ op: 'lock', sessionId: this.advance.sourceId, locked: true });
+    void this.act({ op: 'lock', conversationId: this.advance.sourceId, locked: true });
   }
 
   private cancelAdvance(): void {
@@ -292,40 +292,42 @@ class RotationStore {
   }
 
   get countingDown(): boolean {
-    return this.deadline !== undefined && this.advance?.visit === sessionRegistry.viewVersion && this.advance.sourceId === sessionRegistry.viewedSessionId;
+    return this.deadline !== undefined && this.advance?.visit === conversationRegistry.viewVersion && this.advance.sourceId === conversationRegistry.viewedConversationId;
   }
 
   get readyRows() {
-    const source = sessionRegistry.viewedSessionId;
-    return this.snapshot.rows.filter((row) => row.sessionId !== source && !row.park && rotationReady(row.phase) && sessionRegistry.isActiveSession(row.sessionId));
+    const source = conversationRegistry.viewedConversationId;
+    return this.snapshot.rows.filter(
+      (row) => row.conversationId !== source && !row.park && rotationReady(row.phase) && conversationRegistry.isActiveConversation(row.conversationId),
+    );
   }
 
   get idle(): boolean {
-    return sessionRegistry.idle;
+    return conversationRegistry.idle;
   }
 
   openOverview(): void {
     this.cancelAdvance();
     this.stopWakeObserver();
-    sessionRegistry.goIdle();
-    this.manualOverview = { visit: sessionRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [row.sessionId, row.since])) };
+    conversationRegistry.goIdle();
+    this.manualOverview = { visit: conversationRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [row.conversationId, row.since])) };
   }
 
   adoptIdleRoute(): void {
-    sessionRegistry.adoptHomeRoute();
+    conversationRegistry.adoptHomeRoute();
     void this.refresh();
   }
 
   select(id: string): void {
-    if (!sessionRegistry.isActiveSession(id)) {
+    if (!conversationRegistry.isActiveConversation(id)) {
       return;
     }
-    sessionRegistry.selectSubagentView(id, null);
-    switchToSession(id);
+    conversationRegistry.selectSubagentView(id, null);
+    switchToConversation(id);
   }
 
   close(id: string): void {
-    closeSession(id);
+    closeConversation(id);
   }
 
   dismissError(): void {
@@ -333,9 +335,9 @@ class RotationStore {
   }
 
   private async archive(action: ArchiveAction): Promise<boolean> {
-    const { sessionId, scope } = action;
-    const taskId = scope === 'task' ? this.snapshot.rows.find((row) => row.sessionId === sessionId)?.task?.id : undefined;
-    const key = `${scope}:${taskId ?? sessionId}`;
+    const { conversationId, scope } = action;
+    const taskId = scope === 'task' ? this.snapshot.rows.find((row) => row.conversationId === conversationId)?.task?.id : undefined;
+    const key = `${scope}:${taskId ?? conversationId}`;
     if (this.actionError?.archiveKey === key) {
       this.dismissError();
     }
@@ -381,14 +383,14 @@ class RotationStore {
     }
     const generation = this.generation;
     if (action.op === 'lock' && action.locked) {
-      this.pendingLocks.add(action.sessionId);
-      if (this.advance?.sourceId === action.sessionId) {
+      this.pendingLocks.add(action.conversationId);
+      if (this.advance?.sourceId === action.conversationId) {
         this.cancelAdvance();
       }
     }
     const parking =
-      action.op === 'park' && action.park && action.sessionId === sessionRegistry.viewedSessionId
-        ? { visit: sessionRegistry.viewVersion, draft: sessionRegistry.viewed?.draftText ?? '' }
+      action.op === 'park' && action.park && action.conversationId === conversationRegistry.viewedConversationId
+        ? { visit: conversationRegistry.viewVersion, draft: conversationRegistry.viewed?.draftText ?? '' }
         : undefined;
     if (parking) {
       this.parking = parking;
@@ -412,7 +414,7 @@ class RotationStore {
       return false;
     } finally {
       if (action.op === 'lock' && action.locked && generation === this.generation) {
-        this.pendingLocks.delete(action.sessionId);
+        this.pendingLocks.delete(action.conversationId);
       }
       if (parking && this.parking === parking) {
         this.parking = undefined;
@@ -436,7 +438,7 @@ class RotationStore {
   private async readSnapshot(generation: number, retry: boolean): Promise<void> {
     this.dirty = false;
     const advance = this.advance;
-    const visit = sessionRegistry.viewVersion;
+    const visit = conversationRegistry.viewVersion;
     const archiveVersion = this.archiveVersion;
     try {
       const response = await connection.send({ type: 'get_rotation' });
@@ -448,17 +450,17 @@ class RotationStore {
         throw new Error(response.error || 'Could not load the work queue.');
       }
       this.snapshot = archiveVersion === this.archiveVersion ? response.data : { ...response.data, archives: this.snapshot.archives };
-      if (advance && advance.visit !== sessionRegistry.viewVersion) {
+      if (advance && advance.visit !== conversationRegistry.viewVersion) {
         this.cancelAdvance();
       }
       if (this.advance?.reason === 'dispatch') {
-        const current = this.snapshot.rows.find((row) => row.sessionId === advance?.sourceId);
+        const current = this.snapshot.rows.find((row) => row.conversationId === advance?.sourceId);
         if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
           this.cancelAdvance();
         }
       }
       // Give an invalidated queue head one retry, not an indefinite veto.
-      if (!this.deadline && visit === sessionRegistry.viewVersion && (retry || !this.dirty)) {
+      if (!this.deadline && visit === conversationRegistry.viewVersion && (retry || !this.dirty)) {
         this.navigate(this.advance);
         this.cancelAdvance();
       }
@@ -488,7 +490,7 @@ class RotationStore {
     this.wakeObserver = new MutationObserver(() => {
       if (!this.idle) {
         this.stopWakeObserver();
-      } else if (sessionRegistry.canAutoAdvance()) {
+      } else if (conversationRegistry.canAutoAdvance()) {
         this.stopWakeObserver();
         void this.refresh();
       }
@@ -497,35 +499,35 @@ class RotationStore {
   }
 
   private get nextReady() {
-    const manual = this.manualOverview?.visit === sessionRegistry.viewVersion ? this.manualOverview : undefined;
-    return this.readyRows.find((row) => manual?.ignored.get(row.sessionId) !== row.since);
+    const manual = this.manualOverview?.visit === conversationRegistry.viewVersion ? this.manualOverview : undefined;
+    return this.readyRows.find((row) => manual?.ignored.get(row.conversationId) !== row.since);
   }
 
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
     if (this.launching) {
-      if (sessionRegistry.isViewNavigationPending()) {
+      if (conversationRegistry.isViewNavigationPending()) {
         return;
       }
     } else if (!this.snapshot.autoAdvance || (!advance && !this.idle)) {
       this.fallbackAfterRemoval();
       return;
     }
-    const source = sessionRegistry.viewedSessionId;
-    if (advance && (source !== advance.sourceId || sessionRegistry.viewVersion !== advance.visit)) {
+    const source = conversationRegistry.viewedConversationId;
+    if (advance && (source !== advance.sourceId || conversationRegistry.viewVersion !== advance.visit)) {
       return;
     }
     const next = this.nextReady;
-    if (!this.launching && advance?.reason !== 'removed' && !sessionRegistry.canAutoAdvance(advance?.parkedDraft)) {
+    if (!this.launching && advance?.reason !== 'removed' && !conversationRegistry.canAutoAdvance(advance?.parkedDraft)) {
       if (next && this.idle) {
         this.retryAfterDialog();
       }
       return;
     }
     if (next) {
-      sessionRegistry.selectSubagentView(next.sessionId, null);
-      sessionRegistry.switchTo(next.sessionId, { replace: true, automatic: true });
-      sessionRegistry.selectSession(next.sessionId, { automatic: true });
+      conversationRegistry.selectSubagentView(next.conversationId, null);
+      conversationRegistry.switchTo(next.conversationId, { replace: true, automatic: true });
+      conversationRegistry.selectConversation(next.conversationId, { automatic: true });
     } else if (source || this.launching) {
       this.showQueueOrHome();
     }

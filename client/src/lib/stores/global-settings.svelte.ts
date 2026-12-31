@@ -1,4 +1,4 @@
-import type { GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse, SessionHarnessDescriptor } from '@pimote/shared';
+import type { GlobalSettingsFile, GetGlobalSettingsResponseData, PimoteCommand, PimoteResponse, ConversationHarnessDescriptor } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
 import { isFileGetData, isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
@@ -59,7 +59,7 @@ function isSettingsModel(value: unknown): value is SettingsModel {
   );
 }
 
-function isHarnessDescriptor(value: unknown): value is SessionHarnessDescriptor {
+function isHarnessDescriptor(value: unknown): value is ConversationHarnessDescriptor {
   return isObject(value) && 'id' in value && typeof value.id === 'string' && 'label' in value && typeof value.label === 'string';
 }
 
@@ -81,7 +81,7 @@ export class GlobalSettingsStore {
   models = $state.raw<Array<SettingsModel>>([]);
   discardConfirmation = $state(false);
 
-  #harnesses = $state.raw<ReadonlyArray<SessionHarnessDescriptor> | null>(null);
+  #harnesses = $state.raw<ReadonlyArray<ConversationHarnessDescriptor> | null>(null);
   #tab = $state<SettingsTab | null>(null);
   private readonly send: GlobalSettingsTransport;
   private generation = 0;
@@ -93,7 +93,7 @@ export class GlobalSettingsStore {
     this.send = send;
   }
 
-  get harnesses(): ReadonlyArray<SessionHarnessDescriptor> {
+  get harnesses(): ReadonlyArray<ConversationHarnessDescriptor> {
     const source = this.#harnesses && this.#harnesses.length > 0 ? this.#harnesses : serverCapabilities.harnesses;
     if (source.length > 0) {
       if (this.models.length === 0) {

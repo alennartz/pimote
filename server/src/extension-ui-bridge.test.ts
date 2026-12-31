@@ -3,8 +3,8 @@ import type { QuestionSelectOptions } from '@pimote/sdk';
 import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import type { PimoteEvent, ExtensionUiRequestEvent, ExtensionUiResponseCommand } from '../../shared/dist/index.js';
-import { respondToSlotUi } from './session-slot.js';
-import type { ManagedSlot, EventSocket, SessionObserver } from './session-manager.js';
+import { respondToSlotUi } from './conversation-slot.js';
+import type { ManagedSlot, EventSocket, ConversationObserver } from './conversation-manager.js';
 import type { PushNotificationService, PushNotificationPayload } from './push-notification.js';
 import { QueueOwnership } from './queue-ownership.js';
 
@@ -23,11 +23,11 @@ function createMockSlot(): MockSlotFixture {
     },
   };
 
-  const observer: SessionObserver = {
+  const observer: ConversationObserver = {
     ws,
     clientId: 'test-client',
     cursor: 0,
-    onSessionReset: null,
+    onConversationReset: null,
   };
 
   const slot = {
@@ -35,7 +35,7 @@ function createMockSlot(): MockSlotFixture {
     workspacePath: '/test',
     eventBusRef: { current: null },
     observers: new Map([[observer.clientId, observer]]),
-    sessionState: {
+    conversationState: {
       id: 'test-session',
       eventBuffer: {} as any,
       status: 'idle' as const,
@@ -62,9 +62,9 @@ function createMockSlot(): MockSlotFixture {
 
 /** Resolve a pending UI response by requestId. */
 function resolveUi(slot: ManagedSlot, requestId: string, value: unknown): void {
-  const pending = slot.sessionState.pendingUiResponses.get(requestId);
+  const pending = slot.conversationState.pendingUiResponses.get(requestId);
   if (pending) {
-    slot.sessionState.pendingUiResponses.delete(requestId);
+    slot.conversationState.pendingUiResponses.delete(requestId);
     pending.resolve(value);
   }
 }
@@ -105,8 +105,8 @@ describe('createExtensionUIBridge', () => {
       }
       const dispatch: Array<Array<string>> = [];
       const outstanding: Array<number> = [];
-      slot.sessionState.rotationDispatch = (users) => dispatch.push([...users].sort());
-      slot.sessionState.rotationInputChanged = () => outstanding.push(slot.sessionState.pendingUiResponses.size);
+      slot.conversationState.rotationDispatch = (users) => dispatch.push([...users].sort());
+      slot.conversationState.rotationInputChanged = () => outstanding.push(slot.conversationState.pendingUiResponses.size);
       const reply = (username: string, data: Partial<ExtensionUiResponseCommand>) => {
         const request = sent.findLast((event) => event.type === 'extension_ui_request')!;
         respondToSlotUi(slot, { type: 'extension_ui_response', requestId: request.requestId, ...data }, username, username);
@@ -183,12 +183,12 @@ describe('createExtensionUIBridge', () => {
       expect(event.title).toBe('Pick one');
       expect(event.options).toEqual(['option-a', 'option-b', 'option-c']);
       expect(event.allowCustomAnswer).toBeUndefined();
-      expect(event.sessionId).toBe('test-session');
+      expect(event.conversationId).toBe('test-session');
       expect(typeof event.requestId).toBe('string');
       expect(event.requestId.length).toBeGreaterThan(0);
 
       // Pending promise should exist
-      expect(slot.sessionState.pendingUiResponses.has(event.requestId)).toBe(true);
+      expect(slot.conversationState.pendingUiResponses.has(event.requestId)).toBe(true);
 
       // Resolve it
       resolveUi(slot, event.requestId, 'option-b');
@@ -414,11 +414,11 @@ describe('createExtensionUIBridge', () => {
 
     it('setTitle() should send event without waiting', () => {
       const ui = createExtensionUIBridge(slot);
-      ui.setTitle('My Session');
+      ui.setTitle('My Conversation');
 
       const event = sent[0] as ExtensionUiRequestEvent;
       expect(event.method).toBe('setTitle');
-      expect(event.title).toBe('My Session');
+      expect(event.title).toBe('My Conversation');
     });
 
     it('setEditorText() should send event without waiting', () => {
@@ -508,7 +508,7 @@ describe('createExtensionUIBridge', () => {
         options: ['a', 'b'],
         message: undefined,
       });
-      expect(pushService.notified[0].sessionId).toBe('test-session');
+      expect(pushService.notified[0].conversationId).toBe('test-session');
       expect(pushService.notified[0].workspacePath).toBe('/test');
       expect(pushService.notified[0].workspaceName).toBe('test');
 
@@ -603,13 +603,13 @@ describe('createExtensionUIBridge', () => {
 
       // Event not sent (connection is null), but pending promise exists for replay
       expect(sent).toHaveLength(0);
-      expect(slot.sessionState.pendingUiResponses.size).toBe(1);
+      expect(slot.conversationState.pendingUiResponses.size).toBe(1);
 
       // Resolve it (simulating reconnect + replay + user response)
-      const [requestId] = [...slot.sessionState.pendingUiResponses.keys()];
-      const pending = slot.sessionState.pendingUiResponses.get(requestId)!;
+      const [requestId] = [...slot.conversationState.pendingUiResponses.keys()];
+      const pending = slot.conversationState.pendingUiResponses.get(requestId)!;
       pending.resolve('a');
-      slot.sessionState.pendingUiResponses.delete(requestId);
+      slot.conversationState.pendingUiResponses.delete(requestId);
 
       expect(await promise).toBe('a');
     });
@@ -620,14 +620,14 @@ describe('createExtensionUIBridge', () => {
 
       void ui.select('Pick one', ['a', 'b']);
 
-      const [, entry] = [...slot.sessionState.pendingUiResponses.entries()][0];
+      const [, entry] = [...slot.conversationState.pendingUiResponses.entries()][0];
       expect(entry.event).toBeDefined();
       expect((entry.event as any).method).toBe('select');
       expect((entry.event as any).title).toBe('Pick one');
     });
   });
 
-  // While a voice call owns the session, dialogs reject with
+  // While a voice call owns the conversation, dialogs reject with
   // `ui_bridge_disabled_in_voice_mode`; fire-and-forget methods remain unaffected.
   describe('voice-mode gating', () => {
     it('rejects select() with ui_bridge_disabled_in_voice_mode when a voice call owns the session', async () => {

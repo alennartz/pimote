@@ -1,5 +1,5 @@
 import type { PimoteCommand, TranscriptAttachment, ConversationMember } from '../../../shared/dist/index.js';
-import { PromptAdmission, promptInputBytes } from '../session-prompt-admission.js';
+import { PromptAdmission, promptInputBytes } from '../conversation-prompt-admission.js';
 import { transcriptEvent } from '../transcript-event.js';
 import type { AgentChat } from './runtime.js';
 import type { AgentProjection } from './projection.js';
@@ -73,7 +73,7 @@ export class AgentObserver {
         const { messages, hasOlder } = this.projection.snapshot();
         return { messages, hasOlder };
       }
-      case 'get_session_meta':
+      case 'get_conversation_meta':
         return { meta: await this.projection.refreshMeta() };
       case 'get_commands':
         return { commands: [] };

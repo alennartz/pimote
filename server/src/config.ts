@@ -43,11 +43,11 @@ export interface PimoteConfig {
   defaultTheme?: string;
   /** Default harness and model for new conversations. */
   defaultModel?: DefaultModelConfig;
-  /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the session model to pi. */
+  /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the conversation model to pi. */
   defaultInterpreterModel?: string;
   recapModel?: string;
   /** Completion criteria in the root agent's system prompt. */
-  sessionDoneCriteria?: string;
+  conversationDoneCriteria?: string;
   /** Voice subsystem config. */
   voice?: VoiceConfig;
   /** Durable global Apps gateway config (external Caddy sidecar + public wildcard origin). */
@@ -83,7 +83,7 @@ interface PimoteConfigInput {
   defaultModel?: unknown;
   defaultInterpreterModel?: unknown;
   recapModel?: unknown;
-  sessionDoneCriteria?: unknown;
+  conversationDoneCriteria?: unknown;
   voice?: unknown;
   apps?: unknown;
   agents?: unknown;
@@ -183,8 +183,8 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     throw new Error(`Config "managerRoot" must be a non-empty string in ${configPath}`);
   }
 
-  if (obj.sessionDoneCriteria !== undefined && (typeof obj.sessionDoneCriteria !== 'string' || !obj.sessionDoneCriteria.trim())) {
-    throw new Error(`Config "sessionDoneCriteria" must be a non-empty string in ${configPath}`);
+  if (obj.conversationDoneCriteria !== undefined && (typeof obj.conversationDoneCriteria !== 'string' || !obj.conversationDoneCriteria.trim())) {
+    throw new Error(`Config "conversationDoneCriteria" must be a non-empty string in ${configPath}`);
   }
 
   const settingsFiles = parseStringArray(obj.settingsFiles, 'settingsFiles', configPath);
@@ -200,7 +200,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     defaultModel: parseDefaultModel(obj.defaultModel, configPath),
     defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
     recapModel: normalizeModelRef(obj.recapModel)?.trim() || undefined,
-    sessionDoneCriteria: obj.sessionDoneCriteria?.trim(),
+    conversationDoneCriteria: obj.conversationDoneCriteria?.trim(),
     voice: parseVoiceConfig(obj.voice),
     apps: parseAppsConfig(obj.apps, configPath),
     agents: parseAgentConfig(obj.agents, configPath, home),

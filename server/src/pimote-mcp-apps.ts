@@ -9,7 +9,7 @@ import type { JsonToolResult, JsonValue } from './tool-result.js';
 interface AppToolScope {
   serverId?: string;
   getService(): AppService | undefined;
-  sessionId: string;
+  conversationId: string;
   workspacePath: string;
   signal: AbortSignal;
   acceptsToolCalls(): boolean;
@@ -27,13 +27,16 @@ async function callAppTool(
   const signal = AbortSignal.any([scope.signal, requestSignal]);
   signal.throwIfAborted();
   if (!scope.acceptsToolCalls()) {
-    throw new Error('Session does not accept tool calls');
+    throw new Error('Conversation does not accept tool calls');
   }
   const service = scope.getService();
   if (!service?.isEnabled()) {
     throw new Error('Apps gateway is not configured');
   }
-  const { content, isError, structuredContent } = await execute({ service, serverId: scope.serverId, sessionId: scope.sessionId, workspacePath: scope.workspacePath }, signal);
+  const { content, isError, structuredContent } = await execute(
+    { service, serverId: scope.serverId, conversationId: scope.conversationId, workspacePath: scope.workspacePath },
+    signal,
+  );
   if (!isJsonObject(structuredContent)) {
     throw new TypeError('Apps tools must return a JSON object');
   }

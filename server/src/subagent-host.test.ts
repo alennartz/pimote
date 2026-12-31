@@ -21,8 +21,8 @@ import type {
 import type { IncomingSdkEvent } from './event-buffer.js';
 import { createSubagentHost, subagentViewErrorCode } from './subagent-host.js';
 import type { SubagentHostEvent, SubagentViewChange, SubagentViewObserver } from './subagent-host.js';
-import { ChangeTranscriptReader } from './session-change-history/transcript.js';
-import type { ChangeHistory } from './session-change-history/log.js';
+import { ChangeTranscriptReader } from './conversation-change-history/transcript.js';
+import type { ChangeHistory } from './conversation-change-history/log.js';
 
 const worker: AgentPath = ['worker'];
 const scout: AgentPath = ['worker', 'scout'];
@@ -40,11 +40,11 @@ function deferred<T = void>() {
   return { promise, resolve };
 }
 
-function node(path: AgentPath, sessionId: string, incarnation = `${path.join('/')}-incarnation`): SubagentNodeSnapshot {
+function node(path: AgentPath, conversationId: string, incarnation = `${path.join('/')}-incarnation`): SubagentNodeSnapshot {
   return {
     path,
     incarnation,
-    sessionId,
+    conversationId,
     state: 'idle',
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
     channels: ['parent'],
@@ -58,15 +58,15 @@ function assistant(text: string): AgentMessage {
   return { role: 'assistant', content: [{ type: 'text', text }], timestamp: 1 } as AgentMessage;
 }
 
-/** A borrowed child runtime with enough native behavior for a session surface. */
-function fakeSession(sessionId: string, cwd = '/workspace') {
+/** A borrowed child runtime with enough native behavior for a conversation surface. */
+function fakeConversation(conversationId: string, cwd = '/workspace') {
   const listeners = new Set<(event: IncomingSdkEvent) => void>();
   const messages: Array<AgentMessage> = [];
   const entries = () =>
     messages.map((message, index) => ({
       type: 'message',
-      id: `${sessionId}-${index}`,
-      parentId: index ? `${sessionId}-${index - 1}` : null,
+      id: `${conversationId}-${index}`,
+      parentId: index ? `${conversationId}-${index - 1}` : null,
       timestamp: '2026-01-01T00:00:00.000Z',
       message,
     }));
@@ -79,7 +79,7 @@ function fakeSession(sessionId: string, cwd = '/workspace') {
     }
   };
   const session = {
-    sessionId,
+    sessionId: conversationId,
     sessionFile: undefined,
     messages,
     model: null,
@@ -103,7 +103,7 @@ function fakeSession(sessionId: string, cwd = '/workspace') {
   return { session, say: (text: string) => emit({ type: 'message_end', message: assistant(text) }) };
 }
 
-type FakeSession = ReturnType<typeof fakeSession>;
+type FakeConversation = ReturnType<typeof fakeConversation>;
 
 const capabilities: SubagentCapabilities = {
   operations: ['prompt', 'state', 'meta', 'tree'],
@@ -117,7 +117,7 @@ function fakeProvider(options: { ready?: boolean } = {}) {
   let sequence = 0;
   let ready = options.ready ?? true;
   const nodes = new Map<string, SubagentNodeSnapshot>();
-  const sessions = new Map<string, FakeSession>();
+  const conversations = new Map<string, FakeConversation>();
   const listeners = new Set<(event: SubagentTopologyEvent) => void>();
   const leases: Array<LeaseRecord> = [];
   type SnapshotHook = { capture: () => void; afterCapture?: () => void; fail?: boolean };
@@ -132,10 +132,10 @@ function fakeProvider(options: { ready?: boolean } = {}) {
     return full;
   };
 
-  const add = (path: AgentPath, sessionId: string) => {
-    const native = fakeSession(sessionId);
-    sessions.set(key(path), native);
-    nodes.set(key(path), node(path, sessionId));
+  const add = (path: AgentPath, conversationId: string) => {
+    const native = fakeConversation(conversationId);
+    conversations.set(key(path), native);
+    nodes.set(key(path), node(path, conversationId));
     return native;
   };
 
@@ -168,7 +168,7 @@ function fakeProvider(options: { ready?: boolean } = {}) {
         gate.entered();
         await gate.release;
       }
-      const current = sessions.get(key(ref.path));
+      const current = conversations.get(key(ref.path));
       if (!current || nodes.get(key(ref.path))?.incarnation !== ref.incarnation) {
         throw new Error('unavailable');
       }
@@ -218,8 +218,8 @@ function fakeProvider(options: { ready?: boolean } = {}) {
     add,
     emit,
     hooks,
-    sessions,
-    session: (path: AgentPath) => sessions.get(key(path))!,
+    conversations,
+    session: (path: AgentPath) => conversations.get(key(path))!,
     incarnation: (path: AgentPath) => nodes.get(key(path))!.incarnation,
     setReady() {
       ready = true;
@@ -234,13 +234,14 @@ function fakeProvider(options: { ready?: boolean } = {}) {
       }
       emit({ kind: 'node_removed', node: removed, reason: 'removed' });
     },
-    replace(path: AgentPath, sessionId: string, cwd?: string, leaseFirst = false) {
-      const previous = sessions.get(key(path))!;
-      const replacement = fakeSession(sessionId, cwd);
-      sessions.set(key(path), replacement);
+    replace(path: AgentPath, conversationId: string, cwd?: string, leaseFirst = false) {
+      const previous = conversations.get(key(path))!;
+      const replacement = fakeConversation(conversationId, cwd);
+      conversations.set(key(path), replacement);
       const current = nodes.get(key(path))!;
-      nodes.set(key(path), { ...current, sessionId });
-      const topology = () => emit({ kind: 'runtime_replaced', path, incarnation: current.incarnation, oldSessionId: previous.session.sessionId, newSessionId: sessionId });
+      nodes.set(key(path), { ...current, conversationId });
+      const topology = () =>
+        emit({ kind: 'runtime_replaced', path, incarnation: current.incarnation, oldConversationId: previous.session.sessionId, newConversationId: conversationId });
       const rebound = () => {
         for (const lease of leases) {
           if (!lease.released && key(lease.path) === key(path)) {
@@ -346,8 +347,8 @@ async function started(options: { ready?: boolean } = {}) {
 
 const getState = { type: 'get_state' } as const;
 
-function view(fake: ReturnType<typeof fakeProvider>, path: AgentPath, expectedSessionId = fake.session(path).session.sessionId) {
-  return { path, incarnation: fake.incarnation(path), expectedSessionId };
+function view(fake: ReturnType<typeof fakeProvider>, path: AgentPath, expectedConversationId = fake.session(path).session.sessionId) {
+  return { path, incarnation: fake.incarnation(path), expectedConversationId };
 }
 
 afterEach(() => {
@@ -535,22 +536,22 @@ describe('SubagentHost view answers', () => {
   it('reads only a matching open child branch without acquiring another lease', async () => {
     const { fake, host } = await started();
     const child = fake.session(scout);
-    Object.assign(child.session, { sessionFile: '/sessions/scout.jsonl' });
+    Object.assign(child.session, { sessionFile: '/conversations/scout.jsonl' });
     child.say('First');
     child.say('Second');
-    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(scout, 'scout-1', '/conversations/scout.jsonl')).toBeUndefined();
     expect(fake.acquiredLeases(scout)).toBe(0);
     await host.openView(observer('tab'), scout);
-    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
-    expect(host.readViewBranch(undefined, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
+    expect(host.readViewBranch(scout, 'scout-1', '/conversations/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
+    expect(host.readViewBranch(undefined, 'scout-1', '/conversations/scout.jsonl')).toEqual(['scout-1-0', 'scout-1-1']);
     child.session.sessionManager.getBranch = () => child.session.sessionManager.getEntries().slice(0, 1);
-    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0']);
-    expect(host.readViewBranch(scout, 'different-child', '/sessions/scout.jsonl')).toBeUndefined();
-    expect(host.readViewBranch(scout, 'scout-1', '/sessions/different.jsonl')).toBeUndefined();
-    expect(host.readViewBranch(other, 'scout-1', '/sessions/scout.jsonl')).toEqual(['scout-1-0']);
+    expect(host.readViewBranch(scout, 'scout-1', '/conversations/scout.jsonl')).toEqual(['scout-1-0']);
+    expect(host.readViewBranch(scout, 'different-child', '/conversations/scout.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(scout, 'scout-1', '/conversations/different.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(other, 'scout-1', '/conversations/scout.jsonl')).toEqual(['scout-1-0']);
     expect(fake.acquiredLeases(scout)).toBe(1);
     fake.replace(scout, 'scout-2');
-    expect(host.readViewBranch(scout, 'scout-1', '/sessions/scout.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(scout, 'scout-1', '/conversations/scout.jsonl')).toBeUndefined();
     await host.shutdown();
   });
 
@@ -580,14 +581,14 @@ describe('SubagentHost view answers', () => {
     Object.assign(fake.add(foreignIdPath, 'other-session').session, { sessionFile: childFile, sessionManager: createManager() });
     const sourceFor = (childPath: AgentPath): ChangeHistory => ({
       id: 'root',
-      rootSessionId: 'root',
+      rootConversationId: 'root',
       location: { workspacePath: directory },
       scope: [],
-      points: [{ id: 2, timestamp, source: { sessionId: 'scout-1', sessionFile: childFile, childPath, messageEntryId: 'newer' }, observations: {} }],
+      points: [{ id: 2, timestamp, source: { conversationId: 'scout-1', sessionFile: childFile, childPath, messageEntryId: 'newer' }, observations: {} }],
     });
     const readerFor = (path: AgentPath) =>
       new ChangeTranscriptReader(sourceFor(path), {
-        liveChildBranchIds: (source) => (source.sessionFile ? host.readViewBranch(source.childPath, source.sessionId, source.sessionFile) : undefined),
+        liveChildBranchIds: (source) => (source.sessionFile ? host.readViewBranch(source.childPath, source.conversationId, source.sessionFile) : undefined),
       });
     try {
       await host.start();
@@ -629,12 +630,12 @@ describe('SubagentHost view answers', () => {
   it('does not choose between duplicate matching views when the recorded child path is absent', async () => {
     const { fake, host } = setup();
     fake.add(other, 'scout-1');
-    Object.assign(fake.session(scout).session, { sessionFile: '/sessions/shared.jsonl' });
-    Object.assign(fake.session(other).session, { sessionFile: '/sessions/shared.jsonl' });
+    Object.assign(fake.session(scout).session, { sessionFile: '/conversations/shared.jsonl' });
+    Object.assign(fake.session(other).session, { sessionFile: '/conversations/shared.jsonl' });
     await host.start();
     await host.openView(observer('tab'), scout);
     await host.openView(observer('other-tab'), other);
-    expect(host.readViewBranch(undefined, 'scout-1', '/sessions/shared.jsonl')).toBeUndefined();
+    expect(host.readViewBranch(undefined, 'scout-1', '/conversations/shared.jsonl')).toBeUndefined();
     await host.shutdown();
   });
 
@@ -720,7 +721,7 @@ describe('SubagentHost views', () => {
 
     expect(receivedTexts(fresh)).toEqual(['after stale close']);
     expect(receivedTexts(stale)).toEqual([]);
-    await expect(host.dispatch(fresh, view(fake, scout), getState)).resolves.toMatchObject({ state: { sessionId: 'scout-1' } });
+    await expect(host.dispatch(fresh, view(fake, scout), getState)).resolves.toMatchObject({ state: { conversationId: 'scout-1' } });
   });
 
   it('keeps other observers attached when one attach fails to deliver', async () => {
@@ -917,7 +918,7 @@ describe('SubagentHost views', () => {
     expect(closures(connection, scout)).toEqual(['teardown']);
     expect(closures(connection, other)).toEqual([]);
     expect(fake.liveLeases(worker) + fake.liveLeases(scout)).toBe(0);
-    await expect(host.dispatch(connection, view(fake, other), getState)).resolves.toMatchObject({ state: { sessionId: 'other-1' } });
+    await expect(host.dispatch(connection, view(fake, other), getState)).resolves.toMatchObject({ state: { conversationId: 'other-1' } });
   });
 
   it('tears down by path and incarnation and closes the subtree views', async () => {
@@ -942,15 +943,15 @@ describe('SubagentHost views', () => {
     replacement.session.getSessionStats = () => ({ ...readStats(), cost: 2.5 });
 
     await vi.waitFor(() => {
-      const update = connection.deliveries.find(({ change }) => change.type === 'event' && change.event.type === 'session_meta_updated');
-      expect(update?.change).toMatchObject({ event: { sessionId: 'scout-2', meta: { lifetimeCostUsd: 2.5 } } });
+      const update = connection.deliveries.find(({ change }) => change.type === 'event' && change.event.type === 'conversation_meta_updated');
+      expect(update?.change).toMatchObject({ event: { conversationId: 'scout-2', meta: { lifetimeCostUsd: 2.5 } } });
     });
     const refresh = connection.deliveries.find(({ change }) => change.type === 'snapshot')!;
-    expect(refresh.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-2', cwd: '/runtime/replaced-child' } } });
+    expect(refresh.change).toMatchObject({ snapshot: { state: { conversationId: 'scout-2', cwd: '/runtime/replaced-child' } } });
     expect(refresh.viewCursor).toBeGreaterThan(opened.viewCursor);
     replacement.say('from replacement');
     expect(receivedTexts(connection)).toEqual(['from replacement']);
-    await expect(host.dispatch(connection, view(fake, scout, 'scout-2'), getState)).resolves.toMatchObject({ state: { sessionId: 'scout-2' } });
+    await expect(host.dispatch(connection, view(fake, scout, 'scout-2'), getState)).resolves.toMatchObject({ state: { conversationId: 'scout-2' } });
   });
 
   it.each([false, true])('announces a same-ID replacement independently of topology order (leaseFirst=%s)', async (leaseFirst) => {
@@ -976,8 +977,8 @@ describe('SubagentHost views', () => {
 
     const binding = connection.deliveries.find(({ change, viewGeneration }) => change.type === 'generation' && viewGeneration !== first.viewGeneration)!;
     const replacement = connection.deliveries.find(({ change, viewGeneration }) => change.type === 'snapshot' && viewGeneration === binding.viewGeneration)!;
-    expect(binding.change).toMatchObject({ childSessionId: 'scout-1' });
-    expect(replacement.change).toMatchObject({ snapshot: { state: { sessionId: 'scout-1', cwd: '/runtime/new' } } });
+    expect(binding.change).toMatchObject({ childConversationId: 'scout-1' });
+    expect(replacement.change).toMatchObject({ snapshot: { state: { conversationId: 'scout-1', cwd: '/runtime/new' } } });
     expect(replacement.viewCursor).toBeGreaterThan(opened.viewCursor);
     const laterSnapshots = connection.deliveries.slice(connection.deliveries.indexOf(binding)).filter(({ change }) => change.type === 'snapshot');
     expect(laterSnapshots.every(({ change }) => change.type === 'snapshot' && change.snapshot.state.cwd !== '/runtime/old')).toBe(true);
@@ -989,7 +990,7 @@ describe('SubagentHost views', () => {
     await host.openView(connection, scout);
 
     await expect(host.dispatch(connection, view(fake, scout, 'scout-0'), getState)).rejects.toThrow('stale child runtime');
-    await expect(host.dispatch(connection, view(fake, scout), getState)).resolves.toMatchObject({ state: { sessionId: 'scout-1' } });
+    await expect(host.dispatch(connection, view(fake, scout), getState)).resolves.toMatchObject({ state: { conversationId: 'scout-1' } });
   });
 
   it('rejects a command from a connection that does not observe the view', async () => {
@@ -1010,9 +1011,9 @@ describe('SubagentHost controls', () => {
   it('stops a child only when the runtime is the one named', async () => {
     const { fake, host } = await started();
     const request = { ...view(fake, scout) };
-    await expect(host.stop({ ...request, expectedSessionId: 'scout-0' })).rejects.toThrow('stale child runtime');
+    await expect(host.stop({ ...request, expectedConversationId: 'scout-0' })).rejects.toThrow('stale child runtime');
     await host.stop(request);
     expect(fake.provider.stop).toHaveBeenCalledWith(request);
-    expect(fake.provider.stop).not.toHaveBeenCalledWith(expect.objectContaining({ expectedSessionId: 'scout-0' }));
+    expect(fake.provider.stop).not.toHaveBeenCalledWith(expect.objectContaining({ expectedConversationId: 'scout-0' }));
   });
 });

@@ -59,14 +59,14 @@ export const CancelFileSendToolOutputSchema = Type.Object({
 
 export interface FileDownloadToolContext {
   manager: DownloadManager;
-  sessionId: string;
+  conversationId: string;
   workspaceRoot: string;
 }
 
 /** Adapter boundary for the `pimote_send_file` tool. */
 export async function executeSendFileTool(input: SendFileToolInput, context: FileDownloadToolContext): Promise<SendFileToolOutput> {
   const offered = await context.manager.offer({
-    sessionId: context.sessionId,
+    conversationId: context.conversationId,
     workspaceRoot: context.workspaceRoot,
     path: input.path,
   });
@@ -77,5 +77,5 @@ export async function executeSendFileTool(input: SendFileToolInput, context: Fil
 
 /** Adapter boundary for the `pimote_cancel_file_send` tool. */
 export async function executeCancelFileSendTool(input: CancelFileSendToolInput, context: FileDownloadToolContext): Promise<CancelFileSendToolOutput> {
-  return context.manager.cancel(context.sessionId, input.id);
+  return context.manager.cancel(context.conversationId, input.id);
 }

@@ -38,7 +38,7 @@ function reference(post: TeamPost, parentId: string | null): TranscriptEntry {
 }
 
 /** Team sequences are durable cursors. A delayed notification can already be in the open snapshot. */
-export function boardEvents(sessionId: string, latest: TeamPost | undefined, windowed: boolean) {
+export function boardEvents(conversationId: string, latest: TeamPost | undefined, windowed: boolean) {
   return (post: TeamPost): MessageEndEvent | undefined => {
     if (latest && post.sequence <= latest.sequence) {
       return;
@@ -46,7 +46,7 @@ export function boardEvents(sessionId: string, latest: TeamPost | undefined, win
     const entry = windowed ? reference(post, latest?.id ?? null) : undefined;
     latest = post;
     const full = message(post);
-    return { type: 'message_end', sessionId, cursor: post.sequence, entry, message: windowed ? lightMessage(full) : full };
+    return { type: 'message_end', conversationId, cursor: post.sequence, entry, message: windowed ? lightMessage(full) : full };
   };
 }
 
@@ -105,9 +105,9 @@ export class BoardView {
 
   state(): ConversationState {
     return {
-      sessionId: this.team.id,
+      conversationId: this.team.id,
       features: [],
-      sessionName: this.team.name,
+      conversationName: this.team.name,
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -121,7 +121,7 @@ export class BoardView {
 
   snapshot(attachment?: TranscriptAttachment): FullResyncEvent | TranscriptSyncEvent {
     const latest = this.latest;
-    const baseline = { sessionId: this.team.id, state: this.state(), cursor: latest?.sequence ?? 0, replayId: this.team.id };
+    const baseline = { conversationId: this.team.id, state: this.state(), cursor: latest?.sequence ?? 0, replayId: this.team.id };
     if (attachment) {
       return { ...baseline, type: 'transcript_sync', leafId: latest?.id ?? null, window: attachment.initial && this.window(attachment.initial) };
     }

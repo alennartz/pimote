@@ -26,9 +26,9 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 
 const { default: BranchExplorer } = await import('./BranchExplorer.svelte');
 const { branchTreeStore } = await import('#lib/stores/branch-tree-store.svelte.js');
-const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
+const { conversationRegistry } = await import('#lib/stores/conversation-registry.svelte.js');
 
-const SESSION_ID = 'branch-session';
+const CONVERSATION_ID = 'branch-conversation';
 const TIMESTAMP = '2026-04-11T10:00:00.000Z';
 let mounted: ReturnType<typeof mount> | undefined;
 
@@ -46,7 +46,7 @@ function node(id: string, text: string): PimoteTreeNode {
 
 function render(tree: Array<PimoteTreeNode>) {
   branchTreeStore.state.open = true;
-  branchTreeStore.state.sessionId = SESSION_ID;
+  branchTreeStore.state.conversationId = CONVERSATION_ID;
   branchTreeStore.state.tree = tree;
   branchTreeStore.state.currentLeafId = tree.at(-1)?.id ?? null;
   branchTreeStore.state.expandedSegmentIds = new Set();
@@ -63,8 +63,8 @@ function render(tree: Array<PimoteTreeNode>) {
 }
 
 beforeEach(() => {
-  sessionRegistry.addSession(SESSION_ID, '/workspace/project', 'project');
-  sessionRegistry.switchTo(SESSION_ID);
+  conversationRegistry.addConversation(CONVERSATION_ID, '/workspace/project', 'project');
+  conversationRegistry.switchTo(CONVERSATION_ID);
 });
 
 afterEach(async () => {
@@ -73,8 +73,8 @@ afterEach(async () => {
   }
   mounted = undefined;
   branchTreeStore.close();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
 });
 

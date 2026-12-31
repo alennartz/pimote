@@ -12,7 +12,7 @@ import type {
   SubagentPresentationData,
   SubagentPresentationState,
 } from '@pimote/shared';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import Message from './Message.svelte';
 import type { MessageToolExecution } from './Message.svelte';
@@ -31,14 +31,14 @@ afterEach(async () => {
   component = undefined;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
-  sessionRegistry.clearSubagentRoot(resurrectionRoot);
-  sessionRegistry.clearSubagentRoot(awaitRoot);
-  sessionRegistry.clearSubagentRoot(messageRoot);
-  if (sessionRegistry.sessions[awaitRoot]) {
-    sessionRegistry.removeSession(awaitRoot);
+  conversationRegistry.clearSubagentRoot(resurrectionRoot);
+  conversationRegistry.clearSubagentRoot(awaitRoot);
+  conversationRegistry.clearSubagentRoot(messageRoot);
+  if (conversationRegistry.conversations[awaitRoot]) {
+    conversationRegistry.removeConversation(awaitRoot);
   }
-  if (sessionRegistry.sessions[messageRoot]) {
-    sessionRegistry.removeSession(messageRoot);
+  if (conversationRegistry.conversations[messageRoot]) {
+    conversationRegistry.removeConversation(messageRoot);
   }
   document.body.replaceChildren();
 });
@@ -67,7 +67,7 @@ function customWith(cards: ReadonlyArray<PimoteSubagentPresentation> | undefined
   return message;
 }
 
-type RenderOptions = { rootSessionId?: string; agentPath?: AgentPath; readOnly?: boolean; toolExecutions?: Record<string, MessageToolExecution> };
+type RenderOptions = { rootConversationId?: string; agentPath?: AgentPath; readOnly?: boolean; toolExecutions?: Record<string, MessageToolExecution> };
 
 async function renderMessage(initial: PimoteAgentMessage, options: RenderOptions = {}) {
   const messages = writable<PimoteAgentMessage>(initial);
@@ -80,7 +80,7 @@ async function renderMessage(initial: PimoteAgentMessage, options: RenderOptions
       get message() {
         return current.current;
       },
-      subagentRootSessionId: options.rootSessionId ?? '',
+      subagentRootConversationId: options.rootConversationId ?? '',
       agentPath: options.agentPath,
       readOnly: options.readOnly ?? false,
       toolExecutions: options.toolExecutions ?? {},
@@ -133,7 +133,7 @@ function agentRow(element: HTMLElement, path: string): HTMLElement {
 function awaitNode(path: AgentPath, extra: Partial<SubagentNodeSnapshot> = {}): SubagentNodeSnapshot {
   return {
     path,
-    sessionId: path.join('-'),
+    conversationId: path.join('-'),
     incarnation: 'first',
     state: 'running',
     usage,
@@ -146,15 +146,15 @@ function awaitNode(path: AgentPath, extra: Partial<SubagentNodeSnapshot> = {}): 
 }
 
 function attachMessageView(node: SubagentNodeSnapshot): void {
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_view_snapshot',
-    sessionId: messageRoot,
-    childSessionId: node.sessionId,
+    conversationId: messageRoot,
+    childConversationId: node.conversationId,
     path: node.path,
     incarnation: node.incarnation,
     viewCursor: 1,
     state: {
-      sessionId: node.sessionId,
+      conversationId: node.conversationId,
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -172,13 +172,13 @@ function attachMessageViews(parentPath: AgentPath, attachParent = true): void {
   const child = awaitNode([...parentPath, 'worker']);
   const parent = parentPath.length > 0 ? awaitNode(parentPath, { persona: 'reviewer' }) : undefined;
   const nodes = parent ? [parent, child] : [child];
-  sessionRegistry.addSession(messageRoot, '/workspace', 'workspace');
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 1, ready: true, nodes });
+  conversationRegistry.addConversation(messageRoot, '/workspace', 'workspace');
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: messageRoot, sequence: 1, ready: true, nodes });
   attachMessageView(child);
   if (parent && attachParent) {
     attachMessageView(parent);
   }
-  sessionRegistry.selectSubagentView(messageRoot, child.path);
+  conversationRegistry.selectSubagentView(messageRoot, child.path);
 }
 
 function expectUsage(element: HTMLElement, cost: string): void {
@@ -217,47 +217,47 @@ describe('board participant identities', () => {
 
   it('links the root participant from a mention', async () => {
     attachMessageViews([]);
-    const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot });
+    const { target } = await renderToolCard(post([]), { rootConversationId: messageRoot });
     const identity = section(target, 'Open root conversation');
     expect(identity.textContent).toContain('Root');
     identity.click();
-    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toBeNull();
+    expect(conversationRegistry.getSelectedSubagentPath(messageRoot)).toBeNull();
   });
 
   it('opens a parent view that is not already attached', async () => {
     const parent = ['lead'];
     attachMessageViews(parent, false);
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type !== 'subagent_open_view' || command.sessionId !== messageRoot || command.path.join('/') !== 'lead') {
+      if (command.type !== 'subagent_open_view' || command.conversationId !== messageRoot || command.path.join('/') !== 'lead') {
         return { id: 'open', success: false };
       }
       attachMessageView(awaitNode(parent, { persona: 'reviewer' }));
       return { id: 'open', success: true };
     });
-    const { target } = await renderToolCard(post(parent), { rootSessionId: messageRoot });
+    const { target } = await renderToolCard(post(parent), { rootConversationId: messageRoot });
     section(target, 'Open lead view').click();
-    await vi.waitFor(() => expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent));
+    await vi.waitFor(() => expect(conversationRegistry.getSelectedSubagentPath(messageRoot)).toEqual(parent));
   });
 
   it('offers navigation only while a participant is available', async () => {
     attachMessageViews([]);
-    const { target } = await renderToolCard(post([], 'missing'), { rootSessionId: messageRoot });
+    const { target } = await renderToolCard(post([], 'missing'), { rootConversationId: messageRoot });
     const sendCard = card(target, 'board_post');
     expect(sendCard.textContent).toContain('missing');
     expect(sendCard.querySelector('button[aria-label="Open missing view"]')).toBeNull();
 
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 2, ready: true, nodes: [awaitNode(['worker']), awaitNode(['missing'])] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: messageRoot, sequence: 2, ready: true, nodes: [awaitNode(['worker']), awaitNode(['missing'])] });
     await tick();
     expect(sendCard.querySelector('button[aria-label="Open missing view"]')).not.toBeNull();
 
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: messageRoot, sequence: 3, ready: true, nodes: [awaitNode(['worker'])] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: messageRoot, sequence: 3, ready: true, nodes: [awaitNode(['worker'])] });
     await tick();
     expect(sendCard.querySelector('button[aria-label="Open missing view"]')).toBeNull();
   });
 
   it('shows identities without navigation in a read-only transcript', async () => {
     attachMessageViews([]);
-    const { target } = await renderToolCard(post([]), { rootSessionId: messageRoot, readOnly: true });
+    const { target } = await renderToolCard(post([]), { rootConversationId: messageRoot, readOnly: true });
     expect(target.textContent).toContain('Root');
     expect(target.querySelector('button[aria-label="Open root conversation"]')).toBeNull();
   });
@@ -297,7 +297,10 @@ describe('subagent cards on tool calls', () => {
       },
       { data: { operation: 'interrupt', parameters: {}, result: { interrupted: [], pending: [], failed: [], error: 'No agent matched.' } }, error: 'No agent matched.' },
       { data: { operation: 'teardown', parameters: { source: 'model' }, result: { affectedAgents: [], error: 'Agent is gone.' } }, error: 'Agent is gone.' },
-      { data: { operation: 'resurrect', parameters: { agents: [], source: 'model' }, result: { affectedAgents: [], error: 'Session expired.' } }, error: 'Session expired.' },
+      {
+        data: { operation: 'resurrect', parameters: { agents: [], source: 'model' }, result: { affectedAgents: [], error: 'Conversation expired.' } },
+        error: 'Conversation expired.',
+      },
     ];
     for (const { data, error } of failures) {
       const { target } = await renderToolCard(presentation(data, 'error'));
@@ -312,7 +315,7 @@ describe('subagent cards on tool calls', () => {
 
   it('keeps the child name in the message footer', async () => {
     const { target } = await renderToolCard(presentation({ operation: 'board_read', parameters: {}, result: { posts: [] } }), {
-      rootSessionId: 'root-session',
+      rootConversationId: 'root-conversation',
       agentPath: ['team', 'worker'],
     });
     expect(target.querySelector('[data-agent-path="team/worker"]')?.textContent).toContain('worker');
@@ -345,7 +348,7 @@ describe('subagent board cards', () => {
     attachMessageViews(['lead']);
     const { target, update } = await renderToolCard(
       presentation({ operation: 'board_post', parameters: { message: '@all **Ready**' }, result: {} }, 'active', ['lead', 'worker']),
-      { rootSessionId: messageRoot },
+      { rootConversationId: messageRoot },
     );
     expect(card(target, 'board_post').textContent).toContain('Posting to subagent board…');
     await update(
@@ -368,7 +371,7 @@ describe('subagent board cards', () => {
     expect(message.querySelector('[data-agent-path="lead/api"]')).not.toBeNull();
     expect(message.textContent).toContain('@reviewer:lead @api Ready');
     message.querySelector<HTMLButtonElement>('button[aria-label="Open lead view"]')!.click();
-    expect(sessionRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
+    expect(conversationRegistry.getSelectedSubagentPath(messageRoot)).toEqual(['lead']);
   });
 
   it('shows the returned page in order, including assignments, user posts and earlier history', async () => {
@@ -511,7 +514,7 @@ describe('subagent card content', () => {
   it.each([false, true])('streams requested delegation tasks before children exist (fork: %s)', async (fork) => {
     const pending = (task: string, state: SubagentPresentationState = 'active') =>
       presentation({ operation: 'delegation', parameters: { agents: [{ id: 'worker', task }], fork }, result: { children: [] } }, state);
-    const { target, update } = await renderToolCard(pending('Review the config'), { rootSessionId: 'root-session' });
+    const { target, update } = await renderToolCard(pending('Review the config'), { rootConversationId: 'root-conversation' });
     expect(card(target, 'delegation').querySelector('.subagent-body')?.textContent).toContain('Review the confi');
     expect(card(target, 'delegation').querySelector('[aria-label="Open team/worker view"]')).toBeNull();
 
@@ -561,7 +564,7 @@ describe('subagent card content', () => {
         { operation: 'delegation', parameters: { agents, fork: false }, result: { children: [{ path: ['team', 'worker'], task: 'Review **config', persona: 'scout' }] } },
         'active',
       ),
-      { rootSessionId: 'root-session' },
+      { rootConversationId: 'root-conversation' },
     );
     const spawnCard = card(target, 'delegation');
     expect(spawnCard.textContent).toContain('Delegating to one subagent');
@@ -594,9 +597,9 @@ describe('subagent card content', () => {
   });
 
   it('shows a requested agent without inventing activity or usage when topology is missing', async () => {
-    sessionRegistry.addSession(awaitRoot, '/workspace', 'workspace');
+    conversationRegistry.addConversation(awaitRoot, '/workspace', 'workspace');
     const { target } = await renderToolCard(presentation({ operation: 'await', parameters: { agents: ['worker'] }, result: { statuses: [] } }, 'active'), {
-      rootSessionId: awaitRoot,
+      rootConversationId: awaitRoot,
     });
     const awaitCard = card(target, 'await');
     expect(statusText(awaitCard)).toContain('waiting…');
@@ -609,17 +612,17 @@ describe('subagent card content', () => {
   it('updates the requested agents from topology and opens their existing child views', async () => {
     const path = ['team', 'worker'];
     const worker = awaitNode(path, { persona: 'reviewer', activity: 'Checking keyboard navigation' });
-    sessionRegistry.addSession(awaitRoot, '/workspace', 'workspace');
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker, awaitNode(['team', 'other'])] });
-    sessionRegistry.handleEvent({
+    conversationRegistry.addConversation(awaitRoot, '/workspace', 'workspace');
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [worker, awaitNode(['team', 'other'])] });
+    conversationRegistry.handleEvent({
       type: 'subagent_view_snapshot',
-      sessionId: awaitRoot,
-      childSessionId: worker.sessionId,
+      conversationId: awaitRoot,
+      childConversationId: worker.conversationId,
       path,
       incarnation: worker.incarnation,
       viewCursor: 1,
       state: {
-        sessionId: worker.sessionId,
+        conversationId: worker.conversationId,
         sessionFile: undefined,
         model: null,
         thinkingLevel: 'off',
@@ -633,7 +636,7 @@ describe('subagent card content', () => {
     });
     const { target } = await renderToolCard(
       presentation({ operation: 'await', parameters: { agents: ['worker', 'missing'] }, result: { statuses: [{ path, state: 'running' }] } }, 'active'),
-      { rootSessionId: awaitRoot },
+      { rootConversationId: awaitRoot },
     );
     const awaitCard = card(target, 'await');
     expect(agentRow(awaitCard, 'team/worker').querySelector('[aria-label*="reviewer:worker"]')).not.toBeNull();
@@ -646,9 +649,9 @@ describe('subagent card content', () => {
     expectUsage(awaitCard, '1.50¢');
     const workerRow = agentRow(awaitCard, 'team/worker');
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: awaitRoot,
+      conversationId: awaitRoot,
       cursor: 1,
       sequence: 2,
       kind: 'node_updated',
@@ -665,9 +668,9 @@ describe('subagent card content', () => {
     expect(rowIdentity?.textContent).toMatch(/reviewer\s*:\s*worker/);
     expect([...awaitCard.querySelectorAll('button')].some((button) => button.textContent?.trim() === 'View')).toBe(false);
     rowIdentity!.click();
-    expect(sessionRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
+    expect(conversationRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
 
-    sessionRegistry.selectSubagentView(awaitRoot, null);
+    conversationRegistry.selectSubagentView(awaitRoot, null);
     const toggle = awaitCard.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
     toggle.click();
     await tick();
@@ -676,7 +679,7 @@ describe('subagent card content', () => {
     expect(headerIdentity?.textContent).toMatch(/reviewer\s*:\s*worker/);
     headerIdentity!.click();
     await tick();
-    expect(sessionRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
+    expect(conversationRegistry.getSelectedSubagentPath(awaitRoot)).toEqual(path);
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });
 
@@ -684,10 +687,10 @@ describe('subagent card content', () => {
     const held = awaitNode(['team', 'held-worker'], { held: true, heldSettlement: 'idle', state: 'idle' });
     const failed = awaitNode(['team', 'failed-worker'], { state: 'errored', lastError: 'Runner stopped unexpectedly' });
     const working = awaitNode(['team', 'working-worker'], { held: true });
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [held, failed, working] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [held, failed, working] });
     const { target } = await renderToolCard(
       presentation({ operation: 'await', parameters: {}, result: { statuses: [held, failed, working].map(({ path }) => ({ path, state: 'running' })) } }, 'active'),
-      { rootSessionId: awaitRoot },
+      { rootConversationId: awaitRoot },
     );
     const awaitCard = card(target, 'await');
     expect(agentRow(awaitCard, 'team/held-worker').textContent).toContain('Held');
@@ -702,17 +705,17 @@ describe('subagent card content', () => {
   it('does not borrow live usage for a settled result while waiting for another agent', async () => {
     const path = ['team', 'worker'];
     const worker = awaitNode(path, { held: true, heldSettlement: 'idle', usage: { ...usage, turns: 17 } });
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
     const { target } = await renderToolCard(
       presentation(
         {
           operation: 'await',
           parameters: { agents: ['worker', 'other'] },
-          result: { statuses: [{ path, state: 'idle', output: 'The result before the next run.', sessionId: worker.sessionId }] },
+          result: { statuses: [{ path, state: 'idle', output: 'The result before the next run.', conversationId: worker.conversationId }] },
         },
         'active',
       ),
-      { rootSessionId: awaitRoot },
+      { rootConversationId: awaitRoot },
     );
     const awaitCard = card(target, 'await');
     expect(agentRow(awaitCard, 'team/other').textContent).toContain('other');
@@ -725,27 +728,27 @@ describe('subagent card content', () => {
     const path = ['team', 'worker'];
     const worker = awaitNode(path, { persona: 'reviewer', activity: 'Checking results', usage: { ...usage, turns: 17 } });
     const parameters = { agents: ['worker'] };
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
-    const { target, update } = await renderToolCard(presentation({ operation: 'await', parameters, result: { statuses: [] } }, 'active'), { rootSessionId: awaitRoot });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    const { target, update } = await renderToolCard(presentation({ operation: 'await', parameters, result: { statuses: [] } }, 'active'), { rootConversationId: awaitRoot });
     expect(card(target, 'await').textContent).toContain('Checking results');
 
     await update(
       presentation({
         operation: 'await',
         parameters,
-        result: { statuses: [{ path, state: 'idle', output: 'Recorded **result**.', sessionId: worker.sessionId, usage }] },
+        result: { statuses: [{ path, state: 'idle', output: 'Recorded **result**.', conversationId: worker.conversationId, usage }] },
       }),
     );
     const settledIdentity = agentRow(card(target, 'await'), 'team/worker').querySelector('button[aria-label="Open team/worker view"]');
     expect(settledIdentity?.textContent?.trim()).toBe('worker');
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: awaitRoot,
+      conversationId: awaitRoot,
       cursor: 1,
       sequence: 2,
       kind: 'node_updated',
-      node: { ...worker, sessionId: 'later-run', persona: 'tester', activity: 'A new task', usage: { ...usage, turns: 99 } },
+      node: { ...worker, conversationId: 'later-run', persona: 'tester', activity: 'A new task', usage: { ...usage, turns: 99 } },
     });
     await tick();
     const awaitCard = card(target, 'await');
@@ -830,9 +833,9 @@ describe('subagent card content', () => {
   it.each(['complete', 'aborted'] as const)('keeps the last displayed await details when interrupted (%s)', async (state) => {
     const path = ['team', 'worker'];
     const worker = awaitNode(path, { activity: 'Checking the original task' });
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
     const { target, update } = await renderToolCard(presentation({ operation: 'await', parameters: {}, result: { statuses: [{ path, state: 'running' }] } }, 'active'), {
-      rootSessionId: awaitRoot,
+      rootConversationId: awaitRoot,
     });
     const awaitCard = card(target, 'await');
     expect(awaitCard.textContent).toContain('Checking the original task');
@@ -848,9 +851,9 @@ describe('subagent card content', () => {
           }
         : { statuses: [] };
     await update(presentation({ operation: 'await', parameters: {}, result }, state));
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: awaitRoot,
+      conversationId: awaitRoot,
       cursor: 1,
       sequence: 2,
       kind: 'node_updated',
@@ -872,7 +875,7 @@ describe('subagent card content', () => {
 
   it('shows the recorded output when opening an already interrupted wait', async () => {
     const worker = awaitNode(['team', 'worker'], { activity: 'Checking a later task' });
-    sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
+    conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: awaitRoot, sequence: 1, ready: true, nodes: [worker] });
     const { target } = await renderToolCard(
       presentation(
         {
@@ -882,7 +885,7 @@ describe('subagent card content', () => {
         },
         'aborted',
       ),
-      { rootSessionId: awaitRoot },
+      { rootConversationId: awaitRoot },
     );
     const awaitCard = card(target, 'await');
     expect(awaitCard.querySelector('.subagent-state-icon[aria-label="Interrupted"]')).not.toBeNull();
@@ -1007,7 +1010,7 @@ describe('subagent card content', () => {
           affectedAgents: [
             {
               path: ['team', 'worker'],
-              sessionId: 'saved-session',
+              conversationId: 'saved-conversation',
               incarnation: 'incarnation-2',
               state: 'removed',
               task: 'Continue the review',
@@ -1019,7 +1022,7 @@ describe('subagent card content', () => {
           ],
         },
       }),
-      { rootSessionId: resurrectionRoot },
+      { rootConversationId: resurrectionRoot },
     );
     const teardownCard = card(target, 'teardown');
     expect(statusText(teardownCard)).toContain('removed');
@@ -1029,30 +1032,30 @@ describe('subagent card content', () => {
 
     teardownCard.querySelector<HTMLButtonElement>('[aria-label="Resurrect team/worker"]')!.click();
     await tick();
-    const pending = sessionRegistry.getPendingSubagentResurrection(resurrectionRoot);
+    const pending = conversationRegistry.getPendingSubagentResurrection(resurrectionRoot);
     expect(pending?.path).toEqual(['team', 'worker']);
-    expect(pending?.resurrection).toEqual({ savedSessionId: 'saved-session', task: 'Continue the review', channels: ['parent', 'scout'], model: 'provider/model' });
+    expect(pending?.resurrection).toEqual({ savedConversationId: 'saved-conversation', task: 'Continue the review', channels: ['parent', 'scout'], model: 'provider/model' });
   });
 
   it('names the requested agent of a user teardown without results and offers resurrection', async () => {
     const { target } = await renderCustomCards([presentation({ operation: 'teardown', parameters: { agent: 'worker', source: 'user' }, result: { affectedAgents: [] } })], {
-      rootSessionId: resurrectionRoot,
+      rootConversationId: resurrectionRoot,
     });
     const teardownCard = card(target, 'teardown');
     expect(teardownCard.querySelector('[data-agent-path="team/worker"]')).not.toBeNull();
     teardownCard.querySelector<HTMLButtonElement>('[aria-label="Resurrect team/worker"]')!.click();
     await tick();
-    expect(sessionRegistry.getPendingSubagentResurrection(resurrectionRoot)?.path).toEqual(['team', 'worker']);
+    expect(conversationRegistry.getPendingSubagentResurrection(resurrectionRoot)?.path).toEqual(['team', 'worker']);
   });
 
   it('streams resurrection tasks and keeps them with the matching agents after completion', async () => {
     const requested = (task: string) => [
-      { id: 'worker', sessionId: 'worker-session', task },
-      { id: 'scout', sessionId: 'scout-session', task: 'Inspect the deployment.' },
+      { id: 'worker', conversationId: 'worker-conversation', task },
+      { id: 'scout', conversationId: 'scout-conversation', task: 'Inspect the deployment.' },
     ];
     const { target, update } = await renderToolCard(
       presentation({ operation: 'resurrect', parameters: { agents: requested('Continue the review'), source: 'model' }, result: { affectedAgents: [] } }, 'active'),
-      { rootSessionId: 'root-session' },
+      { rootConversationId: 'root-conversation' },
     );
     expect(card(target, 'resurrect').querySelector('.subagent-body')?.textContent).toContain('Continue the revie');
     expect(card(target, 'resurrect').querySelector('.subagent-body')?.textContent).toContain('Inspect the deployment');
@@ -1069,8 +1072,8 @@ describe('subagent card content', () => {
         parameters: { agents: requested('Continue the review and tests.'), source: 'model' },
         result: {
           affectedAgents: [
-            { path: ['team', 'scout'], sessionId: 'scout-session', state: 'running' },
-            { path: ['team', 'worker'], sessionId: 'worker-session', state: 'running' },
+            { path: ['team', 'scout'], conversationId: 'scout-conversation', state: 'running' },
+            { path: ['team', 'worker'], conversationId: 'worker-conversation', state: 'running' },
           ],
         },
       }),
@@ -1086,8 +1089,8 @@ describe('subagent card content', () => {
       presentation(
         {
           operation: 'resurrect',
-          parameters: { agents: [{ id: 'worker', sessionId: 'saved', task: 'Continue the review.' }], source: 'model' },
-          result: { affectedAgents: [], error: 'Session not found.' },
+          parameters: { agents: [{ id: 'worker', conversationId: 'saved', task: 'Continue the review.' }], source: 'model' },
+          result: { affectedAgents: [], error: 'Conversation not found.' },
         },
         'error',
       ),
@@ -1095,27 +1098,29 @@ describe('subagent card content', () => {
     const resurrectCard = card(target, 'resurrect');
     expect(agentRow(resurrectCard, 'team/worker')).toBeDefined();
     expect(resurrectCard.querySelector('.subagent-body')?.textContent).toContain('Continue the review');
-    expect(section(resurrectCard, 'Error').textContent).toContain('Session not found');
+    expect(section(resurrectCard, 'Error').textContent).toContain('Conversation not found');
   });
 
-  it('shows a view action, outcome, session identity, and output on resurrection', async () => {
+  it('shows a view action, outcome, conversation identity, and output on resurrection', async () => {
     const { target } = await renderCustomCards(
       [
         presentation({
           operation: 'resurrect',
-          parameters: { agents: [{ id: 'worker', sessionId: 'saved-session', task: 'continue', channels: ['parent'] }], source: 'user' },
+          parameters: { agents: [{ id: 'worker', conversationId: 'saved-conversation', task: 'continue', channels: ['parent'] }], source: 'user' },
           result: {
-            affectedAgents: [{ path: ['team', 'worker'], sessionId: 'saved-session', incarnation: 'incarnation-2', state: 'idle', usage, output: 'The `review` is **done**.' }],
+            affectedAgents: [
+              { path: ['team', 'worker'], conversationId: 'saved-conversation', incarnation: 'incarnation-2', state: 'idle', usage, output: 'The `review` is **done**.' },
+            ],
           },
         }),
       ],
-      { rootSessionId: 'root-session' },
+      { rootConversationId: 'root-conversation' },
     );
     const resurrectCard = card(target, 'resurrect');
     expect(statusText(resurrectCard)).toContain('restored');
     expect(section(resurrectCard, 'Open team/worker view').textContent).toContain('worker');
     expect(agentRow(resurrectCard, 'team/worker').textContent).toContain('Idle');
-    expect(resurrectCard.textContent).toContain('saved-session');
+    expect(resurrectCard.textContent).toContain('saved-conversation');
     expect(section(resurrectCard, 'Output').querySelector('code')?.textContent).toBe('review');
     expectUsage(resurrectCard, '1.50¢');
   });

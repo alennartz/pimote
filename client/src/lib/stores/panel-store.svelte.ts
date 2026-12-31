@@ -1,6 +1,6 @@
 import type { Card } from '@pimote/shared';
 
-/** Extension and widget cards belonging to the viewed root session. */
+/** Extension and widget cards belonging to the viewed root conversation. */
 export class PanelStore {
   cards: Array<Card> = $state([]);
 

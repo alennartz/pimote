@@ -45,7 +45,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -213,7 +213,7 @@ async function createHub(): Promise<void> {
 }
 
 describe('WorkspaceCreatorWizard — hub creation', () => {
-  it('selects members without a layout choice and opens a session in the returned workspace', async () => {
+  it('selects members without a layout choice and opens a conversation in the returned workspace', async () => {
     destroy = render();
     await openMembersStep();
     const buttons = [...document.querySelectorAll('button')].map((button) => button.textContent?.trim());
@@ -226,13 +226,13 @@ describe('WorkspaceCreatorWizard — hub creation', () => {
           finishCreation = resolve;
         });
       }
-      return { id: '1', success: false, error: 'session_open_cancelled' };
+      return { id: '1', success: false, error: 'conversation_open_cancelled' };
     });
     await createHub();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'create_hub', root: '/roots', name: 'platform', memberPaths: ['/roots/alpha'], body: '' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
     finishCreation({ id: '1', success: true, data: { workspacePath: '/canonical/platform' } });
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/canonical/platform' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/canonical/platform' })));
   });
 });
 
@@ -315,7 +315,7 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'create_workspace' }));
   });
 
-  it.each([...flows, { kind: 'repository', type: 'open_session' }])('shows a server rejection for $kind from $type', async ({ kind, type: failureType }) => {
+  it.each([...flows, { kind: 'repository', type: 'open_conversation' }])('shows a server rejection for $kind from $type', async ({ kind, type: failureType }) => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
       if (command.type === 'list_workspace_parents') {
         return { id: '1', success: true, data: { paths: workspaceStore.roots } };
@@ -337,13 +337,13 @@ describe('WorkspaceCreatorWizard — boundaries and failures', () => {
     }
     button('Create').click();
     await vi.waitFor(() => expect(shows('Server refused the operation')).toBe(true));
-    if (failureType !== 'open_session') {
-      expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    if (failureType !== 'open_conversation') {
+      expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
     }
   });
 });
 
-describe('WorkspaceCreatorWizard — flows end in a session', () => {
+describe('WorkspaceCreatorWizard — flows end in a conversation', () => {
   it('suppresses expected cancellation and retries the created workspace without recreating it', async () => {
     let createCount = 0;
     let openCount = 0;
@@ -355,10 +355,10 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
         createCount += 1;
         return { id: '1', success: true, data: { workspacePath: '/roots/beta' } };
       }
-      if (command.type === 'open_session') {
+      if (command.type === 'open_conversation') {
         openCount += 1;
         if (openCount === 1) {
-          return { id: '1', success: false, error: 'session_open_cancelled' };
+          return { id: '1', success: false, error: 'conversation_open_cancelled' };
         }
       }
       return { id: '1', success: true, data: {} };
@@ -372,7 +372,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await tick();
     button('Create').click();
     await vi.waitFor(() => expect(openCount).toBe(1));
-    expect(shows('session_open_cancelled')).toBe(false);
+    expect(shows('conversation_open_cancelled')).toBe(false);
 
     button('Create').click();
     await vi.waitFor(() => expect(openCount).toBe(2));
@@ -396,10 +396,10 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     button('Next').click();
     await tick();
     button('Create').click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/roots/beta' }));
   });
 
-  it('the repository flow seeds the text as the AGENTS.md body, then opens the session', async () => {
+  it('the repository flow seeds the text as the AGENTS.md body, then opens the conversation', async () => {
     destroy = render();
     await tick();
 
@@ -412,7 +412,7 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await vi.waitFor(() =>
       expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_workspace', root: '/roots', name: 'beta', body: 'We build the widget.' })),
     );
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/roots/beta' })));
   });
 
   it('opens the canonical path returned by creation without rewriting it to the alias', async () => {
@@ -435,8 +435,8 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await tick();
     button('Create').click();
 
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: canonicalPath })));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: canonicalPath })));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/roots/beta' }));
   });
 
   it('preserves the exact SOUL.md text and opens the new Agent conversation', async () => {
@@ -454,10 +454,10 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
         expect.objectContaining({ type: 'create_agent_workspace', root: '/roots', name: 'beta', prompt: '  You are a research assistant.\n' }),
       ),
     );
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/roots/beta' })));
   });
 
-  it('the hub flow sends create_hub carrying the chosen members, then opens the session', async () => {
+  it('the hub flow sends create_hub carrying the chosen members, then opens the conversation', async () => {
     destroy = render();
     await tick();
 
@@ -472,10 +472,10 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await vi.waitFor(() =>
       expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_hub', root: '/roots', name: 'beta', memberPaths: ['/roots/alpha'] })),
     );
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/roots/beta' })));
   });
 
-  it.each(flows)('the $kind text step is skippable and still opens a session', async ({ kind, type }) => {
+  it.each(flows)('the $kind text step is skippable and still opens a conversation', async ({ kind, type }) => {
     destroy = render(kind);
     await tick();
 
@@ -492,6 +492,6 @@ describe('WorkspaceCreatorWizard — flows end in a session', () => {
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type, name: 'beta' })));
     const command = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === type)![0];
     expect(command).toMatchObject(kind === 'agent' ? { prompt: '' } : { body: '' });
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session', workspacePath: '/roots/beta' })));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation', workspacePath: '/roots/beta' })));
   });
 });

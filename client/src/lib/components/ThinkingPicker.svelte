@@ -8,15 +8,15 @@
     DropdownMenuSeparator,
   } from '#lib/components/ui/dropdown-menu/index.js';
   import RunSettingTrigger from './RunSettingTrigger.svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
 
   let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
 
-  const conversation = $derived(sessionRegistry.viewedConversation);
+  const conversation = $derived(conversationRegistry.viewedConversation);
   const levels = $derived(conversation?.availableThinkingLevels ?? []);
   const selectedLevel = $derived(conversation?.thinkingLevel ?? 'off');
-  const streamingLock = $derived(conversation?.isStreaming === true && !hasSessionFeature(conversation, 'configureWhileRunning'));
+  const streamingLock = $derived(conversation?.isStreaming === true && !hasConversationFeature(conversation, 'configureWhileRunning'));
   const title = $derived(streamingLock ? 'Cannot change thinking level while streaming' : `Thinking level: ${selectedLevel}`);
   let changeError = $state<string>();
 
@@ -24,7 +24,7 @@
     if (!conversation || streamingLock) return;
     changeError = undefined;
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(conversation.sessionId, { type: 'set_thinking_level', level });
+      const response = await conversationRegistry.sendSurfaceCommand(conversation.conversationId, { type: 'set_thinking_level', level });
       if (!response.success) changeError = response.error || 'Could not change thinking level';
     } catch (error) {
       changeError = (error instanceof Error && error.message) || 'Could not change thinking level';

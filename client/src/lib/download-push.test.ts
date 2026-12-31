@@ -3,9 +3,9 @@ import { planDownloadPushDelivery } from './download-push.js';
 
 const payload = {
   reason: 'download' as const,
-  sessionId: 'session-1',
+  conversationId: 'conversation-1',
   workspacePath: '/workspace/project',
-  sessionName: 'Report work',
+  conversationName: 'Report work',
   workspaceName: 'Design',
   download: { downloadId: 'opaque-1', filename: 'report.pdf', sizeBytes: 42 },
 };
@@ -15,19 +15,19 @@ describe('planDownloadPushDelivery', () => {
     expect(planDownloadPushDelivery({ payload, appInFocus: true })).toEqual({ kind: 'none' });
   });
 
-  it('uses the workspace name when the session has no title', () => {
-    const delivery = planDownloadPushDelivery({ payload: { ...payload, sessionName: '' }, appInFocus: false });
+  it('uses the workspace name when the conversation has no title', () => {
+    const delivery = planDownloadPushDelivery({ payload: { ...payload, conversationName: '' }, appInFocus: false });
     expect(delivery).toMatchObject({ kind: 'system', title: 'Design' });
   });
 
-  it('creates a background OS notification that opens the session-local inbox without a one-shot href', () => {
+  it('creates a background OS notification that opens the conversation-local inbox without a one-shot href', () => {
     const delivery = planDownloadPushDelivery({ payload, appInFocus: false });
 
     expect(delivery).toEqual({
       kind: 'system',
       title: 'Report work',
       body: expect.stringMatching(/report\.pdf/i),
-      data: { sessionId: 'session-1', workspacePath: '/workspace/project', openDownloads: true },
+      data: { conversationId: 'conversation-1', workspacePath: '/workspace/project', openDownloads: true },
     });
     expect(JSON.stringify(delivery)).not.toContain('href');
   });

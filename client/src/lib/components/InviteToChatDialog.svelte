@@ -1,10 +1,10 @@
 <script lang="ts">
-  import { listSessionInvitees } from './session-invitees.js';
+  import { listConversationInvitees } from './conversation-invitees.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
 
-  let { sessionId, users, onClose }: { sessionId: string; users: string[]; onClose: () => void } = $props();
+  let { conversationId, users, onClose }: { conversationId: string; users: string[]; onClose: () => void } = $props();
   let sent = $state<string[]>([]);
   let loading = $state(false);
   let sending = $state<string | null>(null);
@@ -15,7 +15,7 @@
     error = '';
     users = [];
     try {
-      users = await listSessionInvitees(sessionId);
+      users = await listConversationInvitees(conversationId);
     } catch (cause) {
       error = cause instanceof Error ? cause.message : 'Could not load connected users.';
     } finally {
@@ -28,7 +28,7 @@
     sending = user;
     error = '';
     try {
-      const response = await connection.send({ type: 'invite_to_session', sessionId, user });
+      const response = await connection.send({ type: 'invite_to_conversation', conversationId, user });
       if (!response.success) throw new Error(response.error || 'Could not send the invitation.');
       sent = [...sent, user];
     } catch (cause) {

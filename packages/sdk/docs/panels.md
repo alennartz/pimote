@@ -23,11 +23,11 @@ const extension: ExtensionFactory = (pi) => {
 export default extension;
 ```
 
-`detect(pi, key)` performs a synchronous EventBus round-trip and returns `PanelHandle` when Pimote answers, or `null` when nothing does. Call it from `session_start` or later. During initial session startup, Pimote installs its listeners after the extension factory runs. A factory-time call can therefore return `null` even in Pimote. Guard on `null` to keep the extension usable in a plain pi terminal.
+`detect(pi, key)` performs a synchronous EventBus round-trip and returns `PanelHandle` when Pimote answers, or `null` when nothing does. Call it from `session_start` or later. When a Pi session starts, Pimote installs its listeners after the extension factory runs. A factory-time call can therefore return `null` even in Pimote. Guard on `null` to keep the extension usable in a plain pi terminal.
 
 `key` is a namespace for your cards. Two extensions with different keys never overwrite each other. Calling `detect()` again with the same key deactivates the previous handle, and its methods become no-ops.
 
-Handles are scoped to one `ExtensionAPI`. Two sessions can detect the same key without affecting each other.
+Handles are scoped to one `ExtensionAPI`. Two Pi sessions can detect the same key without affecting each other.
 
 ## Handle
 
@@ -82,7 +82,7 @@ Use `color` for state, not decoration:
 
 ## Repaint when the client asks
 
-Cards live in server memory for the session. A claim does not discard them, and a reconnecting client receives the current snapshot. Pimote emits `pimote:panels:sync` with `{reason: 'claim'}` when a client claims a session. It can also request a repaint after a session reset with `{reason: 'reset'}`. Emit a snapshot of your extension’s live card state for either request, as in [Detect Pimote](#detect-pimote). This restores the cards if the server snapshot is empty or stale.
+Cards live in server memory for the conversation. A claim does not discard them, and a reconnecting client receives the current snapshot. Pimote emits `pimote:panels:sync` with `{reason: 'claim'}` when a client claims a conversation. It can also request a repaint after a conversation reset with `{reason: 'reset'}`. Emit a snapshot of your extension’s live card state for either request, as in [Detect Pimote](#detect-pimote). This restores the cards if the server snapshot is empty or stale.
 
 ## Validation
 
@@ -94,7 +94,7 @@ Check your payload against the `Card` shape above. Pimote does not log the rejec
 
 Cards from all namespaces merge into one panel list. Namespaces keep insertion order, and each namespace keeps its own card order. Pimote coalesces pushes, so a burst of `updateCards` calls can arrive as a single repaint. Do not emit per token.
 
-Cards are not persisted. A session that restarts runs the extension factory again, so paint from a `session_start` handler.
+Cards are not persisted. A Pi session that restarts runs the extension factory again, so paint from a `session_start` handler.
 
 ## Exports
 

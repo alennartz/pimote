@@ -66,7 +66,7 @@ async function prepareBrowser(browser, baseUrl) {
   await browser.evalBrowser(`(() => {
     localStorage.setItem('pimote:user', ${JSON.stringify(USER)});
     localStorage.removeItem(${JSON.stringify(`pimote:theme:${encodeURIComponent(USER)}`)});
-    localStorage.removeItem('pimote:activeSessions');
+    localStorage.removeItem('pimote:activeConversations');
     return true;
   })()`);
   await browser.browser(['reload']);
@@ -191,7 +191,7 @@ async function main() {
   await mkdir(staticHostDir, { recursive: true });
   await gitInit(workspaceDir, 'main');
   const sessionsRoot = join(agentDir, 'sessions');
-  const sessionId = await seedSession(sessionsRoot, workspaceDir, 'Theme smoke seed', 'Theme smoke response');
+  const conversationId = await seedSession(sessionsRoot, workspaceDir, 'Theme smoke seed', 'Theme smoke response');
   await mkdir(reportDir, { recursive: true });
   await mkdir(fallbackReportDir, { recursive: true });
   const reportFiles = await writeReportBundle(reportDir, true);
@@ -200,7 +200,7 @@ async function main() {
   const configPath = join(configDir, 'config.json');
   await writeFile(configPath, JSON.stringify({ roots: [workspaceDir], port, bufferSize: 100, updateCheck: false, defaultTheme: 'pimote/dracula' }, null, 2));
   await writeFile(
-    join(staticHostDir, `${sessionId}.json`),
+    join(staticHostDir, `${conversationId}.json`),
     JSON.stringify(
       {
         version: 1,
@@ -233,7 +233,7 @@ async function main() {
     await waitForListening(child, port, logPath);
     await probe.open();
 
-    section('W — catalog and isolated session bootstrap');
+    section('W — catalog and isolated conversation bootstrap');
     const catalogResponse = await probe.send({ type: 'get_theme_catalog' });
     assert(catalogResponse.success === true, 'PWA theme catalog request succeeds');
     const catalog = catalogResponse.data;
@@ -244,8 +244,8 @@ async function main() {
     assert(themes.length >= 8, 'catalog exposes all built-in paired themes');
     assert(defaultTheme?.id === 'pimote/dracula', 'isolated server default is Dracula');
     assert(lightTheme && darkTheme, 'catalog contains light and dark fixtures for preview assertions');
-    const opened = await probe.send({ type: 'open_session', sessionId, workspacePath: workspaceDir });
-    assert(opened.success === true, 'isolated session opens for the test user');
+    const opened = await probe.send({ type: 'open_conversation', conversationId, workspacePath: workspaceDir });
+    assert(opened.success === true, 'isolated conversation opens for the test user');
 
     section('B — browser bootstrap and desktop Appearance flow');
     await setViewport(browserA, 1280, 900);

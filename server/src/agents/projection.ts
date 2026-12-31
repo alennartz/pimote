@@ -3,7 +3,7 @@ import { AGENT_CONVERSATION_FEATURES } from '../../../shared/dist/index.js';
 import type { SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type {
   FullResyncEvent,
-  PimoteSessionEvent,
+  PimoteConversationEvent,
   ConversationMeta,
   ConversationState,
   TranscriptAttachment,
@@ -17,7 +17,7 @@ import { agentContent, agentWindow, asEntry, readBack, view } from './history.js
 import type { RecordMessage } from './history.js';
 import type { AgentChat } from './runtime.js';
 
-type Listener = (event: PimoteSessionEvent) => void;
+type Listener = (event: PimoteConversationEvent) => void;
 type Chat = Pick<
   AgentChat,
   | 'id'
@@ -117,10 +117,10 @@ async function createProjection(chat: Chat) {
   function state(): ConversationState {
     const { provider, modelId } = chat.model;
     return {
-      sessionId: chat.id,
+      conversationId: chat.id,
       features: AGENT_CONVERSATION_FEATURES,
       cwd: chat.folder,
-      sessionName: basename(chat.folder),
+      conversationName: basename(chat.folder),
       sessionFile: undefined,
       model: { provider, id: modelId, name: modelId },
       thinkingLevel: chat.thinkingLevel ?? 'off',
@@ -184,7 +184,7 @@ async function createProjection(chat: Chat) {
   function baseline() {
     const streaming = chat.streamingMessage;
     return {
-      sessionId: chat.id,
+      conversationId: chat.id,
       state: state(),
       cursor: events.currentCursor,
       replayId: events.replayId,

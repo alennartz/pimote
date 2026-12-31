@@ -140,7 +140,7 @@
       }
     }
 
-    // No action on this edge (e.g. a closed session has no Close tray): the
+    // No action on this edge (e.g. a closed conversation has no Close tray): the
     // card holds at rest instead of revealing an empty gap behind it.
     if (!actionFor(side)) {
       tickLevel = 0;
@@ -235,7 +235,7 @@
     snapTo(0);
   }
 
-  // A tray's action can vanish while its side is open (e.g. the session is
+  // A tray's action can vanish while its side is open (e.g. the conversation is
   // closed elsewhere and the Close tray disappears) — close the tray rather
   // than leave the card parked over an empty gap.
   $effect(() => {

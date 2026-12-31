@@ -77,7 +77,7 @@ function ambientEnvironment() {
   return env;
 }
 
-function safeSessionEnv(env?: Readonly<Record<string, string>>) {
+function safeBrowserEnv(env?: Readonly<Record<string, string>>) {
   const allowed: Record<string, string> = {};
   for (const [key, value] of Object.entries(env ?? {})) {
     if (/^AGENT_BROWSER_[A-Z0-9_]+$/.test(key) && typeof value === 'string') {
@@ -91,9 +91,9 @@ async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConf
   if (testBaseUrl !== undefined && (apiKey !== 'sk-ant-test' || !/^http:\/\/127\.0\.0\.1:\d+$/.test(testBaseUrl))) {
     throw new Error('Invalid offline endpoint.');
   }
-  const sessionEnv = safeSessionEnv(extra);
+  const browserEnv = safeBrowserEnv(extra);
   if (apiKey === undefined) {
-    return { ...ambientEnvironment(), ...sessionEnv };
+    return { ...ambientEnvironment(), ...browserEnv };
   }
   return {
     HOME: root,
@@ -106,7 +106,7 @@ async function environment(root: string, { apiKey, testBaseUrl }: ConnectionConf
     CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
     DISABLE_AUTOUPDATER: '1',
     DISABLE_TELEMETRY: '1',
-    ...sessionEnv,
+    ...browserEnv,
   };
 }
 
@@ -120,8 +120,8 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   if (contains(cwd, stateDirectory) || contains(stateDirectory, cwd)) {
     throw new Error('Claude Agent state must be outside the workspace.');
   }
-  const sessionEnv = safeSessionEnv(open.env);
-  const env = await environment(stateDirectory, config, sessionEnv);
+  const browserEnv = safeBrowserEnv(open.env);
+  const env = await environment(stateDirectory, config, browserEnv);
   signal.throwIfAborted();
   const mode = config.apiKey === undefined ? 'ambient' : 'isolated';
   const startupOpen: Startup['open'] = { cwd, externalId, mcpServers };
@@ -131,8 +131,8 @@ export async function openClaudeWorker(open: ExternalHarnessOpenOptions, config:
   if (open.modelId?.trim()) {
     startupOpen.modelId = open.modelId.trim();
   }
-  if (Object.keys(sessionEnv).length) {
-    startupOpen.env = sessionEnv;
+  if (Object.keys(browserEnv).length) {
+    startupOpen.env = browserEnv;
   }
   if (open.instructions?.trim()) {
     startupOpen.instructions = open.instructions;

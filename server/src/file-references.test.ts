@@ -127,7 +127,7 @@ describe('completeFileRefs — fd invocation construction', () => {
 });
 
 describe('completeFileRefs — base directory resolution', () => {
-  it('resolves a bare relative prefix against the session cwd', async () => {
+  it('resolves a bare relative prefix against the conversation cwd', async () => {
     const { runFd, calls } = fakeFd([]);
     await completeFileRefs({ prefix: '@foo', cwd: CWD, runFd });
     expect(calls[0].baseDir).toBe(CWD);

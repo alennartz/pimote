@@ -1,8 +1,8 @@
 import { realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, join, normalize, resolve, sep } from 'node:path';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
-import type { GetGlobalSettingsResponseData, GlobalSettingsFile, SessionHarnessDescriptor } from '../../shared/dist/index.js';
-import { NATIVE_HARNESS_ID } from './session-features.js';
+import type { GetGlobalSettingsResponseData, GlobalSettingsFile, ConversationHarnessDescriptor } from '../../shared/dist/index.js';
+import { NATIVE_HARNESS_ID } from './conversation-features.js';
 
 export interface GlobalSettingsCatalogOptions {
   home: string;
@@ -35,7 +35,7 @@ export class GlobalSettingsCatalog {
     this.extensionFiles = [...(options.extensionFiles ?? [])];
   }
 
-  async snapshot(modelRuntime?: Pick<ModelRuntime, 'getAvailableSnapshot'>, harnesses?: ReadonlyArray<SessionHarnessDescriptor>): Promise<GetGlobalSettingsResponseData> {
+  async snapshot(modelRuntime?: Pick<ModelRuntime, 'getAvailableSnapshot'>, harnesses?: ReadonlyArray<ConversationHarnessDescriptor>): Promise<GetGlobalSettingsResponseData> {
     const entries: Array<ManifestEntry> = [];
     const knownIdentities = new Set<string>();
 
@@ -53,7 +53,7 @@ export class GlobalSettingsCatalog {
 
     if (harnesses) {
       const models: NonNullable<GetGlobalSettingsResponseData['models']> = [];
-      const harnessesSnapshot: Array<SessionHarnessDescriptor> = harnesses.map((harness) => {
+      const harnessesSnapshot: Array<ConversationHarnessDescriptor> = harnesses.map((harness) => {
         let harnessModels = harness.models;
         if (harnessModels === undefined && harness.id === NATIVE_HARNESS_ID && modelRuntime) {
           try {
@@ -73,7 +73,7 @@ export class GlobalSettingsCatalog {
             });
           }
         }
-        const clone: SessionHarnessDescriptor = {
+        const clone: ConversationHarnessDescriptor = {
           id: harness.id,
           label: harness.label,
         };

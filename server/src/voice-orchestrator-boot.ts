@@ -7,10 +7,10 @@
 // no longer spawns it as a sidecar.
 
 import type { PimoteConfig } from './config.js';
-import type { PimoteSessionManager } from './session-manager.js';
+import type { PimoteConversationManager } from './conversation-manager.js';
 import type { WsHandler } from './ws-handler.js';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
-import type { VoiceSessionBusResolver } from './voice-orchestrator.js';
+import type { VoiceConversationBusResolver } from './voice-orchestrator.js';
 
 /** Narrow registry surface the voice orchestrator needs at boot time.
  *  Avoids constructing a Proxy over the real Map. */
@@ -34,8 +34,8 @@ export function isVoiceConfigured(config: PimoteConfig): boolean {
  * - call-end notifications target the active holder through clientRegistry
  *
  * Auth on `/signal` is handled by Cloudflare Access at the edge, and
- * per-session TURN credentials are minted by speechmux and returned to the
- * PWA in its `/signal` `session` response. Pimote's orchestrator only
+ * per-conversation TURN credentials are minted by speechmux and returned to the
+ * PWA in its `/signal` `conversation` response. Pimote's orchestrator only
  * hands out the signalling URL.
  *
  * Returns `null` if voice is not configured \u2014 callers should skip all voice
@@ -45,25 +45,25 @@ export function buildVoiceOrchestrator(args: {
   config: PimoteConfig;
   configSupplier?: () => PimoteConfig;
   alwaysCreate?: boolean;
-  sessionManager: PimoteSessionManager;
+  conversationManager: PimoteConversationManager;
   clientRegistry: VoiceClientRegistry;
   interpreters?: VoiceOrchestrator['interpreters'];
 }): VoiceOrchestratorBootResult | null {
-  const { config, configSupplier, alwaysCreate, sessionManager } = args;
+  const { config, configSupplier, alwaysCreate, conversationManager } = args;
 
   if (!alwaysCreate && !isVoiceConfigured(config)) {
     return null;
   }
 
-  const busResolver: VoiceSessionBusResolver = {
-    getSlot: (sessionId) => sessionManager.getSlot(sessionId),
-    getEventBus: (sessionId) => sessionManager.getSlot(sessionId)?.eventBusRef.current ?? null,
+  const busResolver: VoiceConversationBusResolver = {
+    getSlot: (conversationId) => conversationManager.getSlot(conversationId),
+    getEventBus: (conversationId) => conversationManager.getSlot(conversationId)?.eventBusRef.current ?? null,
   };
 
   const orchestrator: VoiceOrchestrator = new VoiceOrchestrator({
     config,
     configSupplier,
-    sessionManager,
+    conversationManager,
     busResolver,
     interpreters: args.interpreters,
     notifyClientCallEnded: (clientId, event) => args.clientRegistry.get(clientId)?.sendToClient(event),

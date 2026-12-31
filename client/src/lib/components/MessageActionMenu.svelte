@@ -12,7 +12,7 @@
 
   export interface MessageActionMenuProps {
     entryId: string;
-    sessionId: string;
+    conversationId: string;
     abandonedBranchCount: number;
     open?: boolean;
     compactionOpen?: boolean;
@@ -33,7 +33,7 @@
 
   let {
     entryId,
-    sessionId,
+    conversationId,
     abandonedBranchCount,
     open = true,
     compactionOpen = $bindable(false),
@@ -86,7 +86,7 @@
   }
 
   function openBranches() {
-    if (store) void store.openFocused(sessionId, entryId);
+    if (store) void store.openFocused(conversationId, entryId);
     onClose?.();
   }
 

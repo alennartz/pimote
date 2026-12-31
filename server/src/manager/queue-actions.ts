@@ -1,12 +1,12 @@
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, Validator } from '@earendil-works/pi-schema';
-import { isRotationAction, isTeamSessionId, rotationReady } from '../../../shared/dist/index.js';
+import { isRotationAction, isTeamConversationId, rotationReady } from '../../../shared/dist/index.js';
 import type { RotationRow } from '../../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from '../concurrency.js';
-import { localSessionId, originOf, qualifyId, qualifyPath } from '../federation/identity.js';
+import { localConversationId, originOf, qualifyId, qualifyPath } from '../federation/identity.js';
 import type { QueuePeers } from '../federation/queue-link.js';
 import { compareRotationRows } from '../rotation.js';
-import type { ManagerToolContext, SessionManagerPort } from './types.js';
+import type { ManagerToolContext, ConversationManagerPort } from './types.js';
 
 type Queue = NonNullable<ManagerToolContext['queue']>;
 const nativeId = str({ minLength: 1, maxLength: 512, pattern: '^[^~/]+$' });
@@ -15,13 +15,13 @@ function parkSchema(id: typeof nativeId) {
   return union([
     obj({ kind: oneOf(['manual']) }),
     obj({ kind: oneOf(['until']), at: int() }),
-    obj({ kind: oneOf(['sessions']), sessionIds: dependencies }),
+    obj({ kind: oneOf(['conversations']), conversationIds: dependencies }),
     obj({ kind: oneOf(['tasks']), taskIds: dependencies }),
-    obj({ kind: oneOf(['mixed']), sessionIds: dependencies, taskIds: dependencies }),
+    obj({ kind: oneOf(['mixed']), conversationIds: dependencies, taskIds: dependencies }),
   ]);
 }
 
-const target = { sessionId: nativeId };
+const target = { conversationId: nativeId };
 const batchAction = union([obj({ ...target, action: oneOf(['close', 'archive', 'unpark']) }), obj({ ...target, action: oneOf(['park']), park: parkSchema(nativeId) })]);
 const action = union([
   batchAction,
@@ -29,7 +29,7 @@ const action = union([
   obj({ ...target, action: oneOf(['lock']), locked: bool() }),
   obj({ ...target, action: oneOf(['follow_up']), message: str({ minLength: 1, maxLength: 32_000 }) }),
   obj({ ...target, action: oneOf(['inspect']) }),
-  obj({ ...target, action: oneOf(['accept']), scope: oneOf(['session', 'task']), reviewToken: str({ minLength: 1, maxLength: 512 }) }),
+  obj({ ...target, action: oneOf(['accept']), scope: oneOf(['conversation', 'task']), reviewToken: str({ minLength: 1, maxLength: 512 }) }),
 ]);
 const validAction = compile(action);
 const batchResponse = compile(obj({ outcome: oneOf(['closed', 'not_open', 'parked', 'unparked', 'pending', 'archived']), archiveId: opt(nativeId) }));
@@ -37,8 +37,8 @@ const batchResponse = compile(obj({ outcome: oneOf(['closed', 'not_open', 'parke
 export function queueTarget(serverId: string, peers: QueuePeers | undefined, value: string) {
   const origin = originOf(value);
   const remote = peers && origin !== serverId ? origin : '';
-  const sessionId = localSessionId(remote || serverId, value);
-  return { remote, sessionId, publicId: qualifyId(remote || serverId, sessionId) };
+  const conversationId = localConversationId(remote || serverId, value);
+  return { remote, conversationId, publicId: qualifyId(remote || serverId, conversationId) };
 }
 
 export async function requestAction<T>(peers: QueuePeers | undefined, origin: string, command: Static<typeof action>, result: Validator<T>) {
@@ -57,17 +57,17 @@ export async function changeQueue(queue: Queue, user: string, command: Static<ty
     const response = await requestAction(peers, remote, command, batchResponse);
     return { ...response, archiveId: response.archiveId && qualifyId(remote, response.archiveId) };
   }
-  const { sessionId } = command;
+  const { conversationId } = command;
   switch (command.action) {
     case 'close':
-      return { outcome: (await queue.close(user, sessionId)) ? 'closed' : 'not_open' };
+      return { outcome: (await queue.close(user, conversationId)) ? 'closed' : 'not_open' };
     case 'archive': {
-      const archiveId = await queue.rotation.archiveOpenSession(user, sessionId);
+      const archiveId = await queue.rotation.archiveOpenConversation(user, conversationId);
       return archiveId ? { outcome: 'pending', archiveId } : { outcome: 'archived' };
     }
     case 'park':
     case 'unpark': {
-      const change = { op: 'park' as const, sessionId, park: command.action === 'park' ? command.park : null };
+      const change = { op: 'park' as const, conversationId, park: command.action === 'park' ? command.park : null };
       if (!isRotationAction(change)) {
         throw new Error('Invalid parking options.');
       }
@@ -77,12 +77,12 @@ export async function changeQueue(queue: Queue, user: string, command: Static<ty
   }
 }
 
-async function sessionNames(sessions: SessionManagerPort, rows: Array<RotationRow>, signal?: AbortSignal) {
-  const names = new Map(sessions.getAllSessions().map((live) => [live.sessionId, live.name]));
-  const paths = new Set(rows.flatMap((item) => (isTeamSessionId(item.sessionId) || names.has(item.sessionId) ? [] : [item.workspacePath])));
+async function conversationNames(conversations: ConversationManagerPort, rows: Array<RotationRow>, signal?: AbortSignal) {
+  const names = new Map(conversations.getAllConversations().map((live) => [live.conversationId, live.name]));
+  const paths = new Set(rows.flatMap((item) => (isTeamConversationId(item.conversationId) || names.has(item.conversationId) ? [] : [item.workspacePath])));
   await mapWithConcurrency([...paths], 4, async (path) => {
     try {
-      for (const record of await sessions.listDiskSessions(path, signal)) {
+      for (const record of await conversations.listDiskConversations(path, signal)) {
         if (!names.has(record.id)) {
           names.set(record.id, record.name);
         }
@@ -95,21 +95,21 @@ async function sessionNames(sessions: SessionManagerPort, rows: Array<RotationRo
   return names;
 }
 
-async function readRotation(queue: Queue, sessions: SessionManagerPort, user: string, signal?: AbortSignal, visible?: (id: string) => boolean) {
+async function readRotation(queue: Queue, conversations: ConversationManagerPort, user: string, signal?: AbortSignal, visible?: (id: string) => boolean) {
   const snapshot = await queue.rotation.snapshot(user);
   signal?.throwIfAborted();
-  const allowed = (row: RotationRow) => !visible || visible(row.sessionId);
-  const names = await sessionNames(sessions, snapshot.rows.filter(allowed), signal);
-  const rows = snapshot.rows.filter(allowed).map(({ sessionId, workspacePath, teamName, phase, since, mentioned, park, locked, followUp, task }) => {
-    const archive = snapshot.archives.find((item) => item.sessionIds.includes(sessionId) && (!visible || item.sessionIds.every(visible)));
+  const allowed = (row: RotationRow) => !visible || visible(row.conversationId);
+  const names = await conversationNames(conversations, snapshot.rows.filter(allowed), signal);
+  const rows = snapshot.rows.filter(allowed).map(({ conversationId, workspacePath, teamName, phase, since, mentioned, park, locked, followUp, task }) => {
+    const archive = snapshot.archives.find((item) => item.conversationIds.includes(conversationId) && (!visible || item.conversationIds.every(visible)));
     return {
-      sessionId,
-      name: teamName ?? names.get(sessionId),
+      conversationId,
+      name: teamName ?? names.get(conversationId),
       mentioned,
       workspacePath,
       phase,
       since,
-      park: visible && park && 'sessionIds' in park && !park.sessionIds.every(visible) ? { kind: 'manual' as const } : park,
+      park: visible && park && 'conversationIds' in park && !park.conversationIds.every(visible) ? { kind: 'manual' as const } : park,
       locked: !!locked,
       followUp,
       task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone, taskGoalComplete: task.taskGoalComplete },
@@ -122,7 +122,7 @@ async function readRotation(queue: Queue, sessions: SessionManagerPort, user: st
 export const phase = oneOf(['waiting', 'done', 'draft', 'working', 'active']);
 function rowSchema(id: typeof nativeId) {
   return obj({
-    sessionId: id,
+    conversationId: id,
     name: opt(str()),
     mentioned: opt(bool()),
     workspacePath: str(),
@@ -132,7 +132,7 @@ function rowSchema(id: typeof nativeId) {
     locked: bool(),
     followUp: opt(str()),
     task: opt(obj({ id, name: str(), remaining: int(), allDone: bool(), taskGoalComplete: opt(bool()) })),
-    archive: opt(obj({ id, scope: oneOf(['task', 'session']), by: str(), deadline: int(), held: bool() })),
+    archive: opt(obj({ id, scope: oneOf(['task', 'conversation']), by: str(), deadline: int(), held: bool() })),
   });
 }
 
@@ -141,15 +141,15 @@ const rotationResponse = compile(obj({ rows: arr(rowSchema(nativeId)) }));
 type Row = Static<typeof rotationRow>;
 
 function projectRow(serverId: string, remote: string, row: Row) {
-  const session = (id: string) => qualifyId(remote || serverId, id);
+  const conversation = (id: string) => qualifyId(remote || serverId, id);
   const { park, task, archive } = row;
   return {
     ...row,
-    sessionId: session(row.sessionId),
+    conversationId: conversation(row.conversationId),
     workspacePath: qualifyPath(remote, row.workspacePath),
     park: park && {
       ...park,
-      ...('sessionIds' in park && { sessionIds: park.sessionIds.map(session) }),
+      ...('conversationIds' in park && { conversationIds: park.conversationIds.map(conversation) }),
       ...('taskIds' in park && { taskIds: park.taskIds.map((id) => qualifyId(remote, id)) }),
     },
     task: task && { ...task, id: qualifyId(remote, task.id) },
@@ -161,17 +161,17 @@ function group(item: Row) {
   return item.park ? 2 : rotationReady(item.phase) ? 0 : 1;
 }
 
-export async function getRotation(queue: Queue, sessions: SessionManagerPort, serverId: string, user: string, peers?: QueuePeers, signal?: AbortSignal) {
+export async function getRotation(queue: Queue, conversations: ConversationManagerPort, serverId: string, user: string, peers?: QueuePeers, signal?: AbortSignal) {
   const contributions = (peers?.origins() ?? []).map(async (origin) => {
     try {
       const response = await requestAction(peers, origin, { action: 'rotation' }, rotationResponse);
-      return response.rows.filter((row) => !isTeamSessionId(row.sessionId)).map((row) => projectRow(serverId, origin, row));
+      return response.rows.filter((row) => !isTeamConversationId(row.conversationId)).map((row) => projectRow(serverId, origin, row));
     } catch (error) {
       console.warn('[voice] Rotation unavailable:', origin, error);
       return [];
     }
   });
-  const read = Promise.all([readRotation(queue, sessions, user, signal), ...contributions]);
+  const read = Promise.all([readRotation(queue, conversations, user, signal), ...contributions]);
   const [local, ...remote] = await (signal ? raceSignal(read, signal) : read);
   const rows = local.rows.map((row) => projectRow(serverId, '', row)).concat(...remote);
   return { ...local, rows: rows.sort((a, b) => group(a) - group(b) || compareRotationRows(a, b)) };
@@ -188,11 +188,11 @@ export async function serveQueueAction(context: ManagerToolContext, user: string
     throw new Error('Invalid queue action.');
   }
   if (request.action === 'rotation') {
-    const { rows } = await readRotation(queue, context.sessions, user, undefined, visible);
+    const { rows } = await readRotation(queue, context.conversations, user, undefined, visible);
     return { rows };
   }
-  const { sessionId } = request;
-  if (!visible(sessionId) || (request.action === 'park' && 'sessionIds' in request.park && !request.park.sessionIds.every(visible))) {
+  const { conversationId } = request;
+  if (!visible(conversationId) || (request.action === 'park' && 'conversationIds' in request.park && !request.park.conversationIds.every(visible))) {
     throw new Error('Open this conversation in the caller’s queue first.');
   }
   switch (request.action) {
@@ -202,18 +202,18 @@ export async function serveQueueAction(context: ManagerToolContext, user: string
     case 'unpark':
       return changeQueue(queue, user, request);
     case 'lock':
-      await queue.rotation.action(user, { op: 'lock', sessionId, locked: request.locked });
-      return { sessionId, locked: request.locked };
+      await queue.rotation.action(user, { op: 'lock', conversationId, locked: request.locked });
+      return { conversationId, locked: request.locked };
     case 'follow_up':
       if (!request.message.trim()) {
         throw new Error('Provide a nonblank follow-up message.');
       }
-      return { sessionId: await queue.rotation.scheduleFollowUp(user, sessionId, request.message) };
+      return { conversationId: await queue.rotation.scheduleFollowUp(user, conversationId, request.message) };
     case 'inspect':
     case 'accept':
       if (!completion) {
         throw new Error('Completion is unavailable.');
       }
-      return request.action === 'inspect' ? completion.inspect(sessionId) : completion.accept({ sessionId, scope: request.scope, reviewToken: request.reviewToken });
+      return request.action === 'inspect' ? completion.inspect(conversationId) : completion.accept({ conversationId, scope: request.scope, reviewToken: request.reviewToken });
   }
 }

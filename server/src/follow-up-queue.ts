@@ -1,9 +1,9 @@
-import type { AbortResponseData, ChatPendingMessage, SessionChatSnapshot } from '../../shared/dist/index.js';
-import { MAX_CHAT_PENDING_BYTES, MAX_CHAT_QUEUED_BYTES, MAX_CHAT_QUEUED_POSTS } from './session-prompt-admission.js';
+import type { AbortResponseData, ChatPendingMessage, ConversationChatSnapshot } from '../../shared/dist/index.js';
+import { MAX_CHAT_PENDING_BYTES, MAX_CHAT_QUEUED_BYTES, MAX_CHAT_QUEUED_POSTS } from './conversation-prompt-admission.js';
 
 export interface FollowUp<T> {
   display: ChatPendingMessage;
-  /** Session messages do not belong to a client and never become a user's draft. */
+  /** Conversation messages do not belong to a client and never become a user's draft. */
   clientId?: string;
   bytes: number;
   input: T;
@@ -17,7 +17,7 @@ export class FollowUpQueue<T> {
     return this.waiting.length > 0;
   }
 
-  snapshot(): SessionChatSnapshot {
+  snapshot(): ConversationChatSnapshot {
     const pending = this.waiting.map(({ display }) => display);
     return { pending, participants: [...new Set(pending.map(({ username }) => username))].sort() };
   }

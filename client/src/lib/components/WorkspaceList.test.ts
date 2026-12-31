@@ -39,7 +39,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
 const { connection } = await import('#lib/stores/connection.svelte.js');
 const { default: WorkspaceList } = await import('./WorkspaceList.svelte');
 const { WorkspaceStore, workspaceStore } = await import('#lib/stores/workspace-store.svelte.js');
-const { sessionRegistry } = await import('#lib/stores/session-registry.svelte.js');
+const { conversationRegistry } = await import('#lib/stores/conversation-registry.svelte.js');
 const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
 
 function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, 'path' | 'name'>): WorkspaceInfo {
@@ -50,7 +50,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -58,17 +58,17 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
 
 const alpha = makeWorkspace({ path: '/w/alpha', name: 'alpha', tags: ['web', 'ci'], userTags: ['web'] });
 
-const activeSession: ConversationInfo = {
-  id: 'sess-active',
-  name: 'Active session',
+const activeConversation: ConversationInfo = {
+  id: 'conv-active',
+  name: 'Active conversation',
   created: '2026-01-01T00:00:00.000Z',
   modified: '2026-01-01T00:00:00.000Z',
   messageCount: 3,
 };
 
-const idleSession: ConversationInfo = {
-  id: 'sess-idle',
-  name: 'Idle session',
+const idleConversation: ConversationInfo = {
+  id: 'conv-idle',
+  name: 'Idle conversation',
   created: '2025-12-01T00:00:00.000Z',
   modified: '2025-12-01T00:00:00.000Z',
   messageCount: 1,
@@ -137,17 +137,17 @@ beforeEach(() => {
   workspaceStore.loading = false;
   workspaceStore.showArchived = false;
   workspaceStore.roots = [];
-  workspaceStore.sessions.clear();
-  workspaceStore.sessions.set(alpha.path, [idleSession, activeSession]);
-  // Only the active session is open on this client.
-  sessionRegistry.addSession(activeSession.id, alpha.path, alpha.name);
+  workspaceStore.conversations.clear();
+  workspaceStore.conversations.set(alpha.path, [idleConversation, activeConversation]);
+  // Only the active conversation is open on this client.
+  conversationRegistry.addConversation(activeConversation.id, alpha.path, alpha.name);
 });
 
 let destroy: (() => void) | null = null;
 afterEach(async () => {
   destroy?.();
   destroy = null;
-  sessionRegistry.removeSession(activeSession.id);
+  conversationRegistry.removeConversation(activeConversation.id);
   vi.mocked(connection.send).mockImplementation(async () => ({ id: '1', success: true, data: {} }));
   document.body.innerHTML = '';
   await drainBodyScrollLockCleanup();
@@ -185,14 +185,14 @@ describe('workspace row identity', () => {
     const tools = target.querySelector<HTMLButtonElement>('button[title="tools"]')!;
     expect(tools.getAttribute('aria-level')).toBe('2');
     expect(nameButton(alpha.path).getAttribute('aria-level')).toBe('3');
-    expect(shows('Idle session')).toBe(true);
+    expect(shows('Idle conversation')).toBe(true);
     tools.click();
     await tick();
     expect(shows('alpha')).toBe(false);
     expect(shows('stack')).toBe(true);
     tools.click();
     await tick();
-    expect(shows('Idle session')).toBe(true);
+    expect(shows('Idle conversation')).toBe(true);
   });
 
   it('resolves a launcher target outside the loaded window and opens management on the matching row', async () => {
@@ -239,20 +239,20 @@ describe('workspace row identity', () => {
 });
 
 describe('workspace search', () => {
-  it('removes session matches when the next search narrows the directory', async () => {
+  it('removes conversation matches when the next search narrows the directory', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
       success: true,
       data:
         command.type === 'list_workspaces'
-          ? listWorkspacesData(command.query === 'sta' ? [hub] : [hub, { ...alpha, matchedSessionIds: [idleSession.id] }])
-          : { sessions: [idleSession] },
+          ? listWorkspacesData(command.query === 'sta' ? [hub] : [hub, { ...alpha, matchedConversationIds: [idleConversation.id] }])
+          : { conversations: command.type === 'list_conversations' && command.workspacePath === alpha.path ? [idleConversation] : [] },
     }));
     destroy = render({ search: 'a' });
-    await vi.waitFor(() => expect(shows('Idle session')).toBe(true));
+    await vi.waitFor(() => expect(shows('Idle conversation')).toBe(true));
     await workspaceStore.search('sta');
     await tick();
-    expect(shows('Idle session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(false);
     expect(shows('stack')).toBe(true);
   });
 
@@ -267,8 +267,8 @@ describe('workspace search', () => {
   });
 
   it('preserves the server search ranking over favorite and live rows that match by path', async () => {
-    const folderHit = makeWorkspace({ path: '/alpha/api', name: 'api', favorite: true, activeSessionCount: 3 });
-    const named = { ...alpha, openSessionCount: 1, openUsers: ['Sam', 'Lee'], activeSessionCount: 0 };
+    const folderHit = makeWorkspace({ path: '/alpha/api', name: 'api', favorite: true, activeConversationCount: 3 });
+    const named = { ...alpha, openConversationCount: 1, openUsers: ['Sam', 'Lee'], activeConversationCount: 0 };
     workspaceStore.workspaces = [folderHit, alpha];
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
@@ -281,15 +281,15 @@ describe('workspace search', () => {
     expect(shows('api')).toBe(true);
   });
 
-  it('session-level matches show only the matching sessions (semantics unchanged)', async () => {
+  it('conversation-level matches show only the matching conversations (semantics unchanged)', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => ({
       id: '1',
       success: true,
       data:
         command.type === 'list_workspaces'
-          ? listWorkspacesData([{ ...alpha, matchedSessionIds: [idleSession.id] }], { orderToken: 'search-idle' })
-          : command.type === 'list_sessions'
-            ? { sessions: [idleSession, activeSession] }
+          ? listWorkspacesData([{ ...alpha, matchedConversationIds: [idleConversation.id] }], { orderToken: 'search-idle' })
+          : command.type === 'list_conversations'
+            ? { conversations: [idleConversation, activeConversation] }
             : {},
     }));
     const report = vi.fn();
@@ -297,39 +297,39 @@ describe('workspace search', () => {
 
     await vi.waitFor(() => {
       expect(shows('alpha')).toBe(true);
-      expect(shows('Idle session')).toBe(true);
-      expect(shows('Active session')).toBe(false);
+      expect(shows('Idle conversation')).toBe(true);
+      expect(shows('Active conversation')).toBe(false);
       expect(report).toHaveBeenLastCalledWith({ count: 1, loading: false });
     });
     expect(target.querySelectorAll('button[data-home-result]')).toHaveLength(2);
     nameButton(alpha.path).click();
     await tick();
-    expect(shows('Idle session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(false);
     nameButton(alpha.path).click();
     await tick();
-    expect(shows('Idle session')).toBe(true);
-    expect(shows('Active session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(true);
+    expect(shows('Active conversation')).toBe(false);
   });
 });
 
 describe('workspace rows', () => {
-  it('orders all sessions by who has them open, then recency, with archived sessions last when enabled', async () => {
-    const closed = Array.from({ length: 10 }, (_, i) => ({ ...idleSession, id: String(i), name: 'Past ' + i }));
-    const shared = { ...activeSession, openUsers: ['Lee', userIdentity.connectionName] };
-    const other = { ...idleSession, id: 'other', name: 'Other session', openUsers: ['Sam'] };
+  it('orders all conversations by who has them open, then recency, with archived conversations last when enabled', async () => {
+    const closed = Array.from({ length: 10 }, (_, i) => ({ ...idleConversation, id: String(i), name: 'Past ' + i }));
+    const shared = { ...activeConversation, openUsers: ['Lee', userIdentity.connectionName] };
+    const other = { ...idleConversation, id: 'other', name: 'Other conversation', openUsers: ['Sam'] };
     const recent = { ...other, id: 'recent', name: 'Recent', modified: '2026-02-01T00:00:00Z' };
     const archived = { ...recent, id: 'archive', name: 'Old work', archived: true };
-    workspaceStore.sessions.set(alpha.path, [archived, ...closed, other, recent, shared]);
+    workspaceStore.conversations.set(alpha.path, [archived, ...closed, other, recent, shared]);
     destroy = render();
     await tick();
     nameButton(alpha.path).click();
     await tick();
     const rows = () => [...target.querySelectorAll('button[data-home-result]')].slice(1).map((row) => row.textContent);
     expect(rows()).toHaveLength(13);
-    expect(rows()[0]).toContain('Active session');
+    expect(rows()[0]).toContain('Active conversation');
     expect(rows()[0]).toContain('You, Lee');
     expect(rows()[1]).toContain('Recent');
-    expect(rows()[2]).toContain('Other session');
+    expect(rows()[2]).toContain('Other conversation');
     expect(rows()[2]).toContain('Sam');
     expect(shows('Old work')).toBe(false);
     workspaceStore.showArchived = true;
@@ -340,7 +340,7 @@ describe('workspace rows', () => {
     expect(rows()).toHaveLength(0);
   });
 
-  it('starts a session directly from the collapsed header even with multiple harnesses', async ({ onTestFinished }) => {
+  it('starts a conversation directly from the collapsed header even with multiple harnesses', async ({ onTestFinished }) => {
     const harnesses = vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([
       { id: 'pi', label: 'Pi' },
       { id: 'external', label: 'External', default: true },
@@ -350,7 +350,7 @@ describe('workspace rows', () => {
     destroy = render();
     await tick();
     target.querySelector<HTMLButtonElement>('button[aria-label="New conversation in alpha"]')!.click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: alpha.path }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: alpha.path }));
     expect(nameButton(alpha.path).getAttribute('aria-expanded')).toBe('false');
     nameButton(alpha.path).click();
     await tick();
@@ -364,8 +364,8 @@ describe('workspace rows', () => {
 
     (target.querySelector('.chips') as HTMLElement).click();
     await tick();
-    expect(shows('Idle session')).toBe(true);
-    expect(shows('Active session')).toBe(true);
+    expect(shows('Idle conversation')).toBe(true);
+    expect(shows('Active conversation')).toBe(true);
   });
 
   it('row controls handle their action without expanding the row', async () => {
@@ -376,8 +376,8 @@ describe('workspace rows', () => {
     await vi.waitFor(() => expect(menuItem('Favorite')).not.toBeNull());
     menuItem('Favorite')!.click();
     await tick();
-    expect(shows('Idle session')).toBe(false);
-    expect(shows('Active session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(false);
+    expect(shows('Active conversation')).toBe(false);
     expect(connection.send).toHaveBeenCalledWith({ type: 'update_workspace', workspacePath: '/w/alpha', favorite: true });
 
     nameButton(alpha.path).click();
@@ -385,14 +385,14 @@ describe('workspace rows', () => {
     expect(shows('New task')).toBe(false);
     (target.querySelector('button[title="New conversation in alpha"]') as HTMLElement).click();
     await tick();
-    expect(shows('Idle session')).toBe(true);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' });
+    expect(shows('Idle conversation')).toBe(true);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/w/alpha' });
   });
 
-  it('does not log the expected placeholder cancellation for a new session', async () => {
+  it('does not log the expected placeholder cancellation for a new conversation', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'open_session') {
-        return { id: '1', success: false, error: 'session_open_cancelled' };
+      if (command.type === 'open_conversation') {
+        return { id: '1', success: false, error: 'conversation_open_cancelled' };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -402,8 +402,8 @@ describe('workspace rows', () => {
     nameButton(alpha.path).click();
     await tick();
     (target.querySelector('button[title="New conversation in alpha"]') as HTMLElement).click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/alpha' }));
-    expect(error).not.toHaveBeenCalledWith('Failed to create new session:', 'session_open_cancelled');
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/w/alpha' }));
+    expect(error).not.toHaveBeenCalledWith('Failed to create new conversation:', 'conversation_open_cancelled');
     error.mockRestore();
   });
 
@@ -418,12 +418,12 @@ describe('workspace rows', () => {
     // Emulate a physical release, not a keyboard activation (detail = 0).
     nameButton(alpha.path).dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 1 }));
     await tick();
-    expect(shows('Idle session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(false);
 
     // The suppression is one-shot: the next, deliberate tap works.
     nameButton(alpha.path).click();
     await tick();
-    expect(shows('Idle session')).toBe(true);
+    expect(shows('Idle conversation')).toBe(true);
   });
 
   it('opens the Add tag dialog from the menu item', async () => {
@@ -439,7 +439,7 @@ describe('workspace rows', () => {
     await tick();
     expect(document.body.textContent).toContain('Tag the workspace');
     expect(document.body.textContent).toContain('alpha');
-    expect(shows('Idle session')).toBe(false);
+    expect(shows('Idle conversation')).toBe(false);
   });
 });
 
@@ -468,8 +468,8 @@ describe('missing rows', () => {
 
   it('does not show the expected placeholder cancellation as an open error', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) => {
-      if (command.type === 'open_session') {
-        return { id: '1', success: false, error: 'session_open_cancelled' };
+      if (command.type === 'open_conversation') {
+        return { id: '1', success: false, error: 'conversation_open_cancelled' };
       }
       return { id: '1', success: true, data: {} };
     });
@@ -479,14 +479,14 @@ describe('missing rows', () => {
     await tick();
 
     nameButton(missingWorkspace.path).click();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/gone' }));
-    expect(shows('session_open_cancelled')).toBe(false);
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/w/gone' }));
+    expect(shows('conversation_open_cancelled')).toBe(false);
   });
 
   it('a missing workspace offers open-with-materialization instead of expanding', async () => {
     const missingWorkspace = makeWorkspace({ path: '/w/gone', name: 'gone', missing: true });
     workspaceStore.workspaces = [missingWorkspace];
-    workspaceStore.sessions.set(missingWorkspace.path, [idleSession]);
+    workspaceStore.conversations.set(missingWorkspace.path, [idleConversation]);
     destroy = render();
     await tick();
 
@@ -495,8 +495,8 @@ describe('missing rows', () => {
 
     button.click();
     await tick();
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/w/gone' }));
-    expect(shows('Idle session')).toBe(false);
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/w/gone' }));
+    expect(shows('Idle conversation')).toBe(false);
   });
 });
 
@@ -531,12 +531,12 @@ describe('workspace metadata', () => {
 });
 
 describe('workspace actions menu', () => {
-  it('can archive inactive sessions but excludes opened and live conversations', async () => {
-    workspaceStore.sessions.set(alpha.path, [
-      idleSession,
-      activeSession,
-      { ...idleSession, id: 'other', openUsers: ['Sam'] },
-      { ...idleSession, id: 'live', liveStatus: 'working' },
+  it('can archive inactive conversations but excludes opened and live conversations', async () => {
+    workspaceStore.conversations.set(alpha.path, [
+      idleConversation,
+      activeConversation,
+      { ...idleConversation, id: 'other', openUsers: ['Sam'] },
+      { ...idleConversation, id: 'live', liveStatus: 'working' },
     ]);
     destroy = render();
     await tick();
@@ -545,7 +545,7 @@ describe('workspace actions menu', () => {
     await tick();
     const archive = [...document.querySelectorAll<HTMLButtonElement>('[role=dialog] button')].find((button) => button.textContent?.trim() === 'Archive 1 conversation');
     archive!.click();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: alpha.path, sessionIds: [idleSession.id], archived: true });
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_conversation', workspacePath: alpha.path, conversationIds: [idleConversation.id], archived: true });
   });
 
   it('does not offer the legacy create-hub action', async () => {

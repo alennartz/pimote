@@ -7,17 +7,17 @@ import type { AgentRuntime } from 'p-agents';
 import type { Conversation, Extension } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
-import { resolveCwdCheckout } from '../session-change-history/git.js';
+import { resolveCwdCheckout } from '../conversation-change-history/git.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
 import { appendPost, humanMessage } from './posts.js';
-import { agentSessionId } from './id.js';
+import { agentConversationId } from './id.js';
 import { AgentStream, watchAgent } from './stream.js';
 
-export { agentSessionId, isAgentSessionId } from './id.js';
+export { agentConversationId, isAgentConversationId } from './id.js';
 
 export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
-  managerExtensions?: (folder: string, sessionId: string) => Array<Extension>;
+  managerExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
 };
 
@@ -66,7 +66,7 @@ export class AgentChat {
     private readonly stream: AgentStream,
     private readonly residentOnly: Array<Extension>,
   ) {
-    this.id = agentSessionId(folder);
+    this.id = agentConversationId(folder);
   }
 
   get model() {
@@ -249,7 +249,7 @@ export class AgentService {
     ]);
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
-    const residentOnly = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
+    const residentOnly = this.options.managerExtensions?.(folder, agentConversationId(folder)) ?? [];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     const runtime = await openAgent({
       directory,

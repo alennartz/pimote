@@ -1,5 +1,5 @@
 import { realpath } from 'node:fs/promises';
-import type { PimoteSessionManager } from './session-manager.js';
+import type { PimoteConversationManager } from './conversation-manager.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
 import type { TaskWorkspaces } from './task-workspaces.js';
 import type { RepoIndex } from './repo-index.js';
@@ -9,7 +9,7 @@ export async function prepareExternalWorkspace(
   workspaces?: Pick<WorkspaceRegistry, 'listLazy'>,
   repos?: Pick<RepoIndex, 'runOpenHooks'>,
   tasks?: Pick<TaskWorkspaces, 'getByPath'>,
-  sessions?: Partial<Pick<PimoteSessionManager, 'agentFolder'>>,
+  conversations?: Partial<Pick<PimoteConversationManager, 'agentFolder'>>,
 ): Promise<void> {
   if (!tasks?.getByPath(workspacePath)) {
     if (!(await workspaces?.listLazy())?.some((workspace) => workspace.path === workspacePath)) {
@@ -20,7 +20,7 @@ export async function prepareExternalWorkspace(
       throw new Error('Choose a workspace with a canonical path');
     }
   }
-  if (await sessions?.agentFolder?.(workspacePath)) {
+  if (await conversations?.agentFolder?.(workspacePath)) {
     throw new Error('Agent workspaces have one pinned conversation');
   }
 }

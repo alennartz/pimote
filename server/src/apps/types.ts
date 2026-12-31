@@ -23,7 +23,7 @@ export interface PersistedAppRecord {
   target: string;
   createdAt: string;
   updatedAt: string;
-  createdBySessionId?: string;
+  createdByConversationId?: string;
   workspacePath?: string;
 }
 
@@ -39,7 +39,7 @@ export interface RegisterAppInput {
   description?: string;
   icon?: string;
   overwrite?: boolean;
-  createdBySessionId?: string;
+  createdByConversationId?: string;
   workspacePath?: string;
 }
 

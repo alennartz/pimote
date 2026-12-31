@@ -3,8 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import StatusBar from './StatusBar.svelte';
-import SessionActions from './SessionActions.svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import ConversationActions from './ConversationActions.svelte';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
 
@@ -19,8 +19,8 @@ Element.prototype.scrollIntoView ??= () => {};
 let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
-  sessionRegistry.addSession('s1', '/workspace/ada', 'ada');
-  sessionRegistry.switchTo('s1');
+  conversationRegistry.addConversation('s1', '/workspace/ada', 'ada');
+  conversationRegistry.switchTo('s1');
   connection.ready = true;
   connection.status = 'connected';
 });
@@ -32,8 +32,8 @@ afterEach(async () => {
   component = undefined;
   document.body.replaceChildren();
   vi.restoreAllMocks();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
   connection.status = 'disconnected';
   await drainBodyScrollLockCleanup();
@@ -42,7 +42,7 @@ afterEach(async () => {
 async function renderControl(surface: string, onExit = () => {}): Promise<HTMLButtonElement> {
   const target = document.createElement('div');
   document.body.append(target);
-  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(SessionActions, { target, props: { onClose: onExit } });
+  component = surface === 'desktop' ? mount(StatusBar, { target }) : mount(ConversationActions, { target, props: { onClose: onExit } });
   await tick();
   if (surface === 'desktop') {
     target.querySelector<HTMLButtonElement>('button[aria-label="Conversation actions"]')!.click();
@@ -56,7 +56,7 @@ async function renderControl(surface: string, onExit = () => {}): Promise<HTMLBu
 }
 
 describe.each(['desktop', 'mobile'])('%s workspace instructions control', (surface) => {
-  it('opens instructions for the viewed session workspace', async () => {
+  it('opens instructions for the viewed conversation workspace', async () => {
     const onExit = vi.fn();
     let exitedBeforeOpen = false;
     const open = vi.spyOn(fileEditorStore, 'openWorkspaceInstructions').mockImplementation(async () => {
@@ -72,18 +72,18 @@ describe.each(['desktop', 'mobile'])('%s workspace instructions control', (surfa
 
   it.each(['disconnected', 'no workspace', 'restoring', 'pending'])('blocks editing while %s', async (state) => {
     const open = vi.spyOn(fileEditorStore, 'openWorkspaceInstructions').mockResolvedValue();
-    const session = sessionRegistry.viewed!;
+    const conversation = conversationRegistry.viewed!;
     if (state === 'disconnected') {
       connection.status = 'disconnected';
     }
     if (state === 'no workspace') {
-      session.workspacePath = '';
+      conversation.workspacePath = '';
     }
     if (state === 'restoring') {
-      session.isRestoring = true;
+      conversation.isRestoring = true;
     }
     if (state === 'pending') {
-      session.sessionId = 'pending-1';
+      conversation.conversationId = 'pending-1';
     }
     const button = await renderControl(surface);
     expect(button.disabled).toBe(true);

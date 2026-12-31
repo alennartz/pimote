@@ -2,9 +2,9 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { conversationMentions, isTeamSessionId } from '../../../shared/dist/index.js';
+import { conversationMentions, isTeamConversationId } from '../../../shared/dist/index.js';
 import { readAgentConfig } from '../agents/config.js';
-import { agentSessionId } from '../agents/id.js';
+import { agentConversationId } from '../agents/id.js';
 import { ConversationDirectoryStore } from './directory.js';
 
 let root: string;
@@ -45,13 +45,13 @@ function restart() {
 }
 
 it('resolves collisions across users, the coding agent and durable Agents, without listing code workspaces', async () => {
-  const { agents, members, humans } = await store.list('Ada', primary, 'session');
+  const { agents, members, humans } = await store.list('Ada', primary, 'conversation');
   expect(agents.map((row) => row.name)).toEqual(['Manager', 'Iris']);
   const people = [...agents, ...humans, members.find((member) => member.kind === 'coding')!];
   for (const person of people) {
     expect(conversationMentions(`@${person.handle}, hello`, people)).toEqual([person]);
   }
-  expect(agents.find((member) => member.handle === 'manager')?.id).toBe(agentSessionId(managerRoot));
+  expect(agents.find((member) => member.handle === 'manager')?.id).toBe(agentConversationId(managerRoot));
 });
 
 it('restores membership, attributed posts, and independent board sequences without trusting client identities', async () => {
@@ -60,7 +60,7 @@ it('restores membership, attributed posts, and independent board sequences witho
     humans: [ada, bob],
   } = await store.list('Ada');
   const team = await store.saveTeam('Ada', { name: 'Research', members: [{ ...iris, name: 'Fake', workspacePath: '/other' }, bob, bob], workspaces: [] });
-  expect(isTeamSessionId(team.id)).toBe(true);
+  expect(isTeamConversationId(team.id)).toBe(true);
   expect(team.members).toEqual([ada, iris, bob]);
   const other = await store.saveTeam('Ada', { name: 'Ops', members: [manager], workspaces: [] });
   const notifications: Array<string> = [];
@@ -122,16 +122,16 @@ it('keeps invitations and delivery cursors independent per Agent and per convers
   const {
     agents: [manager, iris],
   } = await store.list('Ada');
-  await store.invite('session', [iris.id, manager.id, iris.id]);
+  await store.invite('conversation', [iris.id, manager.id, iris.id]);
   await store.invite(iris.id, [manager.id]);
-  await store.markDelivered('session', manager.id, 'pi:1');
-  await store.markDelivered('session', iris.id, 'pi:2');
+  await store.markDelivered('conversation', manager.id, 'pi:1');
+  await store.markDelivered('conversation', iris.id, 'pi:2');
   await store.markDelivered(iris.id, manager.id, 'direct:3');
-  await store.markDelivered('session', manager.id, 'pi:4');
+  await store.markDelivered('conversation', manager.id, 'pi:4');
   restart();
-  expect(store.members('session')).toEqual([iris.id, manager.id]);
-  expect(store.delivered('session', manager.id)).toBe('pi:4');
-  expect(store.delivered('session', iris.id)).toBe('pi:2');
+  expect(store.members('conversation')).toEqual([iris.id, manager.id]);
+  expect(store.delivered('conversation', manager.id)).toBe('pi:4');
+  expect(store.delivered('conversation', iris.id)).toBe('pi:2');
   expect(store.delivered(iris.id, manager.id)).toBe('direct:3');
   expect(store.delivered('other', iris.id)).toBeUndefined();
   expect((await store.list('Ada', agent, iris.id)).members.filter((member) => member.kind === 'agent')).toEqual([iris]);
@@ -148,7 +148,7 @@ it('matches Team and Agent globs against the task primary without inviting anyon
   expect(await readAgentConfig(agent)).toMatchObject({ model: 'local/iris', workspaces: ['~/projects/pi*'] });
   await store.saveTeam('Ada', { name: 'Ops', members: [manager, iris], workspaces: ['**/pimote'] });
   restart();
-  const directory = await store.list('Ada', '/tasks/test', 'session');
+  const directory = await store.list('Ada', '/tasks/test', 'conversation');
   expect(directory.affinity.sort()).toEqual([manager.id, iris.id].sort());
   expect(directory.members.some((member) => member.kind === 'agent')).toBe(false);
   expect((await store.list('Bob', primary)).affinity).toEqual([iris.id]);
@@ -160,9 +160,9 @@ it('matches Team and Agent globs against the task primary without inviting anyon
 it('will not overwrite invalid settings or follow a linked settings directory when changing Agent affinity', async () => {
   const path = join(agent, '.pimote', 'agent.json');
   await writeFile(path, 'invalid');
-  await expect(store.saveAgentAffinity(agentSessionId(agent), ['**'])).rejects.toThrow(/Invalid JSON/);
+  await expect(store.saveAgentAffinity(agentConversationId(agent), ['**'])).rejects.toThrow(/Invalid JSON/);
   await symlink(join(agent, '.pimote'), join(managerRoot, '.pimote'));
-  await expect(store.saveAgentAffinity(agentSessionId(managerRoot), ['**'])).rejects.toThrow(/Cannot read/);
+  await expect(store.saveAgentAffinity(agentConversationId(managerRoot), ['**'])).rejects.toThrow(/Cannot read/);
   expect(await readFile(path, 'utf8')).toBe('invalid');
-  await expect(store.saveAgentAffinity(agentSessionId(root), ['**'])).rejects.toThrow(/Agent not found/);
+  await expect(store.saveAgentAffinity(agentConversationId(root), ['**'])).rejects.toThrow(/Agent not found/);
 });

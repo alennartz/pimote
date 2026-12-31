@@ -69,7 +69,7 @@ function stripTrailingAbortedEmpty(messages: Array<AgentMessage>): Array<AgentMe
 }
 
 function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, targetId: string): Array<AgentMessage> {
-  // Search from the back — toolCallIds are unique per session, so the
+  // Search from the back — toolCallIds are unique per conversation, so the
   // first match is the right one, but searching backward minimises work
   // for the common case (target is in the recent tail).
   let targetMsgIdx = -1;

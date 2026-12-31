@@ -4,42 +4,42 @@ import { globalSettingsStore } from '../stores/global-settings.svelte.js';
 import { loginStore } from '../stores/login-store.js';
 import { recapDialog } from '../stores/recap-dialog.svelte.js';
 import { desktopPanes } from '../desktop-panes.svelte.js';
-import { mobileSessionNavigation } from '../mobile-session-router.js';
+import { mobileConversationNavigation } from '../mobile-conversation-router.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { shortcutHelpStore } from '../stores/shortcut-help-store.svelte.js';
-import { closeSession, openExistingSession, openNewSession, sessionRegistry, switchToSession } from '../stores/session-registry.svelte.js';
-import { isSessionOpenCancelledResponse } from '../session-open-response.js';
+import { closeConversation, openExistingConversation, openNewConversation, conversationRegistry, switchToConversation } from '../stores/conversation-registry.svelte.js';
+import { isConversationOpenCancelledResponse } from '../conversation-open-response.js';
 import { homeNavigation, showWorkspaces } from '../home/navigation.svelte.js';
 import { rotation } from '../stores/rotation.svelte.js';
 import type { GlobalLauncherActions, LauncherCommand } from './contracts.js';
 import { launchWorkspace, openRotationLauncher } from './rotation-launcher.js';
-import { hasSessionFeature } from '../session-harness.js';
+import { hasConversationFeature } from '../conversation-harness.js';
 
 export const defaultActions: GlobalLauncherActions = {
-  async startSessionInWorkspace(path) {
-    const response = await openNewSession(path);
-    if (!response.success && !isSessionOpenCancelledResponse(response)) {
+  async startConversationInWorkspace(path) {
+    const response = await openNewConversation(path);
+    if (!response.success && !isConversationOpenCancelledResponse(response)) {
       throw new Error(response.error ?? 'Could not start a conversation.');
     }
   },
-  async openSession(hit) {
-    const { sessionId, workspacePath, archived, taskArchived, taskId, primary } = hit;
+  async openConversation(hit) {
+    const { conversationId, workspacePath, archived, taskArchived, taskId, primary } = hit;
     if (taskArchived) {
       if (!taskId || !primary) {
         throw new Error('Could not find this archived task.');
       }
       return showWorkspaces({ kind: 'task', primary, id: taskId });
     }
-    if (sessionRegistry.isActiveSession(sessionId)) {
-      return switchToSession(sessionId);
+    if (conversationRegistry.isActiveConversation(conversationId)) {
+      return switchToConversation(conversationId);
     }
     if (archived) {
-      const response = await connection.send({ type: 'archive_session', workspacePath, sessionIds: [sessionId], archived: false });
+      const response = await connection.send({ type: 'archive_conversation', workspacePath, conversationIds: [conversationId], archived: false });
       if (!response.success) {
         throw new Error(response.error ?? 'Could not unarchive the conversation.');
       }
     }
-    if (!(await openExistingSession(sessionId, workspacePath, { switchTo: true, harness: hit }))) {
+    if (!(await openExistingConversation(conversationId, workspacePath, { switchTo: true, harness: hit }))) {
       throw new Error('Could not resume this conversation.');
     }
   },
@@ -47,46 +47,46 @@ export const defaultActions: GlobalLauncherActions = {
 
 function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
   const commands: Array<LauncherCommand> = [];
-  const current = sessionRegistry.viewed;
+  const current = conversationRegistry.viewed;
   if (current?.workspacePath && !current.durable) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
     const primary = task?.primary ?? current.workspacePath;
     commands.push({
-      id: 'new-session-current-workspace',
+      id: 'new-conversation-current-workspace',
       label: `New conversation in ${task?.name ?? connection.managerLabel(current.workspacePath) ?? current.workspace?.name ?? current.workspaceName}`,
       keywords: ['current workspace', 'start', 'create', 'conversation', 'chat'],
-      group: 'session',
-      run: () => actions.startSessionInWorkspace(current.workspacePath),
+      group: 'conversation',
+      run: () => actions.startConversationInWorkspace(current.workspacePath),
     });
     if (task || (current.workspace?.taskCount !== undefined && !current.workspace.archived)) {
       commands.push({
         id: 'new-task',
         label: `New task in ${primary.split('/').at(-1)}`,
-        group: 'session',
+        group: 'conversation',
         run: () => launchWorkspace({ view: 'create', primary }),
       });
     }
     if (task) {
       commands.push(
         {
-          id: 'new-session-parent',
+          id: 'new-conversation-parent',
           label: `New conversation in ${primary.split('/').at(-1)} (primary)`,
-          group: 'session',
-          run: () => actions.startSessionInWorkspace(primary),
+          group: 'conversation',
+          run: () => actions.startConversationInWorkspace(primary),
         },
         {
           id: 'stack-task',
           label: `Stack task on ${task.name}`,
-          group: 'session',
+          group: 'conversation',
           run: () => launchWorkspace({ view: 'create', primary, stack: task.id }),
         },
       );
     }
   }
   commands.push(
-    { id: 'pick-task', label: 'New task…', keywords: ['isolated', 'create'], group: 'session', run: () => launchWorkspace({ view: 'task' }) },
-    { id: 'new-in-primary', label: 'New conversation in primary…', keywords: ['original files'], group: 'session', run: () => launchWorkspace({ view: 'primary' }) },
-    { id: 'pick-session', label: 'New conversation in existing workspace…', keywords: ['create', 'chat'], group: 'session', run: openRotationLauncher },
+    { id: 'pick-task', label: 'New task…', keywords: ['isolated', 'create'], group: 'conversation', run: () => launchWorkspace({ view: 'task' }) },
+    { id: 'new-in-primary', label: 'New conversation in primary…', keywords: ['original files'], group: 'conversation', run: () => launchWorkspace({ view: 'primary' }) },
+    { id: 'pick-conversation', label: 'New conversation in existing workspace…', keywords: ['create', 'chat'], group: 'conversation', run: openRotationLauncher },
     {
       id: 'browse-workspaces',
       label: 'Show primary workspaces',
@@ -128,14 +128,14 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
       keywords: ['home', 'dashboard'],
       run: () => {
         if (connection.managerRoot) {
-          return actions.startSessionInWorkspace(connection.managerRoot);
+          return actions.startConversationInWorkspace(connection.managerRoot);
         }
       },
     },
   );
   const next = rotation.readyRows[0];
   if (next) {
-    commands.push({ id: 'open-next', label: 'Open next', group: 'navigation', run: () => rotation.select(next.sessionId) });
+    commands.push({ id: 'open-next', label: 'Open next', group: 'navigation', run: () => rotation.select(next.conversationId) });
   }
   return commands;
 }
@@ -147,10 +147,10 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       id: 'catch-me-up',
       label: 'Catch me up',
       keywords: ['recap', 'summary', 'conversation'],
-      group: 'session',
-      isAvailable: () => recapDialog.isEligible(sessionRegistry.viewedSurfaceSessionId),
+      group: 'conversation',
+      isAvailable: () => recapDialog.isEligible(conversationRegistry.viewedSurfaceConversationId),
       run: () => {
-        const id = sessionRegistry.viewedSurfaceSessionId;
+        const id = conversationRegistry.viewedSurfaceConversationId;
         if (id) {
           recapDialog.request(id);
         }
@@ -160,12 +160,12 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       id: 'open-branch-explorer',
       label: 'Open Branch Explorer',
       keywords: ['tree', 'branches', 'history', 'fork'],
-      group: 'session',
-      isAvailable: () => !sessionRegistry.viewed?.durable && hasSessionFeature(sessionRegistry.viewed, 'treeNavigation'),
+      group: 'conversation',
+      isAvailable: () => !conversationRegistry.viewed?.durable && hasConversationFeature(conversationRegistry.viewed, 'treeNavigation'),
       run: () => {
-        const session = sessionRegistry.viewed;
-        if (session && !session.durable && hasSessionFeature(session, 'treeNavigation')) {
-          void branchTreeStore.open(session.sessionId);
+        const conversation = conversationRegistry.viewed;
+        if (conversation && !conversation.durable && hasConversationFeature(conversation, 'treeNavigation')) {
+          void branchTreeStore.open(conversation.conversationId);
         }
       },
     },
@@ -173,31 +173,31 @@ export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defa
       id: 'toggle-panels',
       label: 'Toggle Subagent Board',
       keywords: ['sidebar', 'drawer', 'subagents', 'panels'],
-      group: 'session',
+      group: 'conversation',
       isAvailable: () => {
-        const id = sessionRegistry.viewedSessionId;
-        return Boolean(id && sessionRegistry.subagentRoots[id]?.nodes.length);
+        const id = conversationRegistry.viewedConversationId;
+        return Boolean(id && conversationRegistry.subagentRoots[id]?.nodes.length);
       },
       run: () => {
         if (!isMobileViewport()) {
           desktopPanes.toggleRight();
-        } else if (mobileSessionNavigation.screen) {
-          mobileSessionNavigation.close();
+        } else if (mobileConversationNavigation.screen) {
+          mobileConversationNavigation.close();
         } else {
-          mobileSessionNavigation.open('boards');
+          mobileConversationNavigation.open('boards');
         }
       },
     },
     {
-      id: 'close-current-session',
+      id: 'close-current-conversation',
       label: 'Close Current Conversation',
       keywords: ['detach', 'leave', 'exit'],
-      group: 'session',
-      isAvailable: () => sessionRegistry.viewedSessionId !== null,
+      group: 'conversation',
+      isAvailable: () => conversationRegistry.viewedConversationId !== null,
       run: () => {
-        const id = sessionRegistry.viewedSessionId;
+        const id = conversationRegistry.viewedConversationId;
         if (id) {
-          closeSession(id);
+          closeConversation(id);
         }
       },
     },

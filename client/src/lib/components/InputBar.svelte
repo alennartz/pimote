@@ -4,7 +4,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { abortSession, replaceSessionWithFresh, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { abortConversation, replaceConversationWithFresh, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
@@ -15,12 +15,12 @@
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { composerPolicy } from '#lib/composer-policy.js';
-  import { compactSession, doneRevision } from './rotation-view.js';
-  import SessionReferences from './SessionReferences.svelte';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { compactConversation, doneRevision } from './rotation-view.js';
+  import ConversationReferences from './ConversationReferences.svelte';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
   import MentionPicker from './MentionPicker.svelte';
-  import { projectReferences } from '#lib/session-reference.js';
+  import { projectReferences } from '#lib/conversation-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
   import ChatDeliveryButton from './ChatDeliveryButton.svelte';
   import { extractFileRefPrefix, resolveFileRefSelection } from '#lib/file-ref-prefix.js';
@@ -29,7 +29,7 @@
   import AttachmentChip from './AttachmentChip.svelte';
   import type { FileAttachment } from '@pimote/shared';
   import { MAX_DIFF_QUOTES, mentionChoices, type MentionChoice, splitAttachments, withAttachments } from '@pimote/shared';
-  import type { BashResponseData, ChatDelivery, CommandInfo, PimoteSessionSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
+  import type { BashResponseData, ChatDelivery, CommandInfo, PimoteConversationSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import { watchQuoteFreshness } from '#lib/change-history/quote-freshness.svelte.js';
   import { DraftFiles } from '#lib/draft-files.svelte.js';
   import FileTray from './FileTray.svelte';
@@ -49,7 +49,7 @@
   let replies = $state<ReplyChips>();
   let inputText = $state('');
   let mirror: HTMLDivElement | undefined = $state();
-  let sessionQuery = $state('');
+  let conversationQuery = $state('');
   let chips = $state.raw<ReplyChip[]>([]);
   let removedQuote = $state.raw<{ chip: ReplyChip; index: number }>();
   let recalledFiles = $state.raw<FileAttachment[]>([]);
@@ -58,32 +58,32 @@
   let bashTextareaEl: HTMLTextAreaElement | undefined = $state();
   let autocompleteRef: CommandAutocomplete | undefined = $state();
   const uiQueue = getExtensionUiQueue();
-  let lastViewedSessionId: string | null | undefined;
+  let lastViewedConversationId: string | null | undefined;
   let lastViewedSurfaceKey: string | null | undefined;
-  let sessionBeforePending: string | null = null;
+  let conversationBeforePending: string | null = null;
   let pendingFocusOrigin: Element | null = null;
-  const typingActivity = { sessionId: undefined as string | undefined };
+  const typingActivity = { conversationId: undefined as string | undefined };
 
   // Image attachment state
   let stagedImages = $state<string[]>([]);
   let dragOver = $state(false);
 
-  const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
-  const conversation = $derived(sessionRegistry.viewedConversation);
-  const rootSessionId = $derived(sessionRegistry.viewedSessionId);
+  const activeChild = $derived(conversationRegistry.viewedSubagentAttachment);
+  const conversation = $derived(conversationRegistry.viewedConversation);
+  const rootConversationId = $derived(conversationRegistry.viewedConversationId);
   // On reload the route can select the root before its draft has been hydrated.
-  const activeSurfaceKey = $derived(conversation?.sessionId ?? '');
+  const activeSurfaceKey = $derived(conversation?.conversationId ?? '');
   const policy = $derived(
     composerPolicy({
-      session: conversation,
-      rootSessionId,
+      conversation,
+      rootConversationId,
       child: !!activeChild,
       connected: connection.ready,
       commands: commandStore.getCommands(activeSurfaceKey),
-      recapEligible: recapDialog.isEligible(conversation?.sessionId ?? null),
+      recapEligible: recapDialog.isEligible(conversation?.conversationId ?? null),
     }),
   );
-  const { noSession, acceptsImages, canCancel, recallsQueue } = $derived(policy);
+  const { noConversation, acceptsImages, canCancel, recallsQueue } = $derived(policy);
   const { supportsFileReferences, supportsNativeCommands, offersSlashSuggestions } = $derived(policy);
   const durable = $derived(conversation?.durable);
   const team = $derived(Boolean(conversation?.team));
@@ -97,7 +97,7 @@
   const commandWithFiles = $derived(!!(recalledFiles.length || files?.items.length) && isCommand);
   const unsupportedImage = $derived(!acceptsImages && files?.items.some((item) => item.image));
   const quotes = watchQuoteFreshness(
-    () => (activeChild ? undefined : conversation?.sessionId),
+    () => (activeChild ? undefined : conversation?.conversationId),
     () => chips,
   );
   let preparingDraft = $state.raw<ReplyChip[]>();
@@ -108,8 +108,8 @@
   const isBangCommand = $derived(!chips.length && policy.isBangCommand(inputText));
   const argumentHint = $derived(policy.argumentHint(inputText));
   const choices = $derived(
-    !activeChild && conversations.conversationId === activeSurfaceKey
-      ? mentionChoices(conversations, 'human', team).filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName)
+    !activeChild && conversationDirectory.conversationId === activeSurfaceKey
+      ? mentionChoices(conversationDirectory, 'human', team).filter(({ member }) => member.kind !== 'human' || member.id !== userIdentity.connectionName)
       : [],
   );
   const suggestions = $derived(choices.filter(({ scope }) => scope !== 'explicit'));
@@ -118,17 +118,17 @@
   const editor = $derived(projectReferences(inputText, mentionEnabled ? members : []));
   const directed = $derived(
     editor.mentions.length > 0 &&
-      !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicSessionId(member.id) === activeSurfaceKey)),
+      !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicConversationId(member.id) === activeSurfaceKey)),
   );
   const deliveries = $derived(policy.deliveries(inputText, directed));
   const canSend = $derived(directed ? policy.canPost : policy.canSend);
   const canSubmit = $derived(
     canSend && hasContent && !imageOnlySteer && !unsupportedImage && !commandWithAnswers && !commandWithFiles && !quoteBlocked && !files?.busy && !files?.tooLarge,
   );
-  let blockedReply = $state<{ sessionId: string; command: string }>();
-  let chatFailure = $state<{ sessionId: string; message: string }>();
+  let blockedReply = $state<{ conversationId: string; command: string }>();
+  let chatFailure = $state<{ conversationId: string; message: string }>();
   let handoffState = $state<{
-    sessionId: string;
+    conversationId: string;
     initialPrompt: string;
     initialHarnessId?: string;
     initialProvider?: string;
@@ -144,10 +144,10 @@
       seen.add(ws.path);
       list.push({ path: ws.path, name: ws.name });
     }
-    for (const session of sessionRegistry.activeSessions) {
-      if (session.durable || !session.workspacePath || connection.managerLabel(session.workspacePath) || seen.has(session.workspacePath)) continue;
-      seen.add(session.workspacePath);
-      list.push({ path: session.workspacePath, name: session.workspaceName });
+    for (const conversation of conversationRegistry.activeConversations) {
+      if (conversation.durable || !conversation.workspacePath || connection.managerLabel(conversation.workspacePath) || seen.has(conversation.workspacePath)) continue;
+      seen.add(conversation.workspacePath);
+      list.push({ path: conversation.workspacePath, name: conversation.workspaceName });
     }
     return list;
   });
@@ -155,13 +155,13 @@
 
   // Autocomplete state
   let autocompleteVisible = $state(false);
-  let autocompleteMode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions' = $state('command');
+  let autocompleteMode: 'command' | 'args' | 'fileRefs' | 'conversations' | 'mentions' = $state('command');
   let suggestMentions = $state(false);
   let selectedCommand: CommandInfo | null = $state(null);
   let fileRefPrefix: string | null = $state(null);
   const showAutocomplete = $derived.by(() => {
     if (!autocompleteVisible) return false;
-    if (autocompleteMode === 'sessions') return !durable;
+    if (autocompleteMode === 'conversations') return !durable;
     if (autocompleteMode === 'mentions') return mentionEnabled;
     if (autocompleteMode === 'fileRefs') return supportsFileReferences;
     if (autocompleteMode === 'args') return supportsNativeCommands;
@@ -200,15 +200,15 @@
     return { older: historyEntries.lastIndexOf(draftMessage) !== 0 };
   });
 
-  function publishTyping(sessionId: string, typing: boolean): void {
+  function publishTyping(conversationId: string, typing: boolean): void {
     if (!connection.ready) return;
-    void sessionRegistry.sendSurfaceCommand(sessionId, { type: 'set_chat_typing', typing }).catch(() => undefined);
+    void conversationRegistry.sendSurfaceCommand(conversationId, { type: 'set_chat_typing', typing }).catch(() => undefined);
   }
 
-  function clearTyping(sessionId = typingActivity.sessionId): void {
-    if (!sessionId || typingActivity.sessionId !== sessionId) return;
-    typingActivity.sessionId = undefined;
-    publishTyping(sessionId, false);
+  function clearTyping(conversationId = typingActivity.conversationId): void {
+    if (!conversationId || typingActivity.conversationId !== conversationId) return;
+    typingActivity.conversationId = undefined;
+    publishTyping(conversationId, false);
   }
 
   function recordDraftEdit(): void {
@@ -217,8 +217,8 @@
       clearTyping();
       return;
     }
-    typingActivity.sessionId = conversation.sessionId;
-    publishTyping(conversation.sessionId, true);
+    typingActivity.conversationId = conversation.conversationId;
+    publishTyping(conversation.conversationId, true);
   }
 
   $effect(() => {
@@ -228,7 +228,7 @@
 
   function setSurfaceDraft(text: string): void {
     if (!text.trim()) clearTyping();
-    if (conversation) sessionRegistry.setDraftText(conversation.sessionId, text, { notify: false });
+    if (conversation) conversationRegistry.setDraftText(conversation.conversationId, text, { notify: false });
   }
 
   function getSurfaceDraft(): string {
@@ -246,7 +246,7 @@
 
   const autocompleteQuery = $derived.by(() => {
     if (!autocompleteVisible) return '';
-    if (autocompleteMode === 'sessions') return sessionQuery;
+    if (autocompleteMode === 'conversations') return conversationQuery;
     if (autocompleteMode === 'fileRefs' || autocompleteMode === 'mentions') return fileRefPrefix ?? '';
     const text = inputText;
     if (!text.startsWith('/')) return '';
@@ -260,14 +260,14 @@
     return spaceIndex === -1 ? '' : afterSlash.slice(spaceIndex + 1);
   });
 
-  // Restore draft text when switching sessions.
-  // Tracks viewedSessionId; reads draftText untracked so keystrokes don't re-trigger.
+  // Restore draft text when switching conversations.
+  // Tracks viewedConversationId; reads draftText untracked so keystrokes don't re-trigger.
   $effect(() => {
-    const sessionId = sessionRegistry.viewedSessionId;
+    const conversationId = conversationRegistry.viewedConversationId;
     const surfaceKey = activeSurfaceKey;
-    const previousId = lastViewedSessionId;
+    const previousId = lastViewedConversationId;
     const previousSurfaceKey = lastViewedSurfaceKey;
-    lastViewedSessionId = sessionId;
+    lastViewedConversationId = conversationId;
     lastViewedSurfaceKey = surfaceKey;
     loadDraft(untrack(() => getSurfaceDraft()));
     stagedImages = [];
@@ -282,24 +282,24 @@
       messageTextareaEl?.blur();
       bashTextareaEl?.blur();
     }
-    if (!sessionId) return;
-    if (sessionId.startsWith('pending-')) {
-      if (!previousId?.startsWith('pending-')) sessionBeforePending = previousId ?? null;
+    if (!conversationId) return;
+    if (conversationId.startsWith('pending-')) {
+      if (!previousId?.startsWith('pending-')) conversationBeforePending = previousId ?? null;
       pendingFocusOrigin = document.activeElement;
-      focusOnSessionOpen(sessionId, pendingFocusOrigin);
+      focusOnConversationOpen(conversationId, pendingFocusOrigin);
       return;
     }
 
-    if (previousId === sessionId && previousSurfaceKey !== surfaceKey) {
-      focusOnSessionOpen(surfaceKey, document.activeElement);
+    if (previousId === conversationId && previousSurfaceKey !== surfaceKey) {
+      focusOnConversationOpen(surfaceKey, document.activeElement);
     } else if (previousId == null) {
-      if (document.activeElement === document.body) focusOnSessionOpen(sessionId, document.activeElement);
-    } else if (untrack(() => !!sessionRegistry.sessions[previousId])) {
-      focusOnSessionOpen(sessionId, document.activeElement);
-    } else if (previousId.startsWith('pending-') && sessionId !== sessionBeforePending) {
-      focusOnSessionOpen(sessionId, pendingFocusOrigin);
+      if (document.activeElement === document.body) focusOnConversationOpen(conversationId, document.activeElement);
+    } else if (untrack(() => !!conversationRegistry.conversations[previousId])) {
+      focusOnConversationOpen(conversationId, document.activeElement);
+    } else if (previousId.startsWith('pending-') && conversationId !== conversationBeforePending) {
+      focusOnConversationOpen(conversationId, pendingFocusOrigin);
     } else if (document.activeElement === document.body && !previousId.startsWith('pending-')) {
-      focusOnSessionOpen(sessionId, document.body);
+      focusOnConversationOpen(conversationId, document.body);
     }
   });
 
@@ -309,11 +309,11 @@
   // with old text).
   let lastSeq = editorTextRequest.seq;
   $effect(() => {
-    const { sessionId, text, seq } = editorTextRequest;
+    const { conversationId, text, seq } = editorTextRequest;
     if (seq !== lastSeq) {
       lastSeq = seq;
-      if (sessionId === conversation?.sessionId) {
-        if (!text.trim()) clearTyping(sessionId);
+      if (conversationId === conversation?.conversationId) {
+        if (!text.trim()) clearTyping(conversationId);
         loadDraft(text);
         tick().then(() => autoResize());
       }
@@ -400,7 +400,7 @@
 
   function handlePaste(e: ClipboardEvent) {
     if (durable) {
-      if (e.clipboardData?.files.length) chatFailure = { sessionId: activeSurfaceKey, message: textOnly };
+      if (e.clipboardData?.files.length) chatFailure = { conversationId: activeSurfaceKey, message: textOnly };
       return;
     }
     if (textareaEl) files?.paste(e, textareaEl);
@@ -411,7 +411,7 @@
     dragOver = false;
     if (!canSend) return;
     if (e.dataTransfer?.files.length) {
-      if (durable) chatFailure = { sessionId: activeSurfaceKey, message: textOnly };
+      if (durable) chatFailure = { conversationId: activeSurfaceKey, message: textOnly };
       else files?.add(e.dataTransfer.files);
     }
   }
@@ -444,11 +444,11 @@
 
     // All inline completions are relative to the caret, not the end of the draft.
     const textBeforeCursor = isBangCommand ? inputText.slice(0, textareaEl.selectionStart) : editor.slice(0, textareaEl.selectionStart);
-    const session = !durable && !isBangCommand && /(?:^|\s)#([\p{L}\p{N}_~-]*)$/u.exec(textBeforeCursor);
-    if (session) {
+    const reference = !durable && !isBangCommand && /(?:^|\s)#([\p{L}\p{N}_~-]*)$/u.exec(textBeforeCursor);
+    if (reference) {
       autocompleteVisible = true;
-      autocompleteMode = 'sessions';
-      sessionQuery = session[1];
+      autocompleteMode = 'conversations';
+      conversationQuery = reference[1];
       selectedCommand = null;
       return;
     }
@@ -499,23 +499,23 @@
     textareaEl?.focus({ preventScroll: true });
   }
 
-  function focusOnSessionOpen(sessionId: string, origin: Element | null) {
+  function focusOnConversationOpen(conversationId: string, origin: Element | null) {
     if (untrack(isMobileViewport)) return;
     const focused = document.activeElement;
     if (focused !== document.body && focused !== origin) return;
 
     void tick().then(() => {
       if (
-        (sessionRegistry.viewedSessionId !== sessionId && activeSurfaceKey !== sessionId) ||
+        (conversationRegistry.viewedConversationId !== conversationId && activeSurfaceKey !== conversationId) ||
         isMobileViewport() ||
-        uiQueue.hasRequestForSession(sessionId) ||
+        uiQueue.hasRequestForConversation(conversationId) ||
         branchTreeStore.state.open ||
         loginStore.state.flow !== 'idle' ||
         document.querySelector('[role="dialog"][aria-modal="true"]:not([data-state="closed"]), [role="alertdialog"][aria-modal="true"]:not([data-state="closed"]), dialog[open]')
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
+      const archive = !conversationId.startsWith('pending-') ? document.getElementById(`archive-conversation-${conversationId}`) : null;
       (archive ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
@@ -562,15 +562,15 @@
     restoreTextareaFocus(captureTextareaFocus());
   }
 
-  function openDispatchedTree(sessionId: string, data: unknown): boolean {
+  function openDispatchedTree(conversationId: string, data: unknown): boolean {
     const result = data as { tree?: PimoteTreeNode[]; currentLeafId?: string | null } | undefined;
     if (!result?.tree) return false;
-    void branchTreeStore.open(sessionId, { tree: result.tree, currentLeafId: result.currentLeafId ?? null });
+    void branchTreeStore.open(conversationId, { tree: result.tree, currentLeafId: result.currentLeafId ?? null });
     return true;
   }
 
   beforeNavigate(({ to }) => {
-    if (to?.route.id !== '/change-history/[sessionId]/[historyId]' || !conversation || !stagedImages.length) return;
+    if (to?.route.id !== '/change-history/[conversationId]/[historyId]' || !conversation || !stagedImages.length) return;
     conversation.chatDraftImages = draftImages;
     stagedImages = [];
   });
@@ -581,10 +581,10 @@
     const draftText = encodeReply(chips, inputText.trim());
     const origin = conversation;
     if (!origin) return;
-    const sessionId = origin.sessionId;
+    const conversationId = origin.conversationId;
     if (origin.durable && (attachmentCount || /^\/(new|recap|compact|tree|login|logout|handoff)(?:\s|$)/.test(draftText))) {
       chatFailure = {
-        sessionId,
+        conversationId,
         message: attachmentCount ? textOnly : team ? 'Slash commands are not available on Team boards.' : 'Slash commands are not available in Agent conversations.',
       };
       return;
@@ -627,7 +627,7 @@
       try {
         if (items.length) {
           submittedFiles.retryDelivery = requestedDelivery;
-          prepared = await submittedFiles.prepare(draftText, rootSessionId ?? undefined, recalledFiles);
+          prepared = await submittedFiles.prepare(draftText, rootConversationId ?? undefined, recalledFiles);
           if (!prepared || !unchanged()) return;
         }
         checkedImages = images.length ? await resolveImageRefs(images) : [];
@@ -635,30 +635,30 @@
         if (!unchanged()) return;
         if (quotes.state !== 'none' && (!(await quotes.check()) || !unchanged() || quotes.state !== 'fresh')) return;
       } catch (error) {
-        if (unchanged()) chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not upload images' };
+        if (unchanged()) chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not upload images' };
         return;
       } finally {
         if (preparingDraft === attached) preparingDraft = undefined;
       }
     }
-    if ((checkedImages ?? draftImages).length && editor.mentions.some(({ member }) => member.kind === 'agent' && connection.publicSessionId(member.id) !== activeSurfaceKey)) {
-      chatFailure = { sessionId, message: 'Guest Agents cannot receive images. Remove the image or send it to the coding agent.' };
+    if ((checkedImages ?? draftImages).length && editor.mentions.some(({ member }) => member.kind === 'agent' && connection.publicConversationId(member.id) !== activeSurfaceKey)) {
+      chatFailure = { conversationId, message: 'Guest Agents cannot receive images. Remove the image or send it to the coding agent.' };
       return;
     }
     const text = prepared?.message ?? withAttachments(draftText, recalledFiles);
     historyStash = null;
     const submittedOpenReply = origin.draftOpenReply;
     const focusSnapshot = captureTextareaFocus();
-    const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
+    const send = (command: PimoteConversationSurfaceCommand) => conversationRegistry.sendSurfaceCommand(conversationId, command);
     const followUp = !activeChild && !isCommand && requestedDelivery !== 'nextTurn';
     const completion = followUp ? doneRevision(origin) : undefined;
     const plan = policy.submission(text, requestedDelivery, directed);
-    const isCurrent = () => sessionRegistry.viewedConversation?.sessionId === sessionId;
+    const isCurrent = () => conversationRegistry.viewedConversation?.conversationId === conversationId;
 
     function clearSubmittedComposer(preserveImages = false): void {
-      clearTyping(sessionId);
-      sessionRegistry.setDraftText(sessionId, '', { notify: false });
-      const state = sessionRegistry.getSessionState(sessionId);
+      clearTyping(conversationId);
+      conversationRegistry.setDraftText(conversationId, '', { notify: false });
+      const state = conversationRegistry.getConversationState(conversationId);
       if (state && completion) state.submittedDoneRevision = completion;
       if (state && !preserveImages) {
         delete state.chatDraftImages;
@@ -676,16 +676,16 @@
     }
 
     function restoreSubmittedComposer(draft: string, images: string[], clientMessageId?: string, preserveImages = false): void {
-      const session = sessionRegistry.getSessionState(sessionId);
-      if (session && completion && session.submittedDoneRevision === completion) delete session.submittedDoneRevision;
-      if (!session || session.draftText !== '' || session.draftFiles.items.length) return;
-      if (clientMessageId && session.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
+      const conversation = conversationRegistry.getConversationState(conversationId);
+      if (conversation && completion && conversation.submittedDoneRevision === completion) delete conversation.submittedDoneRevision;
+      if (!conversation || conversation.draftText !== '' || conversation.draftFiles.items.length) return;
+      if (clientMessageId && conversation.optimisticEntries.some((entry) => entry.clientMessageId !== clientMessageId)) return;
       const retainedImages = preserveImages && draftImages.length === images.length && draftImages.every((image, index) => image === images[index]);
       if (isCurrent() && (draftMessage !== '' || (!preserveImages && draftImages.length > 0) || (preserveImages && !retainedImages))) return;
-      if (items.length) session.draftFiles = submittedFiles;
-      if (!preserveImages) session.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
-      sessionRegistry.setDraftText(sessionId, draft);
-      sessionRegistry.setDraftOpenReply(sessionId, submittedOpenReply);
+      if (items.length) conversation.draftFiles = submittedFiles;
+      if (!preserveImages) conversation.chatDraftImages = images.filter((image) => !image.startsWith('data:'));
+      conversationRegistry.setDraftText(conversationId, draft);
+      conversationRegistry.setDraftOpenReply(conversationId, submittedOpenReply);
       if (!isCurrent()) return;
       loadDraft(draft);
       if (!preserveImages) stagedImages = images.filter((image) => image.startsWith('data:'));
@@ -695,18 +695,18 @@
     if (plan.kind === 'bash') {
       const id = crypto.randomUUID();
       const { command, excludeFromContext } = plan;
-      sessionRegistry.startBash(sessionId, { id, command, excludeFromContext });
+      conversationRegistry.startBash(conversationId, { id, command, excludeFromContext });
       clearSubmittedComposer(true);
       try {
         const response = await send({ type: 'bash', id, command, excludeFromContext });
         const data = response.data as BashResponseData | undefined;
-        if (response.success && data?.result) sessionRegistry.completeBash(sessionId, id, data.result);
-        else sessionRegistry.failBash(sessionId, id, response.error ?? 'Bash command failed');
+        if (response.success && data?.result) conversationRegistry.completeBash(conversationId, id, data.result);
+        else conversationRegistry.failBash(conversationId, id, response.error ?? 'Bash command failed');
       } catch (error) {
         if (isConnectionLossError(error)) {
           console.warn('Bash command outcome unknown after connection loss; awaiting reconnect:', error);
         } else {
-          sessionRegistry.failBash(sessionId, id, error instanceof Error ? error.message : String(error));
+          conversationRegistry.failBash(conversationId, id, error instanceof Error ? error.message : String(error));
           console.error('Failed to send bash command:', error);
         }
       }
@@ -721,13 +721,13 @@
         setSurfaceDraft(remainingDraft);
         settleComposerText(remainingDraft);
       }
-      recapDialog.request(sessionId);
+      recapDialog.request(conversationId);
       return;
     }
 
     if (plan.kind === 'new') {
       clearSubmittedComposer();
-      void replaceSessionWithFresh(sessionId);
+      void replaceConversationWithFresh(conversationId);
       return;
     }
 
@@ -744,16 +744,16 @@
       clearSubmittedComposer(true);
       chatFailure = undefined;
       try {
-        await compactSession(origin, plan.customInstructions);
+        await compactConversation(origin, plan.customInstructions);
       } catch (error) {
         if (!connection.ready && isConnectionLossError(error)) {
-          const session = sessionRegistry.getSessionState(sessionId);
-          if (session && !session.draftText) {
-            session.interruptedCompact = { text: submittedDraft, previousSummaryId };
+          const conversation = conversationRegistry.getConversationState(conversationId);
+          if (conversation && !conversation.draftText) {
+            conversation.interruptedCompact = { text: submittedDraft, previousSummaryId };
           }
           return;
         }
-        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not compact conversation.' };
+        chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not compact conversation.' };
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, true);
       }
       return;
@@ -764,7 +764,7 @@
       clearSubmittedComposer(true);
       chatFailure = undefined;
       handoffState = {
-        sessionId,
+        conversationId,
         initialPrompt: plan.prompt ?? '',
         initialHarnessId: origin.harnessId ?? 'pi',
         initialProvider: origin.model?.provider,
@@ -794,10 +794,10 @@
         const images = preserveImages ? [] : (checkedImages ?? (await resolveImageRefs(submittedImages)));
         const response = await submit(images, crypto.randomUUID());
         if (!response.success) throw new Error(response.error ?? 'Could not send message');
-        if (canUseTree) openDispatchedTree(sessionId, response.data);
+        if (canUseTree) openDispatchedTree(conversationId, response.data);
       } catch (error) {
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, preserveImages);
-        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+        chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not send message' };
       }
       return;
     }
@@ -809,7 +809,7 @@
       if (showPill) origin.pendingSteeringMessages.push(text);
       clearSubmittedComposer(isNativeSlashCommand);
       const dropPill = () => {
-        const pending = sessionRegistry.getSessionState(sessionId)?.pendingSteeringMessages;
+        const pending = conversationRegistry.getConversationState(conversationId)?.pendingSteeringMessages;
         const index = showPill && pending ? pending.lastIndexOf(text) : -1;
         if (index !== -1) pending!.splice(index, 1);
       };
@@ -819,15 +819,15 @@
         if (!response.success) {
           dropPill();
           restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
-          chatFailure = { sessionId, message: response.error || 'Could not send message' };
+          chatFailure = { conversationId, message: response.error || 'Could not send message' };
         } else {
-          const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
+          const openedTree = canUseTree && openDispatchedTree(conversationId, response.data);
           if (!openedTree && (response.data as PromptResponseData | undefined)?.outcome !== 'queued') dropPill();
         }
       } catch (error) {
         dropPill();
         restoreSubmittedComposer(submittedDraft, submittedImages, undefined, isNativeSlashCommand);
-        chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not steer' };
+        chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not steer' };
       }
       return;
     }
@@ -836,10 +836,10 @@
     const submittedImages = [...draftImages];
     const clientMessageId = plan.optimistic ? crypto.randomUUID() : undefined;
     chatFailure = undefined;
-    if (clientMessageId) sessionRegistry.addOptimisticUserMessage(sessionId, text, clientMessageId, [...submittedImages, ...(prepared?.images ?? [])]);
+    if (clientMessageId) conversationRegistry.addOptimisticUserMessage(conversationId, text, clientMessageId, [...submittedImages, ...(prepared?.images ?? [])]);
     clearSubmittedComposer();
     const dropOptimistic = () => {
-      if (clientMessageId) sessionRegistry.dropOptimisticUserMessage(sessionId, clientMessageId);
+      if (clientMessageId) conversationRegistry.dropOptimisticUserMessage(conversationId, clientMessageId);
     };
     try {
       const imageRefs = checkedImages ?? (submittedImages.length > 0 ? await resolveImageRefs(submittedImages) : []);
@@ -847,29 +847,29 @@
       if (!response.success) {
         dropOptimistic();
         restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-        chatFailure = { sessionId, message: response.error || 'Could not send message' };
+        chatFailure = { conversationId, message: response.error || 'Could not send message' };
       } else {
-        const openedTree = canUseTree && openDispatchedTree(sessionId, response.data);
+        const openedTree = canUseTree && openDispatchedTree(conversationId, response.data);
         if (!openedTree && clientMessageId && (response.data as PromptResponseData | undefined)?.outcome !== 'started') dropOptimistic();
       }
     } catch (error) {
       dropOptimistic();
       restoreSubmittedComposer(submittedDraft, submittedImages, clientMessageId);
-      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not send message' };
+      chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not send message' };
     }
   }
 
   function handleAbort() {
-    if (canCancel && conversation) void abortSession(conversation.sessionId);
+    if (canCancel && conversation) void abortConversation(conversation.conversationId);
   }
 
   function cancelHandoff() {
     const pending = handoffState;
     handoffState = null;
     if (pending) {
-      const currentSession = sessionRegistry.getSessionState(pending.sessionId);
-      if (currentSession && currentSession.draftText === '') {
-        sessionRegistry.setDraftText(pending.sessionId, pending.previousDraft);
+      const currentConversation = conversationRegistry.getConversationState(pending.conversationId);
+      if (currentConversation && currentConversation.draftText === '') {
+        conversationRegistry.setDraftText(pending.conversationId, pending.previousDraft);
       }
     }
   }
@@ -878,11 +878,11 @@
     const pending = handoffState;
     if (!pending) return;
     handoffState = null;
-    const { sessionId } = pending;
+    const { conversationId } = pending;
     try {
       const response = await connection.send({
         type: 'handoff',
-        sessionId,
+        conversationId,
         prompt: payload.prompt,
         ...(payload.harnessId ? { harnessId: payload.harnessId } : {}),
         ...(payload.provider ? { provider: payload.provider } : {}),
@@ -893,7 +893,7 @@
     } catch (error) {
       // The server may already be sending the brief. Let reconnect reconcile the queue.
       if (isConnectionLossError(error)) return;
-      chatFailure = { sessionId, message: error instanceof Error ? error.message : 'Could not hand off conversation.' };
+      chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not hand off conversation.' };
     }
   }
 
@@ -921,23 +921,23 @@
           textareaEl.selectionStart = textareaEl.selectionEnd = cursorPos;
         }
       });
-    } else if (autocompleteMode === 'fileRefs' || autocompleteMode === 'sessions' || autocompleteMode === 'mentions') {
-      const session = autocompleteMode === 'sessions';
+    } else if (autocompleteMode === 'fileRefs' || autocompleteMode === 'conversations' || autocompleteMode === 'mentions') {
+      const isConversationReference = autocompleteMode === 'conversations';
       const cursor = textareaEl?.selectionStart ?? editor.text.length;
-      const tokenStart = cursor - (session ? sessionQuery.length + 1 : (fileRefPrefix?.length ?? 0));
+      const tokenStart = cursor - (isConversationReference ? conversationQuery.length + 1 : (fileRefPrefix?.length ?? 0));
       const displayed = isBangCommand ? inputText : editor.text;
-      if (displayed.slice(tokenStart, cursor) !== (session ? '#' + sessionQuery : fileRefPrefix)) {
+      if (displayed.slice(tokenStart, cursor) !== (isConversationReference ? '#' + conversationQuery : fileRefPrefix)) {
         handleAutocompleteDismiss();
         return;
       }
       const value = item.value ?? item.name;
       const selection =
-        session || item.mention
+        isConversationReference || item.mention
           ? { insertedText: value + (/^[\s.,;:!?]/.test(editor.text.slice(cursor)) ? '' : ' '), isDirectory: false, nextPrefix: null }
           : resolveFileRefSelection(fileReferenceToken(value, members));
       const slice = isBangCommand ? inputText.slice.bind(inputText) : editor.slice;
       inputText = slice(0, tokenStart) + selection.insertedText + slice(cursor);
-      const cursorPos = tokenStart + (session ? projectReferences(selection.insertedText).text.length : selection.insertedText.length);
+      const cursorPos = tokenStart + (isConversationReference ? projectReferences(selection.insertedText).text.length : selection.insertedText.length);
       if (selection.isDirectory) {
         // Directory — keep the menu open so the user can drill in
         autocompleteVisible = true;
@@ -997,7 +997,7 @@
   }
 
   function setOpenReply(source: string | undefined) {
-    if (conversation) sessionRegistry.setDraftOpenReply(conversation.sessionId, source);
+    if (conversation) conversationRegistry.setDraftOpenReply(conversation.conversationId, source);
   }
 
   function updateChips(next: ReplyChip[]) {
@@ -1020,10 +1020,10 @@
     await replies?.preview(chip, !isMobileViewport());
   }
 
-  export function addToReply(sessionId: string, chip: ReplyChip, focus = true): boolean {
-    if (!textareaEl?.isConnected || sessionId !== conversation?.sessionId || sessionId !== lastViewedSurfaceKey) return false;
+  export function addToReply(conversationId: string, chip: ReplyChip, focus = true): boolean {
+    if (!textareaEl?.isConnected || conversationId !== conversation?.conversationId || conversationId !== lastViewedSurfaceKey) return false;
     if (isCommand) {
-      blockedReply = { sessionId, command: inputText };
+      blockedReply = { conversationId, command: inputText };
       return false;
     }
     handleAutocompleteDismiss();
@@ -1067,7 +1067,7 @@
   function handleWindowKeydown(e: KeyboardEvent) {
     // Textareas handle Escape themselves so autocomplete keeps precedence and
     // the abort command is sent only once. A window listener covers keyboard
-    // focus elsewhere in the session view, regardless of window width.
+    // focus elsewhere in the conversation view, regardless of window width.
     if (e.key !== 'Escape' || e.defaultPrevented || branchTreeStore.state.open || loginStore.state.flow !== 'idle' || !canCancel) return;
     if (e.target instanceof Element && e.target.closest('[role="dialog"], [role="alertdialog"], [role="menu"], dialog[open]')) return;
     e.preventDefault();
@@ -1075,10 +1075,10 @@
   }
 
   async function dequeueSteeringMessage(text: string): Promise<void> {
-    const sessionId = conversation?.sessionId;
-    if (!sessionId) return;
+    const conversationId = conversation?.conversationId;
+    if (!conversationId) return;
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'dequeue_steering', message: text });
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'dequeue_steering', message: text });
       if (!response.success) console.error('Failed to dequeue steering message:', response.error);
     } catch (error) {
       console.error('Failed to dequeue steering message:', error);
@@ -1177,10 +1177,10 @@
       return;
     }
 
-    if (e.key === 'Escape' && draft && rootSessionId && !hasContent && !e.defaultPrevented && !e.isComposing && !e.repeat) {
+    if (e.key === 'Escape' && draft && rootConversationId && !hasContent && !e.defaultPrevented && !e.isComposing && !e.repeat) {
       e.preventDefault();
       e.stopPropagation();
-      rotation.close(rootSessionId);
+      rotation.close(rootConversationId);
       return;
     }
 
@@ -1228,7 +1228,7 @@
   class="bg-background max-md:border-border relative shrink-0 max-md:border-t max-md:px-3 max-md:pt-2 max-md:pb-[max(env(safe-area-inset-bottom),8px)]"
 >
   {#if conversation?.isStreaming && !isMobileViewport()}
-    <div class="text-muted-foreground flex min-h-[var(--session-working-height)] items-center gap-2.5 px-2.5 pb-2 text-xs">
+    <div class="text-muted-foreground flex min-h-[var(--conversation-working-height)] items-center gap-2.5 px-2.5 pb-2 text-xs">
       <span class="bg-primary ring-primary/10 size-1.5 rounded-full ring-4"></span>
       <span role="status">Working…</span>
       {#if canCancel}
@@ -1272,7 +1272,7 @@
   {@render beforeComposer?.()}
   {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
-    {#if offersSlashSuggestions && !noSession && !chips.length && !inputText.startsWith('/')}
+    {#if offersSlashSuggestions && !noConversation && !chips.length && !inputText.startsWith('/')}
       <button
         class="text-muted-foreground bg-secondary border-border hover:bg-accent active:bg-accent/70 flex shrink-0 items-center justify-center rounded-lg border px-3 py-3 transition-colors md:hidden"
         onpointerdown={(e) => e.preventDefault()}
@@ -1316,7 +1316,7 @@
         mode={autocompleteMode}
         mentions={suggestMentions ? suggestions : []}
         explicitHandle={suggestMentions && choices.some(({ member, scope }) => scope === 'explicit' && '@' + member.handle === autocompleteQuery.toLowerCase())}
-        sessionId={conversation?.sessionId ?? ''}
+        conversationId={conversation?.conversationId ?? ''}
         commandName={selectedCommand?.name ?? ''}
         onselect={handleAutocompleteSelect}
         ondismiss={handleAutocompleteDismiss}
@@ -1331,7 +1331,7 @@
         <p class="text-destructive mb-1 text-xs" role="alert">
           Remove attached {chips.some((chip) => chip.diff || chip.passage) ? 'replies' : 'answers'} before running a command.
         </p>
-      {:else if quotes.state === 'wrongSession'}
+      {:else if quotes.state === 'wrongConversation'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Remove quotes from other conversations before sending.</p>
       {:else if quotes.state === 'tooMany'}
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Include at most {MAX_DIFF_QUOTES} diff quotes per message.</p>
@@ -1344,9 +1344,9 @@
         <p class="mb-1 text-xs text-(--error-foreground)" role="alert">Add a comment to each quote before sending.</p>
       {:else if quotes.state === 'checking'}
         <p class="text-muted-foreground mb-1 text-xs" role="status">Checking quoted changes…</p>
-      {:else if blockedReply?.sessionId === activeSurfaceKey && blockedReply.command === inputText}
+      {:else if blockedReply?.conversationId === activeSurfaceKey && blockedReply.command === inputText}
         <p class="text-destructive mb-1 text-xs" role="alert">Clear the command before adding to your reply.</p>
-      {:else if chatFailure && chatFailure.sessionId === activeSurfaceKey}
+      {:else if chatFailure && chatFailure.conversationId === activeSurfaceKey}
         <p class="text-destructive mb-1 text-xs" role="alert">{chatFailure.message}</p>
       {/if}
 
@@ -1385,13 +1385,13 @@
             bind:this={mirror}
             class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent! [&_mark]:text-transparent!"
           >
-            <SessionReferences projection={editor} />
+            <ConversationReferences projection={editor} />
           </div>
         {/if}
         <textarea
           bind:this={messageTextareaEl}
           value={editor.text}
-          id={isBangCommand ? undefined : 'session-composer'}
+          id={isBangCommand ? undefined : 'conversation-composer'}
           onbeforeinput={deleteReference}
           oncopy={copyReferences}
           oncut={copyReferences}
@@ -1402,7 +1402,7 @@
           onkeydown={handleKeydown}
           onclick={updateAutocomplete}
           onpaste={handlePaste}
-          disabled={noSession}
+          disabled={noConversation}
           tabindex={isBangCommand ? -1 : 0}
           aria-hidden={isBangCommand}
           rows={1}
@@ -1410,7 +1410,7 @@
           autocapitalize="sentences"
           spellcheck={!isMobileViewport()}
           aria-label="Message"
-          aria-describedby={argumentHint ? 'session-composer-argument-hint' : undefined}
+          aria-describedby={argumentHint ? 'conversation-composer-argument-hint' : undefined}
           class="{textareaClass}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
@@ -1418,12 +1418,12 @@
       <textarea
         bind:this={bashTextareaEl}
         bind:value={inputText}
-        id={isBangCommand ? 'session-composer' : undefined}
+        id={isBangCommand ? 'conversation-composer' : undefined}
         oninput={handleInput}
         onkeydown={handleKeydown}
         onclick={updateAutocomplete}
         onpaste={handlePaste}
-        disabled={noSession}
+        disabled={noConversation}
         tabindex={isBangCommand ? 0 : -1}
         aria-hidden={!isBangCommand}
         rows={1}
@@ -1439,14 +1439,14 @@
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
         {#if mentionEnabled}
           {#key activeSurfaceKey}
-            <MentionPicker mentions={suggestions} sessionId={activeSurfaceKey} onopen={handleAutocompleteDismiss} oninsert={(token) => addContext(token, true)} />
+            <MentionPicker mentions={suggestions} conversationId={activeSurfaceKey} onopen={handleAutocompleteDismiss} oninsert={(token) => addContext(token, true)} />
           {/key}
         {/if}
         {#if !isMobileViewport() && !durable}
           {#key activeSurfaceKey}
             <ComposerTools
-              disabled={noSession}
-              sessionId={activeSurfaceKey}
+              disabled={noConversation}
+              conversationId={activeSurfaceKey}
               {policy}
               onopen={handleAutocompleteDismiss}
               onfiles={(picked) => files?.add(picked)}
@@ -1458,7 +1458,7 @@
           {#if !isMobileViewport()}
             {#if policy.showUsage}<ComposerUsage />{/if}
             {#if policy.supportsVoice && serverCapabilities.voice}
-              <CallButton sessionId={conversation?.sessionId} />
+              <CallButton conversationId={conversation?.conversationId} />
             {/if}
           {/if}
           {#key `${activeSurfaceKey}:${deliveries.join(':')}:${isMobileViewport()}`}
@@ -1476,7 +1476,7 @@
     </div>
   </div>
   {#if argumentHint}
-    <p id="session-composer-argument-hint" class="text-muted-foreground mx-auto mt-1 max-w-3xl px-4 text-xs break-words">{argumentHint}</p>
+    <p id="conversation-composer-argument-hint" class="text-muted-foreground mx-auto mt-1 max-w-3xl px-4 text-xs break-words">{argumentHint}</p>
   {/if}
 </div>
 

@@ -2,7 +2,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi
 import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it } from 'vitest';
 import type { PimoteAgentMessage, TranscriptWindow } from '../../shared/dist/index.js';
-import { CHAT_POST, CHAT_POST_REWOUND } from './session-chat-posts.js';
+import { CHAT_POST, CHAT_POST_REWOUND } from './conversation-chat-posts.js';
 import { createTranscriptHistory, externalTranscriptHistory, externalTranscriptSync } from './transcript-history.js';
 
 function setup() {
@@ -190,7 +190,7 @@ describe('external transcript history', () => {
 
   it('syncs just the requested reply with live state, retaining the current leaf for previous-user jumps', () => {
     const state = {
-      sessionId: 'external',
+      conversationId: 'external',
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -212,7 +212,7 @@ describe('external transcript history', () => {
       streamingMessage,
       runningToolCallIds: ['running'],
       type: 'transcript_sync',
-      sessionId: 'external',
+      conversationId: 'external',
       leafId: 'last',
       window: { anchorId: 'reply', hasNewer: true, hasOlder: true, entries: [{ id: 'reply', parentId: 'first', message: messages[1] }] },
     });
@@ -222,7 +222,7 @@ describe('external transcript history', () => {
     expect(history.window({ anchor: previous, leafId: 'last', count: 1 }).anchorId).toBe('last');
     expect(history.window({ anchor: { ...previous, entryId: 'reply' }, leafId: 'last', count: 1 }).anchorId).toBe('first');
     expect(externalTranscriptSync({ ...baseline, snapshot }, {}).transcript?.window).toBeUndefined();
-    const replay = { ...baseline, events: [{ type: 'agent_start' as const, sessionId: state.sessionId, cursor: 4, timestamp: '2026-12-01T00:00:00Z' }] };
+    const replay = { ...baseline, events: [{ type: 'agent_start' as const, conversationId: state.conversationId, cursor: 4, timestamp: '2026-12-01T00:00:00Z' }] };
     expect(externalTranscriptSync(replay, {})).toEqual(replay);
   });
 

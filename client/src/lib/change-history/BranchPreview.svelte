@@ -6,7 +6,7 @@
   import { previewReviewPath } from './route.js';
 
   type Repository = ChangeHistoryBranchPreview['repositories'][number];
-  let { preview, label, workspace, sessionId }: { preview: ChangeHistoryBranchPreview; label: string; workspace?: string; sessionId: string } = $props();
+  let { preview, label, workspace, conversationId }: { preview: ChangeHistoryBranchPreview; label: string; workspace?: string; conversationId: string } = $props();
 
   function name(repo: Repository) {
     return repo.label === '.' ? workspace || 'Root checkout' : repo.label;
@@ -126,7 +126,7 @@
     </div>
   {/if}
   <footer>
-    <a class="row text-primary bg-foreground/5 hover:bg-accent" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
+    <a class="row text-primary bg-foreground/5 hover:bg-accent" href={resolve(previewReviewPath(conversationId, preview))} data-sveltekit-preload-data="off">
       View conversation changes <ArrowRight size={16} aria-hidden="true" />
     </a>
   </footer>

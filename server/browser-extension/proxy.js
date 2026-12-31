@@ -29,23 +29,23 @@ async function begin(id) {
   if (active) {
     return false;
   }
-  const session = { id, notify: globalThis.pimoteSecurityKey, attaching: proxy.attach() };
-  active = session;
-  session.timer = setTimeout(() => void finish(id), 125_000);
-  const failure = await session.attaching;
-  return !failure && active === session;
+  const conversation = { id, notify: globalThis.pimoteSecurityKey, attaching: proxy.attach() };
+  active = conversation;
+  conversation.timer = setTimeout(() => void finish(id), 125_000);
+  const failure = await conversation.attaching;
+  return !failure && active === conversation;
 }
 
 async function finish(id, responseJson) {
-  const session = active;
-  if (!session || session.id !== id || session.closing) {
+  const conversation = active;
+  if (!conversation || conversation.id !== id || conversation.closing) {
     return false;
   }
-  session.closing = true;
-  clearTimeout(session.timer);
+  conversation.closing = true;
+  clearTimeout(conversation.timer);
   try {
-    await session.attaching;
-    const { requestId } = session;
+    await conversation.attaching;
+    const { requestId } = conversation;
     if (requestId === undefined) {
       return false;
     }

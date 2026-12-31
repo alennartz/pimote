@@ -82,10 +82,10 @@ describe('external chat kickoff', () => {
     let attached = true;
     const request = kickoff.runNow(() => {
       if (!attached) {
-        throw new Error('Open the session first');
+        throw new Error('Open the conversation first');
       }
     });
-    const denied = expect(request).rejects.toThrow('Open the session first');
+    const denied = expect(request).rejects.toThrow('Open the conversation first');
     await admission.entered;
     attached = false;
     admission.release();
@@ -112,7 +112,7 @@ describe('external chat kickoff', () => {
     expect(launches).toEqual(['starter']);
   });
 
-  it('does not run or publish a due kickoff after the session closes during admission', async () => {
+  it('does not run or publish a due kickoff after the conversation closes during admission', async () => {
     const admission = blockedAdmission();
     const { kickoff, launches, snapshots } = fixture(admission);
     kickoff.start('starter', 'Begin', Date.now());

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { voiceCallStore, getRemoteAudioLevel } from '#lib/stores/voice-call-store.js';
-  import { getSessionDisplayName } from '#lib/session-summary.js';
+  import { getConversationDisplayName } from '#lib/conversation-summary.js';
   import { deriveAgentState } from './call-state.js';
   import CallHeader from './CallHeader.svelte';
   import CallGestureZone from './CallGestureZone.svelte';
@@ -23,7 +23,7 @@
     return () => clearInterval(id);
   });
 
-  let viewed = $derived(sessionRegistry.viewed);
+  let viewed = $derived(conversationRegistry.viewed);
   let agentState = $derived(
     deriveAgentState({
       isStreaming: !!viewed?.isStreaming,
@@ -33,11 +33,11 @@
   );
 
   let workspacePath = $derived(viewed?.workspacePath ?? null);
-  let sessionDisplayName = $derived(getSessionDisplayName(viewed ?? null));
+  let conversationDisplayName = $derived(getConversationDisplayName(viewed ?? null));
 </script>
 
 <div data-rotation-protected class="bg-background text-foreground fixed inset-0 z-40 flex flex-col">
-  <CallHeader {sessionDisplayName} {workspacePath} startedAt={voiceCallStore.state.startedAt} micMuted={voiceCallStore.state.micMuted} {agentState} {remoteAudioLevel} />
+  <CallHeader {conversationDisplayName} {workspacePath} startedAt={voiceCallStore.state.startedAt} micMuted={voiceCallStore.state.micMuted} {agentState} {remoteAudioLevel} />
 
   <div class="flex min-h-0 flex-1 flex-col overflow-hidden">
     <MessageList readOnly />

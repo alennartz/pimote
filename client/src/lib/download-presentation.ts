@@ -8,7 +8,7 @@ export interface DownloadToastModel {
   href: string;
 }
 
-/** Presentation model for the viewed-session fallback inbox. */
+/** Presentation model for the viewed-conversation fallback inbox. */
 export interface DownloadInboxModel {
   visible: boolean;
   items: Array<DownloadItem>;
@@ -55,9 +55,9 @@ export function buildDownloadToast(event: DownloadUpdateEvent): DownloadToastMod
   };
 }
 
-/** Limit the fallback inbox to the currently viewed session's pending items. */
-export function buildDownloadInbox(args: { viewedSessionId: string | null; sessionId: string; downloads: Array<DownloadItem> }): DownloadInboxModel {
-  const visible = args.viewedSessionId === args.sessionId && args.downloads.length > 0;
+/** Limit the fallback inbox to the currently viewed conversation's pending items. */
+export function buildDownloadInbox(args: { viewedConversationId: string | null; conversationId: string; downloads: Array<DownloadItem> }): DownloadInboxModel {
+  const visible = args.viewedConversationId === args.conversationId && args.downloads.length > 0;
   return {
     visible,
     items: visible ? args.downloads : [],

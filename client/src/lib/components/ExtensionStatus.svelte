@@ -2,7 +2,7 @@
   import { onMount } from 'svelte';
   import { SvelteMap } from 'svelte/reactivity';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { widgetLinesToCard } from '#lib/widget-cards.js';
   import type { ExtensionUiRequestEvent } from '@pimote/shared';
   import AnsiText from './AnsiText.svelte';
@@ -12,25 +12,25 @@
   import Info from '@lucide/svelte/icons/info';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
 
-  // Status entries (sessionId → key → text) and notify banners are scoped
-  // per session. Every extension_ui_request carries the owning session's id;
-  // without this scoping a banner from a background session (e.g. its quota
-  // notice) would render on whichever session is currently viewed.
+  // Status entries (conversationId → key → text) and notify banners are scoped
+  // per conversation. Every extension_ui_request carries the owning conversation's id;
+  // without this scoping a banner from a background conversation (e.g. its quota
+  // notice) would render on whichever conversation is currently viewed.
   let statuses = new SvelteMap<string, SvelteMap<string, string>>();
 
   // Notifications with auto-dismiss
   interface Notification {
     id: number;
-    sessionId: string;
+    conversationId: string;
     text: string;
     notificationType: 'info' | 'warning' | 'error';
   }
   let notifications: Notification[] = $state([]);
   let nextNotifId = 0;
 
-  function addNotification(sessionId: string, text: string, type: 'info' | 'warning' | 'error' = 'info') {
+  function addNotification(conversationId: string, text: string, type: 'info' | 'warning' | 'error' = 'info') {
     const id = nextNotifId++;
-    notifications = [...notifications, { id, sessionId, text, notificationType: type }];
+    notifications = [...notifications, { id, conversationId, text, notificationType: type }];
     setTimeout(() => {
       notifications = notifications.filter((n) => n.id !== id);
     }, 5000);
@@ -40,19 +40,19 @@
     notifications = notifications.filter((n) => n.id !== id);
   }
 
-  function clearSession(sessionId: string) {
-    statuses.delete(sessionId);
-    notifications = notifications.filter((n) => n.sessionId !== sessionId);
+  function clearConversation(conversationId: string) {
+    statuses.delete(conversationId);
+    notifications = notifications.filter((n) => n.conversationId !== conversationId);
   }
 
   onMount(() => {
     const unsubscribeEvents = connection.onEvent((event) => {
-      if (event.type === 'session_closed') {
-        clearSession(event.sessionId);
+      if (event.type === 'conversation_closed') {
+        clearConversation(event.conversationId);
         return;
       }
-      if (event.type === 'session_replaced') {
-        clearSession(event.oldSessionId);
+      if (event.type === 'conversation_replaced') {
+        clearConversation(event.oldConversationId);
         return;
       }
       if (event.type !== 'extension_ui_request') return;
@@ -61,57 +61,57 @@
       if (req.method === 'setStatus') {
         const key = req.key as string;
         const text = req.text as string | undefined;
-        let sessionStatuses = statuses.get(req.sessionId);
-        if (!sessionStatuses) {
-          sessionStatuses = new SvelteMap<string, string>();
-          statuses.set(req.sessionId, sessionStatuses);
+        let conversationStatuses = statuses.get(req.conversationId);
+        if (!conversationStatuses) {
+          conversationStatuses = new SvelteMap<string, string>();
+          statuses.set(req.conversationId, conversationStatuses);
         }
         if (text) {
-          sessionStatuses.set(key, text);
+          conversationStatuses.set(key, text);
         } else {
-          sessionStatuses.delete(key);
-          if (sessionStatuses.size === 0) statuses.delete(req.sessionId);
+          conversationStatuses.delete(key);
+          if (conversationStatuses.size === 0) statuses.delete(req.conversationId);
         }
       } else if (req.method === 'setWidget') {
         const key = req.key as string;
         const lines = req.lines as string[] | undefined;
-        const targetSessionId = req.sessionId as string | undefined;
-        if (targetSessionId) {
-          const session = sessionRegistry.sessions[targetSessionId];
-          if (session) {
+        const targetConversationId = req.conversationId as string | undefined;
+        if (targetConversationId) {
+          const conversation = conversationRegistry.conversations[targetConversationId];
+          if (conversation) {
             if (lines && lines.length > 0) {
-              session.widgetCards[key] = widgetLinesToCard(key, lines);
+              conversation.widgetCards[key] = widgetLinesToCard(key, lines);
             } else {
-              delete session.widgetCards[key];
+              delete conversation.widgetCards[key];
             }
-            if (targetSessionId === sessionRegistry.viewedSessionId) {
-              sessionRegistry.syncViewedPanelStore();
+            if (targetConversationId === conversationRegistry.viewedConversationId) {
+              conversationRegistry.syncViewedPanelStore();
             }
           }
         }
       } else if (req.method === 'notify') {
         const text = (req.text as string) ?? (req.message as string) ?? '';
         const type = (req.notifyType as 'info' | 'warning' | 'error') ?? (req.notificationType as 'info' | 'warning' | 'error') ?? 'info';
-        addNotification(req.sessionId, text, type);
+        addNotification(req.conversationId, text, type);
       } else if (req.method === 'setEditorText') {
         const text = (req.text as string) ?? '';
-        const targetSessionId = req.sessionId as string | undefined;
-        if (targetSessionId) {
-          sessionRegistry.setDraftText(targetSessionId, text);
+        const targetConversationId = req.conversationId as string | undefined;
+        if (targetConversationId) {
+          conversationRegistry.setDraftText(targetConversationId, text);
         }
       } else if (req.method === 'setTitle') {
         const title = (req.title as string) ?? '';
-        const targetSessionId = req.sessionId as string | undefined;
-        if (targetSessionId) {
-          const session = sessionRegistry.sessions[targetSessionId];
-          if (session) {
-            session.extensionTitle = title || null;
+        const targetConversationId = req.conversationId as string | undefined;
+        if (targetConversationId) {
+          const conversation = conversationRegistry.conversations[targetConversationId];
+          if (conversation) {
+            conversation.extensionTitle = title || null;
           }
         }
       }
     });
-    const unsubscribeUnavailable = connection.onSessionUnavailable?.((sessionId) => {
-      clearSession(sessionId);
+    const unsubscribeUnavailable = connection.onConversationUnavailable?.((conversationId) => {
+      clearConversation(conversationId);
     });
     return () => {
       unsubscribeEvents();
@@ -120,15 +120,15 @@
   });
 
   const statusEntries = $derived.by(() => {
-    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+    const surfaceId = conversationRegistry.viewedSurfaceConversationId;
     if (!surfaceId) return [];
     return [...(statuses.get(surfaceId)?.entries() ?? [])];
   });
 
   const visibleNotifications = $derived.by(() => {
-    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
+    const surfaceId = conversationRegistry.viewedSurfaceConversationId;
     if (!surfaceId) return [];
-    return notifications.filter((n) => n.sessionId === surfaceId);
+    return notifications.filter((n) => n.conversationId === surfaceId);
   });
 </script>
 

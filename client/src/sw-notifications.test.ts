@@ -64,16 +64,16 @@ function browser({ shown = new Map<string, Displayed>(), saved = new Map<string,
   };
 }
 
-function idle(sessionId: string, notificationId: number) {
-  return { reason: 'idle' as const, user: 'alice', workspacePath: '/app', workspaceName: 'App', sessionName: `Work ${sessionId}`, sessionId, notificationId };
+function idle(conversationId: string, notificationId: number) {
+  return { reason: 'idle' as const, user: 'alice', workspacePath: '/app', workspaceName: 'App', conversationName: `Work ${conversationId}`, conversationId, notificationId };
 }
 
 function state(version: number, pending: Array<PendingNotification> = [], user = 'alice'): NotificationStateEvent {
   return { type: 'notification_state', user, version, pending };
 }
 
-function viewing(sessionId: string) {
-  return { type: 'focus_state', user: 'alice', viewedSessionId: sessionId, hasFocus: true, connectionReady: true, subscribedSessionIds: [sessionId] };
+function viewing(conversationId: string) {
+  return { type: 'focus_state', user: 'alice', viewedConversationId: conversationId, hasFocus: true, connectionReady: true, subscribedConversationIds: [conversationId] };
 }
 
 afterEach(() => {
@@ -216,7 +216,7 @@ it('rejects late deliveries by reason and explicit expiry, but still applies the
   expect(app.displayed()).toEqual([]);
 });
 
-it('retires older text on a delayed replacement without a snapshot, leaving other sessions alone', async () => {
+it('retires older text on a delayed replacement without a snapshot, leaving other conversations alone', async () => {
   const app = browser();
   await import('./sw.js');
   await app.push(idle('a', 1));
@@ -248,7 +248,7 @@ it('prunes expired grouped and standalone alerts on worker wake, without aging o
   expect(next.displayed()).toEqual([]);
 });
 
-it('groups three distinct sessions only in the same workspace and user, and opens the latest remaining session', async () => {
+it('groups three distinct conversations only in the same workspace and user, and opens the latest remaining conversation', async () => {
   const app = browser();
   await import('./sw.js');
   const otherWorkspace = { ...idle('other', 1), workspacePath: '/other/app' };
@@ -269,13 +269,13 @@ it('groups three distinct sessions only in the same workspace and user, and open
   const summary = app.displayed().find((entry) => entry.title === 'App — 3 conversations updated');
   expect(summary).toMatchObject({ silent: true, body: 'Work a\nWork c\nWork b' });
   await app.click(summary!);
-  expect(app.client.postMessage).toHaveBeenCalledWith({ type: 'notification_click', user: 'alice', sessionId: 'a', workspacePath: '/app' });
+  expect(app.client.postMessage).toHaveBeenCalledWith({ type: 'notification_click', user: 'alice', conversationId: 'a', workspacePath: '/app' });
   expect(app.displayed()).toHaveLength(4);
   expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'Work b', silent: true }));
   expect(app.displayed()).toContainEqual(expect.objectContaining({ title: 'Work c', silent: true }));
 });
 
-it('does not resurrect cleared sessions or replace newer pushes when a click on an old summary arrives late', async () => {
+it('does not resurrect cleared conversations or replace newer pushes when a click on an old summary arrives late', async () => {
   const app = browser();
   await import('./sw.js');
   const entries = ['a', 'b', 'c', 'd'].map((id, index) => idle(id, index + 1));
@@ -285,14 +285,14 @@ it('does not resurrect cleared sessions or replace newer pushes when a click on 
   const old = app.displayed()[0];
   await Promise.all([app.message(state(5, entries.slice(1))), app.push(idle('e', 6)), app.click(old)]);
   expect(app.displayed()).toMatchObject([{ body: 'Work e\nWork c\nWork b', silent: true }]);
-  expect(app.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'd' }));
+  expect(app.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'd' }));
   await app.message(state(7));
   const next = await app.restart();
   await next.click(old);
   expect(next.client.postMessage).not.toHaveBeenCalled();
 });
 
-it('silently dissolves a summary on acknowledgement and never groups locally dismissed sessions again', async () => {
+it('silently dissolves a summary on acknowledgement and never groups locally dismissed conversations again', async () => {
   const app = browser();
   await import('./sw.js');
   const entries = ['a', 'b', 'c'].map((id, index) => idle(id, index + 1));
@@ -327,7 +327,7 @@ it('ignores an expired click on wake but routes a fresh summary target even if a
   await next.click(question);
   expect(next.client.postMessage).not.toHaveBeenCalled();
   await next.click(summary);
-  expect(next.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 'c' }));
+  expect(next.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'c' }));
   expect(next.displayed()).toMatchObject([{ title: 'Work b' }]);
 });
 
@@ -341,7 +341,7 @@ it('routes clicks to the owning profile or opens a guarded intent without sendin
   await app.message({ ...viewing('s'), hasFocus: false }, owner);
   await app.push(idle('s', 1));
   await app.click(app.displayed()[0]);
-  expect(owner.postMessage).toHaveBeenCalledWith({ type: 'notification_click', user: 'alice', sessionId: 's', workspacePath: '/app' });
+  expect(owner.postMessage).toHaveBeenCalledWith({ type: 'notification_click', user: 'alice', conversationId: 's', workspacePath: '/app' });
   app.clients.pop();
   await app.push(idle('s', 2));
   await app.click(app.displayed()[0]);
@@ -351,7 +351,7 @@ it('routes clicks to the owning profile or opens a guarded intent without sendin
   await app.push(idle('s', 3));
   await app.click(app.displayed()[0]);
   const params = new URL(app.openWindow.mock.calls.at(-1)![0], 'https://example.test').searchParams;
-  expect(Object.fromEntries(params)).toEqual({ notificationUser: 'alice', sessionId: 's', workspacePath: '/app' });
+  expect(Object.fromEntries(params)).toEqual({ notificationUser: 'alice', conversationId: 's', workspacePath: '/app' });
 });
 
 it('does not combine focus, identity and readiness from different windows', async () => {
@@ -361,7 +361,7 @@ it('does not combine focus, identity and readiness from different windows', asyn
   const background = { ...app.client, id: 'background', focused: false };
   app.clients.push(background);
   await app.message(viewing('s'), background);
-  const wrongViews = [{ user: 'bob' }, { viewedSessionId: 'other' }, { viewedSessionId: null }, { connectionReady: false }, { subscribedSessionIds: [] }];
+  const wrongViews = [{ user: 'bob' }, { viewedConversationId: 'other' }, { viewedConversationId: null }, { connectionReady: false }, { subscribedConversationIds: [] }];
   for (const [index, change] of wrongViews.entries()) {
     await app.message({ ...viewing('s'), ...change });
     await app.push(idle('s', index + 1));
@@ -387,18 +387,24 @@ it('keeps foreground delivery and shows downloads only if the focused socket can
   const app = browser();
   await import('./sw.js');
   app.client.focused = true;
-  await app.message(viewing('session'));
-  await app.push(idle('session', 1));
-  expect(app.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'push_notification', sessionId: 'session' }));
-  const file = { ...idle('session', 2), reason: 'download', download: { downloadId: 'id', filename: 'notes.md', sizeBytes: 12, href: '/secret' } };
+  await app.message(viewing('conversation'));
+  await app.push(idle('conversation', 1));
+  expect(app.client.postMessage).toHaveBeenCalledWith(expect.objectContaining({ type: 'push_notification', conversationId: 'conversation' }));
+  const file = { ...idle('conversation', 2), reason: 'download', download: { downloadId: 'id', filename: 'notes.md', sizeBytes: 12, href: '/secret' } };
   await app.push(file);
   expect(app.displayed()).toEqual([]);
-  await app.message({ ...viewing('session'), connectionReady: false });
+  await app.message({ ...viewing('conversation'), connectionReady: false });
   await app.push(file);
   expect(app.displayed()).toEqual([]);
   await app.push({ ...file, notificationId: 3 });
-  expect(app.displayed()).toMatchObject([{ data: { openDownloads: true, sessionId: 'session', notificationId: 3 } }]);
+  expect(app.displayed()).toMatchObject([{ data: { openDownloads: true, conversationId: 'conversation', notificationId: 3 } }]);
   expect(JSON.stringify(app.displayed())).not.toContain('/secret');
   await app.click(app.displayed()[0]);
-  expect(app.client.postMessage).toHaveBeenLastCalledWith({ type: 'notification_click', user: 'alice', sessionId: 'session', workspacePath: '/app', openDownloads: true });
+  expect(app.client.postMessage).toHaveBeenLastCalledWith({
+    type: 'notification_click',
+    user: 'alice',
+    conversationId: 'conversation',
+    workspacePath: '/app',
+    openDownloads: true,
+  });
 });

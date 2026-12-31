@@ -48,7 +48,7 @@ async function fixture(t, respond = (_, n) => ({ text: `reply-${n}` }), apiOptio
 async function openDefaultHarness(request) {
   const { default: extension } = await import('../dist/index.js');
   const harnesses = [];
-  await extension({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  await extension({ conversations: { registerHarness: (harness) => harnesses.push(harness) } });
   const harness = harnesses.find(({ id }) => id === 'claude');
   assert.ok(harness, 'Claude Agent registers without an explicit key file');
   return harness.open(request);

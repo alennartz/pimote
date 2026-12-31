@@ -3,7 +3,7 @@
   import X from '@lucide/svelte/icons/x';
   import type { PimoteTokenTotals, PimoteUsageBreakdown } from '@pimote/shared';
   import { summarizeCostDisclosure } from '#lib/cost-disclosure.js';
-  import { formatTokenCount } from '#lib/session-summary.js';
+  import { formatTokenCount } from '#lib/conversation-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import * as Popover from '#lib/components/ui/popover/index.js';
 

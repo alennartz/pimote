@@ -5,29 +5,29 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { RotationAction, RotationEvent } from '../../shared/dist/index.js';
 import type { WorkFact } from './rotation-facts.js';
-import { ExternalSessions } from './external-sessions.js';
-import { createExternalSessionManagement } from './external-session-management.js';
+import { ExternalConversations } from './external-conversations.js';
+import { createExternalConversationManagement } from './external-conversation-management.js';
 import { RotationCleanup } from './rotation-cleanup.js';
 import { Rotation } from './rotation.js';
 import { UserProfiles } from './user-profiles.js';
-import { runSlotLifecycle } from './session-manager.js';
-import type { ManagedSlot } from './session-manager.js';
-import { FileSessionMetadataStore } from './session-metadata.js';
-import { SessionRecords } from './session-records.js';
-import { sessionDirFor, SessionSummaryIndex } from './session-summaries.js';
+import { runSlotLifecycle } from './conversation-manager.js';
+import type { ManagedSlot } from './conversation-manager.js';
+import { FileConversationMetadataStore } from './conversation-metadata.js';
+import { ConversationRecords } from './conversation-records.js';
+import { sessionDirFor, ConversationSummaryIndex } from './conversation-summaries.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 
 const git = (cwd: string, ...args: Array<string>) => execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
 type Archive = Extract<RotationAction, { op: 'archive' }>;
 
-describe('archiving from session rotation', () => {
-  let root: string, primary: string, tasks: TaskWorkspaces, metadata: FileSessionMetadataStore, cleanup: RotationCleanup;
+describe('archiving from conversation rotation', () => {
+  let root: string, primary: string, tasks: TaskWorkspaces, metadata: FileConversationMetadataStore, cleanup: RotationCleanup;
   const facts = new Map<string, WorkFact>();
   const landed = new Map<string, Record<string, string>>();
   const live = new Map<string, ManagedSlot>();
   const busy = new Set<string>();
   const external = new Set<string>();
-  let hosted: ReturnType<typeof createExternalSessionManagement> | undefined;
+  let hosted: ReturnType<typeof createExternalConversationManagement> | undefined;
   const archived = new Map<string, string | undefined>();
   const notified = new Set<string>();
   const shutdown = new Map<string, () => Promise<void>>();
@@ -45,26 +45,26 @@ describe('archiving from session rotation', () => {
     tasks = await TaskWorkspaces.load(join(root, 'tasks'), {
       discover: async () => [{ path: primary, nature: 'code' }],
       closeIdle: async (paths, except) =>
-        paths.filter((path) => external.has(path) || [...live.values()].some((slot) => slot.workspacePath === path && !except?.has(slot.sessionState.id))),
+        paths.filter((path) => external.has(path) || [...live.values()].some((slot) => slot.workspacePath === path && !except?.has(slot.conversationState.id))),
       sharing: () => [],
-      sessions: async () => [],
+      conversations: async () => [],
       transcript: async () => [],
     });
-    metadata = new FileSessionMetadataStore(join(root, 'metadata.json'));
+    metadata = new FileConversationMetadataStore(join(root, 'metadata.json'));
     cleanup = new RotationCleanup({
       tasks,
       metadata,
-      records: new SessionRecords(new SessionSummaryIndex(root, (path) => !!tasks.getByPath(path))),
+      records: new ConversationRecords(new ConversationSummaryIndex(root, (path) => !!tasks.getByPath(path))),
       get external() {
         return hosted;
       },
       facts: { get: (id) => facts.get(id) ?? hosted?.rotationFact(id), landed: (id) => landed.get(id) },
       manager: {
-        getSession: (id) => live.get(id),
-        getAllSessions: () => [...live.values()],
-        canArchive: (slot) => !busy.has(slot.sessionState.id),
-        withSessionOperation: (_, run) => run(),
-        closeSession: (id) =>
+        getConversation: (id) => live.get(id),
+        getAllConversations: () => [...live.values()],
+        canArchive: (slot) => !busy.has(slot.conversationState.id),
+        withConversationOperation: (_, run) => run(),
+        closeConversation: (id) =>
           runSlotLifecycle(live.get(id)!, 'close', async () => {
             try {
               await shutdown.get(id)?.();
@@ -116,7 +116,7 @@ describe('archiving from session rotation', () => {
           ['alice', {}],
           ['bob', {}],
         ]),
-        sessionState: { id, pendingUiResponses: new Map() },
+        conversationState: { id, pendingUiResponses: new Map() },
         session: { sessionFile: file },
       } as unknown as ManagedSlot);
     }
@@ -124,13 +124,13 @@ describe('archiving from session rotation', () => {
   }
   const action = async (path: string, scope: Archive['scope'] = 'task'): Promise<Archive> => ({
     op: 'archive',
-    sessionId: 'one',
+    conversationId: 'one',
     scope,
     revision: 'first',
     token: (await cleanup.summary(path))?.token,
   });
 
-  it('keeps the latest explicit task assessment when archiving a session, without restricting manual archive', async () => {
+  it('keeps the latest explicit task assessment when archiving a conversation, without restricting manual archive', async () => {
     const { path } = (await tasks.request({ op: 'create', primary, name: 'Ticket', goal: 'Ship it', overrides: [] })).task!;
     const earlier = await record(path, 'earlier', 'done');
     await record(path, 'one', 'done');
@@ -163,26 +163,26 @@ describe('archiving from session rotation', () => {
     expect((await cleanup.summary(path))?.taskGoalComplete).toBeUndefined();
   });
 
-  it('stops a busy session only after shared approval, and keeps the task and sibling running', async () => {
+  it('stops a busy conversation only after shared approval, and keeps the task and sibling running', async () => {
     const { path } = await create();
     const one = await record(path, 'one', 'working', true);
     const two = await record(path, 'two', 'working', true);
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
     for (const user of ['Alice', 'Bob']) {
-      await profiles.link(user, { sessionId: 'one', workspacePath: path });
+      await profiles.link(user, { conversationId: 'one', workspacePath: path });
     }
     const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => ['Alice', 'Bob'], cleanup });
     const stops: Array<string> = [];
     const slot = live.get('one')!;
-    slot.sessionSurface = {
+    slot.conversationSurface = {
       async dispatch(command: { type: string }) {
         stops.push(command.type);
         facts.set('one', { phase: 'waiting', since: 2, revision: 'stopped' });
         rotation.changed('one', path);
       },
-    } as ManagedSlot['sessionSurface'];
-    const request = await action(path, 'session');
+    } as ManagedSlot['conversationSurface'];
+    const request = await action(path, 'conversation');
     await expect(rotation.action('Alice', request)).rejects.toThrow(/active/);
     const start = async () => {
       await rotation.action('Alice', { ...request, abort: true });
@@ -208,35 +208,35 @@ describe('archiving from session rotation', () => {
     const slot = live.get('one')!;
     const dispatch = vi.fn();
     slot.guestActive = () => true;
-    slot.sessionSurface = { dispatch } as unknown as ManagedSlot['sessionSurface'];
-    const request = await action(primary, 'session');
+    slot.conversationSurface = { dispatch } as unknown as ManagedSlot['conversationSurface'];
+    const request = await action(primary, 'conversation');
     await expect(cleanup.commit(primary, { ...request, abort: true })).rejects.toThrow('guest Agent');
     expect(dispatch).not.toHaveBeenCalled();
     expect(metadata.isArchived(file)).toBe(false);
     expect(live.get('one')).toBe(slot);
   });
 
-  it('leaves the session open and unarchived when stopping fails', async () => {
+  it('leaves the conversation open and unarchived when stopping fails', async () => {
     const file = await record(primary, 'one', 'working', true);
-    live.get('one')!.sessionSurface = {
+    live.get('one')!.conversationSurface = {
       async dispatch() {
         throw new Error('abort_timeout');
       },
-    } as ManagedSlot['sessionSurface'];
-    const request = { ...(await action(primary, 'session')), abort: true as const };
+    } as ManagedSlot['conversationSurface'];
+    const request = { ...(await action(primary, 'conversation')), abort: true as const };
     await expect(cleanup.commit(primary, request)).rejects.toThrow('abort_timeout');
     expect(metadata.isArchived(file)).toBe(false);
     expect(live.has('one')).toBe(true);
     expect(archived.size).toBe(0);
   });
 
-  it('archives a final reply after disconnect without retiring the task or its other sessions', async () => {
+  it('archives a final reply after disconnect without retiring the task or its other conversations', async () => {
     const { path } = await create();
     const reply = await record(path, 'one', 'waiting', true);
     const sibling = await record(path, 'two', 'done');
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
-    await profiles.link('Alice', { sessionId: 'one', workspacePath: path });
+    await profiles.link('Alice', { conversationId: 'one', workspacePath: path });
     const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => [], cleanup });
     await rotation.archiveAfterReply('Alice', 'one', path);
     expect(metadata.isArchived(reply)).toBe(true);
@@ -261,17 +261,17 @@ describe('archiving from session rotation', () => {
     });
     const options = async () => (await rotation.inspectCompletion(path, 'one')).options;
     expect((await rotation.inspectCompletion(path, 'two')).options).toEqual([
-      { scope: 'session', blocked: expect.any(String) },
+      { scope: 'conversation', blocked: expect.any(String) },
       { scope: 'task', blocked: expect.any(String) },
     ]);
-    const [session, task] = await options();
+    const [conversation, task] = await options();
     expect(task.blocked).toMatch(/Done/);
     facts.set('two', { phase: 'done', since: 2, revision: 'second' });
-    await expect(rotation.acceptCompletion(path, 'one', 'session', session.reviewToken!)).rejects.toThrow(/changed/);
+    await expect(rotation.acceptCompletion(path, 'one', 'conversation', conversation.reviewToken!)).rejects.toThrow(/changed/);
     participant = 'two';
     const [allowed, denied] = await options();
     expect(denied.blocked).toMatch(/queue/);
-    await rotation.acceptCompletion(path, 'one', 'session', allowed.reviewToken!);
+    await rotation.acceptCompletion(path, 'one', 'conversation', allowed.reviewToken!);
     expect(metadata.isArchived(one)).toBe(true);
     expect(metadata.isArchived(two)).toBe(false);
     participant = undefined;
@@ -294,13 +294,13 @@ describe('archiving from session rotation', () => {
     expect(profiles.summaries()).toHaveLength(0);
   });
 
-  it('archives only the selected session in a primary workspace, never the repository or its tasks', async () => {
+  it('archives only the selected conversation in a primary workspace, never the repository or its tasks', async () => {
     const task = await create();
     const first = await record(primary, 'one', 'done', true);
     const second = await record(primary, 'two', 'done');
     expect(await cleanup.summary(primary)).toBeUndefined();
     await expect(cleanup.commit(primary, await action(primary))).rejects.toThrow();
-    await cleanup.commit(primary, await action(primary, 'session'));
+    await cleanup.commit(primary, await action(primary, 'conversation'));
     expect(metadata.isArchived(first)).toBe(true);
     expect(metadata.isArchived(second)).toBe(false);
     expect(archived).toEqual(new Map([['one', first]]));
@@ -314,7 +314,7 @@ describe('archiving from session rotation', () => {
     const original = await action(path);
     const active = Promise.withResolvers<'cancelled'>();
     let cancelled = false;
-    const service = await ExternalSessions.load({
+    const service = await ExternalConversations.load({
       directory: join(root, 'external'),
       harnesses: () => [
         {
@@ -333,21 +333,21 @@ describe('archiving from session rotation', () => {
       ],
       registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
     });
-    hosted = createExternalSessionManagement(service, {
+    hosted = createExternalConversationManagement(service, {
       prepare: async () => {},
       opened: async () => {},
       archived: async () => {},
     });
     try {
       const slot = await service.create(path, 'fixture');
-      const sessionId = slot.id;
+      const conversationId = slot.id;
       expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
       await expect(cleanup.commit(path, original)).rejects.toThrow(/changed/);
       await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/Done/);
-      const draft = { ...(await action(path, 'session')), sessionId, revision: hosted.rotationFact(sessionId)!.revision };
+      const draft = { ...(await action(path, 'conversation')), conversationId, revision: hosted.rotationFact(conversationId)!.revision };
       await slot.prompt({ text: 'Work' });
       await expect(cleanup.commit(path, draft)).rejects.toThrow(/changed/);
-      const running = { ...(await action(path, 'session')), sessionId, revision: hosted.rotationFact(sessionId)!.revision };
+      const running = { ...(await action(path, 'conversation')), conversationId, revision: hosted.rotationFact(conversationId)!.revision };
       await expect(cleanup.commit(path, running)).rejects.toThrow(/active/);
       const abort = { ...running, abort: true as const };
       await expect(
@@ -358,13 +358,13 @@ describe('archiving from session rotation', () => {
       expect(cancelled).toBe(false);
       await cleanup.commit(path, abort);
       expect(cancelled).toBe(true);
-      expect(service.getSummary(sessionId)).toMatchObject({ archived: true, liveStatus: null });
+      expect(service.getSummary(conversationId)).toMatchObject({ archived: true, liveStatus: null });
       expect(metadata.isArchived(pi)).toBe(false);
       expect(await cleanup.summary(path)).toMatchObject({ remaining: 1, allDone: true });
-      expect(await hosted.unarchiveSession(sessionId)).toMatchObject({ changed: true });
-      expect(service.getLive(sessionId)).toBeUndefined();
+      expect(await hosted.unarchiveConversation(conversationId)).toMatchObject({ changed: true });
+      expect(service.getLive(conversationId)).toBeUndefined();
       expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
-      await hosted.archiveSession(sessionId);
+      await hosted.archiveConversation(conversationId);
       await cleanup.commit(path, await action(path));
       expect(tasks.isArchived(path)).toBe(true);
     } finally {
@@ -372,11 +372,11 @@ describe('archiving from session rotation', () => {
     }
   });
 
-  it('retires a mixed Pi and external task together once every remaining session is Done', async () => {
+  it('retires a mixed Pi and external task together once every remaining conversation is Done', async () => {
     const { path } = await create();
     const pi = await record(path, 'one', 'done');
     const notified: Array<string> = [];
-    const service = await ExternalSessions.load({
+    const service = await ExternalConversations.load({
       directory: join(root, 'external-done'),
       harnesses: () => [
         {
@@ -394,7 +394,7 @@ describe('archiving from session rotation', () => {
       ],
       registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
     });
-    hosted = createExternalSessionManagement(service, {
+    hosted = createExternalConversationManagement(service, {
       prepare: async () => {},
       opened: async () => {},
       archived: async (id) => {
@@ -416,24 +416,24 @@ describe('archiving from session rotation', () => {
     }
   });
 
-  it('counts detached and unknown sessions but not archived records, leaving unfinished siblings alone', async () => {
+  it('counts detached and unknown conversations but not archived records, leaving unfinished siblings alone', async () => {
     const { path } = await create();
     const first = await record(path, 'one', 'done', true);
     const second = await record(path, 'two');
     await metadata.setArchived(await record(path, 'old', 'waiting'), true);
     expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
     await expect(cleanup.affected(path, await action(path))).rejects.toThrow();
-    await cleanup.commit(path, await action(path, 'session'));
+    await cleanup.commit(path, await action(path, 'conversation'));
     expect(metadata.isArchived(first)).toBe(true);
     expect(metadata.isArchived(second)).toBe(false);
     expect(await cleanup.summary(path)).toMatchObject({ remaining: 1, allDone: false });
     await tasks.verify(path);
   });
 
-  it('archives the last Done session without removing its task checkout', async () => {
+  it('archives the last Done conversation without removing its task checkout', async () => {
     const { path } = await create();
     const file = await record(path, 'one', 'done', true);
-    await cleanup.commit(path, await action(path, 'session'));
+    await cleanup.commit(path, await action(path, 'conversation'));
     expect(metadata.isArchived(file)).toBe(true);
     expect(tasks.isArchived(path)).toBe(false);
     await tasks.verify(path);
@@ -444,7 +444,7 @@ describe('archiving from session rotation', () => {
     const first = await record(path, 'one', 'done', true);
     const second = await record(path, 'two', 'done');
     expect(await cleanup.summary(path)).toMatchObject({ id, name: 'Ticket', remaining: 2, allDone: true });
-    expect(await cleanup.affected(path, await action(path, 'session'))).toEqual(['one']);
+    expect(await cleanup.affected(path, await action(path, 'conversation'))).toEqual(['one']);
     const request = await action(path);
     expect((await cleanup.affected(path, request)).sort()).toEqual(['one', 'two']);
     await metadata.setArchived(second, true);
@@ -459,7 +459,7 @@ describe('archiving from session rotation', () => {
     );
     expect(tasks.isArchived(path)).toBe(true);
     await expect(realpath(path)).rejects.toThrow();
-    const saved = new FileSessionMetadataStore(join(root, 'metadata.json'));
+    const saved = new FileConversationMetadataStore(join(root, 'metadata.json'));
     await saved.initialize();
     for (const file of [first, second]) {
       expect(saved.isArchived(file)).toBe(true);
@@ -469,7 +469,7 @@ describe('archiving from session rotation', () => {
     await tasks.verify(path);
   });
 
-  it('refuses a stale decision after new work or a new sibling even if every session is Done again', async () => {
+  it('refuses a stale decision after new work or a new sibling even if every conversation is Done again', async () => {
     const { path } = await create();
     await record(path, 'one', 'done', true);
     await record(path, 'two', 'done');
@@ -526,7 +526,7 @@ describe('archiving from session rotation', () => {
     expect(tasks.isArchived(path)).toBe(true);
   });
 
-  it('keeps a Done session archivable after an out-of-context shell command', async () => {
+  it('keeps a Done conversation archivable after an out-of-context shell command', async () => {
     const { path } = await create();
     const file = await record(path, 'one', 'done', true);
     const request = await action(path);
@@ -601,7 +601,7 @@ describe('archiving from session rotation', () => {
     await tasks.verify(path);
   });
 
-  it.each(['discardToken', 'preserveToken'] as const)('does not discard a newly abandoned commit during session shutdown with %s', async (decision) => {
+  it.each(['discardToken', 'preserveToken'] as const)('does not discard a newly abandoned commit during conversation shutdown with %s', async (decision) => {
     const { id, path } = await create();
     const file = await record(path, 'one', 'done', true);
     git(path, 'commit', '--allow-empty', '-qm', 'unpublished');
@@ -618,13 +618,13 @@ describe('archiving from session rotation', () => {
     expect(live.has('one')).toBe(true);
   });
 
-  it('keeps the task and sessions open until the initiator confirms preserving unpublished commits', async () => {
+  it('keeps the task and conversations open until the initiator confirms preserving unpublished commits', async () => {
     const { path } = await create();
     const file = await record(path, 'one', 'done', true);
     git(path, 'commit', '--allow-empty', '-qm', 'unpublished');
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
-    await profiles.link('Alice', { sessionId: 'one', workspacePath: path });
+    await profiles.link('Alice', { conversationId: 'one', workspacePath: path });
     const events: Array<RotationEvent> = [];
     const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: (_, event) => events.push(event), participants: () => [], cleanup });
     await rotation.action('Alice', await action(path));
@@ -638,7 +638,7 @@ describe('archiving from session rotation', () => {
     expect(tasks.isArchived(path)).toBe(true);
   });
 
-  it('verifies squash evidence retained from individually archived sessions instead of trusting detached HEAD', async () => {
+  it('verifies squash evidence retained from individually archived conversations instead of trusting detached HEAD', async () => {
     const { path } = await create();
     await record(path, 'one', 'done', true);
     const file = await record(path, 'merged', 'done');

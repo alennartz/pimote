@@ -1,10 +1,10 @@
 package com.pimote.android.telephony
 
 import com.pimote.android.call.CallController
-import com.pimote.android.call.SessionTarget
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.DriveDestination
-import com.pimote.android.session.driveBlocker
+import com.pimote.android.call.ConversationTarget
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.DriveDestination
+import com.pimote.android.conversation.driveBlocker
 import com.pimote.android.util.L
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
@@ -64,18 +64,18 @@ internal class CallDialer(
         isReady: () -> Boolean = { true },
     ): Boolean {
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
-            PhoneAccountRules.ParsedDial.VoiceInterpreter -> SessionTarget.VoiceInterpreter
-            is PhoneAccountRules.ParsedDial.Workspace -> SessionTarget.NewSessionInWorkspace(dial.workspacePath)
-            is PhoneAccountRules.ParsedDial.Session -> SessionTarget.ExistingSession(dial.sessionId)
+            PhoneAccountRules.ParsedDial.VoiceInterpreter -> ConversationTarget.VoiceInterpreter
+            is PhoneAccountRules.ParsedDial.Workspace -> ConversationTarget.NewConversationInWorkspace(dial.workspacePath)
+            is PhoneAccountRules.ParsedDial.Conversation -> ConversationTarget.ExistingConversation(dial.conversationId)
             null -> return false
         }
         return admit(account, dialUri, target, account.directory.value.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
-            allowTakeover = allowTakeover && !fromCar && target is SessionTarget.ExistingSession) {
+            allowTakeover = allowTakeover && !fromCar && target is ConversationTarget.ExistingConversation) {
             val latest = account.directory.value
             isReady() && latest.voiceSupported == true && when (target) {
-                SessionTarget.VoiceInterpreter -> true
-                is SessionTarget.NewSessionInWorkspace -> latest.newCallWorkspaces.any { it.workspacePath == target.workspacePath }
-                is SessionTarget.ExistingSession -> latest.callableSessions.any { it.sessionId == target.sessionId }
+                ConversationTarget.VoiceInterpreter -> true
+                is ConversationTarget.NewConversationInWorkspace -> latest.newCallWorkspaces.any { it.workspacePath == target.workspacePath }
+                is ConversationTarget.ExistingConversation -> latest.callableConversations.any { it.conversationId == target.conversationId }
             }
         }
     }
@@ -99,7 +99,7 @@ internal class CallDialer(
     private suspend fun admit(
         account: CallAccount,
         dialUri: String,
-        target: SessionTarget,
+        target: ConversationTarget,
         name: String,
         fromCar: Boolean,
         handsFree: Boolean,
@@ -137,19 +137,19 @@ internal class CallDialer(
             val inCar = fromCar || projected()
             CallPresentation(
                 account.serverId, account.directory, name, fromCar = inCar, handsFree = inCar || handsFree,
-                interpreter = target == SessionTarget.VoiceInterpreter, fromWeb = fromWeb,
+                interpreter = target == ConversationTarget.VoiceInterpreter, fromWeb = fromWeb,
             )
         }
     }
 }
 
-private fun CallDirectory.callerName(target: SessionTarget): String {
+private fun CallDirectory.callerName(target: ConversationTarget): String {
     val label = when (target) {
-        SessionTarget.VoiceInterpreter -> SessionTarget.VoiceInterpreter.NAME
-        is SessionTarget.NewSessionInWorkspace -> workspaceLabel(target.workspacePath)
-        is SessionTarget.ExistingSession -> {
-            val session = openSessions.firstOrNull { it.sessionId == target.sessionId } ?: return "Pimote"
-            session.name?.takeIf(String::isNotBlank) ?: workspaceLabel(session.workspacePath)
+        ConversationTarget.VoiceInterpreter -> ConversationTarget.VoiceInterpreter.NAME
+        is ConversationTarget.NewConversationInWorkspace -> workspaceLabel(target.workspacePath)
+        is ConversationTarget.ExistingConversation -> {
+            val conversation = openConversations.firstOrNull { it.conversationId == target.conversationId } ?: return "Pimote"
+            conversation.name?.takeIf(String::isNotBlank) ?: workspaceLabel(conversation.workspacePath)
         }
     }
     return PhoneAccountRules.sanitize(label) ?: "Pimote"

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import type { MentionChoice, LauncherSessionHit, AutocompleteResponseItem, PimoteSessionSurfaceCommand } from '@pimote/shared';
+  import type { MentionChoice, LauncherConversationHit, AutocompleteResponseItem, PimoteConversationSurfaceCommand } from '@pimote/shared';
   import type { ComposerCommandItem } from '#lib/composer-policy.js';
   import { getAbortSignal } from 'svelte';
   import FileText from '@lucide/svelte/icons/file-text';
@@ -11,10 +11,10 @@
   import { matchingMentions } from '#lib/conversation-mentions.js';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { shortSessionId } from '#lib/session-summary.js';
-  import { sessionReference } from '#lib/session-reference.js';
+  import { shortConversationId } from '#lib/conversation-summary.js';
+  import { conversationReference } from '#lib/conversation-reference.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
   interface Completion extends Partial<ComposerCommandItem> {
     name: string;
@@ -26,17 +26,17 @@
     items: ComposerCommandItem[];
     query: string;
     visible: boolean;
-    mode: 'command' | 'args' | 'fileRefs' | 'sessions' | 'mentions';
+    mode: 'command' | 'args' | 'fileRefs' | 'conversations' | 'mentions';
     mentions?: MentionChoice[];
     explicitHandle?: boolean;
-    sessionId: string;
+    conversationId: string;
     commandName: string;
     onselect: (item: Completion) => void;
     ondismiss?: () => void;
     pickerId?: string;
   }
 
-  let { items, query, visible, mode, sessionId, commandName, onselect, ondismiss, pickerId, mentions = [], explicitHandle = false }: Props = $props();
+  let { items, query, visible, mode, conversationId, commandName, onselect, ondismiss, pickerId, mentions = [], explicitHandle = false }: Props = $props();
 
   let filteredCommands = $derived.by(() => {
     if (mode !== 'command') return [];
@@ -44,23 +44,23 @@
     return fuzzyFilter(items, query, (item) => item.name).slice(0, 10);
   });
 
-  let matches = $state<LauncherSessionHit[]>([]);
-  let searchingSessions = $state(false);
+  let matches = $state<LauncherConversationHit[]>([]);
+  let searchingConversations = $state(false);
   $effect(() => {
     matches = [];
-    const search = mode === 'sessions' && visible;
-    searchingSessions = search;
+    const search = mode === 'conversations' && visible;
+    searchingConversations = search;
     if (!search) return;
     const term = query;
     const signal = getAbortSignal();
     const timer = setTimeout(async () => {
       try {
-        const result = await createWsLauncherTransport().search({ scope: 'sessions', query: term, limit: 10 });
-        if (!signal.aborted) matches = result.sessions;
+        const result = await createWsLauncherTransport().search({ scope: 'conversations', query: term, limit: 10 });
+        if (!signal.aborted) matches = result.conversations;
       } catch {
-        // Open sessions remain searchable offline.
+        // Open conversations remain searchable offline.
       } finally {
-        if (!signal.aborted) searchingSessions = false;
+        if (!signal.aborted) searchingConversations = false;
       }
     }, 120);
     return () => clearTimeout(timer);
@@ -74,14 +74,14 @@
     const currentMode = mode;
     const currentQuery = query;
     const currentCommandName = commandName;
-    const currentSessionId = sessionId;
+    const currentConversationId = conversationId;
 
     const signal = getAbortSignal();
     serverItems = [];
     loading = true;
     const timer = setTimeout(async () => {
       try {
-        const command: PimoteSessionSurfaceCommand | null =
+        const command: PimoteConversationSurfaceCommand | null =
           currentMode === 'fileRefs'
             ? { type: 'complete_file_refs', prefix: currentQuery }
             : currentCommandName
@@ -91,7 +91,7 @@
           serverItems = [];
           return;
         }
-        const res = await sessionRegistry.sendSurfaceCommand(currentSessionId, command);
+        const res = await conversationRegistry.sendSurfaceCommand(currentConversationId, command);
         if (signal.aborted) return;
         if (res.success && res.data) {
           const result = (res.data as { items: AutocompleteResponseItem[] | null }).items;
@@ -110,39 +110,39 @@
   });
 
   let displayItems = $derived.by((): Completion[] => {
-    if (mode === 'sessions') {
+    if (mode === 'conversations') {
       if (!visible) return [];
-      const path = sessionRegistry.sessions[sessionId]?.workspacePath;
-      const recent = new Map(rotation.snapshot.rows.map((row) => [row.sessionId, row.since]));
-      const active = sessionRegistry.activeSessions
-        .filter((s) => s.sessionId !== sessionId)
+      const path = conversationRegistry.conversations[conversationId]?.workspacePath;
+      const recent = new Map(rotation.snapshot.rows.map((row) => [row.conversationId, row.since]));
+      const active = conversationRegistry.activeConversations
+        .filter((s) => s.conversationId !== conversationId)
         .map((s) => ({
-          id: s.sessionId,
-          name: s.sessionName?.trim() || 'Conversation ' + shortSessionId(s.sessionId),
+          id: s.conversationId,
+          name: s.conversationName?.trim() || 'Conversation ' + shortConversationId(s.conversationId),
           workspace: s.workspaceName,
           local: s.workspacePath === path,
-          since: recent.get(s.sessionId) ?? 0,
+          since: recent.get(s.conversationId) ?? 0,
         }));
       const closed = matches
-        .filter((s) => !s.archived && !s.taskArchived && s.sessionId !== sessionId && !sessionRegistry.isActiveSession(s.sessionId))
+        .filter((s) => !s.archived && !s.taskArchived && s.conversationId !== conversationId && !conversationRegistry.isActiveConversation(s.conversationId))
         .map((s) => ({
-          id: s.sessionId,
-          name: s.name?.trim() || 'Conversation ' + shortSessionId(s.sessionId),
+          id: s.conversationId,
+          name: s.name?.trim() || 'Conversation ' + shortConversationId(s.conversationId),
           workspace: s.workspaceName,
           local: s.workspacePath === path,
           since: s.modified,
         }));
-      // Late search results must not move the open session under the cursor.
-      const ranked = (sessions: typeof active) =>
+      // Late search results must not move the open conversation under the cursor.
+      const ranked = (conversations: typeof active) =>
         fuzzyFilter(
-          sessions.sort((a, b) => Number(b.local) - Number(a.local) || b.since - a.since),
+          conversations.sort((a, b) => Number(b.local) - Number(a.local) || b.since - a.since),
           query,
           (s) => s.name,
         );
       return [...ranked(active), ...ranked(closed)].slice(0, 10).map((s) => ({
         name: '#' + s.name,
-        value: sessionReference(s.name, s.id),
-        description: s.workspace + ' · ' + shortSessionId(s.id),
+        value: conversationReference(s.name, s.id),
+        description: s.workspace + ' · ' + shortConversationId(s.id),
       }));
     }
     if (mode === 'command') {
@@ -164,7 +164,7 @@
 
   let highlightIndex = $state(0);
   $effect(() => {
-    if (mode === 'sessions' || mode === 'fileRefs') {
+    if (mode === 'conversations' || mode === 'fileRefs') {
       query;
       visible;
     } else {
@@ -196,13 +196,13 @@
 
   export function accept(): boolean {
     const item = displayItems[highlightIndex];
-    if (!item) return mode === 'sessions' && searchingSessions;
+    if (!item) return mode === 'conversations' && searchingConversations;
     onselect(item);
     return true;
   }
 
   export function dismiss(): boolean {
-    const wasVisible = visible && (mode === 'sessions' || mode === 'mentions' || displayItems.length > 0);
+    const wasVisible = visible && (mode === 'conversations' || mode === 'mentions' || displayItems.length > 0);
     ondismiss?.();
     return wasVisible;
   }
@@ -269,9 +269,9 @@
   {#if !displayItems.length}
     <p role="status" class="text-foreground/80 px-2.5 py-4">{loading && mode === 'fileRefs' ? 'Searching…' : 'No matches'}</p>
   {/if}
-{:else if visible && (mode === 'sessions' || mode === 'mentions') && !displayItems.length}
+{:else if visible && (mode === 'conversations' || mode === 'mentions') && !displayItems.length}
   <div role="status" class="bg-popover text-muted-foreground border-border absolute right-0 bottom-full left-0 z-50 mb-1 rounded-lg border px-3 py-2 text-sm shadow-md">
-    {mode === 'mentions' ? 'No matching people or Agents' : searchingSessions ? 'Searching conversations…' : 'No matching conversations'}
+    {mode === 'mentions' ? 'No matching people or Agents' : searchingConversations ? 'Searching conversations…' : 'No matching conversations'}
   </div>
 {:else if visible && displayItems.length > 0}
   <div

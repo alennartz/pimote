@@ -115,7 +115,7 @@ function messageBlocks(text: string, images: ReadonlyArray<ExternalImage> = []):
   return [{ type: 'text', text }, ...images.map(({ mimeType, data }): ContentBlock => ({ type: 'image', mimeType, data }))];
 }
 
-function safeSessionEnv(env?: Readonly<Record<string, string>>): Record<string, string> | undefined {
+function safeBrowserEnv(env?: Readonly<Record<string, string>>): Record<string, string> | undefined {
   if (!env) {
     return undefined;
   }
@@ -137,7 +137,7 @@ export async function openAcpSession(launch: AcpLaunchOptions, options: External
   }
 
   const cwd = resolve(options.cwd);
-  const extraEnv = safeSessionEnv(options.env);
+  const extraEnv = safeBrowserEnv(options.env);
   const child = spawn(launch.executable, launch.args, {
     cwd,
     env: extraEnv ? { ...process.env, ...extraEnv } : process.env,

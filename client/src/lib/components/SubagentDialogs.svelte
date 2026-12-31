@@ -1,27 +1,27 @@
 <script lang="ts">
   import { MODEL_THINKING_LEVELS } from '@earendil-works/pi-ai/providers/model-schema';
-  import { sessionRegistry, type SubagentViewClosedNotice } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, type SubagentViewClosedNotice } from '#lib/stores/conversation-registry.svelte.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
 
-  const rootSessionId = $derived(sessionRegistry.viewedSessionId);
-  const request = $derived(rootSessionId ? sessionRegistry.getPendingSubagentResurrection(rootSessionId) : null);
+  const rootConversationId = $derived(conversationRegistry.viewedConversationId);
+  const request = $derived(rootConversationId ? conversationRegistry.getPendingSubagentResurrection(rootConversationId) : null);
   let notice = $state<SubagentViewClosedNotice | null>(null);
   let busy = $state(false);
   let error = $state('');
-  let savedSessionId = $state('');
+  let savedConversationId = $state('');
   let localId = $state('');
   let task = $state('');
   let model = $state('');
   let thinkingLevel = $state('');
 
   $effect(() => {
-    const sessionId = rootSessionId;
+    const conversationId = rootConversationId;
     notice = null;
-    if (!sessionId) return;
-    return sessionRegistry.onSubagentViewClosed((closed) => {
-      if (closed.rootSessionId === sessionId && closed.reason === 'unavailable') notice = closed;
+    if (!conversationId) return;
+    return conversationRegistry.onSubagentViewClosed((closed) => {
+      if (closed.rootConversationId === conversationId && closed.reason === 'unavailable') notice = closed;
     });
   });
 
@@ -41,7 +41,7 @@
     if (!request) return;
     const saved = request.resurrection;
     const reference = splitModelThinking((saved?.model ?? request.node?.model ?? '').trim());
-    savedSessionId = saved?.savedSessionId ?? request.node?.sessionId ?? '';
+    savedConversationId = saved?.savedConversationId ?? request.node?.conversationId ?? '';
     localId = request.path.at(-1) ?? '';
     task = '';
     model = reference.model;
@@ -50,26 +50,26 @@
   });
 
   function dismissResurrection(): void {
-    if (request && !busy) sessionRegistry.clearPendingSubagentResurrection(request.rootSessionId, request.path);
+    if (request && !busy) conversationRegistry.clearPendingSubagentResurrection(request.rootConversationId, request.path);
   }
 
   async function resurrect(): Promise<void> {
     const current = request;
-    if (!current || busy || !savedSessionId.trim() || !localId.trim() || !task.trim()) return;
+    if (!current || busy || !savedConversationId.trim() || !localId.trim() || !task.trim()) return;
     const reference = model.trim();
     const override = reference && thinkingLevel ? `${splitModelThinking(reference).model}:${thinkingLevel}` : reference;
     busy = true;
     error = '';
     try {
-      const response = await sessionRegistry.resurrectSubagent({
-        rootSessionId: current.rootSessionId,
-        savedSessionId: savedSessionId.trim(),
+      const response = await conversationRegistry.resurrectSubagent({
+        rootConversationId: current.rootConversationId,
+        savedConversationId: savedConversationId.trim(),
         parentPath: current.path.slice(0, -1),
         localId: localId.trim(),
         task: task.trim(),
         ...(override ? { model: override } : {}),
       });
-      if (response.success) sessionRegistry.clearPendingSubagentResurrection(current.rootSessionId, current.path);
+      if (response.success) conversationRegistry.clearPendingSubagentResurrection(current.rootConversationId, current.path);
       else if (current === request) error = response.error || 'Unable to resurrect the child conversation.';
     } catch {
       if (current === request) error = 'Unable to resurrect the child conversation.';
@@ -95,7 +95,7 @@
       <Dialog.Title>Resurrect child conversation</Dialog.Title>
       <Dialog.Description>Restore the saved conversation under its parent path.</Dialog.Description>
       <div class="grid gap-2">
-        <label class="field-label">Saved conversation ID<Input bind:value={savedSessionId} aria-label="Saved conversation ID" /></label>
+        <label class="field-label">Saved conversation ID<Input bind:value={savedConversationId} aria-label="Saved conversation ID" /></label>
         <label class="field-label">Local ID<Input bind:value={localId} aria-label="Local ID" /></label>
         <label class="field-label">Task<textarea class="field-textarea" bind:value={task} aria-label="Task"></textarea></label>
         <label class="field-label">Model <span class="text-muted-foreground normal-case">(optional)</span><Input bind:value={model} aria-label="Model" /></label>
@@ -118,7 +118,9 @@
       {#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
       <div class="flex justify-end gap-2">
         <Button variant="outline" size="sm" class="max-md:min-h-11" disabled={busy} onclick={dismissResurrection}>Cancel</Button>
-        <Button size="sm" class="max-md:min-h-11" disabled={busy || !savedSessionId.trim() || !localId.trim() || !task.trim()} onclick={() => void resurrect()}>Resurrect</Button>
+        <Button size="sm" class="max-md:min-h-11" disabled={busy || !savedConversationId.trim() || !localId.trim() || !task.trim()} onclick={() => void resurrect()}>
+          Resurrect
+        </Button>
       </div>
     </Dialog.Content>
   </Dialog.Root>

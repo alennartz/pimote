@@ -1,7 +1,7 @@
-export const APP_REGISTER_TOOL_SNIPPET = 'Register a durable web app on its own origin instead of a session report.';
+export const APP_REGISTER_TOOL_SNIPPET = 'Register a durable web app on its own origin instead of a conversation report.';
 
 export const APP_REGISTER_TOOL_GUIDELINES = [
-  'For durable web applications that outlive the current session, use pimote_app_register instead of pimote_static_host.',
+  'For durable web applications that outlive the current conversation, use pimote_app_register instead of pimote_static_host.',
   'Before using pimote_app_register, read the Apps guide in <pimote-docs>.',
 ];
 

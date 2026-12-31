@@ -4,7 +4,7 @@
   import { activeStaticReport } from '#lib/static-report-navigation.js';
   import InlineReport from './InlineReport.svelte';
   import { untrack } from 'svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import {
     askUserPromptFromArgs,
@@ -38,8 +38,8 @@
     isError = false,
     durationMs = undefined,
     codemodeCalls,
-    sessionId = '',
-    rootSessionId = '',
+    conversationId = '',
+    rootConversationId = '',
     readOnly = false,
   }: {
     content: PimoteMessageContent;
@@ -54,8 +54,8 @@
     isError?: boolean;
     durationMs?: number;
     codemodeCalls?: ReadonlyArray<PimoteCodemodeCall>;
-    sessionId?: string;
-    rootSessionId?: string;
+    conversationId?: string;
+    rootConversationId?: string;
     readOnly?: boolean;
   } = $props();
 
@@ -79,8 +79,8 @@
   let resultValue = $derived(isResult ? content.result : completed || result !== undefined ? result : partialResult);
   let report = $derived.by(() => {
     if (toolName !== 'pimote_static_host' || !isCompleted || failed || inProgress) return;
-    const session = sessionRegistry.getSessionState(sessionId);
-    return session && activeStaticReport(resultData ?? resultValue, session.panelCards, window.location.origin);
+    const conversation = conversationRegistry.getConversationState(conversationId);
+    return conversation && activeStaticReport(resultData ?? resultValue, conversation.panelCards, window.location.origin);
   });
   let questionOutcome = $derived(
     question?.outcome ?? (questionPrompt && isCompleted && !failed ? legacyAskUserOutcome(resultValue, resultData, questionPrompt.options) : undefined),
@@ -135,7 +135,7 @@
     if (!toolArgs || typeof toolArgs !== 'object') return '';
     const a = toolArgs as Record<string, unknown>;
     if (isFileTool(toolName) && typeof a.path === 'string') {
-      return shortenPath(a.path, sessionRegistry.viewed?.workspacePath ?? '');
+      return shortenPath(a.path, conversationRegistry.viewed?.workspacePath ?? '');
     }
     if (toolName === 'bash' && typeof a.command === 'string') {
       return a.command
@@ -149,7 +149,7 @@
 
 {#snippet renderCodemodeCalls()}
   {#if codemodeCalls?.length}
-    <CodemodeCallList calls={codemodeCalls} {rootSessionId} {readOnly} />
+    <CodemodeCallList calls={codemodeCalls} {rootConversationId} {readOnly} />
   {/if}
 {/snippet}
 
@@ -209,8 +209,10 @@
       </div>
     {/if}
 
-    {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'sessionId' in resultData && typeof resultData.sessionId === 'string'}
-      <a class="ml-6 text-sm underline" href={resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(resultData.sessionId) })}>Open Manager conversation</a>
+    {#if toolName === 'pimote_ask_manager' && isCompleted && !failed && resultData && typeof resultData === 'object' && 'conversationId' in resultData && typeof resultData.conversationId === 'string'}
+      <a class="ml-6 text-sm underline" href={resolve('/conversations/[conversationId]', { conversationId: encodeURIComponent(resultData.conversationId) })}>
+        Open Manager conversation
+      </a>
     {/if}
 
     <ToolCallBody

@@ -1,14 +1,21 @@
 <script lang="ts">
   import { formatCostUsd } from '#lib/cost-disclosure.js';
-  import { formatTokenCount, getContextDisplay, getContextTone } from '#lib/session-summary.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { formatTokenCount, getContextDisplay, getContextTone } from '#lib/conversation-summary.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { conversationUsage } from '#lib/usage-summary.js';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
 
-  let session = $derived(sessionRegistry.viewedConversation);
-  let child = $derived(sessionRegistry.viewedSubagentAttachment);
-  const { showContext, percent: contextPercent, totalCostUsd, breakdown, tokenBreakdown, tokenTotal } = $derived(conversationUsage(session, sessionRegistry.viewedSubagentNode));
-  let contextDisplay = $derived(!showContext ? null : contextPercent == null ? getContextDisplay(session, { compact: true }) : `${Math.round(contextPercent)}%`);
+  let conversation = $derived(conversationRegistry.viewedConversation);
+  let child = $derived(conversationRegistry.viewedSubagentAttachment);
+  const {
+    showContext,
+    percent: contextPercent,
+    totalCostUsd,
+    breakdown,
+    tokenBreakdown,
+    tokenTotal,
+  } = $derived(conversationUsage(conversation, conversationRegistry.viewedSubagentNode));
+  let contextDisplay = $derived(!showContext ? null : contextPercent == null ? getContextDisplay(conversation, { compact: true }) : `${Math.round(contextPercent)}%`);
   let contextTone = $derived(getContextTone(contextPercent));
   let chipClass = $derived(
     contextTone === 'critical'
@@ -27,7 +34,7 @@
 </script>
 
 {#if costDisplay || tokenDisplay}
-  {#key session?.sessionId}
+  {#key conversation?.conversationId}
     <CostBreakdownPopover
       {totalCostUsd}
       {breakdown}

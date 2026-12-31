@@ -10,7 +10,7 @@ import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
-import com.pimote.android.session.NativeAccount
+import com.pimote.android.conversation.NativeAccount
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.call.InCallActivity
 import io.mockk.every
@@ -68,7 +68,7 @@ class PhoneCallsTest {
         val site = config.copy(siteCalls = false)
         servers.value = listOf(site)
         val tab = PhoneCalls(container(calls), site)
-        val opening = async { tab.open(activity, "call.start", JSONObject().put("sessionId", "s1")) }
+        val opening = async { tab.open(activity, "call.start", JSONObject().put("conversationId", "s1")) }
         runCurrent()
         org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog().cancel()
         shadowOf(android.os.Looper.getMainLooper()).idle()
@@ -85,11 +85,11 @@ class PhoneCallsTest {
         val app = container(calls)
         val tab = PhoneCalls(app, config)
         val publicId = "server~s1"
-        val opening = async { tab.open(activity, "call.start", JSONObject().put("sessionId", publicId)) }
+        val opening = async { tab.open(activity, "call.start", JSONObject().put("conversationId", publicId)) }
         runCurrent()
         assertTrue(calls.names.isEmpty())
-        val row = calls.directory.value.openSessions.single().copy(sessionId = publicId)
-        calls.directory.value = calls.directory.value.copy(openSessions = listOf(row))
+        val row = calls.directory.value.openConversations.single().copy(conversationId = publicId)
+        calls.directory.value = calls.directory.value.copy(openConversations = listOf(row))
         calls.ready.complete(Unit)
         opening.await()
         runCurrent()
@@ -98,17 +98,17 @@ class PhoneCallsTest {
         assertEquals(InCallActivity::class.java.name, screen.component?.className)
         assertEquals(calls.dialer.currentCall!!.id, screen.getStringExtra("callId"))
         activity.finish()
-        assertEquals(publicId, (calls.ws.sent.single() as CallBindCommand).sessionId)
+        assertEquals(publicId, (calls.ws.sent.single() as CallBindCommand).conversationId)
         assertEquals("binding", tab.state.first().getString("phase"))
         calls.bind()
         runCurrent()
         val active = tab.state.first()
         assertEquals("connected", active.getString("phase"))
-        assertEquals(publicId, active.getString("sessionId"))
+        assertEquals(publicId, active.getString("conversationId"))
         val id = active.getString("id")
         val command = JSONObject().put("id", id)
         val other = PhoneCalls(app, config.copy(id = "two", user = "work"))
-        assertTrue(other.state.first().isNull("sessionId"))
+        assertTrue(other.state.first().isNull("conversationId"))
         other.send("call.end", command)
         val reattached = PhoneCalls(app, config)
         reattached.send("call.end", JSONObject().put("id", "stale"))
@@ -136,7 +136,7 @@ class PhoneCallsTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         calls.projected = true
         calls.ready.complete(Unit)
-        PhoneCalls(container(calls), config).open(activity, "call.start", JSONObject().put("sessionId", "s1"))
+        PhoneCalls(container(calls), config).open(activity, "call.start", JSONObject().put("conversationId", "s1"))
         runCurrent()
         assertEquals(1, calls.foregroundStarts)
         assertTrue(calls.dialer.currentCall!!.handsFree)
@@ -149,7 +149,7 @@ class PhoneCallsTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         val app = container(calls)
         calls.ready.complete(Unit)
-        PhoneCalls(app, config).open(activity, "call.start", JSONObject().put("sessionId", JSONObject.NULL))
+        PhoneCalls(app, config).open(activity, "call.start", JSONObject().put("conversationId", JSONObject.NULL))
         runCurrent()
         assertEquals(InCallActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
         val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
@@ -163,7 +163,7 @@ class PhoneCallsTest {
         tab.send("call.abort", state)
         runCurrent()
         val abort = calls.ws.sent.last() as CallAbortCommand
-        assertEquals("private", abort.sessionId)
+        assertEquals("private", abort.conversationId)
         calls.ws.respondNext(TypedResponse<Unit>(abort.id, false, null, "not_call_holder"))
         runCurrent()
         assertEquals("call_abort_failed", tab.state.first().getString("lastError"))
@@ -175,7 +175,7 @@ class PhoneCallsTest {
     fun `profile loss during Telecom admission prevents the call from binding`() = runTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         val tab = PhoneCalls(container(calls), config)
-        val opening = async { tab.open(activity, "call.start", JSONObject().put("sessionId", "s1")) }
+        val opening = async { tab.open(activity, "call.start", JSONObject().put("conversationId", "s1")) }
         runCurrent()
         assertEquals(1, calls.names.size)
         servers.value = emptyList()

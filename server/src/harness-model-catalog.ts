@@ -5,8 +5,8 @@ import { getSupportedThinkingLevels } from '@earendil-works/pi-ai/compat';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
 import { HARNESS_DEFAULT_MODEL_ID, resolvePimoteDefault } from '../../shared/dist/index.js';
-import type { DefaultModelConfig, HarnessModelInfo, SessionHarnessDescriptor } from '../../shared/dist/index.js';
-import { describeHarnesses as describeHarnessDescriptors, NATIVE_HARNESS_ID } from './session-features.js';
+import type { DefaultModelConfig, HarnessModelInfo, ConversationHarnessDescriptor } from '../../shared/dist/index.js';
+import { describeHarnesses as describeHarnessDescriptors, NATIVE_HARNESS_ID } from './conversation-features.js';
 
 export interface HarnessModelCatalogOptions {
   stateDirectory: string;
@@ -228,7 +228,7 @@ export class HarnessModelCatalog {
     return result;
   }
 
-  describeHarnesses(harnesses: ReadonlyArray<ExternalHarness>, defaultHarnessId?: string): Array<SessionHarnessDescriptor> {
+  describeHarnesses(harnesses: ReadonlyArray<ExternalHarness>, defaultHarnessId?: string): Array<ConversationHarnessDescriptor> {
     const modelsByHarness = new Map<string, ReadonlyArray<HarnessModelInfo>>();
     modelsByHarness.set(NATIVE_HARNESS_ID, this.modelsFor(NATIVE_HARNESS_ID));
     for (const harness of harnesses) {

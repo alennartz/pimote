@@ -40,10 +40,10 @@ export function createClaudeExtension({ apiKeyFile, home, model, maxBudgetUsd }:
     throw new Error('PIMOTE_CLAUDE_MAX_BUDGET_USD must be a positive number.');
   }
   return (context) => {
-    if (!context.sessions?.registerHarness) {
+    if (!context.conversations?.registerHarness) {
       throw new Error('This Pimote build does not support external harnesses.');
     }
-    context.sessions.registerHarness({
+    context.conversations.registerHarness({
       id: 'claude',
       label: 'Claude Agent',
       icon: 'claude',

@@ -64,7 +64,7 @@ export function createAppsExtension(options: CreateAppsExtensionOptions): Extens
     return {
       service,
       serverId: options.serverId,
-      sessionId: ctx.sessionManager.getSessionId(),
+      conversationId: ctx.sessionManager.getSessionId(),
       workspacePath: ctx.cwd,
     };
   }

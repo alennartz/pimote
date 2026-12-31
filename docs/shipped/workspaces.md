@@ -1,6 +1,6 @@
 # Workspaces
 
-Folders organize workspaces. A **workspace** is where you start or resume a [coding conversation](sessions.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If you see only the icon rail, choose **Expand navigation** to show the tree. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by conversations started directly in the primary. Expand a task to see its own conversations. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
+Folders organize workspaces. A **workspace** is where you start or resume a [coding conversation](conversations.md); a **folder** is only for navigation. On mobile, Home shows the workspace tree. On desktop, the tree is in the left pane. If you see only the icon rail, choose **Expand navigation** to show the tree. Expand folders in the tree to find a primary workspace. Expand the primary to see its [task workspaces](tasks.md) followed by conversations started directly in the primary. Expand a task to see its own conversations. The **Tasks** filter keeps only branches with active tasks. Use **All** to return to your previous view.
 
 Repositories and [hubs](hubs.md) can have [task workspaces](tasks.md). Switch to **[Agents](agents.md)** for direct chats and Teams.
 
@@ -57,13 +57,13 @@ The scan stops at a workspace. It does not discover repositories in real subdire
 
 Each path to a workspace is an **occurrence**. All scanned occurrences share one entry identified by its canonical real `path`. A row's `name` is its basename. For an Agent, `agent.name` and `agent.description` carry the optional display name and description from `.pimote/agent.json`.
 
-Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a conversation](sessions.md#workspaces-that-accept-conversations) may create it.
+Sources supply their own `path`. Use canonical paths: a source that lists a symlink path gives it a separate identity. A source-listed workspace can appear with `missing: true` before its directory exists. [Opening a conversation](conversations.md#workspaces-that-accept-conversations) may create it.
 
 To prepare a virtual workspace without starting a conversation, ask Manager to touch it. `pimote_touch_workspace` takes the primary workspace’s canonical `path` from `pimote_find_workspaces` as `workspacePath`. Pimote creates a missing promised hub and runs the same [open hooks](../../packages/sdk/docs/workspaces.md#open-hooks) as opening a conversation. Success means the hooks finished, not that a directory was created.
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches conversation names and first messages. In the manager, use `pimote_find_sessions` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
+`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches conversation names and first messages. In the manager, use `pimote_find_conversations` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 

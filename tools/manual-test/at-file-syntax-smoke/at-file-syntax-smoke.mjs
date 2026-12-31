@@ -37,7 +37,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -312,16 +312,16 @@ function rpc(ws, id, payload, { collectEvents } = {}) {
   });
 }
 
-async function openSession(ws, workspacePath, sessionId) {
-  const { response } = await rpc(ws, 'open-1', { type: 'open_session', workspacePath, sessionId });
+async function openConversation(ws, workspacePath, conversationId) {
+  const { response } = await rpc(ws, 'open-1', { type: 'open_conversation', workspacePath, conversationId });
   if (!response.success) {
-    throw new Error(`open_session failed: ${response.error ?? 'unknown'}`);
+    throw new Error(`open_conversation failed: ${response.error ?? 'unknown'}`);
   }
-  return response.data?.sessionId ?? sessionId;
+  return response.data?.conversationId ?? conversationId;
 }
 
-async function completeFileRefs(ws, sessionId, prefix, opts) {
-  const { response, events } = await rpc(ws, `cfr-${randomUUID().slice(0, 6)}`, { type: 'complete_file_refs', sessionId, prefix }, opts);
+async function completeFileRefs(ws, conversationId, prefix, opts) {
+  const { response, events } = await rpc(ws, `cfr-${randomUUID().slice(0, 6)}`, { type: 'complete_file_refs', conversationId, prefix }, opts);
   if (!response.success) {
     throw new Error(`complete_file_refs failed: ${response.error}`);
   }
@@ -349,7 +349,7 @@ async function main() {
   const configPath = join(xdgConfig, 'pimote', 'config.json');
   // Seed the host's model catalog when a provider carries a model: the
   // prompt-acceptance phase needs pi's preflight to accept a send, which
-  // requires a configured model with credentials. Sessions pick models
+  // requires a configured model with credentials. Conversations pick models
   // through pi's own defaults.
   let modelAvailable = false;
   try {
@@ -388,8 +388,8 @@ async function main() {
 
     section('Phase A — complete_file_refs over WebSocket');
     const ws = await openWs(port, version, 'at-smoke');
-    const sid = await openSession(ws, workspaceDir, fab.sessionId);
-    log('opened session', sid);
+    const sid = await openConversation(ws, workspaceDir, fab.sessionId);
+    log('opened conversation', sid);
 
     // `@` → lists the cwd tree; dirs trailing `/`, files terminal.
     {
@@ -487,7 +487,7 @@ async function main() {
       fdMissingChild = startPimote({ port: fdMissingPort, sandboxHome, logPath: fdMissingLog, pathOverride: sanitizedPath });
       await waitForListening(fdMissingChild, fdMissingPort, fdMissingLog);
       const ws2 = await openWs(fdMissingPort, version, 'at-smoke-nofd');
-      const sid2 = await openSession(ws2, workspaceDir, fab.sessionId);
+      const sid2 = await openConversation(ws2, workspaceDir, fab.sessionId);
       const first = await completeFileRefs(ws2, sid2, '@src', { collectEvents: true });
       assert(first.items.length === 0, `fd missing → complete_file_refs returns no items (got ${first.items.length})`);
       const notifyEvents = first.events.filter((e) => e.type === 'extension_ui_request' && e.method === 'notify');
@@ -506,10 +506,10 @@ async function main() {
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
-    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, 'hello there')]);
+    await abCmd(['click', await revealHomeConversation(abCmd, workspaceDir, 'hello there')]);
     await abCmd(['wait', '2500']);
-    const haveTextarea = (await abCmd(['eval', `!!document.querySelector('#session-composer')`])).stdout.includes('true');
-    assert(haveTextarea, 'session view renders the chat textarea (InputBar)');
+    const haveTextarea = (await abCmd(['eval', `!!document.querySelector('#conversation-composer')`])).stdout.includes('true');
+    assert(haveTextarea, 'conversation view renders the chat textarea (InputBar)');
 
     // 1) Typing `@` opens the dropdown with fd-backed suggestions.
     await setInput('@');

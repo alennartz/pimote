@@ -10,9 +10,9 @@
 
   /**
    * Renders one fullscreen editor dialog per pending editor workspace. Desktop
-   * mounts it globally as a session surface; the mobile session page mounts it
+   * mounts it globally as a conversation surface; the mobile conversation page mounts it
    * inline (`flow`) so the editor joins the page scroll flow ahead of the
-   * session chip rail.
+   * conversation chip rail.
    */
   let { flow = false }: { flow?: boolean } = $props();
 
@@ -42,7 +42,7 @@
   });
 
   // Language detection remains lazy, but each pending request now owns its
-  // result. A late import cannot replace another session's language badge.
+  // result. A late import cannot replace another conversation's language badge.
   $effect(() => {
     const liveKeys = new Set(editorWorkspaces.map((workspace) => workspaceKeyId(workspace.key)));
     for (const key of editorLanguages.keys()) {
@@ -64,9 +64,9 @@
   $effect(() => {
     const key = discardKey;
     if (!key) return;
-    const stillPending = editorWorkspaces.some((workspace) => workspace.key.sessionId === key.sessionId && workspace.key.requestId === key.requestId);
+    const stillPending = editorWorkspaces.some((workspace) => workspace.key.conversationId === key.conversationId && workspace.key.requestId === key.requestId);
     const active = activeEditor;
-    const stillActive = active?.key.sessionId === key.sessionId && active.key.requestId === key.requestId;
+    const stillActive = active?.key.conversationId === key.conversationId && active.key.requestId === key.requestId;
     if (!stillPending || !stillActive) {
       discardKey = null;
       confirmDiscardOpen = false;
@@ -98,9 +98,9 @@
 {#each editorWorkspaces as workspace (workspaceKeyId(workspace.key))}
   {@const language = editorLanguages.get(workspaceKeyId(workspace.key))}
   <CodeEditorDialog
-    open={activeEditor?.key.sessionId === workspace.key.sessionId && activeEditor?.key.requestId === workspace.key.requestId}
+    open={activeEditor?.key.conversationId === workspace.key.conversationId && activeEditor?.key.requestId === workspace.key.requestId}
     preserveMount
-    sessionSurface
+    conversationSurface
     {flow}
     portalProps={flow ? { disabled: true } : undefined}
     title={workspace.request.title ?? 'Editor'}

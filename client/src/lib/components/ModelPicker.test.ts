@@ -4,7 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { ConversationFeature } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import InputBar from './InputBar.svelte';
 
@@ -16,8 +16,8 @@ beforeEach(() => {
   vi.stubGlobal('matchMedia', () => Object.assign(new EventTarget(), { matches: false }));
   Element.prototype.scrollIntoView ??= () => {};
   connection.ready = true;
-  sessionRegistry.addSession('root', '/workspace/root', 'root');
-  sessionRegistry.switchTo('root');
+  conversationRegistry.addConversation('root', '/workspace/root', 'root');
+  conversationRegistry.switchTo('root');
 });
 
 afterEach(async () => {
@@ -27,21 +27,21 @@ afterEach(async () => {
   component = undefined;
   connection.ready = false;
   serverCapabilities.handleEvent({ type: 'server_capabilities', voice: false, tagSnippets: [] });
-  sessionRegistry.removeSession('root');
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.removeConversation('root');
+  conversationRegistry.viewedConversationId = null;
   vi.restoreAllMocks();
   vi.unstubAllGlobals();
   document.body.replaceChildren();
   await drainBodyScrollLockCleanup();
 });
 
-function externalSession(features: ReadonlyArray<ConversationFeature> = ['modelSelection']) {
-  const session = sessionRegistry.viewed!;
-  session.harnessId = 'registered-tool';
-  session.harnessLabel = 'Registered Tool';
-  session.features = features;
-  session.model = currentModel;
-  return session;
+function externalConversation(features: ReadonlyArray<ConversationFeature> = ['modelSelection']) {
+  const conversation = conversationRegistry.viewed!;
+  conversation.harnessId = 'registered-tool';
+  conversation.harnessLabel = 'Registered Tool';
+  conversation.features = features;
+  conversation.model = currentModel;
+  return conversation;
 }
 
 async function render(): Promise<HTMLElement> {
@@ -66,27 +66,27 @@ async function chooseNextModel(target: HTMLElement) {
 }
 
 it('hides the picker when a populated model lacks model selection', async () => {
-  externalSession([]);
+  externalConversation([]);
   const target = await render();
   expect(modelButton(target)).toBeUndefined();
 });
 
 it('shows an advertised model picker before a model is selected', async () => {
-  externalSession().model = null;
+  externalConversation().model = null;
   const target = await render();
   expect(modelButton(target, 'No model')).toBeDefined();
 });
 
-it('changes an external model through the session settings event without requesting Pi metadata', async () => {
-  externalSession();
+it('changes an external model through the conversation settings event without requesting Pi metadata', async () => {
+  externalConversation();
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_available_models') {
       return { id: 'list', success: true, data: { models: [currentModel, nextModel] } };
     }
     if (command.type === 'set_model') {
-      sessionRegistry.handleEvent({
-        type: 'session_settings_changed',
-        sessionId: 'root',
+      conversationRegistry.handleEvent({
+        type: 'conversation_settings_changed',
+        conversationId: 'root',
         model: nextModel,
         thinkingLevel: 'off',
         availableThinkingLevels: [],
@@ -101,13 +101,13 @@ it('changes an external model through the session settings event without request
   expect(target.querySelector('[title^="Thinking level:"]')).toBeNull();
   await chooseNextModel(target);
   await vi.waitFor(() => expect(modelButton(target, nextModel.name)).toBeDefined());
-  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_available_models', sessionId: 'root' }));
-  expect(send).toHaveBeenCalledWith({ type: 'set_model', sessionId: 'root', provider: 'Registered Tool', modelId: nextModel.id });
-  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_session_meta' }));
+  expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_available_models', conversationId: 'root' }));
+  expect(send).toHaveBeenCalledWith({ type: 'set_model', conversationId: 'root', provider: 'Registered Tool', modelId: nextModel.id });
+  expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_conversation_meta' }));
 });
 
 it.each(['server error', 'connection error'])('shows an external change failure from a %s and retains the current model', async (failure) => {
-  externalSession();
+  externalConversation();
   const error = failure === 'server error' ? 'The harness rejected the model' : 'Not connected';
   vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     if (command.type === 'get_available_models') {
@@ -126,25 +126,25 @@ it.each(['server error', 'connection error'])('shows an external change failure 
 });
 
 it.each([false, true])('uses configureWhileRunning to enable model selection while streaming (%s)', async (configurable) => {
-  externalSession(configurable ? ['modelSelection', 'configureWhileRunning'] : ['modelSelection']).isStreaming = true;
+  externalConversation(configurable ? ['modelSelection', 'configureWhileRunning'] : ['modelSelection']).isStreaming = true;
   const target = await render();
   expect(modelButton(target)?.disabled).toBe(!configurable);
 });
 
 it.each([false, true])('uses configureWhileRunning to enable thinking selection while streaming (%s)', async (configurable) => {
-  const session = externalSession(configurable ? ['thinkingLevel', 'configureWhileRunning'] : ['thinkingLevel']);
-  session.isStreaming = true;
-  session.thinkingLevel = 'focused';
-  session.availableThinkingLevels = ['focused', 'deep-review'];
+  const conversation = externalConversation(configurable ? ['thinkingLevel', 'configureWhileRunning'] : ['thinkingLevel']);
+  conversation.isStreaming = true;
+  conversation.thinkingLevel = 'focused';
+  conversation.availableThinkingLevels = ['focused', 'deep-review'];
   const target = await render();
   const picker = [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === 'Focused');
   expect(picker?.disabled).toBe(!configurable);
 });
 
 it.each([false, true])('reports the result of setting an advertised thinking level (%s)', async (success) => {
-  const session = externalSession(['thinkingLevel']);
-  session.thinkingLevel = 'focused';
-  session.availableThinkingLevels = ['focused', 'deep-review'];
+  const conversation = externalConversation(['thinkingLevel']);
+  conversation.thinkingLevel = 'focused';
+  conversation.availableThinkingLevels = ['focused', 'deep-review'];
   const error = 'The harness rejected the thinking level';
   const send = vi
     .spyOn(connection, 'send')
@@ -155,7 +155,7 @@ it.each([false, true])('reports the result of setting an advertised thinking lev
   const nextLevel = () => [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find((item) => item.textContent?.trim() === 'Deep-review');
   await vi.waitFor(() => expect(nextLevel()).toBeDefined());
   nextLevel()!.click();
-  await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'set_thinking_level', sessionId: 'root', level: 'deep-review' }));
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'set_thinking_level', conversationId: 'root', level: 'deep-review' }));
 
   if (success) {
     await vi.waitFor(() => expect(target.querySelector('[title="Thinking level: deep-review"]')).not.toBeNull());
@@ -166,8 +166,8 @@ it.each([false, true])('reports the result of setting an advertised thinking lev
 });
 
 it('keeps Pi thinking and model controls, and refreshes metadata after changing models', async () => {
-  const session = sessionRegistry.viewed!;
-  session.isStreaming = true;
+  const conversation = conversationRegistry.viewed!;
+  conversation.isStreaming = true;
   const piModel = { ...currentModel, provider: 'anthropic' };
   const piNextModel = { ...nextModel, provider: 'anthropic' };
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
@@ -182,21 +182,21 @@ it('keeps Pi thinking and model controls, and refreshes metadata after changing 
   const target = await render();
   expect(modelButton(target, 'No model')?.disabled).toBe(false);
   expect(target.querySelector('[title^="Thinking level:"]')).not.toBeNull();
-  session.model = piModel;
+  conversation.model = piModel;
   await tick();
 
   await chooseNextModel(target);
-  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_session_meta', sessionId: 'root' })));
-  expect(send).toHaveBeenCalledWith({ type: 'set_model', sessionId: 'root', provider: 'anthropic', modelId: piNextModel.id });
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_conversation_meta', conversationId: 'root' })));
+  expect(send).toHaveBeenCalledWith({ type: 'set_model', conversationId: 'root', provider: 'anthropic', modelId: piNextModel.id });
   expect(modelButton(target, piNextModel.name)).toBeDefined();
 });
 
 it('switches harness directly without a modal when picking another harness model on an empty draft', async () => {
-  const session = sessionRegistry.viewed!;
-  session.transcriptLoaded = true;
-  session.harnessId = 'pi';
-  session.harnessLabel = 'Pi';
-  session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+  const conversation = conversationRegistry.viewed!;
+  conversation.transcriptLoaded = true;
+  conversation.harnessId = 'pi';
+  conversation.harnessLabel = 'Pi';
+  conversation.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
   serverCapabilities.handleEvent({
     type: 'server_capabilities',
     voice: false,
@@ -215,7 +215,7 @@ it('switches harness directly without a modal when picking another harness model
         id: 'switch',
         success: true,
         data: {
-          sessionId: 'root',
+          conversationId: 'root',
           harnessId: 'claude',
           harnessLabel: 'Claude',
           model: { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
@@ -234,25 +234,25 @@ it('switches harness directly without a modal when picking another harness model
   await vi.waitFor(() =>
     expect(send).toHaveBeenCalledWith({
       type: 'switch_harness',
-      sessionId: 'root',
+      conversationId: 'root',
       harnessId: 'claude',
       provider: 'anthropic',
       modelId: 'claude-opus-4-6',
     }),
   );
-  await vi.waitFor(() => expect(session.harnessId).toBe('claude'));
+  await vi.waitFor(() => expect(conversation.harnessId).toBe('claude'));
   expect(document.body.querySelector('[role="dialog"]')).toBeNull();
-  expect(session.harnessLabel).toBe('Claude');
-  expect(session.model?.id).toBe('claude-opus-4-6');
+  expect(conversation.harnessLabel).toBe('Claude');
+  expect(conversation.model?.id).toBe('claude-opus-4-6');
 });
 
 it('opens SwitchHarnessDialog with compaction prompt when switching harness on a non-empty conversation', async () => {
-  const session = sessionRegistry.viewed!;
-  session.harnessId = 'pi';
-  session.harnessLabel = 'Pi';
-  session.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
-  session.messages = [{ role: 'user', content: [{ type: 'text', text: 'Existing work' }] }];
-  session.messageKeys = ['m1'];
+  const conversation = conversationRegistry.viewed!;
+  conversation.harnessId = 'pi';
+  conversation.harnessLabel = 'Pi';
+  conversation.model = { provider: 'anthropic', id: 'claude-sonnet-4', name: 'Claude Sonnet 4' };
+  conversation.messages = [{ role: 'user', content: [{ type: 'text', text: 'Existing work' }] }];
+  conversation.messageKeys = ['m1'];
   serverCapabilities.handleEvent({
     type: 'server_capabilities',
     voice: false,
@@ -271,7 +271,7 @@ it('opens SwitchHarnessDialog with compaction prompt when switching harness on a
         id: 'switch',
         success: true,
         data: {
-          sessionId: 'root',
+          conversationId: 'root',
           harnessId: 'claude',
           harnessLabel: 'Claude',
           model: { provider: 'anthropic', id: 'claude-opus-4-6', name: 'Claude Opus 4.6' },
@@ -303,7 +303,7 @@ it('opens SwitchHarnessDialog with compaction prompt when switching harness on a
   await vi.waitFor(() =>
     expect(send).toHaveBeenCalledWith({
       type: 'switch_harness',
-      sessionId: 'root',
+      conversationId: 'root',
       harnessId: 'claude',
       provider: 'anthropic',
       modelId: 'claude-opus-4-6',

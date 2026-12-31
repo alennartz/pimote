@@ -25,7 +25,7 @@ class CallPanelTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun `call controls reflect mute and transfer to a dismissible end reason`() {
-        var state by mutableStateOf<CallState>(CallState.Active("session"))
+        var state by mutableStateOf<CallState>(CallState.Active("conversation"))
         var muted by mutableStateOf(false)
         var closed = false
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -35,7 +35,7 @@ class CallPanelTest {
                     CallPanel(state, "Android navigation", "Home", muted, held = false, handsFree = false,
                         systemMuted = false, speaker = null,
                         toggleMute = { muted = !muted }, toggleSpeaker = {},
-                        hangUp = { state = CallState.Ended("session", CallEndReason.USER_HANGUP) },
+                        hangUp = { state = CallState.Ended("conversation", CallEndReason.USER_HANGUP) },
                         close = { closed = true })
                 }
             }

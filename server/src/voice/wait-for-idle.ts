@@ -1,11 +1,11 @@
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 
-export type InterruptibleSession = Pick<AgentSession, 'isIdle' | 'abort' | 'waitForIdle'>;
+export type InterruptibleConversation = Pick<AgentSession, 'isIdle' | 'abort' | 'waitForIdle'>;
 
-/** Wait for a session operation without retaining voice work after cancellation. */
+/** Wait for a conversation operation without retaining voice work after cancellation. */
 export function waitUnlessCancelled(operation: Promise<void>, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) {
-    // The session operation still owns its cleanup; observe any later rejection.
+    // The conversation operation still owns its cleanup; observe any later rejection.
     void operation.catch(() => {});
     return Promise.resolve(false);
   }
@@ -29,11 +29,11 @@ export function waitUnlessCancelled(operation: Promise<void>, signal: AbortSigna
 }
 
 /**
- * Abort a busy session and wait for authoritative session settlement. There is
+ * Abort a busy conversation and wait for authoritative conversation settlement. There is
  * no teardown deadline: a slow tool must not cause a spoken request to vanish.
  * Only the owner ending/cancelling the call may discard its pending utterance.
  */
-export async function ensureIdleWithImplicitAbort(session: InterruptibleSession, signal: AbortSignal): Promise<boolean> {
+export async function ensureIdleWithImplicitAbort(session: InterruptibleConversation, signal: AbortSignal): Promise<boolean> {
   if (signal.aborted) {
     return false;
   }

@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteConversationArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from './sdk-runtime-aliases.js';
 import type {
   PimoteConfiguredPackage,
@@ -140,7 +140,7 @@ async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics:
   return [...new Set(paths)];
 }
 
-type Subscription = [event: 'shutdown', handler: PimoteShutdownHandler] | [event: 'session_archived', handler: PimoteSessionArchivedHandler];
+type Subscription = [event: 'shutdown', handler: PimoteShutdownHandler] | [event: 'conversation_archived', handler: PimoteConversationArchivedHandler];
 
 type Registration = {
   path: string;
@@ -157,11 +157,11 @@ function describeExtensionError(error: unknown): string {
   }
 }
 
-async function invokeArchiveHandler(extensionPath: string, handler: PimoteSessionArchivedHandler, transcriptPath: string): Promise<void> {
+async function invokeArchiveHandler(extensionPath: string, handler: PimoteConversationArchivedHandler, transcriptPath: string): Promise<void> {
   try {
     await handler(transcriptPath);
   } catch (error) {
-    console.warn(`[pimote-extensions] ${extensionPath}: session archive handler failed: ${describeExtensionError(error)}`);
+    console.warn(`[pimote-extensions] ${extensionPath}: conversation archive handler failed: ${describeExtensionError(error)}`);
   }
 }
 
@@ -177,7 +177,7 @@ class Runtime {
   context(
     path: string,
     registeredHarnesses: ReadonlyMap<string, ExternalHarness>,
-    additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => [],
+    additionalExtensionPaths: PimoteExtensionContext['conversations']['additionalExtensionPaths'] = async () => [],
   ): PimoteExtensionContext {
     return {
       workspaces: {
@@ -221,7 +221,7 @@ class Runtime {
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
-      sessions: {
+      conversations: {
         registerHarness: (harness) => {
           if (!this.active) {
             return;
@@ -252,9 +252,9 @@ class Runtime {
           return () => {};
         }
         const [event, handler] = subscription;
-        if (event === 'session_archived') {
+        if (event === 'conversation_archived') {
           if (typeof handler !== 'function') {
-            throw new Error('Invalid session archive handler');
+            throw new Error('Invalid conversation archive handler');
           }
         } else if (event !== 'shutdown' || typeof handler !== 'function') {
           throw new Error('Invalid shutdown handler');
@@ -293,18 +293,18 @@ class Runtime {
     this.active = false;
   }
 
-  notifySessionArchived(transcriptPath: string): void {
+  notifyConversationArchived(transcriptPath: string): void {
     if (!this.active) {
       return;
     }
-    const subscribers = this.handlers.filter(({ subscription }) => subscription[0] === 'session_archived');
+    const subscribers = this.handlers.filter(({ subscription }) => subscription[0] === 'conversation_archived');
     if (subscribers.length === 0) {
       return;
     }
     setImmediate(() => {
       for (const registration of subscribers) {
         const [event, handler] = registration.subscription;
-        if (this.active && registration.active && event === 'session_archived') {
+        if (this.active && registration.active && event === 'conversation_archived') {
           void invokeArchiveHandler(registration.path, handler, transcriptPath);
         }
       }
@@ -378,8 +378,8 @@ class ExtensionHost implements PimoteExtensionHost {
     return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], harnesses: [], diagnostics: [] };
   }
 
-  notifySessionArchived(transcriptPath: string): void {
-    this.runtime?.notifySessionArchived(transcriptPath);
+  notifyConversationArchived(transcriptPath: string): void {
+    this.runtime?.notifyConversationArchived(transcriptPath);
   }
 
   shutdown(): Promise<void> {

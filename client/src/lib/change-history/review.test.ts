@@ -4,7 +4,7 @@ import { ChangeHistoryReview } from './review.svelte.js';
 import { availableComparison, counts, history, transport } from './fixtures.test-support.js';
 import { reviewHref, repoIdsFromSearchParams } from './route.js';
 
-const target = { sessionId: 'session', historyId: 'root' };
+const target = { conversationId: 'conversation', historyId: 'root' };
 
 describe('observer-local change review', () => {
   it('starts with every checkout and the baseline-to-raw-latest comparison', async () => {
@@ -209,11 +209,11 @@ describe('observer-local change review', () => {
     const wire = transport((command) => (command.type === 'get_change_history' && command.historyId === 'root' ? slow.promise : undefined));
     const review = new ChangeHistoryReview(wire.port, target);
     const loading = review.setConnectionState(true);
-    await review.setTarget({ sessionId: 'other-session', historyId: 'outside' });
+    await review.setTarget({ conversationId: 'other-conversation', historyId: 'outside' });
     slow.resolve({ id: 'old', success: true, data: { history: history('root') } });
     await loading;
 
-    expect(review.state.sessionId).toBe('other-session');
+    expect(review.state.conversationId).toBe('other-conversation');
     expect(review.state.history?.id).toBe('outside');
     expect(review.state.comparison?.from).toBe(10);
     review.dispose();
@@ -225,7 +225,7 @@ describe('observer-local change review', () => {
     const review = new ChangeHistoryReview(wire.port, target);
     await review.setConnectionState(true);
     const pending = review.selectFile('a', 'file-a');
-    await review.setTarget({ sessionId: 'session', historyId: 'outside' });
+    await review.setTarget({ conversationId: 'conversation', historyId: 'outside' });
     await review.selectFile('a', 'file-a');
     slow.resolve({ id: 'old', success: true, data: { patch: { kind: 'text', patch: 'wrong history' } } });
     await pending;
@@ -302,9 +302,9 @@ describe('observer-local change review', () => {
     });
     const review = new ChangeHistoryReview(wire.port, target);
     await review.setConnectionState(true);
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'outside' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'outside' });
     expect(review.state.history?.points[0]?.timestamp).toBe('1');
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
     await vi.waitFor(() => expect(review.state.history?.points[0]?.timestamp).toBe('2'));
     await review.setConnectionState(false);
     await review.setConnectionState(true);
@@ -318,7 +318,7 @@ describe('observer-local change review', () => {
     const wire = transport((command) => (command.type === 'get_change_history' ? reads[next++].promise : undefined));
     const review = new ChangeHistoryReview(wire.port, target);
     const initial = review.setConnectionState(true);
-    const notify = () => wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    const notify = () => wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
     notify();
     notify();
     expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(1);
@@ -378,7 +378,7 @@ describe('observer-local change review', () => {
     });
     const review = new ChangeHistoryReview(wire.port, target);
     await review.setConnectionState(true);
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
     await vi.waitFor(() => expect(wire.commands.some((command) => command.type === 'compare_change_history' && command.to === 19)).toBe(true));
     expect(review.state.loading).toBe(false);
     expect(review.state.comparing).toBe(false);
@@ -396,8 +396,8 @@ describe('observer-local change review', () => {
     const review = new ChangeHistoryReview(wire.port, target);
     const initial = review.setConnectionState(true);
     await vi.waitFor(() => expect(review.state.comparing).toBe(true));
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
     expect(wire.commands.filter((command) => command.type === 'get_change_history')).toHaveLength(1);
     pending.resolve(availableComparison({ type: 'compare_change_history', ...target, from: 10, to: 18, repoIds: ['a', 'b'] }));
     await initial;
@@ -501,15 +501,15 @@ describe('observer-local change review', () => {
 
 describe('change history links', () => {
   it('preserves encoded root, history and initial repository IDs', () => {
-    const href = reviewHref('session /?', 'history /?', ['a/a', 'b ?']);
+    const href = reviewHref('conversation /?', 'history /?', ['a/a', 'b ?']);
     const url = new URL(href, 'https://example.test');
-    expect(url.pathname).toBe('/change-history/session%20%2F%3F/history%20%2F%3F');
+    expect(url.pathname).toBe('/change-history/conversation%20%2F%3F/history%20%2F%3F');
     expect(repoIdsFromSearchParams(url.searchParams)).toEqual(['a/a', 'b ?']);
   });
 
   it('distinguishes the default all-repository filter from an empty initial filter', () => {
-    const all = new URL(reviewHref('session', 'history'), 'https://example.test');
-    const empty = new URL(reviewHref('session', 'history', []), 'https://example.test');
+    const all = new URL(reviewHref('conversation', 'history'), 'https://example.test');
+    const empty = new URL(reviewHref('conversation', 'history', []), 'https://example.test');
     expect(repoIdsFromSearchParams(all.searchParams)).toBeUndefined();
     expect(repoIdsFromSearchParams(empty.searchParams)).toEqual([]);
   });

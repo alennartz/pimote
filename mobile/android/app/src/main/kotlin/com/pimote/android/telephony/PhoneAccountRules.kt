@@ -34,11 +34,11 @@ object PhoneAccountRules {
         return "project:$enc"
     }
 
-    /** Encode a sessionId into the `session:<id>` dial handle. */
-    fun sessionHandleId(sessionId: String): String = "session:$sessionId"
+    /** Encode a conversationId into the `conversation:<id>` dial handle. */
+    fun conversationHandleId(conversationId: String): String = "conversation:$conversationId"
 
     /**
-     * Decode a Pimote dial URI of the form [INTERPRETER_URI], `pimote:session:<id>` or
+     * Decode a Pimote dial URI of the form [INTERPRETER_URI], `pimote:conversation:<id>` or
      * `pimote:project:<base64url(workspacePath)>`. Returns null on
      * unparseable input.
      */
@@ -49,9 +49,9 @@ object PhoneAccountRules {
         if (parsed.scheme != PIMOTE_URI_SCHEME) return null
         val ssp = parsed.schemeSpecificPart ?: return null
         return when {
-            ssp.startsWith("session:") -> {
-                val id = ssp.removePrefix("session:")
-                if (id.isBlank()) null else ParsedDial.Session(id)
+            ssp.startsWith("conversation:") -> {
+                val id = ssp.removePrefix("conversation:")
+                if (id.isBlank()) null else ParsedDial.Conversation(id)
             }
             ssp.startsWith("project:") -> {
                 val enc = ssp.removePrefix("project:")
@@ -68,7 +68,7 @@ object PhoneAccountRules {
 
     sealed interface ParsedDial {
         data object VoiceInterpreter : ParsedDial
-        data class Session(val sessionId: String) : ParsedDial
+        data class Conversation(val conversationId: String) : ParsedDial
         data class Workspace(val workspacePath: String) : ParsedDial
     }
 

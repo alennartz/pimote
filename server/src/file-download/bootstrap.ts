@@ -1,19 +1,19 @@
 import type { ExtensionFactory } from '@earendil-works/pi-coding-agent';
-import { FileSessionJsonStore, gcSessionJsonStore } from '../session-json-store.js';
-import type { SessionJsonStore } from '../session-json-store.js';
+import { FileConversationJsonStore, gcConversationJsonStore } from '../conversation-json-store.js';
+import type { ConversationJsonStore } from '../conversation-json-store.js';
 import { createFileDownloadExtension } from './index.js';
 import { createDownloadManager } from './manager.js';
 import type { CreateDownloadManagerOptions, DownloadManager, DownloadStoreDocument, DownloadStoreEntry } from './manager.js';
 
-/** Process-lifetime resources shared by the HTTP route and every pi session. */
+/** Process-lifetime resources shared by the HTTP route and every pi conversation. */
 export interface FileDownloadBootstrap {
   manager: DownloadManager;
   extensionFactory: ExtensionFactory;
 }
 
 export interface FileDownloadBootstrapDependencies {
-  createStore(storeDir: string): SessionJsonStore<DownloadStoreDocument>;
-  gc(args: { storeDir: string; validSessionIds: Set<string> }): Promise<void>;
+  createStore(storeDir: string): ConversationJsonStore<DownloadStoreDocument>;
+  gc(args: { storeDir: string; validConversationIds: Set<string> }): Promise<void>;
   createManager(options: CreateDownloadManagerOptions): DownloadManager;
   createExtension(options: { manager: DownloadManager }): ExtensionFactory;
 }
@@ -54,25 +54,25 @@ function isDownloadStoreDocument(value: unknown): value is DownloadStoreDocument
 }
 
 const defaultDependencies: FileDownloadBootstrapDependencies = {
-  createStore: (storeDir) => new FileSessionJsonStore<DownloadStoreDocument>(storeDir, isDownloadStoreDocument),
-  gc: gcSessionJsonStore,
+  createStore: (storeDir) => new FileConversationJsonStore<DownloadStoreDocument>(storeDir, isDownloadStoreDocument),
+  gc: gcConversationJsonStore,
   createManager: createDownloadManager,
   createExtension: createFileDownloadExtension,
 };
 
 /**
  * Build the single download manager and extension factory for one server
- * process. A null allow-list means session enumeration failed, so GC is
+ * process. A null allow-list means conversation enumeration failed, so GC is
  * deliberately skipped rather than treating every persisted registration as
  * an orphan.
  */
 export async function bootstrapFileDownloads(
-  args: { storeDir: string; validSessionIds: Set<string> | null },
+  args: { storeDir: string; validConversationIds: Set<string> | null },
   dependencies: FileDownloadBootstrapDependencies = defaultDependencies,
 ): Promise<FileDownloadBootstrap> {
   const store = dependencies.createStore(args.storeDir);
-  if (args.validSessionIds) {
-    await dependencies.gc({ storeDir: args.storeDir, validSessionIds: args.validSessionIds });
+  if (args.validConversationIds) {
+    await dependencies.gc({ storeDir: args.storeDir, validConversationIds: args.validConversationIds });
   }
   const manager = dependencies.createManager({ store });
   return { manager, extensionFactory: dependencies.createExtension({ manager }) };

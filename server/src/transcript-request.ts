@@ -37,8 +37,8 @@ function validQuery(query: TranscriptQuery): boolean {
   }
 }
 
-export function validateTranscriptRequest(command: Extract<PimoteCommand, { type: 'open_session' | 'get_transcript_window' | 'get_entry_content' }>): void {
-  if (command.type === 'open_session') {
+export function validateTranscriptRequest(command: Extract<PimoteCommand, { type: 'open_conversation' | 'get_transcript_window' | 'get_entry_content' }>): void {
+  if (command.type === 'open_conversation') {
     const attachment = command.transcript;
     if (attachment === undefined) {
       return;
@@ -46,7 +46,7 @@ export function validateTranscriptRequest(command: Extract<PimoteCommand, { type
     if (attachment && typeof attachment === 'object' && !Array.isArray(attachment) && (attachment.initial === undefined || validQuery(attachment.initial))) {
       return;
     }
-  } else if (validId(command.sessionId)) {
+  } else if (validId(command.conversationId)) {
     if (command.type === 'get_transcript_window' && validQuery(command.query)) {
       return;
     }

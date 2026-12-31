@@ -2,15 +2,15 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import * as Popover from '#lib/components/ui/popover/index.js';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { formatTokenCount, getContextTone } from '#lib/conversation-summary.js';
   import { conversationUsage } from '#lib/usage-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
 
   let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
 
   const { showContext, showUsage, context, percent, totalCostUsd, breakdown, tokenBreakdown, tokenTotal } = $derived(
-    conversationUsage(sessionRegistry.viewedConversation, sessionRegistry.viewedSubagentNode),
+    conversationUsage(conversationRegistry.viewedConversation, conversationRegistry.viewedSubagentNode),
   );
   const usageLabel = $derived(totalCostUsd !== undefined ? formatCostUsd(totalCostUsd) : tokenTotal !== undefined ? `${formatTokenCount(tokenTotal)} tok` : null);
   const summary = $derived([percent == null ? null : `${Math.round(percent)}%`, usageLabel].filter(Boolean).join(' · '));

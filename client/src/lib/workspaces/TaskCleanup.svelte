@@ -32,8 +32,8 @@
     const byId = new Map(result.tasks?.map((task) => [task.id, task]));
     return selection.map((id) => {
       const task = byId.get(id);
-      const open = task?.sessions.filter((session) => session.openUsers?.length) ?? [];
-      const names = open.map((session) => `${session.name || session.id} (${openUsersLabel(session.openUsers)})`);
+      const open = task?.conversations.filter((conversation) => conversation.openUsers?.length) ?? [];
+      const names = open.map((conversation) => `${conversation.name || conversation.id} (${openUsersLabel(conversation.openUsers)})`);
       const blocked = task?.primary === path && task.state === 'ready' ? '' : 'No longer ready for cleanup.';
       return { id, task, name: task?.name ?? id, reason: blocked, names };
     });

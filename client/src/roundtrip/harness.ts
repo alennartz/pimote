@@ -22,14 +22,14 @@ import type {
 import { EventBuffer } from '../../../server/src/event-buffer.js';
 import { extractMessageEntryIds } from '../../../server/src/message-mapper.js';
 import { PRESENTATION_UPDATE_INTERVAL_MS } from '../../../server/src/presentation-annotator.js';
-import { SessionEventGate, sendFullResync } from '../../../server/src/session-resync.js';
-import { createSessionSurface } from '../../../server/src/session-surface.js';
-import type { SessionSurface } from '../../../server/src/session-surface.js';
-import { makeSessionMeta } from '../../../server/src/session-usage.js';
+import { ConversationEventGate, sendFullResync } from '../../../server/src/conversation-resync.js';
+import { createConversationSurface } from '../../../server/src/conversation-surface.js';
+import type { ConversationSurface } from '../../../server/src/conversation-surface.js';
+import { makeConversationMeta } from '../../../server/src/conversation-usage.js';
 import { createSubagentHost } from '../../../server/src/subagent-host.js';
 import type { SubagentHost, SubagentViewChange, SubagentViewObserver } from '../../../server/src/subagent-host.js';
 import { connection } from '../lib/stores/connection.svelte.js';
-import { SessionRegistry } from '../lib/stores/session-registry.svelte.js';
+import { ConversationRegistry } from '../lib/stores/conversation-registry.svelte.js';
 import { createFixture, createFixtureProvider } from './fixture.js';
 import type { Fixture } from './fixture.js';
 
@@ -155,7 +155,7 @@ function responseOverWire(response: PimoteResponse): PimoteResponse {
 }
 
 /** Deliver one server event to a client registry. Chunked snapshots are out of scope. */
-export function deliver(registry: SessionRegistry, event: PimoteEvent): boolean {
+export function deliver(registry: ConversationRegistry, event: PimoteEvent): boolean {
   const received = eventOverWire(event);
   if (received.type.startsWith('full_resync_') || (received.type === 'subagent_view_event' && received.event.type.startsWith('full_resync_'))) {
     throw new Error(`the harness does not reassemble chunked snapshots (${received.type})`);
@@ -231,26 +231,26 @@ export function toolCallCard(view: TranscriptView, toolCallId: string): ToolCall
   return cards(view).toolCalls[toolCallId];
 }
 
-function registryFor(sessionId: string): SessionRegistry {
-  const registry = new SessionRegistry();
-  registry.addSession(sessionId, WORKSPACE_PATH, WORKSPACE_NAME);
+function registryFor(conversationId: string): ConversationRegistry {
+  const registry = new ConversationRegistry();
+  registry.addConversation(conversationId, WORKSPACE_PATH, WORKSPACE_NAME);
   return registry;
 }
 
-/** A root session behind a real surface, observed by real client registries. */
+/** A root conversation behind a real surface, observed by real client registries. */
 export interface RoundTrip {
   readonly fixture: Fixture;
   readonly root: FixtureSession;
-  readonly sessionId: string;
-  readonly surface: SessionSurface;
-  /** The client connected since the session started. */
-  readonly live: SessionRegistry;
+  readonly conversationId: string;
+  readonly surface: ConversationSurface;
+  /** The client connected since the conversation started. */
+  readonly live: ConversationRegistry;
   /** Root transcript of `registry`. */
-  view(registry: SessionRegistry): TranscriptView;
+  view(registry: ConversationRegistry): TranscriptView;
   /** A client that joins now through the production sync path and stays connected. */
-  connect(): SessionRegistry;
+  connect(): ConversationRegistry;
   /** A client built only from a fresh snapshot. It receives nothing after. */
-  freshRegistry(): SessionRegistry;
+  freshRegistry(): ConversationRegistry;
   /** Start a prompt through the surface. Resolves once pi accepts it. */
   prompt(message: string): Promise<void>;
   /** Run the clock until the session is idle and every presentation update fired. */
@@ -265,7 +265,7 @@ export interface RoundTrip {
 
 interface RoundTripOptions extends FixtureSessionOptions {
   connectedUsers?: () => ReadonlyArray<string>;
-  sendToClient?: Parameters<typeof createSessionSurface>[0]['sendToClient'];
+  sendToClient?: Parameters<typeof createConversationSurface>[0]['sendToClient'];
   fakeDate?: boolean;
 }
 
@@ -273,7 +273,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
   const fixture = createFixture();
   const root = await createFixtureSession(fixture, options);
   const { session } = root;
-  const sessionId = session.sessionId;
+  const conversationId = session.sessionId;
   // Mirror the root slot's shared buffer: its agent_end entry ids come from the native branch.
   const visibility = (customType: string): boolean => Boolean(session.extensionRunner.getEntryRenderer(customType));
   const eventBuffer = new EventBuffer(
@@ -281,11 +281,11 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
     visibility,
     0,
     () => extractMessageEntryIds(session.sessionManager.getBranch(), visibility),
-    () => makeSessionMeta(session, null),
+    () => makeConversationMeta(session, null),
   );
-  const gates = new Map<SessionRegistry, SessionEventGate>();
-  const surface = createSessionSurface({
-    sessionId,
+  const gates = new Map<ConversationRegistry, ConversationEventGate>();
+  const surface = createConversationSurface({
+    conversationId,
     session,
     kind: 'root',
     eventBuffer,
@@ -298,7 +298,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
 
   function publishSnapshot(reason?: FullResyncEvent['reason']): void {
     const snapshot = surface.refreshSnapshot();
-    const event: FullResyncEvent = { ...snapshot, type: 'full_resync', sessionId };
+    const event: FullResyncEvent = { ...snapshot, type: 'full_resync', conversationId };
     if (reason !== undefined) {
       event.reason = reason;
     }
@@ -313,9 +313,9 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
   });
 
   let clients = 0;
-  const join = (stayConnected: boolean): SessionRegistry => {
-    const registry = registryFor(sessionId);
-    const gate = new SessionEventGate((event) => deliver(registry, event));
+  const join = (stayConnected: boolean): ConversationRegistry => {
+    const registry = registryFor(conversationId);
+    const gate = new ConversationEventGate((event) => deliver(registry, event));
     if (stayConnected) {
       gates.set(registry, gate);
     }
@@ -325,7 +325,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
 
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command: PimoteCommand): Promise<PimoteResponse> => {
     const id = command.id ?? 'harness';
-    if ((command.type === 'get_messages' || command.type === 'get_state') && command.sessionId === sessionId) {
+    if ((command.type === 'get_messages' || command.type === 'get_state') && command.conversationId === conversationId) {
       const data = await surface.dispatch({ type: command.type });
       return responseOverWire({ id, success: true, data });
     }
@@ -336,10 +336,10 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
 
   const live = join(true);
 
-  const view = (registry: SessionRegistry): TranscriptView => {
-    const state = registry.sessions[sessionId];
+  const view = (registry: ConversationRegistry): TranscriptView => {
+    const state = registry.conversations[conversationId];
     if (!state) {
-      throw new Error('the registry has no root session');
+      throw new Error('the registry has no root conversation');
     }
     return state;
   };
@@ -352,7 +352,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
   return {
     fixture,
     root,
-    sessionId,
+    conversationId,
     surface,
     live,
     view,
@@ -388,7 +388,7 @@ export async function createRoundTrip(options: RoundTripOptions = {}): Promise<R
  * built from a fresh snapshot. At a settled point the snapshot must not
  * flush anything the live client lacked.
  */
-export function expectConverged(trip: RoundTrip, options: { registries?: ReadonlyArray<SessionRegistry>; settled?: boolean } = {}): void {
+export function expectConverged(trip: RoundTrip, options: { registries?: ReadonlyArray<ConversationRegistry>; settled?: boolean } = {}): void {
   const registries = options.registries ?? [trip.live];
   const before = registries.map((registry) => cardsJson(trip.view(registry)));
   const fresh = trip.freshRegistry();
@@ -403,7 +403,7 @@ export function expectConverged(trip: RoundTrip, options: { registries?: Readonl
 }
 
 /** The child-view form of the invariant: a client that opens the view now sees the same cards. */
-export async function expectChildConverged(trip: RoundTrip, views: ChildViews, registries: ReadonlyArray<SessionRegistry>): Promise<void> {
+export async function expectChildConverged(trip: RoundTrip, views: ChildViews, registries: ReadonlyArray<ConversationRegistry>): Promise<void> {
   const before = registries.map((registry) => cardsJson(views.view(registry)));
   const fresh = trip.freshRegistry();
   await views.open(fresh);
@@ -433,17 +433,17 @@ export interface ChildViews {
   readonly host: SubagentHost;
   readonly path: AgentPath;
   /** Open the child view in `registry`, with a new connection. */
-  open(registry: SessionRegistry, after?: number, viewGeneration?: string): Promise<SubagentOpenViewResponseData>;
+  open(registry: ConversationRegistry, after?: number, viewGeneration?: string): Promise<SubagentOpenViewResponseData>;
   /** Disconnect one observer without closing the view in its registry. */
-  disconnect(registry: SessionRegistry): Promise<void>;
+  disconnect(registry: ConversationRegistry): Promise<void>;
   /** Child transcript of `registry`. */
-  view(registry: SessionRegistry): TranscriptView;
+  view(registry: ConversationRegistry): TranscriptView;
   dispose(): Promise<void>;
 }
 
 /** Translate one host view change into client frames the way the WebSocket handler does. */
 function sendViewChange(
-  rootSessionId: string,
+  rootConversationId: string,
   change: SubagentViewChange,
   path: AgentPath,
   incarnation: string,
@@ -452,29 +452,38 @@ function sendViewChange(
   send: (event: PimoteEvent) => boolean,
 ): boolean {
   if (change.type === 'snapshot') {
-    return sendFullResync({ ...change.snapshot, type: 'full_resync', sessionId: change.snapshot.state.sessionId }, (event) =>
-      sendViewChange(rootSessionId, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration, send),
+    return sendFullResync({ ...change.snapshot, type: 'full_resync', conversationId: change.snapshot.state.conversationId }, (event) =>
+      sendViewChange(rootConversationId, { type: 'event', event }, path, incarnation, viewCursor, viewGeneration, send),
     );
   }
   if (change.type === 'closed') {
-    return send({ type: 'subagent_view_closed', sessionId: rootSessionId, path, incarnation, reason: change.reason });
+    return send({ type: 'subagent_view_closed', conversationId: rootConversationId, path, incarnation, reason: change.reason });
   }
   if (change.type === 'generation') {
-    return send({ type: 'subagent_view_generation', sessionId: rootSessionId, childSessionId: change.childSessionId, path, incarnation, viewGeneration });
+    return send({ type: 'subagent_view_generation', conversationId: rootConversationId, childConversationId: change.childConversationId, path, incarnation, viewGeneration });
   }
   const event = change.event;
   if (event.type === 'full_resync') {
     const { cursor: _cursor, ...state } = event;
-    return send({ ...state, type: 'subagent_view_snapshot', sessionId: rootSessionId, childSessionId: event.state.sessionId, path, incarnation, viewCursor, viewGeneration });
+    return send({
+      ...state,
+      type: 'subagent_view_snapshot',
+      conversationId: rootConversationId,
+      childConversationId: event.state.conversationId,
+      path,
+      incarnation,
+      viewCursor,
+      viewGeneration,
+    });
   }
-  return send({ type: 'subagent_view_event', sessionId: rootSessionId, childSessionId: event.sessionId, path, incarnation, viewCursor, viewGeneration, event });
+  return send({ type: 'subagent_view_event', conversationId: rootConversationId, childConversationId: event.conversationId, path, incarnation, viewCursor, viewGeneration, event });
 }
 
 export async function createChildViews(trip: RoundTrip, child: AgentSession, path: AgentPath): Promise<ChildViews> {
   const host = createSubagentHost({ provider: createFixtureProvider(trip.fixture.presenters, path, child), emitParentEvent: () => undefined });
   await drive(host.start(), 'the subagent host to start');
   let observers = 0;
-  const connections = new Map<SessionRegistry, SubagentViewObserver>();
+  const connections = new Map<ConversationRegistry, SubagentViewObserver>();
   return {
     host,
     path,
@@ -482,7 +491,7 @@ export async function createChildViews(trip: RoundTrip, child: AgentSession, pat
       const observer: SubagentViewObserver = {
         clientId: `view-${++observers}`,
         deliver: (change, changePath, incarnation, viewCursor, viewGeneration) =>
-          sendViewChange(trip.sessionId, change, changePath, incarnation, viewCursor, viewGeneration, (event) => deliver(registry, event)),
+          sendViewChange(trip.conversationId, change, changePath, incarnation, viewCursor, viewGeneration, (event) => deliver(registry, event)),
       };
       connections.set(registry, observer);
       return drive(host.openView(observer, path, after, undefined, viewGeneration), 'the child view to open');
@@ -495,7 +504,7 @@ export async function createChildViews(trip: RoundTrip, child: AgentSession, pat
       }
     },
     view: (registry) => {
-      const attachment = registry.getSubagentAttachment(trip.sessionId, path);
+      const attachment = registry.getSubagentAttachment(trip.conversationId, path);
       if (!attachment) {
         throw new Error('the registry has no child view');
       }

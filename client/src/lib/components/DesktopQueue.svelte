@@ -38,7 +38,7 @@
     observer.observe(host);
     if (anchor) {
       observer.observe(anchor);
-      const footer = anchor.closest('.session-composer');
+      const footer = anchor.closest('.conversation-composer');
       if (footer) observer.observe(footer);
     }
     measure();
@@ -52,7 +52,7 @@
   $effect(positionQueue);
 
   function composer() {
-    return document.querySelector<HTMLTextAreaElement>('#session-composer');
+    return document.querySelector<HTMLTextAreaElement>('#conversation-composer');
   }
 
   async function minimize() {

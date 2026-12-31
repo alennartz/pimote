@@ -30,7 +30,7 @@ const tasks = [
   { id: 'search', owner: 'pi', name: 'Faster file search', age: '2h', ready: true },
   { id: 'export', owner: 'pi', name: 'Export transcripts', age: '4d', archived: true },
 ];
-const sessions = [
+const conversations = [
   ['review', 'Review retry policy', 'sync', 'Waiting', '18m', 'Should a failed webhook retry immediately, or wait for the next delivery window?'],
   ['drafts', 'Resolve draft conflicts', 'draft', 'Waiting', '7m', 'If both devices edited the draft, should we keep both copies?'],
   ['files', 'Profile the index', 'search', 'Done', '2h', 'The index now updates incrementally. The changes have landed.'],
@@ -47,14 +47,14 @@ const sessions = [
 ].map(([id, name, where, state, age, message]) => ({ id, name, where, state, age, message }));
 const getTask = (id) => tasks.find((t) => t.id === id);
 const getPrimary = (id) => primaries.find((p) => p.id === id);
-const getSession = (id) => sessions.find((s) => s.id === id);
+const getConversation = (id) => conversations.find((s) => s.id === id);
 const locationName = (id) => getTask(id)?.name ?? getPrimary(id)?.name ?? 'Manager';
 const capable = (p) => ['repo', 'hub'].includes(p.kind) && !p.archived;
 const ownerPath = (p) => `~/repos/${['persona', 'team'].includes(p.kind) ? 'people/' : ''}${p.name.toLowerCase()}`;
-const historyFor = (id) => sessions.filter((s) => s.where === id);
+const historyFor = (id) => conversations.filter((s) => s.where === id);
 const forOwner = (id) => tasks.filter((t) => t.owner === id && !t.archived);
 const phases = ['Waiting', 'Done', 'Working', 'Parked', 'Drafts'];
-const group = (state) => sessions.filter((s) => s.state === state);
+const group = (state) => conversations.filter((s) => s.state === state);
 const next = () => group('Waiting').find((s) => s.id !== current) ?? group('Done').find((s) => s.id !== current);
 let tab = 'Active',
   owner = '',
@@ -108,17 +108,17 @@ function queue(groups = phases) {
         const hint = phase === 'Waiting' && rows.length > 1 ? '<small>Oldest first</small>' : '';
         return `<section class="phase ${phase}"><div class="line">${icon(phase)}<b>${phase}</b>${count(rows.length)}${hint}</div>${rows.map((s) => queueRow(s, railView)).join('')}</section>`;
       })
-      .join('') || '<p>No open sessions</p>'
+      .join('') || '<p>No open conversations</p>'
   );
 }
 function rail() {
-  return `<aside aria-label="Sessions"><div class="brand">${btn('home', '<img src="/pwa/icon-192.png" width="32" height="32" alt="">Pimote', 'homeBrand', 'Pimote Home')}${glyph('newSession', 'plus', 'New…')}</div><div class="railbody">${queue()}</div></aside>`;
+  return `<aside aria-label="Conversations"><div class="brand">${btn('home', '<img src="/pwa/icon-192.png" width="32" height="32" alt="">Pimote', 'homeBrand', 'Pimote Home')}${glyph('newConversation', 'plus', 'New…')}</div><div class="railbody">${queue()}</div></aside>`;
 }
 function dock() {
   const waiting = group('Waiting').filter((s) => s.id !== current);
   const n = waiting[0];
   const peek = n ? `<small>Next · ${n.age} · ${waiting.length} waiting</small><strong>${n.name}</strong>` : '<strong>Queue</strong>';
-  return `<footer aria-label="Sessions">${btn('working', icon('Working') + group('Working').length, 'Working', 'Working')}${btn('queue', peek, 'peek', 'Open rotation')}${btn('done', icon('Done') + group('Done').length, 'Done', 'Done')}${current ? glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock session' : 'Lock session') : ''}</footer>`;
+  return `<footer aria-label="Conversations">${btn('working', icon('Working') + group('Working').length, 'Working', 'Working')}${btn('queue', peek, 'peek', 'Open rotation')}${btn('done', icon('Done') + group('Done').length, 'Done', 'Done')}${current ? glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock conversation' : 'Lock conversation') : ''}</footer>`;
 }
 let homeQuery = '';
 let filterExpanded = '';
@@ -137,14 +137,14 @@ function section(title, entries) {
 function filterHome() {
   const term = escapeText(homeQuery.trim()).toLowerCase();
   const matches = (...values) => values.some((v) => v?.toLowerCase().includes(term));
-  const matchingSessions = (id) => historyFor(id).filter((s) => (archives || !s.archived || getTask(id)?.archived) && matches(s.name, s.message));
+  const matchingConversations = (id) => historyFor(id).filter((s) => (archives || !s.archived || getTask(id)?.archived) && matches(s.name, s.message));
   function groups(rows, renderRow, matchesRow) {
     return rows.flatMap((row) => {
-      const conversations = matchingSessions(row.id);
-      if (!conversations.length && !matchesRow(row)) {
+      const matchesHere = matchingConversations(row.id);
+      if (!matchesHere.length && !matchesRow(row)) {
         return [];
       }
-      const history = conversations.length && filterExpanded !== row.id ? sessionRows(row.id, conversations) : '';
+      const history = matchesHere.length && filterExpanded !== row.id ? conversationRows(row.id, matchesHere) : '';
       return [renderRow(row) + history];
     });
   }
@@ -158,7 +158,7 @@ function filterHome() {
     primaryRow,
     (p) => matches(p.name, ownerPath(p), p.kind, ...p.tags),
   );
-  const managers = matches('Manager') ? historyFor('manager').filter((s) => archives || !s.archived) : matchingSessions('manager');
+  const managers = matches('Manager') ? historyFor('manager').filter((s) => archives || !s.archived) : matchingConversations('manager');
   const appMatches = Array.from(
     apps.filter((a) => matches(a, a.replaceAll(' ', '-'))),
     (a) => btn('external', icon('grid') + a, 'appMatch outline'),
@@ -166,11 +166,11 @@ function filterHome() {
   const content =
     section('Tasks', taskMatches) +
     section('Primary workspaces', primaryMatches) +
-    (managers.length ? `<section><h2>Manager</h2>${sessionRows('manager', managers)}</section>` : '') +
+    (managers.length ? `<section><h2>Manager</h2>${conversationRows('manager', managers)}</section>` : '') +
     section('Apps', appMatches);
   return `<div class="content filtered">${
     content ||
-    `<div class="nothing"><p role="status">No matching tasks, workspaces, sessions or apps.</p>
+    `<div class="nothing"><p role="status">No matching tasks, workspaces, conversations or apps.</p>
   ${btn('askHome', icon('spark') + '<span>Ask Manager “' + escapeText(homeQuery.trim()) + '”</span><kbd class="desktop">↵</kbd>', 'invitation')}</div>`
   }</div>`;
 }
@@ -240,29 +240,29 @@ function activity(id) {
   }
   const users = [...new Set(open.flatMap(openUsers))].sort((a, b) => (a === 'You' ? -1 : b === 'You' ? 1 : a.localeCompare(b)));
   const people = users.length > 3 ? users.slice(0, 2).join(', ') + ' +' + (users.length - 2) : users.join(', ');
-  return `<span class="activity" title="${open.length} open session${open.length > 1 ? 's' : ''} in ${locationName(id)}: ${users.join(', ')}"><span>${icon('session')}${open.length} open</span><span class="desktop">${people}</span></span>`;
+  return `<span class="activity" title="${open.length} open conversation${open.length > 1 ? 's' : ''} in ${locationName(id)}: ${users.join(', ')}"><span>${icon('conversation')}${open.length} open</span><span class="desktop">${people}</span></span>`;
 }
-function sessionRows(id, rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived)) {
+function conversationRows(id, rows = historyFor(id).filter((s) => !s.archived || archives || getTask(id)?.archived)) {
   const history = rows
     .map((s) => {
       const names = openUsers(s);
       const status = s.archived ? 'Archived' : getTask(id)?.archived ? 'Read only' : names.length ? 'Open · ' + names.join(', ') : 'Closed';
-      const face = `${icon('session')}<span class="grow"><b>${s.name}</b><small>${status}${names.length && s.state !== 'Closed' ? ' · ' + s.state : ''} · ${s.age}</small></span>`;
+      const face = `${icon('conversation')}<span class="grow"><b>${s.name}</b><small>${status}${names.length && s.state !== 'Closed' ? ' · ' + s.state : ''} · ${s.age}</small></span>`;
       return `<div class="line">${btn('open:' + s.id, face, 'go')}${glyph('options:' + s.id, 'more', 'Options for ' + s.name)}</div>`;
     })
     .join('');
-  return `<div class="history">${history || '<small>No sessions yet</small>'}</div>`;
+  return `<div class="history">${history || '<small>No conversations yet</small>'}</div>`;
 }
 function listTitle(label, total, action, link, title) {
   return `<div class="listTitle"><h3>${label} ${count(total)}</h3>${action ? btn(action, icon('plus') + link, 'listLink', title) : ''}</div>`;
 }
-function sessionList(row) {
+function conversationList(row) {
   const primary = !row.owner && capable(row);
-  const title = primary ? 'New session in ' + row.name + ' · original files' : 'New session in ' + row.name;
+  const title = primary ? 'New conversation in ' + row.name + ' · original files' : 'New conversation in ' + row.name;
   const saved = historyFor(row.id).filter((s) => !s.archived);
   const archived = historyFor(row.id).length - saved.length;
   const extra = archived && (archives || getTask(row.id)?.archived) ? `<small>Also showing ${archived} archived</small>` : '';
-  return `<div class="related">${listTitle(primary ? 'Primary sessions' : 'Sessions', saved.length, row.archived ? null : 'start:' + row.id, 'New session', title)}${extra}${sessionRows(row.id)}</div>`;
+  return `<div class="related">${listTitle(primary ? 'Primary conversations' : 'Conversations', saved.length, row.archived ? null : 'start:' + row.id, 'New conversation', title)}${extra}${conversationRows(row.id)}</div>`;
 }
 function taskDetail(t) {
   const p = getPrimary(t.owner);
@@ -272,7 +272,7 @@ function taskDetail(t) {
     : checkoutsFor(p, t)
         .map((c) => `<span>${c.name} · ${c.ref ? 'Worktree · ' + c.ref : c.persona ? 'Shared persona' : 'Shared'}</span>`)
         .join('');
-  return `<div class="detail"><div class="checkoutLine">${base}${checkouts}</div>${sessionList(t)}</div>`;
+  return `<div class="detail"><div class="checkoutLine">${base}${checkouts}</div>${conversationList(t)}</div>`;
 }
 function taskRow(t) {
   const p = getPrimary(t.owner);
@@ -331,7 +331,7 @@ function primaryRow(p) {
     ${btn('expand:' + p.id, face, 'primaryrow')}
     ${glyph('favorite:' + p.id, 'star', p.fav ? 'Remove favorite' : 'Favorite', p.fav ? 'favorite' : '')}
     ${glyph('manage:' + p.id, 'more', 'Manage ' + p.name)}</div>
-    ${open ? `<div class="detail"><small class="path">${ownerPath(p)}</small><div class="relatedLists">${capable(p) ? primaryTasks(p, owned) : ''}${sessionList(p)}</div></div>` : ''}</div>`;
+    ${open ? `<div class="detail"><small class="path">${ownerPath(p)}</small><div class="relatedLists">${capable(p) ? primaryTasks(p, owned) : ''}${conversationList(p)}</div></div>` : ''}</div>`;
 }
 function directory() {
   const ps = primaries.filter((p) => archives || !p.archived).sort((a, b) => Number(Boolean(b.fav)) - Number(Boolean(a.fav)));
@@ -389,19 +389,19 @@ function home() {
 }
 function completionButton(s) {
   const last = getTask(s.where) && historyFor(s.where).every((row) => row.archived || row.id === s.id);
-  return last ? btn('decision:' + s.id, icon('delete') + 'Cleanup…', 'listLink') : btn('archiveSession:' + s.id, icon('archive') + 'Archive session…', 'listLink');
+  return last ? btn('decision:' + s.id, icon('delete') + 'Cleanup…', 'listLink') : btn('archiveConversation:' + s.id, icon('archive') + 'Archive conversation…', 'listLink');
 }
 function conversation() {
-  const s = getSession(current);
-  return `<div class="conversation"><div class="line">${glyph('home', 'back', 'Back to Home')}<div class="grow"><b>${s.name}</b><small>${locationName(s.where)} · ${s.state}</small></div></div>
+  const s = getConversation(current);
+  return `<div class="conversationView"><div class="line">${glyph('home', 'back', 'Back to Home')}<div class="grow"><b>${s.name}</b><small>${locationName(s.where)} · ${s.state}</small></div></div>
   <div class="messages">${s.message ? `<small>Assistant</small><p>${s.message}</p>` : ''}${s.reply ? `<small>You</small><p>${s.reply}</p>` : ''}${s.state === 'Done' ? completionButton(s) : ''}</div>
-  <div class="desktop sessionControls">${glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock session' : 'Lock session', locked ? 'on' : '')}${glyph('park:' + s.id, 'Parked', 'Park session')}</div>${dock()}
+  <div class="desktop conversationControls">${glyph('lock', locked ? 'lock' : 'unlock', locked ? 'Unlock conversation' : 'Lock conversation', locked ? 'on' : '')}${glyph('park:' + s.id, 'Parked', 'Park conversation')}</div>${dock()}
   <form data-form="reply" class="line"><input name="text" aria-label="Message" placeholder="Send a message" required><button aria-label="Send">${icon('send')}</button></form></div>`;
 }
 function render() {
-  $('#preview b').textContent = current ? 'Session preview' : 'Home prototype';
+  $('#preview b').textContent = current ? 'Conversation preview' : 'Home prototype';
   const prev = $('main');
-  if (prev && !prev.querySelector('.conversation')) {
+  if (prev && !prev.querySelector('.conversationView')) {
     scroll = prev.scrollTop;
   }
   $('#app').innerHTML = rail() + `<div class="body">${current ? '' : toolbar()}<main>${current ? conversation() : home()}</main>${current ? '' : dock()}</div>`;
@@ -478,8 +478,8 @@ function workspaceActions(row, returning) {
     actions.push(option('create:' + id, 'New task…', 'Start in an isolated checkout', 'task'));
   }
   actions.push(
-    option('start:' + id, 'New session', task ? 'Use this task’s checkout' : 'Use the original files', 'session'),
-    option('reveal:' + id, 'Show on Home', 'View sessions and details', 'list'),
+    option('start:' + id, 'New conversation', task ? 'Use this task’s checkout' : 'Use the original files', 'conversation'),
+    option('reveal:' + id, 'Show on Home', 'View conversations and details', 'list'),
   );
   if (!task) {
     actions.push(option('manage:' + id, 'Manage workspace…', '', 'gear'));
@@ -515,9 +515,9 @@ function results() {
         Array.from(ps.filter(capable), (p) => option('create:' + p.id, p.name, ownerPath(p), p.kind)),
       );
     } else {
-      add('Primary workspaces · New session', ps.map(workspaceHit));
+      add('Primary workspaces · New conversation', ps.map(workspaceHit));
       if (mode !== 'primary') {
-        add('Task workspaces · New session', ts.map(workspaceHit));
+        add('Task workspaces · New conversation', ts.map(workspaceHit));
       }
     }
   }
@@ -525,12 +525,12 @@ function results() {
     add(
       'Conversations',
       Array.from(
-        sessions.filter(
+        conversations.filter(
           (s) =>
             (archives || (!s.archived && !getTask(s.where)?.archived && !getPrimary(s.where)?.archived)) &&
             match(s.name, s.message, locationName(s.where), getTask(s.where) ? locationName(getTask(s.where).owner) : ''),
         ),
-        (s) => option('open:' + s.id, s.name, `${locationName(s.where)} · ${s.state}`, 'session'),
+        (s) => option('open:' + s.id, s.name, `${locationName(s.where)} · ${s.state}`, 'conversation'),
       ),
     );
   }
@@ -538,8 +538,8 @@ function results() {
   if (!mode && (!prefix || prefix === '>')) {
     const commands = [
       ['pick', 'New task…', 'task'],
-      ['primary', 'New session in primary…', 'repo'],
-      ['newSession', 'New session in existing workspace…', 'session'],
+      ['primary', 'New conversation in primary…', 'repo'],
+      ['newConversation', 'New conversation in existing workspace…', 'conversation'],
       ['workspace', 'Create workspace…', 'folder'],
       ['manager', 'Ask Manager', 'spark'],
       ['home', 'Go Home', 'home'],
@@ -547,10 +547,10 @@ function results() {
       ['settings', 'Settings', 'gear'],
     ];
     if (current && prefix === '>') {
-      const id = getSession(current).where;
+      const id = getConversation(current).where;
       const t = getTask(id);
       const p = getPrimary(t?.owner ?? id);
-      commands.unshift(['start:' + id, 'New session in ' + locationName(id), 'session']);
+      commands.unshift(['start:' + id, 'New conversation in ' + locationName(id), 'conversation']);
       if (p && capable(p)) {
         commands.unshift(['create:' + p.id, 'New task in ' + p.name, 'task']);
       }
@@ -616,13 +616,13 @@ function find(key, returning) {
     highlight = -1;
   }
   mode = key === 'find' ? '' : key;
-  const labels = { find: 'Find or start work', pick: 'New task', newSession: 'New session', primary: 'New session in primary' };
-  const hint = mode ? 'Choose a workspace…' : 'Search workspaces, sessions, or commands…';
+  const labels = { find: 'Find or start work', pick: 'New task', newConversation: 'New conversation', primary: 'New conversation in primary' };
+  const hint = mode ? 'Choose a workspace…' : 'Search workspaces, conversations, or commands…';
   sheet(
     labels[key],
     `<div class="paletteSearch">${icon('search')}<input id="query" aria-label="Search" autofocus placeholder="${hint}" value="${escapeText(search)}"></div>
     <div id="results"></div>
-    ${mode ? '' : `<div class="commandHints"><span class="desktop"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span><span># workspaces · @ sessions · &gt; commands</span>${btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}</div>`}`,
+    ${mode ? '' : `<div class="commandHints"><span class="desktop"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span><span># workspaces · @ conversations · &gt; commands</span>${btn('archives', archives ? 'Hide archived' : 'Include archived', 'text')}</div>`}`,
   );
   $('#query').setSelectionRange(search.length, search.length);
   results();
@@ -643,7 +643,7 @@ function taskForm(id, base) {
           locations.add(sibling.id);
         }
       }
-      return sessions.flatMap((s) => (locations.has(s.where) && openUsers(s).length ? [s.name] : []));
+      return conversations.flatMap((s) => (locations.has(s.where) && openUsers(s).length ? [s.name] : []));
     },
     create(rawName, basedOn, checkouts) {
       const task = { id: 't' + tasks.length, owner: id, name: escapeText(rawName), age: 'now', base: basedOn, checkouts };
@@ -657,7 +657,7 @@ function taskForm(id, base) {
     },
   });
 }
-function openSession(s) {
+function openConversation(s) {
   dismiss();
   if (s.state === 'Closed') {
     s.state = 'Waiting';
@@ -670,9 +670,9 @@ function openSession(s) {
   render();
 }
 function start(id, message = '') {
-  const s = { id: 's' + sessions.length, where: id, name: message || 'New session', age: 'now', message: '', reply: message, state: message ? 'Working' : 'Drafts' };
-  sessions.push(s);
-  openSession(s);
+  const s = { id: 's' + conversations.length, where: id, name: message || 'New conversation', age: 'now', message: '', reply: message, state: message ? 'Working' : 'Drafts' };
+  conversations.push(s);
+  openConversation(s);
 }
 function jump(id) {
   homeQuery = '';
@@ -712,7 +712,7 @@ function cleanup(ids) {
     : '';
   sheet(
     'Cleanup',
-    `<div class="cleanupBody"><p>${eligible.length ? `Archive ${rows.length === 1 ? 'this task' : 'eligible tasks'} in <b>${primary.name}</b> and remove ${rows.length === 1 ? 'its' : 'their'} dedicated worktrees?` : 'Cleanup is blocked by open sessions.'}</p>
+    `<div class="cleanupBody"><p>${eligible.length ? `Archive ${rows.length === 1 ? 'this task' : 'eligible tasks'} in <b>${primary.name}</b> and remove ${rows.length === 1 ? 'its' : 'their'} dedicated worktrees?` : 'Cleanup is blocked by open conversations.'}</p>
   <ul>${items}</ul>
   ${eligible.length ? '<p>Primary files, shared files and conversation history stay. Git-ignored files in removed worktrees will be deleted. Unsafe tasks are skipped.</p>' : '<p>No files have been removed.</p>'}
   <div class="confirmLine">${btn('back', eligible.length ? 'Cancel' : 'Close')}${confirm}</div></div>`,
@@ -720,7 +720,7 @@ function cleanup(ids) {
 }
 function actionList(key, id) {
   const p = getPrimary(id),
-    s = getSession(id);
+    s = getConversation(id);
   switch (key) {
     case 'filterMenu':
       return ['Filter tasks', option('filter:', 'All workspaces') + Array.from(primaries.filter(capable), (w) => option('filter:' + w.id, w.name, ownerPath(w), w.kind)).join('')];
@@ -739,26 +739,26 @@ function actionList(key, id) {
       return [
         s.name,
         option('external', 'Invite to chat', '', 'invite') +
-          (s.state === 'Parked' ? option('unpark:' + id, 'Unpark session', '', 'Parked') : option('park:' + id, 'Park session', '', 'Parked')) +
-          option('detach:' + id, 'Close session', '', 'close') +
-          option((whole ? 'decision:' : 'archiveSession:') + id, whole ? 'Archive entire task' : 'Archive session', '', 'archive') +
+          (s.state === 'Parked' ? option('unpark:' + id, 'Unpark conversation', '', 'Parked') : option('park:' + id, 'Park conversation', '', 'Parked')) +
+          option('detach:' + id, 'Close conversation', '', 'close') +
+          option((whole ? 'decision:' : 'archiveConversation:') + id, whole ? 'Archive entire task' : 'Archive conversation', '', 'archive') +
           '<hr>' +
-          option('external', 'Copy session ID', '', 'copy') +
-          option('external', 'Copy session file', '', 'copy') +
-          (task ? '' : option('external', 'Delete session', '', 'delete')),
+          option('external', 'Copy conversation ID', '', 'copy') +
+          option('external', 'Copy Pi session file', '', 'copy') +
+          (task ? '' : option('external', 'Delete conversation', '', 'delete')),
       ];
     }
     case 'options':
       return [
         s.name,
-        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open session') + option('detach:' + id, 'Close for me', 'Keep saved conversation', 'close') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…', '', 'invite') : ''}${option('rename:' + id, 'Rename…', '', 'rename')}${option('external', 'View session changes', '', 'branch')}${s.state === 'Done' && getTask(s.where) && historyFor(s.where).every((row) => row.archived || row === s) ? option('decision:' + id, 'Cleanup…', '', 'delete') : option('archiveSession:' + id, s.archived ? 'Unarchive session' : 'Archive session…', 'For everyone', 'archive')}${option('external', 'Delete permanently…', '', 'delete')}`,
+        `${s.state !== 'Closed' ? option('open:' + id, s.state === 'Parked' ? 'Return to queue' : 'Open conversation') + option('detach:' + id, 'Close for me', 'Keep saved conversation', 'close') + (s.state !== 'Parked' ? option('park:' + id, 'Park…', '', 'Parked') : '') + option('external', 'Invite…', '', 'invite') : ''}${option('rename:' + id, 'Rename…', '', 'rename')}${option('external', 'View conversation changes', '', 'branch')}${s.state === 'Done' && getTask(s.where) && historyFor(s.where).every((row) => row.archived || row === s) ? option('decision:' + id, 'Cleanup…', '', 'delete') : option('archiveConversation:' + id, s.archived ? 'Unarchive conversation' : 'Archive conversation…', 'For everyone', 'archive')}${option('external', 'Delete permanently…', '', 'delete')}`,
       ];
     case 'park':
-      return ['Park session', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…')];
+      return ['Park conversation', option('pause:' + id, 'Until I return it') + option('pause:' + id, 'For one hour') + option('external', 'Until selected tasks are archived…')];
     case 'directory':
       return [
         'Primary workspaces',
-        option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') + option('inactive', 'Archive inactive sessions…', '', 'archive'),
+        option('archives', archives ? 'Hide archived' : 'Show archived', '', 'archive') + option('inactive', 'Archive inactive conversations…', '', 'archive'),
       ];
     case 'taskMenu': {
       const task = getTask(id);
@@ -864,7 +864,7 @@ function act(action, returning = false, trigger) {
   const [key, id = ''] = action.split(':');
   const t = getTask(id),
     p = getPrimary(id),
-    s = getSession(id);
+    s = getConversation(id);
   const menu = actionList(key, id);
   if (menu && trigger && $('#frame').clientWidth >= 768) {
     return showMenu(trigger, ...menu);
@@ -886,7 +886,7 @@ function act(action, returning = false, trigger) {
   }
   switch (key) {
     case 'find':
-    case 'newSession':
+    case 'newConversation':
     case 'primary':
     case 'pick':
       return find(key, returning);
@@ -900,7 +900,7 @@ function act(action, returning = false, trigger) {
     case 'done':
       return sheet('Done', queue(['Done']));
     case 'queue':
-      return sheet('Your rotation', btn('newSession', icon('plus') + 'New…', 'option') + queue(['Waiting', 'Parked', 'Drafts']));
+      return sheet('Your rotation', btn('newConversation', icon('plus') + 'New…', 'option') + queue(['Waiting', 'Parked', 'Drafts']));
     case 'home':
       current = '';
       break;
@@ -911,7 +911,7 @@ function act(action, returning = false, trigger) {
           `<h3>${s.name}</h3><p>${s.message || 'No messages'}</p>${getTask(s.where)?.archived ? btn('restore:' + s.where, 'Restore task…', 'outline') : btn('unarchive:' + id, 'Unarchive & resume', 'outline')}`,
         );
       }
-      return openSession(s);
+      return openConversation(s);
     case 'start':
       return start(id);
     case 'clearSearch':
@@ -988,7 +988,7 @@ function act(action, returning = false, trigger) {
         }
       }
       expanded = '';
-      notice(`${n} archived.${skipped.length ? ' Close open sessions in ' + skipped.join(', ') + '.' : ' History is in Archived.'}`);
+      notice(`${n} archived.${skipped.length ? ' Close open conversations in ' + skipped.join(', ') + '.' : ' History is in Archived.'}`);
       break;
     }
     case 'restore':
@@ -1004,7 +1004,7 @@ function act(action, returning = false, trigger) {
       const members = checkoutsFor(getPrimary(t.owner), t);
       const member = members.find((c) => c.key === action.split(':')[2]);
       if (openInTask(t).length) {
-        return sheet('Isolate ' + member.name, '<p>Close this task’s sessions before creating a dedicated checkout. Shared edits will stay in the primary.</p>');
+        return sheet('Isolate ' + member.name, '<p>Close this task’s conversations before creating a dedicated checkout. Shared edits will stay in the primary.</p>');
       }
       t.checkouts = members.map((c) => (c === member ? { ...c, ref: 'main' } : c));
       t.ready = false;
@@ -1015,24 +1015,24 @@ function act(action, returning = false, trigger) {
         'Manager',
         form('manager', `<textarea name="text" autofocus required placeholder="Ask the manager…">${managerDraft}</textarea>`, 'Send') +
           '<h4>Previous conversations</h4>' +
-          sessionRows('manager'),
+          conversationRows('manager'),
       );
     case 'auto':
       auto = !auto;
       notice(auto ? 'Auto-advance enabled' : 'Auto-advance disabled');
       break;
     case 'rename':
-      return sheet('Rename session', form('rename:' + id, `<input name="name" maxlength="120" required autofocus value="${s.name}">`, 'Save'));
+      return sheet('Rename conversation', form('rename:' + id, `<input name="name" maxlength="120" required autofocus value="${s.name}">`, 'Save'));
     case 'decision':
       if (getTask(s.where) && historyFor(s.where).every((row) => row.archived || row.id === id)) {
         return sheet(
           'Cleanup',
-          `<p><b>${locationName(s.where)}</b> · ${s.name}</p><p>This is the last unarchived session. Archiving the task closes it for everyone and removes the dedicated checkout, including Git-ignored files. History stays available.</p>${btn('finish:' + id, icon('delete') + 'Archive entire task', 'primary submit')}`,
+          `<p><b>${locationName(s.where)}</b> · ${s.name}</p><p>This is the last unarchived conversation. Archiving the task closes it for everyone and removes the dedicated checkout, including Git-ignored files. History stays available.</p>${btn('finish:' + id, icon('delete') + 'Archive entire task', 'primary submit')}`,
         );
       }
       return sheet(
-        'Archive session',
-        `<p>${s.name} · ${locationName(s.where)}</p>` + option('archiveSession:' + id, 'Archive session…', 'Keep the conversation in history', 'archive'),
+        'Archive conversation',
+        `<p>${s.name} · ${locationName(s.where)}</p>` + option('archiveConversation:' + id, 'Archive conversation…', 'Keep the conversation in history', 'archive'),
       );
     case 'finish':
       getTask(s.where).archived = true;
@@ -1044,9 +1044,9 @@ function act(action, returning = false, trigger) {
       }
       notice('Task archived · Conversation saved');
       break;
-    case 'archiveSession':
+    case 'archiveConversation':
       if (!s.archived) {
-        return sheet('Archive for everyone?', `<p>Keep the saved conversation. No task files will be removed.</p>` + btn('archiveNow:' + id, 'Archive session', 'primary'));
+        return sheet('Archive for everyone?', `<p>Keep the saved conversation. No task files will be removed.</p>` + btn('archiveNow:' + id, 'Archive conversation', 'primary'));
       }
       s.archived = false;
       break;
@@ -1059,10 +1059,10 @@ function act(action, returning = false, trigger) {
       break;
     case 'unarchive':
       s.archived = false;
-      return openSession(s);
+      return openConversation(s);
     case 'lock':
       locked = !locked;
-      getSession(current).locked = locked;
+      getConversation(current).locked = locked;
       notice(locked ? 'Locked here' : 'Unlocked');
       break;
     case 'unpark':
@@ -1073,7 +1073,7 @@ function act(action, returning = false, trigger) {
       s.state = 'Parked';
       if (current === id) {
         current = next()?.id ?? '';
-        locked = !!getSession(current)?.locked;
+        locked = !!getConversation(current)?.locked;
       }
       break;
     case 'detach':
@@ -1084,12 +1084,12 @@ function act(action, returning = false, trigger) {
       break;
     case 'inactive':
       return sheet(
-        'Archive inactive sessions?',
-        `<p>${sessions.filter((a) => a.state === 'Closed' && !a.archived).length} inactive sessions in loaded history. Open conversations are not affected.</p>` +
+        'Archive inactive conversations?',
+        `<p>${conversations.filter((a) => a.state === 'Closed' && !a.archived).length} inactive conversations in loaded history. Open conversations are not affected.</p>` +
           btn('inactiveNow', 'Archive inactive', 'primary'),
       );
     case 'inactiveNow':
-      sessions.filter((a) => a.state === 'Closed').forEach((a) => (a.archived = true));
+      conversations.filter((a) => a.state === 'Closed').forEach((a) => (a.archived = true));
       break;
     case 'archives':
       archives = !archives;
@@ -1114,7 +1114,7 @@ function act(action, returning = false, trigger) {
         form(
           'workspace',
           '<label>Type<select name="kind"><option value="repo">Repository</option><option value="persona">Persona</option><option value="hub">Hub</option><option value="team">Team</option></select></label><label>Name<input name="name" autofocus required></label><label>Create in<select><option>~/repos</option><option>~/repos/people</option></select></label><details><summary>Instructions & members</summary><textarea placeholder="Vision or persona"></textarea><label><input type="checkbox"> Pimote</label><label><input type="checkbox"> Designer</label></details>',
-          'Create & start session',
+          'Create & start conversation',
         ),
       );
     case 'external':
@@ -1155,7 +1155,7 @@ function submit(event) {
     return start('manager', name);
   }
   if (key === 'rename') {
-    getSession(id).name = name;
+    getConversation(id).name = name;
   }
   if (key === 'tags') {
     getPrimary(id).tags = escapeText(values.tags)
@@ -1164,12 +1164,12 @@ function submit(event) {
       .filter(Boolean);
   }
   if (key === 'reply') {
-    const s = getSession(current);
+    const s = getConversation(current);
     s.state = 'Working';
     s.reply = name;
     if (auto && !locked && next()) {
-      notice('Delivered · Opened next session');
-      return openSession(next());
+      notice('Delivered · Opened next conversation');
+      return openConversation(next());
     }
     notice('Delivered');
   }

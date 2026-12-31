@@ -5,7 +5,7 @@
 // Usage:
 //   const probe = new WsProbe(port, `my-probe-${id}`);
 //   await probe.open();
-// Pass a third argument to claim a user profile (per-user open-session
+// Pass a third argument to claim a user profile (per-user open-conversation
 // state): new WsProbe(port, clientId, 'alice') connects as ?user=alice.
 // Omitted or empty connects unnamed, which the server maps to `default`.
 //   const { data } = await probe.send({ type: 'list_workspaces' });

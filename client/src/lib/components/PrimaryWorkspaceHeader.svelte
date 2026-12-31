@@ -3,7 +3,7 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import type { WorkspaceInfo } from '@pimote/shared';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
-  import NewSessionButton from '#lib/home/NewSessionButton.svelte';
+  import NewConversationButton from '#lib/home/NewConversationButton.svelte';
   import Star from '@lucide/svelte/icons/star';
   import X from '@lucide/svelte/icons/x';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
@@ -18,7 +18,7 @@
     count,
     contextOnly,
     toggle,
-    startSession,
+    startConversation,
     removeTag,
     items,
     menuVisible = $bindable(false),
@@ -30,13 +30,13 @@
     count: number;
     contextOnly: boolean;
     toggle: () => void;
-    startSession: () => void;
+    startConversation: () => void;
     removeTag: (tag: string) => void;
     items: ActionItem[];
     menuVisible?: boolean;
   } = $props();
   const iconKind = $derived(workspaceIconKind(workspace));
-  const showOpen = $derived(!contextOnly && !searching && workspace.openSessionCount);
+  const showOpen = $derived(!contextOnly && !searching && workspace.openConversationCount);
   const openUsers = $derived(openUsersLabel(workspace.openUsers));
   let rowActions: ActionMenu;
   const hasChips = $derived(workspace.archived || workspace.hub?.representation === 'worktree' || workspace.tags.length);
@@ -72,7 +72,7 @@
                 <span class="bg-status-active/10 text-status-active rounded px-1 text-[11px]">{count} task{count === 1 ? '' : 's'}</span>
               {/if}
               {#if showOpen}
-                <span title="{workspace.openSessionCount} open conversations in this checkout">{workspace.openSessionCount} open</span>
+                <span title="{workspace.openConversationCount} open conversations in this checkout">{workspace.openConversationCount} open</span>
                 <span class="min-w-0 flex-1 truncate" title={openUsers}>{openUsers}</span>
               {/if}
             </span>
@@ -115,7 +115,7 @@
     </div>
   </div>
   {#if !workspace.missing && !workspace.archived}
-    <NewSessionButton name={workspace.name} onclick={startSession} />
+    <NewConversationButton name={workspace.name} onclick={startConversation} />
   {/if}
   <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Manage {workspace.name}" {items} bind:visible={menuVisible} />
 </div>

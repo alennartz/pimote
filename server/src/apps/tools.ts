@@ -71,7 +71,7 @@ export const AppInfoOutputSchema = Type.Object({
   url: Type.String(),
   createdAt: Type.String(),
   updatedAt: Type.String(),
-  createdBySessionId: Type.Optional(Type.String()),
+  createdByConversationId: Type.Optional(Type.String()),
   workspacePath: Type.Optional(Type.String()),
 });
 
@@ -130,13 +130,13 @@ export function prepareRegisterAppArguments(args: unknown): unknown {
 }
 
 function publicApp(app: AppInfo, context: AppToolContext) {
-  return app.createdBySessionId && context.serverId ? { ...app, createdBySessionId: qualifyId(context.serverId, app.createdBySessionId) } : app;
+  return app.createdByConversationId && context.serverId ? { ...app, createdByConversationId: qualifyId(context.serverId, app.createdByConversationId) } : app;
 }
 
 export interface AppToolContext {
   serverId?: string;
   service: AppService;
-  sessionId: string;
+  conversationId: string;
   workspacePath?: string;
 }
 
@@ -154,7 +154,7 @@ export async function executeRegisterAppTool(input: RegisterAppToolInput, contex
       description: input.description,
       icon: input.icon,
       overwrite: input.overwrite ?? false,
-      createdBySessionId: context.sessionId,
+      createdByConversationId: context.conversationId,
       workspacePath: context.workspacePath,
     });
     return jsonToolResult({ ...result, app: publicApp(result.app, context) });

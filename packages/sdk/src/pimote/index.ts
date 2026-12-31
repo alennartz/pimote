@@ -26,7 +26,7 @@ export interface ExternalHarnessOpenOptions {
   thinkingLevel?: string;
   signal: AbortSignal;
   mcpServers: ReadonlyArray<ExternalMcpServer>;
-  /** Session-scoped environment variables supplied by Pimote (for example AGENT_BROWSER_*). */
+  /** Conversation-scoped environment variables supplied by Pimote (for example AGENT_BROWSER_*). */
   env?: Readonly<Record<string, string>>;
   /** Pimote host instructions to append to the harness's native system prompt when supported. */
   instructions?: string;
@@ -67,7 +67,7 @@ export interface ExternalHarnessSession {
   cancel(): Promise<void>;
   /** True when forkConversation accepts an earlier message fork cursor emitted via fork_cursor. */
   acceptsForkCursor?: boolean;
-  /** Fork the whole conversation, or up to the given fork cursor when supported, into a distinct reopenable ID without changing the source session. */
+  /** Fork the whole conversation, or up to the given fork cursor when supported, into a distinct reopenable ID without changing the source conversation. */
   forkConversation?(cursor?: string): Promise<string>;
   /** Compact the active conversation in place when the harness supports native compaction. */
   compact?(instructions?: string): Promise<ExternalCompactionResult>;
@@ -120,7 +120,7 @@ export interface ExternalModelSelection {
   available: ReadonlyArray<ExternalModel>;
 }
 
-/** A session-scoped MCP endpoint on Pimote's loopback HTTP listener. */
+/** A conversation-scoped MCP endpoint on Pimote's loopback HTTP listener. */
 export interface ExternalMcpServer {
   name: string;
   url: string;
@@ -144,9 +144,9 @@ export type ExternalHarnessEvent =
   | { type: 'compacted'; summary?: string }
   | { type: 'settings_changed' }
   | { type: 'models_changed' }
-  /** The session has updated its promptCommands snapshot. */
+  /** The harness has updated its promptCommands snapshot. */
   | { type: 'commands_changed' }
-  /** The session has updated its title snapshot. */
+  /** The harness has updated its title snapshot. */
   | { type: 'title_changed' }
   | { type: 'context_usage'; used: number; size: number }
   | {
@@ -182,7 +182,7 @@ export type PimoteExtension = (context: PimoteExtensionContext) => void | Promis
  *
  * This is intentionally separate from pi's session-scoped ExtensionAPI. Pimote
  * extensions contribute workspace discovery, global settings files, read-only
- * theme files, and external harnesses, and can subscribe to session archives.
+ * theme files, and external harnesses, and can subscribe to conversation archives.
  */
 export interface PimoteExtensionContext {
   readonly workspaces: {
@@ -195,15 +195,15 @@ export interface PimoteExtensionContext {
     /** Register a versioned JSON theme file relative to the extension entry. */
     registerFile(path: string): void;
   };
-  readonly sessions: {
+  readonly conversations: {
     registerHarness(harness: ExternalHarness): void;
-    /** Extra extension paths Pimote would pass to Pi for a session opened in this directory. */
+    /** Extra extension paths Pimote would pass to Pi for a conversation opened in this directory. */
     additionalExtensionPaths(cwd: string): Promise<ReadonlyArray<string>>;
   };
   on(event: 'shutdown', handler: PimoteShutdownHandler): () => void;
-  /** Subscribe to completed archives of saved sessions. The host does not await the handler. */
-  on(event: 'session_archived', handler: PimoteSessionArchivedHandler): () => void;
+  /** Subscribe to completed archives of saved conversations. The host does not await the handler. */
+  on(event: 'conversation_archived', handler: PimoteConversationArchivedHandler): () => void;
 }
 
 export type PimoteShutdownHandler = () => void | Promise<void>;
-export type PimoteSessionArchivedHandler = (transcriptPath: string) => void | Promise<void>;
+export type PimoteConversationArchivedHandler = (transcriptPath: string) => void | Promise<void>;

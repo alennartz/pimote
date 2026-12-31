@@ -13,7 +13,7 @@
   }
 
   function currentRow() {
-    const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-session]');
+    const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-conversation]');
     return list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
   }
 
@@ -26,9 +26,9 @@
     if (event.defaultPrevented || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || panel) return;
     const { key, target } = event;
     if (!(target instanceof HTMLButtonElement)) return;
-    if (key === 'ArrowRight' && target.dataset.rotationSession) {
+    if (key === 'ArrowRight' && target.dataset.rotationConversation) {
       event.preventDefault();
-      panel = { kind: 'actions', id: target.dataset.rotationSession, anchor: target };
+      panel = { kind: 'actions', id: target.dataset.rotationConversation, anchor: target };
       return;
     }
     if (!['ArrowUp', 'ArrowDown', 'Home', 'End'].includes(key)) return;

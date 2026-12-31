@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { AgentSession } from '@earendil-works/pi-coding-agent';
 import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
 
-export type VoiceSessionControl = Pick<AgentSession, 'isIdle' | 'isCompacting' | 'abort' | 'waitForIdle' | 'prompt' | 'recallUserMessage' | 'subscribe'>;
+export type VoiceConversationControl = Pick<AgentSession, 'isIdle' | 'isCompacting' | 'abort' | 'waitForIdle' | 'prompt' | 'recallUserMessage' | 'subscribe'>;
 
 interface Utterance {
   text: string;
@@ -21,7 +21,7 @@ export class VoiceUtteranceQueue {
   private unsubscribe?: () => void;
 
   constructor(
-    private readonly getSession: () => VoiceSessionControl,
+    private readonly getConversation: () => VoiceConversationControl,
     private readonly reportError: (error: unknown) => void,
     private readonly onDelivered: () => void,
     private readonly onGreetingStarted?: () => void,
@@ -31,7 +31,7 @@ export class VoiceUtteranceQueue {
     this.username = username;
     // Speechmux may connect while the interpreter model is still being set.
     this.earlySpeech = [];
-    this.unsubscribe = this.getSession().subscribe((event) => {
+    this.unsubscribe = this.getConversation().subscribe((event) => {
       if (event.type !== 'message_start' || !event.submission) {
         return;
       }
@@ -75,7 +75,7 @@ export class VoiceUtteranceQueue {
     this.cancelPending();
     if (this.unsubscribe) {
       // Pi closes steering admission while an explicit abort winds down.
-      this.abortSettlement = this.getSession().waitForIdle();
+      this.abortSettlement = this.getConversation().waitForIdle();
     }
   }
 
@@ -86,7 +86,7 @@ export class VoiceUtteranceQueue {
     this.latest = undefined;
     this.earlySpeech?.splice(0);
     for (const id of this.pending) {
-      this.getSession().recallUserMessage(id);
+      this.getConversation().recallUserMessage(id);
     }
     this.pending.clear();
   }
@@ -106,7 +106,7 @@ export class VoiceUtteranceQueue {
     if (signal.aborted) {
       return;
     }
-    const session = this.getSession();
+    const session = this.getConversation();
     if (!id) {
       await ensureIdleWithImplicitAbort(session, signal);
     } else if (this.abortSettlement) {

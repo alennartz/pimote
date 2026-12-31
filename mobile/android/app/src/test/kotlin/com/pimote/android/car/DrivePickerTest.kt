@@ -20,11 +20,11 @@ import androidx.compose.ui.test.performClick
 import com.pimote.android.app.DriveActivity
 import com.pimote.android.app.PimoteApp
 import com.pimote.android.call.CallState
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.net.WsState
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.WorkspaceMeta
-import com.pimote.android.session.SessionMeta
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.WorkspaceMeta
+import com.pimote.android.conversation.ConversationMeta
 import com.pimote.android.ui.theme.PimoteTheme
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -50,11 +50,11 @@ class DrivePickerTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     private var activity: ActivityController<out ComponentActivity>? = null
-    private val current = SessionMeta("current", "/repos/api", "api", "Current work", false)
-    private val resume = SessionMeta("review", "/work/api", "api", "Review login", false)
+    private val current = ConversationMeta("current", "/repos/api", "api", "Current work", false)
+    private val resume = ConversationMeta("review", "/work/api", "api", "Review login", false)
     private val ready = CallDirectory(
         workspaces = listOf(WorkspaceMeta("/repos/api", "api"), WorkspaceMeta("/work/api", "api")),
-        openSessions = listOf(current, resume), selectedSessionId = current.sessionId, managerRoot = "/manager",
+        openConversations = listOf(current, resume), selectedConversationId = current.conversationId, managerRoot = "/manager",
         profileLoaded = true, voiceSupported = true, workspacesLoaded = true,
     )
     private var status by mutableStateOf(DriveStatus("driver", true, WsState.Connected, ready, null))
@@ -89,17 +89,17 @@ class DrivePickerTest {
     }
 
     @Test
-    fun `Drive can call the interpreter before sessions load without picking a workspace`() {
+    fun `Drive can call the interpreter before conversations load without picking a workspace`() {
         status = status.copy(book = CallDirectory(voiceSupported = true), permission = "Microphone")
         openPicker()
         compose.onNodeWithText("Call Voice Interpreter").assertIsNotEnabled()
         compose.runOnIdle { status = status.copy(permission = null) }
         compose.onNodeWithText("Call Voice Interpreter").performClick()
-        assertEquals(SessionTarget.VoiceInterpreter, placed.single().destination.target)
+        assertEquals(ConversationTarget.VoiceInterpreter, placed.single().destination.target)
     }
 
     @Test
-    fun `opening Drive and connecting a car never call the current session or Manager`() {
+    fun `opening Drive and connecting a car never call the current conversation or Manager`() {
         openPicker()
         compose.onNodeWithText("Android Auto connection unavailable", substring = true).assertExists()
         assertNoDirectCallAction()
@@ -115,7 +115,7 @@ class DrivePickerTest {
 
         compose.runOnIdle { status = status.copy(projection = CarConnection.CONNECTION_TYPE_NOT_CONNECTED) }
         compose.onNodeWithText("Call Review login").performClick()
-        assertEquals(SessionTarget.ExistingSession(resume.sessionId), placed.single().destination.target)
+        assertEquals(ConversationTarget.ExistingConversation(resume.conversationId), placed.single().destination.target)
     }
 
     @Test
@@ -128,7 +128,7 @@ class DrivePickerTest {
         compose.onNodeWithText("/work/api").assertExists()
         assertTrue(placed.isEmpty())
         compose.onNodeWithText("Call api at /work/api").performClick()
-        assertEquals(SessionTarget.NewSessionInWorkspace("/work/api"), placed.single().destination.target)
+        assertEquals(ConversationTarget.NewConversationInWorkspace("/work/api"), placed.single().destination.target)
     }
 
     @Test
@@ -172,7 +172,7 @@ class DrivePickerTest {
         compose.runOnIdle { status = status.copy(permission = null) }
         compose.onNodeWithText("Call Review login").assertExists()
         compose.onNodeWithText("Call Review login").performClick()
-        assertEquals(resume.sessionId, placed.single().destination.sessionId)
+        assertEquals(resume.conversationId, placed.single().destination.conversationId)
     }
 
     @Test
@@ -188,10 +188,10 @@ class DrivePickerTest {
     }
 
     @Test
-    fun `a disappearing destination disables its named call instead of choosing the current session`() {
+    fun `a disappearing destination disables its named call instead of choosing the current conversation`() {
         openPicker()
         compose.onNodeWithText("Review login").performClick()
-        compose.runOnIdle { status = status.copy(book = ready.copy(openSessions = listOf(current))) }
+        compose.runOnIdle { status = status.copy(book = ready.copy(openConversations = listOf(current))) }
         compose.onNodeWithText("This conversation is no longer available.").assertExists()
         compose.onNodeWithText("Call Review login").assertIsNotEnabled()
         compose.onNodeWithText("Choose another destination").performClick()
@@ -211,7 +211,7 @@ class DrivePickerTest {
         assertNoDirectCallAction()
 
         compose.runOnIdle {
-            status = status.copy(ws = WsState.Connected, book = ready.copy(openSessions = emptyList(), workspacesLoaded = false))
+            status = status.copy(ws = WsState.Connected, book = ready.copy(openConversations = emptyList(), workspacesLoaded = false))
         }
         compose.onNodeWithText("No open conversations", substring = true).assertExists()
         compose.onNodeWithText("New conversation").performClick()

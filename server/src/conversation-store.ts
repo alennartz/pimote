@@ -3,10 +3,10 @@ import { access, appendFile, mkdir, readdir, readFile, rename, unlink, writeFile
 import { join } from 'node:path';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import type { ConversationId, HarnessSwitchDetails, PimoteAgentMessage, PimoteMessageContent, PimoteTokenTotals, PimoteTreeNode } from '../../shared/dist/index.js';
-import type { ExternalSessionRecord } from './external-session-storage.js';
+import type { ExternalConversationRecord } from './external-conversation-storage.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapContextEntries } from './message-mapper.js';
-import { projectDirectedPosts } from './session-chat-posts.js';
-import { NATIVE_HARNESS_ID } from './session-features.js';
+import { projectDirectedPosts } from './conversation-chat-posts.js';
+import { NATIVE_HARNESS_ID } from './conversation-features.js';
 
 export interface ConversationSessionBinding {
   id: string;
@@ -801,8 +801,8 @@ export function buildConversationTree(record: Pick<ConversationRecord, 'entries'
   return roots;
 }
 
-/** Convert a legacy `ExternalSessionRecord` into a unified `ConversationRecord`. */
-export function fromExternalSessionRecord(legacy: ExternalSessionRecord): ConversationRecord {
+/** Convert a legacy `ExternalConversationRecord` into a unified `ConversationRecord`. */
+export function fromExternalConversationRecord(legacy: ExternalConversationRecord): ConversationRecord {
   const sessionId = 'session-1';
   const entries: Array<ConversationTreeEntry> = [];
   let parentId: string | null = null;

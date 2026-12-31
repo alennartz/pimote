@@ -13,7 +13,7 @@ fun List<Row>.summary() = Summary(count { !it.done }, count { it.done }, firstOr
 interface QueueSource {
     val changes: Flow<*>
     suspend fun rotation(): List<Row>
-    suspend fun open(row: Row, alert: SessionAlert? = null): Item
+    suspend fun open(row: Row, alert: ConversationAlert? = null): Item
     suspend fun submit(item: Item, action: Action)
     suspend fun read(item: Item, previous: Boolean): String
     suspend fun release() {}
@@ -29,14 +29,14 @@ fun startQueue(
     scope: CoroutineScope,
     source: QueueSource,
     selected: Decision? = null,
-    alert: SessionAlert? = null,
+    alert: ConversationAlert? = null,
 ): QueueController = Rotation(scope, source, selected, alert)
 
 private class Rotation(
     private val scope: CoroutineScope,
     private val source: QueueSource,
     private var selected: Decision?,
-    private var alert: SessionAlert?,
+    private var alert: ConversationAlert?,
 ) : QueueController {
     override val state = MutableStateFlow(WatchState(Page.Loading("Checking queue")))
     private val lock = Mutex()
@@ -54,10 +54,10 @@ private class Rotation(
         if (state.value.page is Page.Unavailable) return
         val rows = source.rotation()
         val failed = source.takeArchiveFailure()
-        val index = rows.indexOfFirst { it.id == selected?.sessionId && it.revision == selected?.revision }
+        val index = rows.indexOfFirst { it.id == selected?.conversationId && it.revision == selected?.revision }
         val requested = alert
         val next = if (requested != null) {
-            rows.singleOrNull { it.id == requested.sessionId } ?: return unavailable()
+            rows.singleOrNull { it.id == requested.conversationId } ?: return unavailable()
         } else rows.getOrNull(if (advance) index + 1 else index) ?: rows.firstOrNull()
         val loaded = next?.let { row ->
             try {

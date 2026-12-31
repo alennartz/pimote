@@ -111,7 +111,7 @@ private fun Queue(
                     previous()
                 }
             }
-            details -> SessionDetailsScreen(current) { details = false }
+            details -> ConversationDetailsScreen(current) { details = false }
             more -> {
                 BackHandler { more = false }
                 WatchList(notice, PrimaryAction("Back") { more = false }) {
@@ -137,10 +137,10 @@ private fun Queue(
                 val markRead = current.readableId?.let { id -> { act(Action.MarkRead(id)) } }
                 WatchList(notice, primary, onReadToEnd = markRead) {
                     counts(page.summary, current.done)
-                    heading(current.title ?: current.key.sessionId.substringAfter('~').take(8), current.workspace)
+                    heading(current.title ?: current.key.conversationId.substringAfter('~').take(8), current.workspace)
                     message()
                     if (markRead != null) command("Mark read", Tone.Quiet, run = markRead)
-                    sessionActions(current, act) { reply(current.key, true) }
+                    conversationActions(current, act) { reply(current.key, true) }
                     when {
                         inlineArchive && current.canPark -> item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -173,7 +173,7 @@ private fun Tool(icon: Int, label: String, run: () -> Unit) {
     }
 }
 
-private fun TransformingLazyColumnScope.sessionActions(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
+private fun TransformingLazyColumnScope.conversationActions(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
     if (item.canReply) item {
         ActionButton(PrimaryAction(if (item.options.isEmpty()) "Reply" else "Answer", voice = true, run = dictate))
     }

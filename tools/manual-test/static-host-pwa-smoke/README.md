@@ -1,6 +1,6 @@
 # static-host-pwa-smoke
 
-Verifies that static-host cards under **Session actions → Outputs** render as links, that desktop links target a new tab, and that mobile links open the report in the same tab with Back returning to the session. The service worker must pass `/s/<slug>/` requests through rather than returning the client shell.
+Verifies that static-host cards under **Conversation actions → Outputs** render as links, that desktop links target a new tab, and that mobile links open the report in the same tab with Back returning to the conversation. The service worker must pass `/s/<slug>/` requests through rather than returning the client shell.
 
 ## Location
 

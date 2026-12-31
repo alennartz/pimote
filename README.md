@@ -55,7 +55,7 @@ The Pimote server connects web and native clients to Pi, installed coding harnes
 
 See the [codemap](codemap.md) for the repository layout and component responsibilities.
 
-The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive completed conversations from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
+The [Wear OS app](mobile/android/README.md#wear-os) lets you answer questions, reply and archive **Done** conversations from your watch. It inherits the server and profile from the Android phone app, then connects directly to Pimote.
 
 [Pimote for Android](mobile/android/README.md) loads the web client from each saved server, receives native alerts with an **Open on watch** action and runs voice calls through Jetpack Telecom. Its [Android Auto calling surface](mobile/android/README.md#android-auto) supports spoken conversation and workspace search, redial, and the Manager. **Drive** on the phone lets you choose a conversation or workspace and start a hands-free call with or without Android Auto.
 
@@ -72,7 +72,7 @@ Pimote embeds Pi's coding-agent SDK. For Pi-specific configuration, agent instru
 
 ### Workspaces, Agents and Teams
 
-On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/sessions.md#work-queue) floats beside the composer. Press **/** to search workspaces, tasks, conversations, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
+On mobile, Home shows the workspace tree. On desktop, the workspace tree is in the left pane and the [work queue](docs/shipped/conversations.md#work-queue) floats beside the composer. Press **/** to search workspaces, tasks, conversations, first messages, and Apps. Select a result with the arrow keys and **Enter**. Use **Collapse navigation** to switch to the icon rail and **Expand navigation** to show the tree again. Drag either pane’s inner edge to resize it.
 
 On desktop, the main area starts with a Manager draft. Choose the Pimote logo to return to it. On mobile, tap **Ask Manager** on Home. Manager is a persistent [Agent](docs/shipped/agents.md): everyone with access returns to the same conversation. [Configure memory and models](docs/shipped/settings.md#agents) before first use.
 
@@ -86,9 +86,9 @@ The Manager Agent can help manage workspaces, hubs, conversations, and themes. S
 
 ### Conversations
 
-A conversation can be a coding chat, an Agent’s direct chat or a Team board. In a coding conversation, [switching harnesses](docs/shipped/sessions.md#compact-switch-harness-and-handoff) keeps the conversation ID and earlier branches. A handoff starts a new conversation instead. Available controls depend on the harness. With Pi in a coding workspace, you can:
+A conversation can be a coding chat, an Agent’s direct chat or a Team board. In a coding conversation, [switching harnesses](docs/shipped/conversations.md#compact-switch-harness-and-handoff) keeps the conversation ID and earlier branches. A handoff starts a new conversation instead. Available controls depend on the harness. With Pi in a coding workspace, you can:
 
-- **[Review your work queue](docs/shipped/sessions.md#work-queue)** — **Done** means the coding agent thinks it has finished. Archive to accept the work or reply to continue.
+- **[Review your work queue](docs/shipped/conversations.md#work-queue)** — **Done** means the coding agent thinks it has finished. Archive to accept the work or reply to continue.
 - **Resume existing conversations** — the list shows past conversations with creation date, message count, and a preview of the first message
 - **Rename conversations** for easier identification
 - **Archive conversations** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live conversation for all observers, and unarchiving does not reopen it
@@ -99,9 +99,9 @@ A conversation can be a coding chat, an Agent’s direct chat or a Team board. I
 - **Start fresh** with a new conversation in the same project at any time
 - **Review conversation changes in the web client** from the changed-file count in the chat header. Saved and archived conversations also offer **View conversation changes** without reopening the chat.
 
-When my-pi's subagents extension runs, use [subagent boards](docs/shipped/sessions.md#subagent-boards) to follow assignments and post to a parent and its children without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root conversation tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Conversations](docs/shipped/sessions.md#conversation-changes) for capture scope and limits.
+When my-pi's subagents extension runs, use [subagent boards](docs/shipped/conversations.md#subagent-boards) to follow assignments and post to a parent and its children without opening individual chats. You can also inspect the hierarchy and open a child as an interactive view of the existing runtime. Child views stay outside root conversation tabs, archives, and workspace counts. Managed child turns can contribute to the root history and, for an outside Git checkout, a separate history. They do not require an open child view. See [Conversations](docs/shipped/conversations.md#conversation-changes) for capture scope and limits.
 
-Use [Conversation actions](docs/shipped/sessions.md#conversation-actions) (…) in the chat header for outputs and conversation details. Change run settings in the desktop composer or in **Conversation actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
+Use [Conversation actions](docs/shipped/conversations.md#conversation-actions) (…) in the chat header for outputs and conversation details. Change run settings in the desktop composer or in **Conversation actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
 
 Unarchived conversation state persists across browser restarts — reopening Pimote restores your open conversations and reconnects automatically. Archived conversations leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by conversation ID.
 
@@ -147,7 +147,7 @@ The static-host and file-download extensions let agents publish reports and offe
 ### Multi-Device and Conflict Handling
 
 - **Shared conversations** — multiple clients can observe one live conversation, receive the same events, and send commands
-- **[Catch me up](docs/shipped/sessions.md#catch-me-up)** — get a private recap without interrupting a shared conversation
+- **[Catch me up](docs/shipped/conversations.md#catch-me-up)** — get a private recap without interrupting a shared conversation
 - **Voice calls** — one client holds the call for a conversation; a forced call transfer ends the call for the old holder without closing the conversation
 - **External process conflict** — if a project has an external pi process running (e.g., from a terminal), Pimote detects it and offers to kill it and continue
 - **Push notifications** — enable notifications to get alerted when a background conversation finishes working (useful when switching away from the browser); a file offer opens that conversation's Downloads inbox rather than downloading automatically
@@ -178,7 +178,7 @@ The first-run wizard creates the native config. Use Settings to change it later,
 
 ### Voice mode
 
-Connect an externally managed speechmux instance using the [voice settings](docs/shipped/settings.md#native-config). Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate open conversations, or place a direct call from a conversation. See [Voice calls](docs/shipped/sessions.md#voice-calls).
+Connect an externally managed speechmux instance using the [voice settings](docs/shipped/settings.md#native-config). Use the phone icon in the desktop sidebar or **Call** in the mobile work queue to coordinate open conversations, or place a direct call from a conversation. See [Voice calls](docs/shipped/conversations.md#voice-calls).
 
 Usernames are profile labels, not authentication. Protect the server and its state directory accordingly.
 

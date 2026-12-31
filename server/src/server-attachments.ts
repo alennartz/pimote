@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import { extname, isAbsolute, join, win32 } from 'node:path';
 import { MAX_ATTACHMENT_BYTES } from '../../shared/dist/index.js';
 import { sameOrigin } from './browser/sockets.js';
-import { localSessionId, originOf } from './federation/identity.js';
+import { localConversationId, originOf } from './federation/identity.js';
 
 const RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -96,16 +96,16 @@ export async function handleAttachmentHttpRoute(req: IncomingMessage, res: Serve
     return true;
   }
   const query = new URL(req.url, 'http://localhost').searchParams;
-  const sessionId = query.get('sessionId');
-  if (sessionId !== null) {
-    const origin = originOf(sessionId);
+  const conversationId = query.get('conversationId');
+  if (conversationId !== null) {
+    const origin = originOf(conversationId);
     if (origin && origin !== localId) {
       return reply(res, 503, { error: 'attachment_origin_unavailable' });
     }
     try {
-      localSessionId(localId, sessionId);
+      localConversationId(localId, conversationId);
     } catch {
-      return reply(res, 400, { error: 'invalid_session_id' });
+      return reply(res, 400, { error: 'invalid_conversation_id' });
     }
   }
   const name = safeName(query.get('name') ?? '');

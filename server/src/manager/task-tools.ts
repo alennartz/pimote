@@ -4,14 +4,14 @@ import type { TaskRequest } from '../../../shared/dist/index.js';
 import { MAX_TASK_GOAL_LENGTH } from '../../../shared/dist/index.js';
 import { omitBlank } from './arguments.js';
 import { raceSignal } from '../concurrency.js';
-import { requestQueueTask, startQueueSession } from '../federation/queue-workspaces.js';
-import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
+import { requestQueueTask, startQueueConversation } from '../federation/queue-workspaces.js';
+import { localConversationId, originOf, qualifyId } from '../federation/identity.js';
 import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { rowResult } from './row-result.js';
 import { spillRows } from './spill.js';
-import type { ManagerToolContext, SessionManagerPort } from './types.js';
+import type { ManagerToolContext, ConversationManagerPort } from './types.js';
 
 type TaskPort = NonNullable<ManagerToolContext['taskWorkspaces']>;
 const primary = str({ minLength: 1, description: 'Canonical path of a discovered primary repository or symlink hub.' });
@@ -39,15 +39,15 @@ export const taskFields = {
   basedOn: opt(str()),
   checkouts: arr(checkout),
 };
-const sessionFields = { id: str(), name: str(), updatedAt: int(), archived: bool(), harnessId: opt(str()), harnessLabel: opt(str()) };
+const conversationFields = { id: str(), name: str(), updatedAt: int(), archived: bool(), harnessId: opt(str()), harnessLabel: opt(str()) };
 const indexedTask = obj({
   ...taskFields,
   basedOnName: opt(str()),
   lastActivity: int(),
-  openSessionCount: int(),
+  openConversationCount: int(),
   openUsers: arr(str()),
-  matchedSessionIds: opt(arr(str())),
-  matchedSessions: opt(arr(obj({ ...sessionFields, features: opt(arr(str())), openUsers: opt(arr(str())), messageCount: opt(int()), firstMessage: opt(str()) }))),
+  matchedConversationIds: opt(arr(str())),
+  matchedConversations: opt(arr(obj({ ...conversationFields, features: opt(arr(str())), openUsers: opt(arr(str())), messageCount: opt(int()), firstMessage: opt(str()) }))),
 });
 const choice = obj({
   name: str(),
@@ -108,7 +108,7 @@ function previewText(text: string): string {
 export function registerManagerTaskTools(
   pi: ToolRegistry,
   tasks: TaskPort,
-  sessions: Pick<SessionManagerPort, 'openSession'>,
+  conversations: Pick<ConversationManagerPort, 'openConversation'>,
   taskIndex?: ManagerToolContext['taskIndex'],
   serverId = '',
   queue?: ManagerToolContext['queue'],
@@ -153,8 +153,8 @@ export function registerManagerTaskTools(
             const end = offset + rows.length;
             const matches = rows.map((row) => ({
               ...row,
-              matchedSessionIds: row.matchedSessionIds?.map((id) => qualifyId(serverId, id)),
-              matchedSessions: row.matchedSessions?.map((session) => ({ ...session, id: qualifyId(serverId, session.id) })),
+              matchedConversationIds: row.matchedConversationIds?.map((id) => qualifyId(serverId, id)),
+              matchedConversations: row.matchedConversations?.map((conversation) => ({ ...conversation, id: qualifyId(serverId, conversation.id) })),
             }));
             return rowResult('pimote_search_tasks', 'rows', matches, signal, {
               counts,
@@ -173,12 +173,12 @@ export function registerManagerTaskTools(
     label: 'Find task workspaces',
     exposure: 'direct',
     promptSnippet: 'List tasks and their Conversations under one primary workspace.',
-    promptGuidelines: ['For a new Conversation in an existing task, get its path from pimote_find_tasks and use pimote_start_session.'],
+    promptGuidelines: ['For a new Conversation in an existing task, get its path from pimote_find_tasks and use pimote_start_conversation.'],
     description:
       'Returns tasks with goals, checkout revisions, state and Conversations, newest task first, with a JSONL spill or warning for oversized lists. Archived tasks retain their Conversation history but cannot be opened until restored.',
     parameters: toolObject({ primary, taskId: opt(str({ description: 'Exact task ID, default all tasks under the primary.' })) }),
     annotations: { readOnlyHint: true },
-    outputSchema: obj({ tasks: arr(obj({ ...taskFields, sessions: arr(obj(sessionFields)) })) }),
+    outputSchema: obj({ tasks: arr(obj({ ...taskFields, conversations: arr(obj(conversationFields)) })) }),
     execute: (_id, params, signal) =>
       readTasks(
         signal,
@@ -189,7 +189,7 @@ export function registerManagerTaskTools(
             'tasks',
             response.tasks?.map((task) => ({
               ...task,
-              sessions: task.sessions.map(({ id, name, updatedAt, archived, harnessId, harnessLabel }) => ({
+              conversations: task.conversations.map(({ id, name, updatedAt, archived, harnessId, harnessLabel }) => ({
                 id: qualifyId(serverId, id),
                 name,
                 updatedAt,
@@ -212,14 +212,14 @@ export function registerManagerTaskTools(
       'Returns transcript with user and assistant text in branch order after verifying task membership. Oversized previews include a JSONL spill or warning; the reader rejects files over 64 MiB or 100,000 lines and transcripts over 8 MiB of text.',
     parameters: toolObject({
       taskId: str({ minLength: 1, description: 'Task ID, including archived tasks.' }),
-      sessionId: str({ minLength: 1, description: 'ID of a Conversation belonging to the task.' }),
+      conversationId: str({ minLength: 1, description: 'ID of a Conversation belonging to the task.' }),
     }),
     annotations: { readOnlyHint: true },
     outputSchema: obj({ transcript: arr(obj({ role: oneOf(['user', 'assistant']), text: str() })) }),
     execute: (_id, params, signal) =>
       readTasks(
         signal,
-        () => tasks.request({ op: 'transcript', id: params.taskId, sessionId: localSessionId(serverId, params.sessionId) }),
+        () => tasks.request({ op: 'transcript', id: params.taskId, conversationId: localConversationId(serverId, params.conversationId) }),
         ({ transcript }) => rowResult('pimote_task_transcript', 'transcript', transcript, signal, {}, ({ role, text }) => ({ role, text: previewText(text) })),
       ),
   });
@@ -249,7 +249,7 @@ export function registerManagerTaskTools(
     promptSnippet: 'Create a separate task workspace and start a fresh Conversation.',
     promptGuidelines: ['Before choosing overrides in pimote_create_task, inspect pimote_task_choices.'],
     description:
-      'Creates detached checkouts without copying dirty edits. Returns task, sessionId and firstMessageSent; if opening fails the task remains available and the result includes task and error.',
+      'Creates detached checkouts without copying dirty edits. Returns task, conversationId and firstMessageSent; if opening fails the task remains available and the result includes task and error.',
     parameters: toolObject({
       primary,
       basedOn,
@@ -257,10 +257,10 @@ export function registerManagerTaskTools(
       goal: opt(str({ maxLength: MAX_TASK_GOAL_LENGTH, description: 'Desired outcome shared across all Conversations in the task, default no goal.' })),
       overrides: opt(arr(override, { description: 'One choice per changed checkout; code is isolated by default, hub members may be shared, and Agents are always shared.' })),
       firstMessage: opt(str({ description: 'Initial user message dispatched in the background, default no message.' })),
-      harnessId: opt(str({ description: 'Registered harness ID from pimote_find_sessions. Omit or leave blank to use the Pimote default model and effort.' })),
+      harnessId: opt(str({ description: 'Registered harness ID from pimote_find_conversations. Omit or leave blank to use the Pimote default model and effort.' })),
     }),
     prepareArguments: omitBlank('goal'),
-    outputSchema: obj({ task: obj(taskFields), sessionId: opt(str()), firstMessageSent: opt(bool()), error: opt(str()) }),
+    outputSchema: obj({ task: obj(taskFields), conversationId: opt(str()), firstMessageSent: opt(bool()), error: opt(str()) }),
     execute: async (_id, params, signal): Promise<JsonToolResult> => {
       signal?.throwIfAborted();
       const { primary, name, goal, basedOn, overrides, firstMessage } = params;
@@ -277,13 +277,13 @@ export function registerManagerTaskTools(
         const modelTask = { ...task, checkouts: view.rows };
         try {
           const harnessId = params.harnessId?.trim() || undefined;
-          const sessionId = remote
-            ? await startQueueSession(queue.peers, task.path, message, harnessId)
-            : qualifyId(serverId, harnessId ? await sessions.openSession(task.path, message, harnessId) : await sessions.openSession(task.path, message));
-          const opened = { sessionId, firstMessageSent: message !== undefined };
+          const conversationId = remote
+            ? await startQueueConversation(queue.peers, task.path, message, harnessId)
+            : qualifyId(serverId, harnessId ? await conversations.openConversation(task.path, message, harnessId) : await conversations.openConversation(task.path, message));
+          const opened = { conversationId, firstMessageSent: message !== undefined };
           return jsonToolResult({ task, ...opened }, { modelView: { task: modelTask, ...opened, spill: view.spill, warning: view.warning } });
         } catch (error) {
-          const reason = `Task created, but session opening failed: ${failure(error)}`;
+          const reason = `Task created, but conversation opening failed: ${failure(error)}`;
           return { ...jsonToolResult({ task, error: reason }, { modelView: { task: modelTask, error: reason, spill: view.spill, warning: view.warning } }), isError: true };
         }
       } catch (error) {

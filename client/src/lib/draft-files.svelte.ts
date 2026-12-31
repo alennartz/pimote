@@ -34,12 +34,12 @@ function entry(file: File, paste?: Paste): DraftFile {
   return { file, image, paste, error: file.size > MAX_ATTACHMENT_BYTES ? 'File exceeds 100 MiB' : undefined };
 }
 
-function upload(item: DraftFile, signal: AbortSignal, sessionId?: string): Promise<string> {
+function upload(item: DraftFile, signal: AbortSignal, conversationId?: string): Promise<string> {
   const { file, image } = item;
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- one upload request
   const params = new URLSearchParams({ name: file.name });
-  if (sessionId) {
-    params.set('sessionId', sessionId);
+  if (conversationId) {
+    params.set('conversationId', conversationId);
   }
   return new Promise((resolve, reject) => {
     const request = new XMLHttpRequest();
@@ -144,7 +144,7 @@ export class DraftFiles {
     return this.items.some((item) => item.file.size > MAX_ATTACHMENT_BYTES);
   }
 
-  async prepare(text: string, sessionId?: string, recalled: ReadonlyArray<FileAttachment> = []) {
+  async prepare(text: string, conversationId?: string, recalled: ReadonlyArray<FileAttachment> = []) {
     if (this.transfer || this.tooLarge) {
       return;
     }
@@ -159,7 +159,7 @@ export class DraftFiles {
           item.progress = 0;
           item.error = undefined;
           try {
-            item.ref = await upload(item, transfer.signal, sessionId);
+            item.ref = await upload(item, transfer.signal, conversationId);
           } catch (error) {
             if (!transfer.signal.aborted) {
               item.error = error instanceof Error ? error.message : 'Upload failed';

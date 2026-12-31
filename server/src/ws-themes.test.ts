@@ -101,7 +101,7 @@ describe('theme WebSocket protocol', () => {
     themes = catalog();
     server = await createServer(
       { roots: [], managerRoot: directory, idleTimeout: 60_000, bufferSize: 10, port: 0 },
-      { getAllSessions: () => [] } as any,
+      { getAllConversations: () => [] } as any,
       {} as any,
       {} as any,
       {} as any,
@@ -131,14 +131,14 @@ describe('theme WebSocket protocol', () => {
   async function connect(clientId: string, user: string): Promise<Connection> {
     const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${encodeURIComponent(clientId)}&user=${encodeURIComponent(user)}`);
     const connection = new Connection(ws);
-    await connection.waitFor((message) => message.type === 'user_sessions_changed');
+    await connection.waitFor((message) => message.type === 'user_conversations_changed');
     return connection;
   }
 
   it('keeps the catalog out of capabilities and the connect snapshot', async () => {
     const alice = await connect('alice-a', 'alice');
     expect(alice.messages.some((message) => message.type === 'server_capabilities')).toBe(true);
-    expect(alice.messages.some((message) => message.type === 'user_sessions_changed')).toBe(true);
+    expect(alice.messages.some((message) => message.type === 'user_conversations_changed')).toBe(true);
     expect(JSON.stringify(alice.messages)).not.toContain('alice/custom');
     expect(alice.messages.some((message) => message.type === 'theme_catalog_changed')).toBe(false);
   });
@@ -209,27 +209,29 @@ describe('theme WebSocket protocol', () => {
     const aliceA = await connect('alice-a', 'alice');
     const aliceB = await connect('alice-b', 'alice');
     const bob = await connect('bob-a', 'bob');
-    expect(await aliceA.waitFor((message) => message.type === 'user_sessions_changed')).toMatchObject({ selectedThemeId: null });
-    expect(await bob.waitFor((message) => message.type === 'user_sessions_changed')).toMatchObject({ selectedThemeId: null });
+    expect(await aliceA.waitFor((message) => message.type === 'user_conversations_changed')).toMatchObject({ selectedThemeId: null });
+    expect(await bob.waitFor((message) => message.type === 'user_conversations_changed')).toMatchObject({ selectedThemeId: null });
 
     expect(await bob.command({ type: 'set_theme', id: 'bob-set', themeId: 'pimote/dark' })).toMatchObject({ id: 'bob-set', success: true });
     expect(await aliceA.command({ type: 'set_theme', id: 'alice-set', themeId: 'alice/custom' })).toMatchObject({ id: 'alice-set', success: true });
-    expect(await aliceB.waitFor((message) => message.type === 'user_sessions_changed' && message.selectedThemeId === 'alice/custom')).toMatchObject({
+    expect(await aliceB.waitFor((message) => message.type === 'user_conversations_changed' && message.selectedThemeId === 'alice/custom')).toMatchObject({
       selectedThemeId: 'alice/custom',
     });
 
     // A request on Bob's connection establishes a delivery barrier before checking its received profile events.
     expect(await bob.command({ type: 'get_theme_catalog', id: 'bob-barrier' })).toMatchObject({ success: true });
-    expect(bob.messages.filter((message) => message.type === 'user_sessions_changed')).not.toContainEqual(expect.objectContaining({ selectedThemeId: 'alice/custom' }));
+    expect(bob.messages.filter((message) => message.type === 'user_conversations_changed')).not.toContainEqual(expect.objectContaining({ selectedThemeId: 'alice/custom' }));
     const bobReconnect = await connect('bob-b', 'bob');
-    expect(await bobReconnect.waitFor((message) => message.type === 'user_sessions_changed')).toMatchObject({ selectedThemeId: 'pimote/dark' });
+    expect(await bobReconnect.waitFor((message) => message.type === 'user_conversations_changed')).toMatchObject({ selectedThemeId: 'pimote/dark' });
     const aliceReconnect = await connect('alice-c', 'alice');
-    expect(await aliceReconnect.waitFor((message) => message.type === 'user_sessions_changed')).toMatchObject({ selectedThemeId: 'alice/custom' });
+    expect(await aliceReconnect.waitFor((message) => message.type === 'user_conversations_changed')).toMatchObject({ selectedThemeId: 'alice/custom' });
 
     const beforeClear = aliceB.messages.length;
     expect(await aliceA.command({ type: 'set_theme', id: 'alice-clear', themeId: null })).toMatchObject({ id: 'alice-clear', success: true });
-    expect(await aliceB.waitFor((message) => message.type === 'user_sessions_changed' && message.selectedThemeId === null, beforeClear)).toMatchObject({ selectedThemeId: null });
+    expect(await aliceB.waitFor((message) => message.type === 'user_conversations_changed' && message.selectedThemeId === null, beforeClear)).toMatchObject({
+      selectedThemeId: null,
+    });
     const bobAfterClear = await connect('bob-c', 'bob');
-    expect(await bobAfterClear.waitFor((message) => message.type === 'user_sessions_changed')).toMatchObject({ selectedThemeId: 'pimote/dark' });
+    expect(await bobAfterClear.waitFor((message) => message.type === 'user_conversations_changed')).toMatchObject({ selectedThemeId: 'pimote/dark' });
   });
 });

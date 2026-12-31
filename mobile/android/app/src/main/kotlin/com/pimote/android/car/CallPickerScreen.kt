@@ -20,9 +20,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.R
 import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.CallState
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.net.WsState
-import com.pimote.android.session.emptyCallQueueMessage
+import com.pimote.android.conversation.emptyCallQueueMessage
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -201,12 +201,12 @@ internal class CallPickerScreen(
                     state.held -> "On hold"
                     state.systemMuted -> "Microphone muted by the car"
                     state.muted -> "Microphone muted"
-                    book.openSessions.any { it.sessionId == state.call.sessionId && it.liveStatus == "working" } -> "Working · Talk to interrupt"
+                    book.openConversations.any { it.conversationId == state.call.conversationId && it.liveStatus == "working" } -> "Working · Talk to interrupt"
                     else -> "Say “Pimote, hang up” to end"
                 }
                 val name = if (active) {
-                    val session = book.openSessions.find { it.sessionId == state.call.sessionId }
-                    session?.name?.ifBlank { null } ?: session?.workspaceName ?: state.callName ?: "Pimote"
+                    val conversation = book.openConversations.find { it.conversationId == state.call.conversationId }
+                    conversation?.name?.ifBlank { null } ?: conversation?.workspaceName ?: state.callName ?: "Pimote"
                 } else state.callName ?: "Pimote"
                 val info = row(name, status, R.drawable.ic_car_voice, CarColor.PRIMARY)
                 items.addItem(info.build())
@@ -260,10 +260,10 @@ internal class CallPickerScreen(
                     val (image, tint) = when (target.destination) {
                         Destination.INTERPRETER -> R.drawable.ic_call_outlined to CarColor.PRIMARY
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
-                        Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
+                        Destination.CONVERSATION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
                         Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
-                    val title = if (target == interpreter) SessionTarget.VoiceInterpreter.ACTION else target.title
+                    val title = if (target == interpreter) ConversationTarget.VoiceInterpreter.ACTION else target.title
                     items.addItem(row(title, target.detail, image, tint)
                         .setOnClickListener { dial(target, state.account) }.build())
                 }
@@ -281,7 +281,7 @@ internal class CallPickerScreen(
 }
 
 private fun CallEndReason.message() = when (this) {
-    CallEndReason.SESSION_GONE -> "Conversation no longer available"
+    CallEndReason.CONVERSATION_GONE -> "Conversation no longer available"
     CallEndReason.IN_USE -> "In a call on another device"
     CallEndReason.DISPLACED -> "Call moved to another device"
     CallEndReason.PEER_FAILED -> "Voice disconnected · Try again"

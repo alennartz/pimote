@@ -94,7 +94,7 @@ describe('AppService', () => {
       title: 'Notes',
       description: 'Scratchpad',
       target: 'http://127.0.0.1:4173/',
-      createdBySessionId: 'session-1',
+      createdByConversationId: 'conversation-1',
       workspacePath: '/srv/notes',
     });
 
@@ -104,7 +104,7 @@ describe('AppService', () => {
       description: 'Scratchpad',
       target: 'http://127.0.0.1:4173',
       url: 'https://notes.apps.example.com',
-      createdBySessionId: 'session-1',
+      createdByConversationId: 'conversation-1',
       workspacePath: '/srv/notes',
     });
     expect(registered.sync.status).toBe('synced');

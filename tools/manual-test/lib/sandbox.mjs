@@ -66,7 +66,7 @@ export async function writeAgent(dir, name, description) {
  * Fabricated pi session jsonl under the SDK-exact session-dir encoding.
  * Entries form a tree via parentId (the replay walks root → leaf).
  * `options.at` fixes entry timestamps so recency-ordering fixtures control
- * `SessionSummary.modified` deterministically.
+ * `ConversationSummary.modified` deterministically.
  */
 export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at } = {}) {
   const sessionId = randomUUID();

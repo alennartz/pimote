@@ -32,7 +32,7 @@ function liveCall(name: string, argsPreview: string, details: NonNullable<Pimote
   return { id: name, name, argsPreview, status: 'ok', details } satisfies PimoteCodemodeCall;
 }
 
-async function render(initial: Transcript, options: Pick<Props, 'messageKey' | 'readOnly' | 'subagentRootSessionId'> = {}) {
+async function render(initial: Transcript, options: Pick<Props, 'messageKey' | 'readOnly' | 'subagentRootConversationId'> = {}) {
   const state = writable(initial);
   const current = fromStore(state);
   const target = document.createElement('div');

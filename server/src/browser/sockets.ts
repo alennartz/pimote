@@ -16,31 +16,31 @@ export function sameOrigin(request: IncomingMessage): boolean {
   return (parsed.protocol === 'http:' || parsed.protocol === 'https:') && parsed.host === host.toLowerCase();
 }
 
-/** The normal Pimote socket owns the session attachment. Keep pixel traffic on
+/** The normal Pimote socket owns the conversation attachment. Keep pixel traffic on
  * a second socket so a slow frame cannot hold up chat or control messages. */
 export function browserSockets(clients: ClientRegistry, keys?: SecurityKeys) {
   const server = new WebSocketServer({ noServer: true, maxPayload: 65_536 });
   const heartbeat = startWebSocketHeartbeat(server, 20_000);
   return {
     upgrade(request: IncomingMessage, socket: Duplex, head: Buffer, query: URLSearchParams) {
-      const sessionId = query.get('sessionId');
+      const conversationId = query.get('conversationId');
       const name = query.get('name');
       const client = clients.get(query.get('clientId') ?? '');
       const key = request.headers['sec-websocket-protocol'];
-      if (!sessionId || !isBrowserName(name) || !sameOrigin(request) || !client?.canViewBrowser(sessionId, key)) {
+      if (!conversationId || !isBrowserName(name) || !sameOrigin(request) || !client?.canViewBrowser(conversationId, key)) {
         socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n');
         return;
       }
       server.handleUpgrade(request, socket, head, (ws) => {
         heartbeat.track(ws);
         const check = () => {
-          if (!client.canViewBrowser(sessionId, key)) {
+          if (!client.canViewBrowser(conversationId, key)) {
             ws.terminate();
           }
         };
         const timer = setInterval(check, 2000);
         ws.once('close', () => clearInterval(timer));
-        attachBrowser(ws, browserNamespace(sessionId), name, query.get('mode') === 'preview', query.get('mode') === 'viewer' ? keys : undefined);
+        attachBrowser(ws, browserNamespace(conversationId), name, query.get('mode') === 'preview', query.get('mode') === 'viewer' ? keys : undefined);
       });
     },
     close() {

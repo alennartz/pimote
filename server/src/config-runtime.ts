@@ -161,10 +161,10 @@ export class ConfigRuntime {
     }
     next.vapidEmail = candidate.vapidEmail;
 
-    // Per-session / per-call snapshotted fields
+    // Per-conversation / per-call snapshotted fields
     next.bufferSize = candidate.bufferSize;
     next.agents = candidate.agents;
-    next.sessionDoneCriteria = candidate.sessionDoneCriteria;
+    next.conversationDoneCriteria = candidate.conversationDoneCriteria;
     next.defaultInterpreterModel = candidate.defaultInterpreterModel;
     next.voice = candidate.voice ? { ...candidate.voice } : undefined;
     next.apps = candidate.apps ? { ...candidate.apps } : undefined;

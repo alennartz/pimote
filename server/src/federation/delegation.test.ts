@@ -11,10 +11,10 @@ import { WebSocketServer } from 'ws';
 import { parseConfig } from '../config.js';
 import { createAskManagerExtension } from '../manager/ask-manager.js';
 import type { PushNotificationService } from '../push-notification.js';
-import { PimoteSessionManager } from '../session-manager.js';
-import { SessionDelivery } from '../session-message.js';
-import { SessionRecords, resolveSessionAcrossWorkspaces } from '../session-records.js';
-import { FileSessionMetadataStore } from '../session-metadata.js';
+import { PimoteConversationManager } from '../conversation-manager.js';
+import { ConversationDelivery } from '../conversation-message.js';
+import { ConversationRecords, resolveConversationAcrossWorkspaces } from '../conversation-records.js';
+import { FileConversationMetadataStore } from '../conversation-metadata.js';
 import { serverId } from './config.js';
 import type { FederationConfig } from './config.js';
 import { Control } from './control.js';
@@ -51,13 +51,13 @@ async function pair(allowReplies: boolean) {
     await mkdir(managerRoot);
     const topology = new Topology({ peers }, state);
     const requests: Array<string> = [];
-    const records = new SessionRecords();
-    const metadata = new FileSessionMetadataStore(join(state, 'metadata.json'));
-    const delivery: SessionDelivery = new SessionDelivery(
+    const records = new ConversationRecords();
+    const metadata = new FileConversationMetadataStore(join(state, 'metadata.json'));
+    const delivery: ConversationDelivery = new ConversationDelivery(
       topology.id,
-      () => sessions,
+      () => conversations,
       {
-        find: (id) => resolveSessionAcrossWorkspaces(records, [state], managerRoot, id),
+        find: (id) => resolveConversationAcrossWorkspaces(records, [state], managerRoot, id),
         isArchived: (path) => metadata.isArchived(path),
       },
       async (message) => {
@@ -65,7 +65,7 @@ async function pair(allowReplies: boolean) {
         return open(managerRoot);
       },
     );
-    const sessions = await PimoteSessionManager.create(
+    const conversations = await PimoteConversationManager.create(
       parseConfig(JSON.stringify({ roots: [state], managerRoot })),
       { notify: async () => {} } as unknown as PushNotificationService,
       {
@@ -76,8 +76,8 @@ async function pair(allowReplies: boolean) {
       },
     );
     async function open(path: string): Promise<string> {
-      const id = await sessions.openSession(path);
-      await sessions.getSlot(id)!.session.setModel(faux.getModel());
+      const id = await conversations.openConversation(path);
+      await conversations.getSlot(id)!.session.setModel(faux.getModel());
       return id;
     }
     const control = new Control(
@@ -89,9 +89,9 @@ async function pair(allowReplies: boolean) {
     delivery.connect((origin, request) => control.dispatch(origin, request));
     cleanup.push(async () => {
       control.transport.close();
-      await sessions.dispose();
+      await conversations.dispose();
     });
-    return { topology, control, sessions, requests, metadata, openManager: () => open(managerRoot), openWorkspace: () => open(state) };
+    return { topology, control, conversations, requests, metadata, openManager: () => open(managerRoot), openWorkspace: () => open(state) };
   }
 
   const front = await node('local', [{ id: remote, name: 'Laptop', token, import: true, allowMessages: allowReplies }]);
@@ -105,16 +105,16 @@ async function pair(allowReplies: boolean) {
 
 it('routes a message without a live sending slot and preserves the local return address across servers', async () => {
   const { front, laptop, local, remote, faux } = await pair(true);
-  const sender = { sessionId: randomUUID(), sessionName: 'Designer', workspacePath: '/designer' };
+  const sender = { conversationId: randomUUID(), conversationName: 'Designer', workspacePath: '/designer' };
   const id = await laptop.openWorkspace();
   const target = `${remote}~${id}`;
   faux.setResponses([fauxAssistantMessage('Received.')]);
 
-  await expect(front.sessions.delivery.sendFrom(sender, target, 'Review the mockup.')).resolves.toEqual({ sessionId: target, outcome: 'started' });
-  const recipient = laptop.sessions.getSlot(id)!.session;
+  await expect(front.conversations.delivery.sendFrom(sender, target, 'Review the mockup.')).resolves.toEqual({ conversationId: target, outcome: 'started' });
+  const recipient = laptop.conversations.getSlot(id)!.session;
   await recipient.waitForIdle();
-  expect(recipient.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: { ...sender, sessionId: `${local}~${sender.sessionId}` } }));
-  expect(front.sessions.getAllSessions()).toHaveLength(0);
+  expect(recipient.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: { ...sender, conversationId: `${local}~${sender.conversationId}` } }));
+  expect(front.conversations.getAllConversations()).toHaveLength(0);
 });
 
 it.each([true, false])(
@@ -122,44 +122,44 @@ it.each([true, false])(
   async (replies) => {
     const { front, laptop, local, remote, faux } = await pair(replies);
     const id = await front.openManager();
-    const sender = front.sessions.getSlot(id)!.session;
+    const sender = front.conversations.getSlot(id)!.session;
     const list = sender.state.tools.find((tool) => tool.name === 'pimote_list_managers')!;
     const ask = sender.state.tools.find((tool) => tool.name === 'pimote_ask_manager')!;
     await expect(list.execute('list', {})).resolves.toMatchObject({ structuredContent: { managers: [{ name: 'Laptop', serverId: remote }] } });
     const result = await ask.execute('ask', { serverId: remote, message: 'Check disk usage.' });
-    const recipient = laptop.sessions.getAllSessions()[0];
-    const remoteId = `${remote}~${recipient.sessionState.id}`;
-    expect(result).toMatchObject({ structuredContent: { sessionId: remoteId, url: `/sessions/${remoteId}` } });
+    const recipient = laptop.conversations.getAllConversations()[0];
+    const remoteId = `${remote}~${recipient.conversationState.id}`;
+    expect(result).toMatchObject({ structuredContent: { conversationId: remoteId, url: `/conversations/${remoteId}` } });
     const address = `${local}~${id}`;
-    expect(laptop.requests).toEqual([expect.stringContaining(`(sessionId: ${address})`)]);
+    expect(laptop.requests).toEqual([expect.stringContaining(`(conversationId: ${address})`)]);
     expect(laptop.requests[0]).toContain('pimote_send_message');
     expect(laptop.requests[0]).toContain('Check disk usage.');
     expect(laptop.topology.routes()).toEqual([]);
     const reply = recipient.session.state.tools.find((tool) => tool.name === 'pimote_send_message')!;
     faux.setResponses([fauxAssistantMessage('Thanks.')]);
-    const sent = reply.execute('reply', { sessionId: address, message: 'All clear.' });
+    const sent = reply.execute('reply', { conversationId: address, message: 'All clear.' });
     if (replies) {
-      await expect(sent).resolves.toMatchObject({ structuredContent: { sessionId: address, outcome: 'started' } });
+      await expect(sent).resolves.toMatchObject({ structuredContent: { conversationId: address, outcome: 'started' } });
       await sender.waitForIdle();
-      expect(sender.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: expect.objectContaining({ sessionId: remoteId }) }));
+      expect(sender.messages).toContainEqual(expect.objectContaining({ role: 'custom', details: expect.objectContaining({ conversationId: remoteId }) }));
       const original = sender.sessionFile!;
-      await front.sessions.closeSession(id);
+      await front.conversations.closeConversation(id);
       faux.setResponses([fauxAssistantMessage('Got it.')]);
-      await expect(reply.execute('closed', { sessionId: address, message: 'Another check.' })).resolves.toMatchObject({
-        structuredContent: { sessionId: address, outcome: 'started' },
+      await expect(reply.execute('closed', { conversationId: address, message: 'Another check.' })).resolves.toMatchObject({
+        structuredContent: { conversationId: address, outcome: 'started' },
       });
-      const resumed = front.sessions.getSlot(id)!.session;
+      const resumed = front.conversations.getSlot(id)!.session;
       await resumed.waitForIdle();
       expect(resumed.sessionFile).toBe(original);
-      await front.sessions.closeSession(id);
+      await front.conversations.closeConversation(id);
       await front.metadata.setArchived(original, true);
-      await expect(reply.execute('archived', { sessionId: address, message: 'Late reply.' })).rejects.toThrow(/archived/);
-      expect(front.sessions.getSlot(id)).toBeNull();
+      await expect(reply.execute('archived', { conversationId: address, message: 'Late reply.' })).rejects.toThrow(/archived/);
+      expect(front.conversations.getSlot(id)).toBeNull();
     } else {
       await expect(sent).rejects.toThrow(/unavailable/);
       expect(sender.messages).toEqual([]);
     }
-    const ordinary = front.sessions.getSlot(await front.openWorkspace())!.session;
+    const ordinary = front.conversations.getSlot(await front.openWorkspace())!.session;
     expect(ordinary.state.tools.some((tool) => tool.name === 'pimote_list_managers')).toBe(false);
   },
   20_000,

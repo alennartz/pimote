@@ -1,5 +1,5 @@
 export interface EditorWorkspaceKey {
-  readonly sessionId: string;
+  readonly conversationId: string;
   readonly requestId: string;
 }
 
@@ -47,27 +47,27 @@ interface InternalWorkspace extends EditorWorkspaceRecord {
 }
 
 /**
- * Session-owned lifecycle for extension editor workspaces.
+ * Conversation-owned lifecycle for extension editor workspaces.
  *
  * This module owns request identity, replay retention, presentation selection,
  * and response-attempt races. The editor renderer owns the live CodeMirror
  * runtime and keeps it mounted while a record remains in this host.
  */
 export class ExtensionEditorWorkspaceHost {
-  private readonly workspacesBySession = new Map<string, Map<string, InternalWorkspace>>();
+  private readonly workspacesByConversation = new Map<string, Map<string, InternalWorkspace>>();
   private readonly ordered: Array<InternalWorkspace> = [];
   private readonly restoreWindows = new Map<string, RestoreWindow>();
   private readonly listeners = new Set<() => void>();
   private readonly isModalOwner: (key: EditorWorkspaceKey) => boolean;
   private nextSequence = 0;
-  private _viewedSessionId: string | null = null;
+  private _viewedConversationId: string | null = null;
 
   constructor(private readonly options: ExtensionEditorWorkspaceOptions) {
     this.isModalOwner = options.isModalOwner ?? (() => true);
   }
 
-  get viewedSessionId(): string | null {
-    return this._viewedSessionId;
+  get viewedConversationId(): string | null {
+    return this._viewedConversationId;
   }
 
   get workspaces(): ReadonlyArray<EditorWorkspaceRecord> {
@@ -75,11 +75,11 @@ export class ExtensionEditorWorkspaceHost {
   }
 
   get active(): EditorWorkspaceRecord | null {
-    const sessionId = this._viewedSessionId;
-    if (sessionId === null) {
+    const conversationId = this._viewedConversationId;
+    if (conversationId === null) {
       return null;
     }
-    return this.ordered.find((workspace) => workspace.key.sessionId === sessionId && workspace.status === 'pending' && this.isModalOwner(workspace.key)) ?? null;
+    return this.ordered.find((workspace) => workspace.key.conversationId === conversationId && workspace.status === 'pending' && this.isModalOwner(workspace.key)) ?? null;
   }
 
   subscribe(listener: () => void): () => void {
@@ -92,14 +92,14 @@ export class ExtensionEditorWorkspaceHost {
     this.notify();
   }
 
-  setViewedSession(sessionId: string | null): void {
-    this._viewedSessionId = sessionId;
+  setViewedConversation(conversationId: string | null): void {
+    this._viewedConversationId = conversationId;
     this.notify();
   }
 
   ingestRequest(request: EditorRequest): void {
     const existing = this.find(request.key);
-    const restore = this.restoreWindows.get(request.key.sessionId);
+    const restore = this.restoreWindows.get(request.key.conversationId);
     const requestKey = workspaceKeyId(request.key);
     if (restore) {
       restore.replayed.add(requestKey);
@@ -128,12 +128,12 @@ export class ExtensionEditorWorkspaceHost {
       attempt: 0,
     };
     this.ordered.push(workspace);
-    let sessionWorkspaces = this.workspacesBySession.get(request.key.sessionId);
-    if (!sessionWorkspaces) {
-      sessionWorkspaces = new Map();
-      this.workspacesBySession.set(request.key.sessionId, sessionWorkspaces);
+    let conversationWorkspaces = this.workspacesByConversation.get(request.key.conversationId);
+    if (!conversationWorkspaces) {
+      conversationWorkspaces = new Map();
+      this.workspacesByConversation.set(request.key.conversationId, conversationWorkspaces);
     }
-    sessionWorkspaces.set(request.key.requestId, workspace);
+    conversationWorkspaces.set(request.key.requestId, workspace);
     this.notify();
   }
 
@@ -206,15 +206,15 @@ export class ExtensionEditorWorkspaceHost {
     }
   }
 
-  restoreStarted(sessionId: string): void {
-    const previous = this.restoreWindows.get(sessionId);
+  restoreStarted(conversationId: string): void {
+    const previous = this.restoreWindows.get(conversationId);
     const restore: RestoreWindow = {
       epoch: (previous?.epoch ?? 0) + 1,
       replayed: new Set(),
       completed: false,
     };
-    this.restoreWindows.set(sessionId, restore);
-    for (const workspace of this.sessionWorkspaces(sessionId)) {
+    this.restoreWindows.set(conversationId, restore);
+    for (const workspace of this.conversationWorkspaces(conversationId)) {
       workspace.status = 'restoring';
       workspace.attempt += 1;
     }
@@ -222,8 +222,8 @@ export class ExtensionEditorWorkspaceHost {
   }
 
   /** The wire event is not the prune barrier. Replay can follow it. */
-  restoreCompleted(sessionId: string): void {
-    const restore = this.restoreWindows.get(sessionId);
+  restoreCompleted(conversationId: string): void {
+    const restore = this.restoreWindows.get(conversationId);
     if (!restore) {
       return;
     }
@@ -231,51 +231,51 @@ export class ExtensionEditorWorkspaceHost {
     this.notify();
   }
 
-  /** Called after the matching open_session response has arrived. */
-  restoreBarrier(sessionId: string): void {
-    const restore = this.restoreWindows.get(sessionId);
+  /** Called after the matching open_conversation response has arrived. */
+  restoreBarrier(conversationId: string): void {
+    const restore = this.restoreWindows.get(conversationId);
     if (!restore) {
       return;
     }
-    for (const workspace of this.sessionWorkspaces(sessionId)) {
+    for (const workspace of this.conversationWorkspaces(conversationId)) {
       if (!restore.replayed.has(workspaceKeyId(workspace.key))) {
         this.remove(workspace, false);
       } else if (workspace.status === 'restoring') {
         workspace.status = 'pending';
       }
     }
-    this.restoreWindows.delete(sessionId);
+    this.restoreWindows.delete(conversationId);
     this.notify();
   }
 
-  sessionClosed(sessionId: string): void {
-    for (const workspace of this.sessionWorkspaces(sessionId)) {
+  conversationClosed(conversationId: string): void {
+    for (const workspace of this.conversationWorkspaces(conversationId)) {
       this.remove(workspace, false);
     }
-    this.restoreWindows.delete(sessionId);
+    this.restoreWindows.delete(conversationId);
     this.notify();
   }
 
-  sessionReplaced(oldSessionId: string, _newSessionId: string): void {
-    this.sessionClosed(oldSessionId);
+  conversationReplaced(oldConversationId: string, _newConversationId: string): void {
+    this.conversationClosed(oldConversationId);
   }
 
-  private sessionWorkspaces(sessionId: string): ReadonlyArray<InternalWorkspace> {
-    return [...(this.workspacesBySession.get(sessionId)?.values() ?? [])];
+  private conversationWorkspaces(conversationId: string): ReadonlyArray<InternalWorkspace> {
+    return [...(this.workspacesByConversation.get(conversationId)?.values() ?? [])];
   }
 
   private find(key: EditorWorkspaceKey): InternalWorkspace | undefined {
-    return this.workspacesBySession.get(key.sessionId)?.get(key.requestId);
+    return this.workspacesByConversation.get(key.conversationId)?.get(key.requestId);
   }
 
   private remove(workspace: InternalWorkspace, notify = true): void {
-    const sessionWorkspaces = this.workspacesBySession.get(workspace.key.sessionId);
-    if (sessionWorkspaces?.get(workspace.key.requestId) !== workspace) {
+    const conversationWorkspaces = this.workspacesByConversation.get(workspace.key.conversationId);
+    if (conversationWorkspaces?.get(workspace.key.requestId) !== workspace) {
       return;
     }
-    sessionWorkspaces.delete(workspace.key.requestId);
-    if (sessionWorkspaces.size === 0) {
-      this.workspacesBySession.delete(workspace.key.sessionId);
+    conversationWorkspaces.delete(workspace.key.requestId);
+    if (conversationWorkspaces.size === 0) {
+      this.workspacesByConversation.delete(workspace.key.conversationId);
     }
     const index = this.ordered.indexOf(workspace);
     if (index >= 0) {
@@ -294,5 +294,5 @@ export class ExtensionEditorWorkspaceHost {
 }
 
 export function workspaceKeyId(key: EditorWorkspaceKey): string {
-  return JSON.stringify([key.sessionId, key.requestId]);
+  return JSON.stringify([key.conversationId, key.requestId]);
 }

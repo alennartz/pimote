@@ -1,27 +1,27 @@
 import type {
   AppInfo,
   ChangeHistoryData,
-  LauncherSessionHit,
+  LauncherConversationHit,
   RotationArchive,
   RotationPark,
   TaskIndexRow,
-  TaskSession,
+  TaskConversation,
   WorkspaceInfo,
   GetChangeHistoryResponseData,
-  OpenSessionResponseData,
+  OpenConversationResponseData,
   PimoteAgentMessage,
   PimoteCommand,
   PimoteEvent,
-  PimoteSessionEvent,
+  PimoteConversationEvent,
   PimoteSurfaceEvent,
   ConversationInfo,
   SubagentResurrectResponseData,
   TranscriptWindow,
 } from '../../../shared/dist/index.js';
 import type { Projection } from './identity.js';
-import { localSessionId, originOf, qualifyId, qualifyPath, remoteOrigin, unqualify } from './identity.js';
+import { localConversationId, originOf, qualifyId, qualifyPath, remoteOrigin, unqualify } from './identity.js';
 import { isRotationSnapshot } from './profile.js';
-import { projectBlock, projectCall, projectCard, projectChat, projectMessage, projectSnapshotContent, projectWindow } from './session-content.js';
+import { projectBlock, projectCall, projectCard, projectChat, projectMessage, projectSnapshotContent, projectWindow } from './conversation-content.js';
 import { surfaceUrl } from './surfaces.js';
 import type { Reply } from './wire.js';
 import { qualifyWorkspace } from './workspaces.js';
@@ -31,16 +31,16 @@ export function destination(command: PimoteCommand): string {
     return originOf(command.path);
   }
   const refs = [
-    command.sessionId,
+    command.conversationId,
     'workspacePath' in command ? command.workspacePath : undefined,
-    'expectedSessionId' in command ? command.expectedSessionId : undefined,
-    'savedSessionId' in command ? command.savedSessionId : undefined,
-    'childSessionId' in command ? command.childSessionId : undefined,
-    ...('sessionIds' in command ? command.sessionIds : []),
+    'expectedConversationId' in command ? command.expectedConversationId : undefined,
+    'savedConversationId' in command ? command.savedConversationId : undefined,
+    'childConversationId' in command ? command.childConversationId : undefined,
+    ...('conversationIds' in command ? command.conversationIds : []),
   ];
   const origins = new Set(refs.flatMap((ref) => (ref === undefined ? [] : [originOf(ref)])));
   if (origins.size > 1) {
-    throw new Error('Choose sessions and workspaces on the same server');
+    throw new Error('Choose conversations and workspaces on the same server');
   }
   return origins.values().next().value ?? '';
 }
@@ -49,7 +49,7 @@ export function toOrigin(origin: string, command: PimoteCommand): PimoteCommand 
   if (!origin) {
     return command;
   }
-  const native = mapSessionIds(command, (value) => localSessionId(origin, value));
+  const native = mapConversationIds(command, (value) => localConversationId(origin, value));
   if ('workspacePath' in native && native.workspacePath) {
     native.workspacePath = unqualify(origin, native.workspacePath);
   }
@@ -59,56 +59,59 @@ export function toOrigin(origin: string, command: PimoteCommand): PimoteCommand 
   return native;
 }
 
-function mapSessionIds(command: PimoteCommand, id: (value: string) => string): PimoteCommand {
+function mapConversationIds(command: PimoteCommand, id: (value: string) => string): PimoteCommand {
   const native = { ...command };
-  if (native.sessionId) {
-    native.sessionId = id(native.sessionId);
+  if (native.conversationId) {
+    native.conversationId = id(native.conversationId);
   }
-  if ('sessionIds' in native) {
-    native.sessionIds = native.sessionIds.map(id);
+  if ('conversationIds' in native) {
+    native.conversationIds = native.conversationIds.map(id);
   }
-  if ('childSessionId' in native && native.childSessionId) {
-    native.childSessionId = id(native.childSessionId);
+  if ('childConversationId' in native && native.childConversationId) {
+    native.childConversationId = id(native.childConversationId);
   }
-  if ('expectedSessionId' in native) {
-    native.expectedSessionId = id(native.expectedSessionId);
+  if ('expectedConversationId' in native) {
+    native.expectedConversationId = id(native.expectedConversationId);
   }
   if (native.type === 'subagent_resurrect') {
-    native.savedSessionId = id(native.savedSessionId);
+    native.savedConversationId = id(native.savedConversationId);
   }
   return native;
 }
 
 function mapPark<T extends RotationPark | undefined | null>(park: T, id: (value: string) => string): T {
-  return park && 'sessionIds' in park ? { ...park, sessionIds: park.sessionIds.map(id) } : park;
+  return park && 'conversationIds' in park ? { ...park, conversationIds: park.conversationIds.map(id) } : park;
 }
 
 /** Normalize the local half of a possibly mixed command before gateway routing. */
 export function fromClient(serverId: string, command: PimoteCommand, federated: boolean): PimoteCommand {
   const id = (value: string) => {
     const origin = originOf(value);
-    return federated && origin && origin !== serverId ? value : localSessionId(serverId, value);
+    return federated && origin && origin !== serverId ? value : localConversationId(serverId, value);
   };
-  const native = mapSessionIds(command, id);
+  const native = mapConversationIds(command, id);
   switch (native.type) {
-    case 'reorder_sessions':
+    case 'reorder_conversations':
       native.order = native.order.map(id);
       break;
     case 'rotation_action': {
       const { action } = native;
-      if ('sessionId' in action) {
-        native.action = action.op === 'park' ? { ...action, sessionId: id(action.sessionId), park: mapPark(action.park, id) } : { ...action, sessionId: id(action.sessionId) };
+      if ('conversationId' in action) {
+        native.action =
+          action.op === 'park'
+            ? { ...action, conversationId: id(action.conversationId), park: mapPark(action.park, id) }
+            : { ...action, conversationId: id(action.conversationId) };
       }
       break;
     }
     case 'search_launcher':
       if (native.context) {
-        native.context = native.context.map((row) => ({ ...row, sessionId: id(row.sessionId) }));
+        native.context = native.context.map((row) => ({ ...row, conversationId: id(row.conversationId) }));
       }
       break;
     case 'task_workspace':
       if (native.request.op === 'transcript') {
-        native.request = { ...native.request, sessionId: id(native.request.sessionId) };
+        native.request = { ...native.request, conversationId: id(native.request.conversationId) };
       }
       break;
     default:
@@ -121,19 +124,19 @@ function workspace(origin: Projection, row: WorkspaceInfo): WorkspaceInfo {
   if (typeof origin === 'string') {
     return qualifyWorkspace(origin, row);
   }
-  return row.matchedSessionIds ? { ...row, matchedSessionIds: row.matchedSessionIds.map((id) => qualifyId(origin, id)) } : row;
+  return row.matchedConversationIds ? { ...row, matchedConversationIds: row.matchedConversationIds.map((id) => qualifyId(origin, id)) } : row;
 }
 
 function app(origin: Projection, row: AppInfo): AppInfo {
-  return row.createdBySessionId ? { ...row, createdBySessionId: qualifyId(origin, row.createdBySessionId) } : row;
+  return row.createdByConversationId ? { ...row, createdByConversationId: qualifyId(origin, row.createdByConversationId) } : row;
 }
 
 function archives(origin: Projection, rows: Array<RotationArchive>) {
-  return rows.map((row) => ({ ...row, sessionIds: row.sessionIds.map((id) => qualifyId(origin, id)) }));
+  return rows.map((row) => ({ ...row, conversationIds: row.conversationIds.map((id) => qualifyId(origin, id)) }));
 }
 
-function session<T extends { sessionId: string; cwd?: string }>(origin: Projection, row: T): T {
-  return { ...row, sessionId: qualifyId(origin, row.sessionId), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
+function conversation<T extends { conversationId: string; cwd?: string }>(origin: Projection, row: T): T {
+  return { ...row, conversationId: qualifyId(origin, row.conversationId), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
 }
 
 export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = '', peerClientId = ''): PimoteEvent {
@@ -142,28 +145,28 @@ export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = ''
   }
   const id = (value: string) => qualifyId(origin, value);
   const path = (value: string) => qualifyPath(origin, value);
-  function project(input: PimoteSessionEvent): PimoteSessionEvent;
+  function project(input: PimoteConversationEvent): PimoteConversationEvent;
   function project(input: PimoteSurfaceEvent): PimoteSurfaceEvent;
   function project(input: PimoteEvent): PimoteEvent;
   function project(input: PimoteEvent): PimoteEvent {
-    const frame = 'sessionId' in input ? { ...input, sessionId: id(input.sessionId) } : input;
+    const frame = 'conversationId' in input ? { ...input, conversationId: id(input.conversationId) } : input;
     switch (frame.type) {
       case 'event_batch':
         return { ...frame, events: frame.events.map((item) => project(item)) };
       case 'buffered_events':
         return { ...frame, events: frame.events.map((item) => project(item)) };
-      case 'user_sessions_changed':
+      case 'user_conversations_changed':
         return {
           ...frame,
-          sessions: frame.sessions.map((row) => session(origin, row)),
-          views: frame.views.map((row) => ({ ...session(origin, row), rootSessionId: id(row.rootSessionId) })),
+          conversations: frame.conversations.map((row) => conversation(origin, row)),
+          views: frame.views.map((row) => ({ ...conversation(origin, row), rootConversationId: id(row.rootConversationId) })),
           order: frame.order.map(id),
-          selectedSessionId: frame.selectedSessionId && id(frame.selectedSessionId),
+          selectedConversationId: frame.selectedConversationId && id(frame.selectedConversationId),
         };
       case 'server_capabilities':
         return typeof origin === 'string' ? frame : { ...frame, serverId: origin.localId };
       case 'notification_state':
-        return { ...frame, pending: frame.pending.map((row) => session(origin, row)) };
+        return { ...frame, pending: frame.pending.map((row) => conversation(origin, row)) };
       case 'apps_changed':
         return { ...frame, apps: frame.apps.map((row) => app(origin, row)) };
       case 'workspaces_changed':
@@ -176,50 +179,50 @@ export function fromOrigin(origin: Projection, event: PimoteEvent, clientId = ''
       case 'rotation_error': {
         const { retry } = frame;
         return retry
-          ? { ...frame, retry: { ...retry, taskId: qualifyId(remoteOrigin(origin), retry.taskId), action: { ...retry.action, sessionId: id(retry.action.sessionId) } } }
+          ? { ...frame, retry: { ...retry, taskId: qualifyId(remoteOrigin(origin), retry.taskId), action: { ...retry.action, conversationId: id(retry.action.conversationId) } } }
           : frame;
       }
-      case 'session_opened':
+      case 'conversation_opened':
         return { ...frame, workspace: workspace(origin, frame.workspace) };
-      case 'session_replaced':
+      case 'conversation_replaced':
         return {
           ...frame,
-          oldSessionId: id(frame.oldSessionId),
-          newSessionId: id(frame.newSessionId),
+          oldConversationId: id(frame.oldConversationId),
+          newConversationId: id(frame.newConversationId),
           workspace: workspace(origin, frame.workspace),
         };
-      case 'session_state_changed':
+      case 'conversation_state_changed':
         return { ...frame, workspacePath: path(frame.workspacePath), connectedClientId: frame.connectedClientId === peerClientId ? clientId : frame.connectedClientId };
-      case 'session_invitation':
-      case 'session_deleted':
-      case 'session_renamed':
-      case 'session_archived':
+      case 'conversation_invitation':
+      case 'conversation_deleted':
+      case 'conversation_renamed':
+      case 'conversation_archived':
         return { ...frame, workspacePath: path(frame.workspacePath) };
       case 'subagent_snapshot':
-        return { ...frame, rootCwd: frame.rootCwd && path(frame.rootCwd), nodes: frame.nodes.map((node) => session(origin, node)) };
+        return { ...frame, rootCwd: frame.rootCwd && path(frame.rootCwd), nodes: frame.nodes.map((node) => conversation(origin, node)) };
       case 'subagent_event':
         if (frame.kind === 'runtime_replaced') {
-          return { ...frame, oldSessionId: id(frame.oldSessionId), newSessionId: id(frame.newSessionId) };
+          return { ...frame, oldConversationId: id(frame.oldConversationId), newConversationId: id(frame.newConversationId) };
         }
-        return frame.kind === 'ready' ? frame : { ...frame, node: session(origin, frame.node) };
+        return frame.kind === 'ready' ? frame : { ...frame, node: conversation(origin, frame.node) };
       case 'subagent_step': {
         const { step } = frame;
         return step ? { ...frame, step: { ...step, block: projectBlock(origin, step.block), preceding: step.preceding?.map((block) => projectBlock(origin, block)) } } : frame;
       }
       case 'subagent_view_generation':
-        return { ...frame, childSessionId: id(frame.childSessionId) };
+        return { ...frame, childConversationId: id(frame.childConversationId) };
       case 'subagent_view_event':
-        return { ...frame, childSessionId: id(frame.childSessionId), event: project(frame.event) };
+        return { ...frame, childConversationId: id(frame.childConversationId), event: project(frame.event) };
       case 'subagent_view_snapshot':
-        return { ...frame, childSessionId: id(frame.childSessionId), state: session(origin, frame.state) };
+        return { ...frame, childConversationId: id(frame.childConversationId), state: conversation(origin, frame.state) };
       case 'full_resync':
       case 'full_resync_start':
-        return { ...frame, state: session(origin, frame.state) };
+        return { ...frame, state: conversation(origin, frame.state) };
       case 'connection_restored':
-        return { ...frame, state: frame.state && session(origin, frame.state) };
+        return { ...frame, state: frame.state && conversation(origin, frame.state) };
       case 'transcript_sync':
-        return { ...projectSnapshotContent(origin, frame), state: session(origin, frame.state) };
-      case 'session_chat':
+        return { ...projectSnapshotContent(origin, frame), state: conversation(origin, frame.state) };
+      case 'conversation_chat':
         return { ...frame, chat: projectChat(origin, frame.chat) };
       case 'custom_entry':
         return { ...frame, message: projectMessage(origin, frame.message) };
@@ -248,12 +251,12 @@ function object(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function sessionRef(value: unknown): value is { sessionId: string } {
-  return object(value) && 'sessionId' in value && typeof value.sessionId === 'string';
+function conversationRef(value: unknown): value is { conversationId: string } {
+  return object(value) && 'conversationId' in value && typeof value.conversationId === 'string';
 }
 
-function opened(value: unknown): value is OpenSessionResponseData {
-  return sessionRef(value) && (!('workspacePath' in value) || typeof value.workspacePath === 'string');
+function opened(value: unknown): value is OpenConversationResponseData {
+  return conversationRef(value) && (!('workspacePath' in value) || typeof value.workspacePath === 'string');
 }
 
 function childResult(value: unknown): value is SubagentResurrectResponseData {
@@ -276,7 +279,7 @@ function messages(value: unknown): value is Array<PimoteAgentMessage> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'content' in row && Array.isArray(row.content));
 }
 
-function sessions(value: unknown): value is Array<ConversationInfo> {
+function conversations(value: unknown): value is Array<ConversationInfo> {
   return Array.isArray(value) && value.every((row: unknown) => object(row) && 'id' in row && typeof row.id === 'string');
 }
 
@@ -289,28 +292,28 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
   switch (type) {
     case 'get_rotation':
       return isRotationSnapshot(data)
-        ? { ...data, rows: data.rows.map((row) => ({ ...session(origin, row), park: mapPark(row.park, id) })), archives: archives(origin, data.archives) }
+        ? { ...data, rows: data.rows.map((row) => ({ ...conversation(origin, row), park: mapPark(row.park, id) })), archives: archives(origin, data.archives) }
         : data;
     case 'list_workspaces':
     case 'search_launcher':
       return {
         ...data,
         ...('workspaces' in data && Array.isArray(data.workspaces) && { workspaces: data.workspaces.map((row: WorkspaceInfo) => workspace(origin, row)) }),
-        ...('sessions' in data && Array.isArray(data.sessions) && { sessions: data.sessions.map((row: LauncherSessionHit) => session(origin, row)) }),
+        ...('conversations' in data && Array.isArray(data.conversations) && { conversations: data.conversations.map((row: LauncherConversationHit) => conversation(origin, row)) }),
       };
     case 'task_workspace': {
       if (typeof origin === 'string') {
         return data;
       }
-      const taskSession = (row: TaskSession) => ({ ...row, id: id(row.id) });
+      const taskConversation = (row: TaskConversation) => ({ ...row, id: id(row.id) });
       if ('tasks' in data && Array.isArray(data.tasks)) {
-        return { ...data, tasks: data.tasks.map((task: { sessions: Array<TaskSession> }) => ({ ...task, sessions: task.sessions.map(taskSession) })) };
+        return { ...data, tasks: data.tasks.map((task: { conversations: Array<TaskConversation> }) => ({ ...task, conversations: task.conversations.map(taskConversation) })) };
       }
       if ('index' in data && object(data.index) && 'rows' in data.index && Array.isArray(data.index.rows)) {
         const rows = data.index.rows.map((row: TaskIndexRow) => ({
           ...row,
-          matchedSessionIds: row.matchedSessionIds?.map(id),
-          matchedSessions: row.matchedSessions?.map(taskSession),
+          matchedConversationIds: row.matchedConversationIds?.map(id),
+          matchedConversations: row.matchedConversations?.map(taskConversation),
         }));
         return { ...data, index: { ...data.index, rows } };
       }
@@ -320,13 +323,13 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       return 'apps' in data && Array.isArray(data.apps) ? { ...data, apps: data.apps.map((row: AppInfo) => app(origin, row)) } : data;
     case 'register_app':
     case 'update_app':
-      return 'app' in data && object(data.app) && 'createdBySessionId' in data.app && typeof data.app.createdBySessionId === 'string'
-        ? { ...data, app: { ...data.app, createdBySessionId: id(data.app.createdBySessionId) } }
+      return 'app' in data && object(data.app) && 'createdByConversationId' in data.app && typeof data.app.createdByConversationId === 'string'
+        ? { ...data, app: { ...data.app, createdByConversationId: id(data.app.createdByConversationId) } }
         : data;
     case 'open_voice_interpreter':
     case 'call_bind':
-      return sessionRef(data) ? session(origin, data) : data;
-    case 'open_session':
+      return conversationRef(data) ? conversation(origin, data) : data;
+    case 'open_conversation':
     case 'takeover_workspace':
     case 'fork':
     case 'fork_conversation':
@@ -341,24 +344,24 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       const { workspacePath, initialSnapshot } = data;
       return {
         ...data,
-        sessionId: id(data.sessionId),
+        conversationId: id(data.conversationId),
         workspacePath: workspacePath && path(workspacePath),
         workspace: data.workspace && workspace(origin, data.workspace),
         initialSnapshot: initialSnapshot && {
           ...projectSnapshotContent(origin, initialSnapshot),
-          sessionId: id(initialSnapshot.sessionId),
-          state: session(origin, initialSnapshot.state),
+          conversationId: id(initialSnapshot.conversationId),
+          state: conversation(origin, initialSnapshot.state),
         },
       };
     }
     case 'file_get':
     case 'file_put':
       return 'path' in data && typeof data.path === 'string' ? { ...data, path: path(data.path) } : data;
-    case 'list_sessions':
-      return 'sessions' in data && sessions(data.sessions)
+    case 'list_conversations':
+      return 'conversations' in data && conversations(data.conversations)
         ? {
             ...data,
-            sessions: data.sessions.map((row) => ({
+            conversations: data.conversations.map((row) => ({
               ...row,
               id: id(row.id),
               cwd: row.cwd && path(row.cwd),
@@ -367,13 +370,13 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
         : data;
     case 'subagent_teardown':
     case 'subagent_resurrect':
-      return childResult(data) ? { ...data, sessionId: data.sessionId && id(data.sessionId), node: data.node && session(origin, data.node) } : data;
+      return childResult(data) ? { ...data, conversationId: data.conversationId && id(data.conversationId), node: data.node && conversation(origin, data.node) } : data;
     case 'get_state':
     case 'subagent_get_state':
-      return 'state' in data && sessionRef(data.state) ? { ...data, state: session(origin, data.state) } : data;
-    case 'get_session_stats':
-    case 'subagent_get_session_stats':
-      return 'stats' in data && sessionRef(data.stats) ? { ...data, stats: session(origin, data.stats) } : data;
+      return 'state' in data && conversationRef(data.state) ? { ...data, state: conversation(origin, data.state) } : data;
+    case 'get_conversation_stats':
+    case 'subagent_get_conversation_stats':
+      return 'stats' in data && conversationRef(data.stats) ? { ...data, stats: conversation(origin, data.stats) } : data;
     case 'get_entry_content':
     case 'get_transcript_window':
       return transcript(data) ? projectWindow(origin, data) : data;
@@ -381,7 +384,8 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       if (!history(data)) {
         return data;
       }
-      const points = (rows: ChangeHistoryData['points']) => rows.map((point) => (point.anchor.kind === 'available' ? { ...point, anchor: session(origin, point.anchor) } : point));
+      const points = (rows: ChangeHistoryData['points']) =>
+        rows.map((point) => (point.anchor.kind === 'available' ? { ...point, anchor: conversation(origin, point.anchor) } : point));
       return 'appendedPoints' in data ? { ...data, appendedPoints: points(data.appendedPoints) } : { ...data, history: { ...data.history, points: points(data.history.points) } };
     }
     case 'get_messages':
@@ -389,7 +393,7 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
     case 'get_change_transcript':
       if ('messages' in data && messages(data.messages)) {
         return {
-          ...(type === 'get_change_transcript' && sessionRef(data) ? session(origin, data) : data),
+          ...(type === 'get_change_transcript' && conversationRef(data) ? conversation(origin, data) : data),
           messages: data.messages.map((message) => projectMessage(origin, message)),
         };
       }

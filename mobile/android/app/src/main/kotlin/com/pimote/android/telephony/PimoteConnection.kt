@@ -8,7 +8,7 @@ import com.pimote.android.call.AudioRoute
 import com.pimote.android.call.AudioRouteSnapshot
 import com.pimote.android.call.CallController
 import com.pimote.android.call.CallEndReason
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.util.L
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CancellationException
@@ -48,7 +48,7 @@ internal class PimoteConnection(
     }
 
     suspend fun dispatch(
-        target: SessionTarget,
+        target: ConversationTarget,
         startForeground: () -> Unit,
         describe: () -> CallPresentation?,
     ): Boolean {

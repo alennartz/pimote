@@ -7,16 +7,16 @@ function isActiveResponse(data: unknown): data is Partial<ActivityMessage> {
 }
 
 /**
- * Poll a session's extensions for background activity (DR-054).
+ * Poll a conversation's extensions for background activity (DR-054).
  *
  * Synchronous round-trip, mirroring `panels/detect`: responders run inline
  * during `emit`, so their answers are captured before this returns. Call only
- * for sessions already past the idle-reap threshold — the poll is invisible
+ * for conversations already past the idle-reap threshold — the poll is invisible
  * until it matters.
  *
  * Fails open: no responder, or no responder answering `active: true`, means
  * no background work and the caller may reap. When several extensions answer,
- * responses are OR-ed — any assertion of live work holds the session.
+ * responses are OR-ed — any assertion of live work holds the conversation.
  */
 export function askActivity(bus: EventBus): boolean {
   let active = false;

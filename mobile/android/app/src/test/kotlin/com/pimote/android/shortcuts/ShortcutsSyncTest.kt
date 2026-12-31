@@ -1,9 +1,9 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.WorkspaceMeta
-import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.SessionWorkspaceGroup
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.WorkspaceMeta
+import com.pimote.android.conversation.ConversationMeta
+import com.pimote.android.conversation.ConversationWorkspaceGroup
 import com.pimote.android.telephony.PhoneAccountRules
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -19,10 +19,10 @@ import org.junit.jupiter.api.Test
  */
 class ShortcutsSyncTest {
 
-    private fun group(path: String, name: String, lastModified: String = ""): SessionWorkspaceGroup =
-        SessionWorkspaceGroup(
+    private fun group(path: String, name: String, lastModified: String = ""): ConversationWorkspaceGroup =
+        ConversationWorkspaceGroup(
             workspace = WorkspaceMeta(workspacePath = path, workspaceName = name),
-            sessions = emptyList<SessionMeta>(),
+            conversations = emptyList<ConversationMeta>(),
             lastModified = lastModified,
         )
 
@@ -148,10 +148,10 @@ class ShortcutsSyncTest {
         val manager = book.copy(managerRoot = "/manager")
         assertNull(manager.assistantTarget(""))
         val opened = manager.copy(
-            openSessions = listOf(SessionMeta("id", "/work/mail", "mail", "Inbox", false)),
-            selectedSessionId = "id",
+            openConversations = listOf(ConversationMeta("id", "/work/mail", "mail", "Inbox", false)),
+            selectedConversationId = "id",
         )
-        assertEquals("pimote:session:id", opened.assistantTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
+        assertEquals("pimote:conversation:id", opened.assistantTarget(ShortcutsSync.FALLBACK_PARAMETER)?.uri)
     }
 
     // diff

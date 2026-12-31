@@ -4,7 +4,7 @@
   import type { MentionChoice } from '@pimote/shared';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
 
-  let { mentions, sessionId, onopen, oninsert }: { mentions: MentionChoice[]; sessionId: string; onopen: () => void; oninsert: (token: string) => void } = $props();
+  let { mentions, conversationId, onopen, oninsert }: { mentions: MentionChoice[]; conversationId: string; onopen: () => void; oninsert: (token: string) => void } = $props();
   const pickerId = $props.id();
   let open = $state(false);
   let query = $state('');
@@ -68,7 +68,7 @@
       {pickerId}
       {mentions}
       {query}
-      {sessionId}
+      {conversationId}
       mode="mentions"
       items={[]}
       commandName=""

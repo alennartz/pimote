@@ -52,7 +52,7 @@ export class ExternalChatKickoff {
 
   setTyping(username: string, typing: boolean): void {
     if (this.closed) {
-      throw new Error('External session closed.');
+      throw new Error('External conversation closed.');
     }
     if (typing) {
       this.typing.set(username, Date.now() + TYPING_TIMEOUT_MS);

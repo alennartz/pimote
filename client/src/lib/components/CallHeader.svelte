@@ -6,7 +6,7 @@
   import CallStateRow from './CallStateRow.svelte';
 
   interface Props {
-    sessionDisplayName: string | null;
+    conversationDisplayName: string | null;
     workspacePath: string | null;
     /** Epoch ms when the call became 'connected'. Null while still connecting. */
     startedAt: number | null;
@@ -15,7 +15,7 @@
     remoteAudioLevel: number;
   }
 
-  let { sessionDisplayName, workspacePath, startedAt, micMuted, agentState, remoteAudioLevel }: Props = $props();
+  let { conversationDisplayName, workspacePath, startedAt, micMuted, agentState, remoteAudioLevel }: Props = $props();
 
   const phoneCall = $derived(voiceCallStore.phoneCall);
   const connecting = $derived(phoneCall && phoneCall.phase !== 'connected');
@@ -47,12 +47,12 @@
     return idx >= 0 ? trimmed.slice(idx + 1) : trimmed || 'conversation';
   });
 
-  let sessionLabel = $derived(sessionDisplayName ?? 'Conversation');
+  let conversationLabel = $derived(conversationDisplayName ?? 'Conversation');
 </script>
 
 <div class="flex flex-col gap-2 px-4 pt-6 pb-3">
   <div class="text-muted-foreground truncate text-xs">
-    {workspaceLabel} · {sessionLabel}
+    {workspaceLabel} · {conversationLabel}
   </div>
   <div class="text-foreground text-3xl tabular-nums">
     {durationText}

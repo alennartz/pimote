@@ -1,5 +1,5 @@
 import { isTaskResult } from '../../../shared/dist/index.js';
-import type { TaskIndexRequest, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
+import type { TaskIndexRequest, TaskIndexRow, TaskRequest, TaskResult, TaskConversation, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
 import { normalizeWindow } from '../workspace-search.js';
 import { aggregate, merge } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
@@ -17,7 +17,7 @@ function taskRow<T extends TaskWorkspace>(origin: Origin, task: T): T {
   };
 }
 
-function sessionRow(origin: Origin, row: TaskSession): TaskSession {
+function conversationRow(origin: Origin, row: TaskConversation): TaskConversation {
   return { ...row, id: qualifyId(origin, row.id), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
 }
 
@@ -26,7 +26,7 @@ function taskResult(origin: Origin, result: TaskResult): TaskResult {
     return { task: taskRow(origin, result.task) };
   }
   if (result.tasks) {
-    return { tasks: result.tasks.map((task) => ({ ...taskRow(origin, task), sessions: task.sessions.map((row) => sessionRow(origin, row)) })) };
+    return { tasks: result.tasks.map((task) => ({ ...taskRow(origin, task), conversations: task.conversations.map((row) => conversationRow(origin, row)) })) };
   }
   if (result.choices) {
     return { choices: result.choices.map((choice) => ({ ...choice, source: qualifyPath(origin, choice.source) })) };
@@ -40,8 +40,8 @@ function taskResult(origin: Origin, result: TaskResult): TaskResult {
 function indexRow(origin: Origin, row: TaskIndexRow): TaskIndexRow {
   return {
     ...taskRow(origin, row),
-    matchedSessionIds: row.matchedSessionIds?.map((id) => qualifyId(origin, id)),
-    matchedSessions: row.matchedSessions?.map((session) => sessionRow(origin, session)),
+    matchedConversationIds: row.matchedConversationIds?.map((id) => qualifyId(origin, id)),
+    matchedConversations: row.matchedConversations?.map((conversation) => conversationRow(origin, conversation)),
   };
 }
 
@@ -89,10 +89,10 @@ export function routeTask(request: Request, params: Exclude<TaskRequest, { op: '
     ...('id' in params && params.id ? [params.id] : []),
     ...('basedOn' in params && params.basedOn ? [params.basedOn] : []),
     ...(params.op === 'archive' ? params.ids : []),
-    ...(params.op === 'transcript' ? [params.sessionId] : []),
+    ...(params.op === 'transcript' ? [params.conversationId] : []),
   ];
   if (refs.some((ref) => originOf(ref) !== origin)) {
-    return Promise.resolve({ success: false, error: 'Tasks and sessions must belong to the same server as their primary workspace.' });
+    return Promise.resolve({ success: false, error: 'Tasks and conversations must belong to the same server as their primary workspace.' });
   }
   if (!origin) {
     return undefined;
@@ -107,7 +107,7 @@ export function routeTask(request: Request, params: Exclude<TaskRequest, { op: '
     native.basedOn = unqualify(origin, native.basedOn);
   }
   if (native.op === 'transcript') {
-    native.sessionId = unqualify(origin, native.sessionId);
+    native.conversationId = unqualify(origin, native.conversationId);
   }
   if (native.op === 'archive') {
     native.ids = native.ids.map((id) => unqualify(origin, id));

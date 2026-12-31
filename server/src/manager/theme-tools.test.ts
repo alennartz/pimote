@@ -17,20 +17,20 @@ type FakePi = {
   tools: Array<FakeTool>;
   api: any;
   activeTools: Array<string>;
-  sessionStart: (() => void | Promise<void>) | undefined;
+  conversationStart: (() => void | Promise<void>) | undefined;
 };
 
 function makeFakePi(): FakePi {
   const tools: Array<FakeTool> = [];
   const activeTools = ['read', 'bash', 'edit', 'write'];
-  const fake: FakePi = { tools, api: undefined, activeTools, sessionStart: undefined };
+  const fake: FakePi = { tools, api: undefined, activeTools, conversationStart: undefined };
   fake.api = {
     registerTool(def: FakeTool) {
       tools.push(def);
     },
     on(event: string, handler: () => void | Promise<void>) {
       if (event === 'session_start') {
-        fake.sessionStart = handler;
+        fake.conversationStart = handler;
       }
     },
     getActiveTools: vi.fn(() => [...activeTools]),
@@ -78,9 +78,9 @@ describe('manager theme tools', () => {
 
     expect(toolNamed(fake.tools, 'pimote_set_theme').exposure).toBe('deferred');
     expect(toolNamed(fake.tools, 'pimote_theme_demo').exposure).toBe('model-only');
-    expect(fake.sessionStart).toBeDefined();
+    expect(fake.conversationStart).toBeDefined();
 
-    await fake.sessionStart?.();
+    await fake.conversationStart?.();
     expect(fake.api.setActiveTools).toHaveBeenCalledWith(['read', 'bash', 'edit', 'write', 'tool_search']);
   });
 
@@ -89,14 +89,14 @@ describe('manager theme tools', () => {
     ['child', createManagerChildExtension],
   ] as const)('sets an explicitly named known user from a Manager %s', async (_, factory) => {
     const themePort: ThemePort = {
-      listKnownUsers: vi.fn(() => [{ name: 'alice', sessionCount: 2 }]),
+      listKnownUsers: vi.fn(() => [{ name: 'alice', conversationCount: 2 }]),
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
     const fake = registerThemeTools(themePort, factory);
     const tool = toolNamed(fake.tools, 'pimote_set_theme');
     expect(tool.exposure).toBe('deferred');
-    await fake.sessionStart?.();
+    await fake.conversationStart?.();
     expect(fake.activeTools).toContain('tool_search');
 
     const result = await tool.execute('call-1', { user: 'alice', themeId: 'pimote/dark' }, undefined, undefined, {});
@@ -109,7 +109,7 @@ describe('manager theme tools', () => {
 
   it('uses default when it is the sole known user and user is omitted', async () => {
     const themePort: ThemePort = {
-      listKnownUsers: vi.fn(() => [{ name: 'default', sessionCount: 1 }]),
+      listKnownUsers: vi.fn(() => [{ name: 'default', conversationCount: 1 }]),
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
@@ -124,7 +124,7 @@ describe('manager theme tools', () => {
 
   it('only clears a saved preference for an explicit null ID', async () => {
     const themePort: ThemePort = {
-      listKnownUsers: () => [{ name: 'default', sessionCount: 1 }],
+      listKnownUsers: () => [{ name: 'default', conversationCount: 1 }],
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
@@ -139,7 +139,7 @@ describe('manager theme tools', () => {
   });
 
   it('rejects an explicitly blank user even when default is the sole known user', async () => {
-    const users = [{ name: 'default', sessionCount: 1 }];
+    const users = [{ name: 'default', conversationCount: 1 }];
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => users),
       setKnownUserTheme: vi.fn(),
@@ -159,11 +159,11 @@ describe('manager theme tools', () => {
     [
       'multiple known users',
       [
-        { name: 'alice', sessionCount: 1 },
-        { name: 'bob', sessionCount: 1 },
+        { name: 'alice', conversationCount: 1 },
+        { name: 'bob', conversationCount: 1 },
       ],
     ],
-    ['one non-default known user', [{ name: 'alice', sessionCount: 1 }]],
+    ['one non-default known user', [{ name: 'alice', conversationCount: 1 }]],
   ])('rejects omitted user with %s and returns the known users', async (_label, users) => {
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => users),
@@ -181,7 +181,7 @@ describe('manager theme tools', () => {
   });
 
   it('rejects an explicit unknown user without calling the theme port', async () => {
-    const users = [{ name: 'alice', sessionCount: 2 }];
+    const users = [{ name: 'alice', conversationCount: 2 }];
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => users),
       setKnownUserTheme: vi.fn(),
@@ -197,7 +197,7 @@ describe('manager theme tools', () => {
   });
 
   it('returns the known-user list when the theme port rejects a valid user request', async () => {
-    const users = [{ name: 'alice', sessionCount: 2 }];
+    const users = [{ name: 'alice', conversationCount: 2 }];
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => users),
       setKnownUserTheme: vi.fn(async () => {
@@ -238,7 +238,7 @@ describe('manager theme tools', () => {
   it('reports a committed preference even if the turn was cancelled during the write', async () => {
     const abort = new AbortController();
     const { tools } = registerThemeTools({
-      listKnownUsers: () => [{ name: 'alice', sessionCount: 1 }],
+      listKnownUsers: () => [{ name: 'alice', conversationCount: 1 }],
       setKnownUserTheme: async (user, themeId) => {
         abort.abort();
         return assignment(user, themeId);

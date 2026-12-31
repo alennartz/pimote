@@ -33,7 +33,7 @@ export interface TaskChoice {
   inherited: string;
   sharing: Array<string>;
 }
-export interface TaskSession extends Pick<ConversationInfo, 'harnessId' | 'harnessLabel' | 'features'> {
+export interface TaskConversation extends Pick<ConversationInfo, 'harnessId' | 'harnessLabel' | 'features'> {
   id: string;
   name: string;
   updatedAt: number;
@@ -47,11 +47,11 @@ export interface TaskSession extends Pick<ConversationInfo, 'harnessId' | 'harne
 export interface TaskIndexRow extends TaskWorkspace {
   basedOnName?: string;
   lastActivity: number;
-  openSessionCount: number;
+  openConversationCount: number;
   openUsers: Array<string>;
-  /** Present when the search also matched session text. */
-  matchedSessionIds?: Array<string>;
-  matchedSessions?: Array<TaskSession>;
+  /** Present when the search also matched conversation text. */
+  matchedConversationIds?: Array<string>;
+  matchedConversations?: Array<TaskConversation>;
 }
 
 export interface TaskIndex {
@@ -110,11 +110,11 @@ export type TaskRequest =
   | { op: 'fast_forward'; id: string; name: string; branch: string; from: string; to: string }
   | ({ op: 'archive'; primary: string; ids: Array<string> } & TaskArchiveDecision)
   | { op: 'restore'; id: string; replacements: Record<string, string> }
-  | { op: 'transcript'; id: string; sessionId: string };
+  | { op: 'transcript'; id: string; conversationId: string };
 export interface TaskResult {
   index?: TaskIndex;
   review?: TaskArchiveReview;
-  tasks?: Array<TaskWorkspace & { sessions: Array<TaskSession> }>;
+  tasks?: Array<TaskWorkspace & { conversations: Array<TaskConversation> }>;
   choices?: Array<TaskChoice>;
   task?: TaskWorkspace;
   skipped?: Array<{ id: string; reason: string; preserveToken?: string }>;

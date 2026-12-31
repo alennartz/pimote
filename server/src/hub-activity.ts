@@ -2,8 +2,8 @@ import { resolve, sep } from 'node:path';
 import type { HubActivityPort } from './manager/types.js';
 
 export interface HubActivitySources {
-  closeIdlePiSessionsAt: HubActivityPort['closeIdleSessionsAt'];
-  closeIdleExternalSessionsAt: HubActivityPort['closeIdleSessionsAt'];
+  closeIdlePiConversationsAt: HubActivityPort['closeIdleConversationsAt'];
+  closeIdleExternalConversationsAt: HubActivityPort['closeIdleConversationsAt'];
   externalPiWorkingDirectories(): Promise<ReadonlyArray<string>>;
 }
 
@@ -15,10 +15,10 @@ function isWithin(child: string, ancestor: string): boolean {
 export class HubActivity implements HubActivityPort {
   constructor(private readonly sources: HubActivitySources) {}
 
-  async closeIdleSessionsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
+  async closeIdleConversationsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>> {
     const sources = await Promise.all([
-      this.sources.closeIdlePiSessionsAt(paths, except),
-      this.sources.closeIdleExternalSessionsAt(paths, except),
+      this.sources.closeIdlePiConversationsAt(paths, except),
+      this.sources.closeIdleExternalConversationsAt(paths, except),
       this.sources.externalPiWorkingDirectories(),
     ]);
     const workingDirectories = sources.flat().map((directory) => resolve(directory));

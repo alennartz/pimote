@@ -10,9 +10,9 @@ import com.pimote.android.app.pimoteContainer
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
 import com.pimote.android.protocol.RotationSnapshot
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.NativeAccount
-import com.pimote.android.session.callRotation
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.NativeAccount
+import com.pimote.android.conversation.callRotation
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.onStart
@@ -58,8 +58,8 @@ internal interface CarCalls {
 internal class DriveHistory(context: Context) {
     private val history = context.getSharedPreferences("car_redial", Context.MODE_PRIVATE)
     fun last(key: String): String? = history.getString(key, null)
-    fun remember(key: String, sessionId: String) {
-        history.edit { putString(key, sessionId) }
+    fun remember(key: String, conversationId: String) {
+        history.edit { putString(key, conversationId) }
     }
 }
 

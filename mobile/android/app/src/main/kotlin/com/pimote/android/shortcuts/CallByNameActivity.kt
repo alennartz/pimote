@@ -10,7 +10,7 @@ import com.pimote.android.app.pimoteContainer
 import com.pimote.android.car.CarTarget
 import com.pimote.android.car.VoiceDirectory
 import com.pimote.android.net.WsState
-import com.pimote.android.session.CallDirectory
+import com.pimote.android.conversation.CallDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -58,7 +58,7 @@ class CallByNameActivity : ComponentActivity() {
                     combine(source.ws.state, source.repository.directory) { connection, directory ->
                         directory.takeIf {
                             connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
-                                (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
+                                (it.workspacesLoaded || it.workspaceLoadFailed) && it.openConversations.none { conversation -> conversation.loading }
                         }
                     }.first { it != null || blocker() != null }
                 }

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import type { ExternalHarness } from '@pimote/sdk/pimote';
 import { expect, it, vi } from 'vitest';
 import { HARNESS_DEFAULT_MODEL_ID } from '../../shared/dist/index.js';
-import { ExternalSessions } from './external-sessions.js';
+import { ExternalConversations } from './external-conversations.js';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
 
 it('starts with a harness default, then offers the models and efforts learned during the first open', async ({ onTestFinished }) => {
@@ -29,15 +29,15 @@ it('starts with a harness default, then offers the models and efforts learned du
   expect(open).not.toHaveBeenCalled();
 
   const changed = vi.fn();
-  const sessions = await ExternalSessions.load({
-    directory: join(stateDirectory, 'sessions'),
+  const conversations = await ExternalConversations.load({
+    directory: join(stateDirectory, 'external-conversations'),
     harnesses: () => harnesses,
     modelCatalog: catalog,
     onModelsCatalogChanged: changed,
     registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
   });
-  onTestFinished(() => sessions.shutdown());
-  const slot = await sessions.create(stateDirectory, target.harnessId, target);
+  onTestFinished(() => conversations.shutdown());
+  const slot = await conversations.create(stateDirectory, target.harnessId, target);
   expect(open.mock.calls[0][0].modelId).toBeUndefined();
   expect(open.mock.calls[0][0].thinkingLevel).toBeUndefined();
   expect(slot.sync().state.model).toMatchObject(model);

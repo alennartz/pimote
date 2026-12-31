@@ -10,14 +10,14 @@
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
-  import { sessionPrice } from '#lib/session-price.js';
-  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { conversationPrice } from '#lib/conversation-price.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { conversationUsage } from '#lib/usage-summary.js';
   import WorkingAgentDetails from './WorkingAgentDetails.svelte';
   import { formatCostUsd } from '#lib/cost-disclosure.js';
-  import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
+  import { formatTokenCount, getContextTone } from '#lib/conversation-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, subagentPathKey, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, subagentPathKey, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
   import { elapsed, rotationClock, type Entry } from './rotation-view.js';
 
   let {
@@ -55,7 +55,7 @@
   const board = $derived.by(() => {
     if (!shown.length) return;
     const path = subagentPathKey(node?.path ?? []);
-    return sessionRegistry.subagentRoots[entry.id]?.boards.teams.find((team) => subagentPathKey(team.parentPath) === path);
+    return conversationRegistry.subagentRoots[entry.id]?.boards.teams.find((team) => subagentPathKey(team.parentPath) === path);
   });
   const traceLayout = $derived(JSON.stringify([board?.boardId, tileWidth, tileHeight, shown.map((child) => [child.path[depth], child.incarnation])]));
   const hiddenActive = $derived.by(() => {
@@ -64,15 +64,15 @@
     return nodes.filter((child) => isActiveSubagent(child) && !visible.has(child.path[depth])).length;
   });
   const id = $props.id();
-  const session = $derived(entry.session);
+  const root = $derived(entry.conversation);
   const conversation = $derived.by(() => {
-    if (!node) return session;
-    const child = sessionRegistry.getSubagentAttachment(entry.id, node.path);
-    if (child && !child.closed && child.sessionId === node.sessionId && child.incarnation === node.incarnation) return child;
+    if (!node) return root;
+    const child = conversationRegistry.getSubagentAttachment(entry.id, node.path);
+    if (child && !child.closed && child.conversationId === node.conversationId && child.incarnation === node.incarnation) return child;
   });
   const name = $derived(node ? node.path.at(-1) : entry.name);
   const parent = $derived(node ? [entry.name, ...node.path.slice(0, -1)].join(' / ') : entry.subtitle);
-  const task = $derived(node ? undefined : rotation.snapshot.tasks.find((item) => item.path === session.workspacePath));
+  const task = $derived(node ? undefined : rotation.snapshot.tasks.find((item) => item.path === root.workspacePath));
   const primary = $derived(task?.primary.split('/').at(-1));
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
   const phase = $derived(node?.state ?? entry.row?.phase);
@@ -83,18 +83,18 @@
   const sidebar = $derived(width >= 720 && height >= 340);
   const roomy = $derived(sidebar || (width >= 470 && height >= 600));
   const updated = $derived(roomy && conversation?.lastBotActivityTimestamp ? new Date(conversation.lastBotActivityTimestamp).toLocaleTimeString() : null);
-  const model = $derived(node ? node.model : session.model?.name);
-  const level = $derived(node ? node.thinkingLevel : session.thinkingLevel);
-  const usage = $derived(conversationUsage(session, null));
+  const model = $derived(node ? node.model : root.model?.name);
+  const level = $derived(node ? node.thinkingLevel : root.thinkingLevel);
+  const usage = $derived(conversationUsage(root, null));
   const context = $derived(node ? node.contextFill : usage.percent);
   const cost = $derived(node ? node.usage?.cost : usage.totalCostUsd);
-  const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
+  const price = $derived(conversationPrice(cost, rotation.snapshot.costBands));
   let observed = $state.raw<SubagentStepEvent['step']>(null);
   const mean = $derived(conversation ? recentTurnCost(conversation.messages, (message) => message) : observed?.recentCost);
   const tokens = $derived(node ? node.usage : usage.tokenBreakdown);
 </script>
 
-<div class="session" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
+<div class="conversation" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
   <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
     <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
       <div class="heading">
@@ -132,12 +132,12 @@
         {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
         <span class="truncate">{task?.name ?? parent}</span>
         {#if node?.persona}<span class="truncate">· {node.persona}</span>
-        {:else if !roomy && !node && !primary && session.gitBranch && hasSessionFeature(session, 'changeHistory')}
-          <GitBranch class="size-3 shrink-0" /><span class="truncate">{session.gitBranch}</span>
+        {:else if !roomy && !node && !primary && root.gitBranch && hasConversationFeature(root, 'changeHistory')}
+          <GitBranch class="size-3 shrink-0" /><span class="truncate">{root.gitBranch}</span>
         {/if}
         {#if roomy && !node}
           {#if entry.row?.locked}<span>· Locked</span>{/if}
-          {@const queued = session.chat?.pending.length ?? session.pendingSteeringMessages.length}
+          {@const queued = root.chat?.pending.length ?? root.pendingSteeringMessages.length}
           {#if queued}<span>· {queued} queued</span>{/if}
         {/if}
         <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
@@ -146,7 +146,7 @@
         </span>
       </div>
 
-      <LiveAgentFeed {id} rootId={entry.id} session={conversation} {node} bind:observed />
+      <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} bind:observed />
       {#if roomy}
         <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
       {:else if model || context != null || tokens}
@@ -185,7 +185,7 @@
 </div>
 
 <style>
-  .session {
+  .conversation {
     width: 100%;
     height: 100%;
   }

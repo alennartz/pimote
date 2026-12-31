@@ -18,7 +18,7 @@
 //      replays from its cursor while a sandbox marker proves completion.
 //
 // Parameterized for reuse: none of the fixtures are topic-specific beyond
-// the manager root itself; the scan tree, sessions, and config variants are
+// the manager root itself; the scan tree, conversations, and config variants are
 // all built from the shared sandbox helpers.
 //
 // Inputs: MLS_KEEP=1 keeps the sandbox on a passing run.
@@ -135,7 +135,7 @@ async function main() {
     assert((await readFile(soul, 'utf8')) === USER_SOUL, 'user SOUL.md survives restart byte-identical');
     assert((await readFile(settings, 'utf8')) === JSON.stringify(USER_CONFIG), 'user agent.json survives restart byte-identical');
 
-    section('4 — Manager directory entry and persisted coding session');
+    section('4 — Manager directory entry and persisted coding conversation');
     const sessionsRoot = join(agentDir, 'sessions');
     const seededId = await seedSession(sessionsRoot, scanRoot, 'Seeded question', 'Seeded answer.');
     const probeA = new WsProbe(port, 'ml-probe-a');
@@ -151,50 +151,50 @@ async function main() {
     const managers = directory.data?.agents.filter((entry) => entry.workspacePath === managerRootC);
     assert(managers?.length === 1 && managers[0].description === USER_CONFIG.description, 'the Agent directory lists one Manager with the configured description');
 
-    const sessions = await probeA.send({ type: 'list_sessions', workspacePath: scanRoot });
-    assert(sessions.success === true && sessions.data.sessions.some((s) => s.id === seededId), 'list_sessions lists the coding session');
+    const conversations = await probeA.send({ type: 'list_conversations', workspacePath: scanRoot });
+    assert(conversations.success === true && conversations.data.conversations.some((s) => s.id === seededId), 'list_conversations lists the coding conversation');
 
-    const open = await probeA.send({ type: 'open_session', sessionId: seededId });
-    assert(open.success === true && open.data?.sessionId === seededId, 'ID-only open_session resolves the coding session');
+    const open = await probeA.send({ type: 'open_conversation', conversationId: seededId });
+    assert(open.success === true && open.data?.conversationId === seededId, 'ID-only open_conversation resolves the coding conversation');
     assert(open.data?.restoreMode === 'disk_full_resync', `disk record replays as disk_full_resync (got ${open.data?.restoreMode})`);
-    const resync = await probeA.waitForEvent('full_resync', (e) => e.sessionId === seededId);
+    const resync = await probeA.waitForEvent('full_resync', (e) => e.conversationId === seededId);
     const transcript = JSON.stringify(resync?.messages ?? []);
     assert(transcript.includes('Seeded answer.'), 'full resync replays the persisted transcript');
 
-    await probeA.send({ type: 'view_session', sessionId: seededId });
-    const bash = await probeA.send({ type: 'bash', sessionId: seededId, command: 'echo MLS-BASH-MARKER' });
+    await probeA.send({ type: 'view_conversation', conversationId: seededId });
+    const bash = await probeA.send({ type: 'bash', conversationId: seededId, command: 'echo MLS-BASH-MARKER' });
     assert(
       bash.success === true && String(bash.data?.result?.output ?? '').includes('MLS-BASH-MARKER'),
-      `native bash runs in the coding session (got ${JSON.stringify(bash.data?.result ?? bash)})`,
+      `native bash runs in the coding conversation (got ${JSON.stringify(bash.data?.result ?? bash)})`,
     );
 
     section('5 — disconnect mid-run: processing continues; reconnect replays from the cursor');
     // Start a slow run, then drop the viewer while it is in flight.
     const continuedOutputPath = join(sandboxHome, 'manager-run-continued.txt');
     const command = `sleep 4; printf '%s' MLS-CONTINUED-MARKER > ${shellQuote(continuedOutputPath)}`;
-    const inFlight = probeA.send({ type: 'bash', sessionId: seededId, command }).catch(() => null);
+    const inFlight = probeA.send({ type: 'bash', conversationId: seededId, command }).catch(() => null);
     await new Promise((resolve) => {
       setTimeout(resolve, 1000);
     });
     const cursors = probeA.events.map((e) => e.event.cursor).filter((c) => typeof c === 'number');
     const lastCursor = cursors.length > 0 ? Math.max(...cursors) : null;
-    soft(lastCursor !== null, 'session events carry cursors for reconnect replay', 'no cursor-tagged events observed');
+    soft(lastCursor !== null, 'conversation events carry cursors for reconnect replay', 'no cursor-tagged events observed');
     probeA.close(); // viewer gone, run still in flight
     await new Promise((resolve) => {
       setTimeout(resolve, 1000);
     });
     const probeB = new WsProbe(port, 'ml-probe-b');
     await probeB.open();
-    const reattachCommand = { type: 'open_session', sessionId: seededId };
+    const reattachCommand = { type: 'open_conversation', conversationId: seededId };
     if (lastCursor !== null) {
       reattachCommand.lastCursor = lastCursor;
     }
     const reattach = await probeB.send(reattachCommand);
-    assert(reattach.success === true, 'reconnecting client reattaches through the ordinary open_session flow');
+    assert(reattach.success === true, 'reconnecting client reattaches through the ordinary open_conversation flow');
     if (lastCursor !== null) {
       assert(reattach.data?.restoreMode === 'incremental_replay', `reconnect replays from the client's cursor (got ${reattach.data?.restoreMode})`);
-      await probeB.waitForEvent('session_restore', (e) => e.mode === 'incremental_replay' && e.status === 'completed');
-      const buffered = probeB.events.find((e) => e.event.type === 'buffered_events' && e.event.sessionId === seededId);
+      await probeB.waitForEvent('conversation_restore', (e) => e.mode === 'incremental_replay' && e.status === 'completed');
+      const buffered = probeB.events.find((e) => e.event.type === 'buffered_events' && e.event.conversationId === seededId);
       assert(Boolean(buffered), 'reconnect delivers the buffered events since the cursor');
       assert(
         (buffered?.event.events ?? []).every((ev) => ev.cursor > lastCursor),
@@ -212,14 +212,14 @@ async function main() {
     }
     assert(continued, 'run keeps processing while the viewer is gone');
     await inFlight;
-    const bash2 = await probeB.send({ type: 'bash', sessionId: seededId, command: 'echo MLS-BASH-AFTER-RECONNECT' });
+    const bash2 = await probeB.send({ type: 'bash', conversationId: seededId, command: 'echo MLS-BASH-AFTER-RECONNECT' });
     assert(
       bash2.success === true && String(bash2.data?.result?.output ?? '').includes('MLS-BASH-AFTER-RECONNECT'),
-      'session is fully usable after the viewer change (server-owned, never torn down)',
+      'conversation is fully usable after the viewer change (server-owned, never torn down)',
     );
     probeB.close();
 
-    section('6 — full server restart: Manager identity and coding session survive');
+    section('6 — full server restart: Manager identity and coding conversation survive');
     await stopPimote(child);
     child = await boot({ ...base, configPath, logPath: nextLog() });
     const probeC = new WsProbe(port, 'ml-probe-c');
@@ -227,12 +227,12 @@ async function main() {
     const directoryAfter = await probeC.send({ type: 'conversation_directory' });
     const managerAfter = directoryAfter.data?.agents.find((entry) => entry.workspacePath === managerRootC);
     assert(managerAfter?.id && managerAfter.id === managers?.[0]?.id, 'the Manager keeps its direct chat ID after restart');
-    const sessionsAfter = await probeC.send({ type: 'list_sessions', workspacePath: scanRoot });
-    assert(sessionsAfter.success === true && sessionsAfter.data.sessions.some((s) => s.id === seededId), 'coding session survives a full server restart');
-    const reopen = await probeC.send({ type: 'open_session', sessionId: seededId });
-    assert(reopen.success === true && reopen.data?.sessionId === seededId, 'coding session reopens after restart');
-    const resync2 = await probeC.waitForEvent('full_resync', (e) => e.sessionId === seededId);
-    assert(JSON.stringify(resync2?.messages ?? []).includes('Seeded answer.'), 'reopened session replays its persisted transcript');
+    const conversationsAfter = await probeC.send({ type: 'list_conversations', workspacePath: scanRoot });
+    assert(conversationsAfter.success === true && conversationsAfter.data.conversations.some((s) => s.id === seededId), 'coding conversation survives a full server restart');
+    const reopen = await probeC.send({ type: 'open_conversation', conversationId: seededId });
+    assert(reopen.success === true && reopen.data?.conversationId === seededId, 'coding conversation reopens after restart');
+    const resync2 = await probeC.waitForEvent('full_resync', (e) => e.conversationId === seededId);
+    assert(JSON.stringify(resync2?.messages ?? []).includes('Seeded answer.'), 'reopened conversation replays its persisted transcript');
     probeC.close();
     await stopPimote(child);
     child = null;

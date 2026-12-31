@@ -10,7 +10,7 @@
   import { formatCostUsd } from '#lib/cost-disclosure.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, subagentPathKey } from '#lib/stores/conversation-registry.svelte.js';
   import { elapsed, groupStatus, rotationClock, type Entry, type Group, type View } from './rotation-view.js';
   import { rotationGesture, type MenuAnchor } from './rotation-gesture.js';
   import WorkspaceNatureIcon, { workspaceIconKind, workspaceKindLabels } from './WorkspaceNatureIcon.svelte';
@@ -36,20 +36,20 @@
     'text-muted-foreground hover:text-foreground hover:bg-foreground/10 pointer-events-none absolute top-2 right-1.5 grid size-8 place-items-center rounded-md opacity-0 group-focus-within:pointer-events-auto group-focus-within:opacity-100 group-hover:pointer-events-auto group-hover:opacity-100';
   function select(id: string, path: AgentPath | null = null) {
     dismiss?.();
-    if (sessionRegistry.viewedSessionId !== id) rotation.select(id);
-    sessionRegistry.selectSubagentView(id, path);
+    if (conversationRegistry.viewedConversationId !== id) rotation.select(id);
+    conversationRegistry.selectSubagentView(id, path);
   }
 
   async function archive(entry: Entry, action: Entry['archives'][number]['action']) {
     const affectsCurrent = entry === view.current || (action.scope === 'task' && entry.row?.task?.id === view.current?.row?.task?.id);
     if (affectsCurrent) dismiss?.();
     const accepted = await rotation.act(action);
-    if (accepted && !affectsCurrent && rotation.snapshot.archives.some((archive) => archive.sessionIds.includes(entry.id))) dismiss?.();
+    if (accepted && !affectsCurrent && rotation.snapshot.archives.some((archive) => archive.conversationIds.includes(entry.id))) dismiss?.();
     return 'stay' as const;
   }
 
   async function close(id: string) {
-    if (sessionRegistry.viewedSessionId === id) dismiss?.();
+    if (conversationRegistry.viewedConversationId === id) dismiss?.();
     rotation.close(id);
     return 'stay' as const;
   }
@@ -57,11 +57,11 @@
 
 {#snippet face(entry: Entry, group: Group)}
   {@const status = groupStatus[group]}
-  {@const current = entry === view.current && !sessionRegistry.viewedSubagentAttachment}
+  {@const current = entry === view.current && !conversationRegistry.viewedSubagentAttachment}
   <button
     type="button"
     data-rotation-row
-    data-rotation-session={entry.id}
+    data-rotation-conversation={entry.id}
     class="flex min-h-12 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {desktop
       ? desktopRow
       : `hover:bg-accent active:bg-accent ${current ? 'bg-secondary' : 'bg-popover'}`}"
@@ -78,11 +78,11 @@
     <span class="flex w-full items-center gap-2">
       {#if desktop}
         <span class="mt-0.5 size-4 shrink-0 self-start">
-          {#if entry.session.team}
+          {#if entry.conversation.team}
             <Users class="size-4 {status.color}" />
-          {:else if entry.session.workspace}
-            {@const kind = workspaceIconKind(entry.session.workspace)}
-            <span title={`${workspaceKindLabels[kind]} · ${entry.session.workspaceName}`}>
+          {:else if entry.conversation.workspace}
+            {@const kind = workspaceIconKind(entry.conversation.workspace)}
+            <span title={`${workspaceKindLabels[kind]} · ${entry.conversation.workspaceName}`}>
               <WorkspaceNatureIcon {kind} class="size-4 {status.color}" />
             </span>
           {/if}
@@ -108,7 +108,7 @@
       {/if}
     </span>
     {#if desktop}
-      {@const { model, contextUsage, lifetimeCostUsd } = entry.session}
+      {@const { model, contextUsage, lifetimeCostUsd } = entry.conversation}
       {@const percent = contextUsage?.percent}
       {@const cost = lifetimeCostUsd == null ? null : formatCostUsd(lifetimeCostUsd)}
       {#if model || percent != null || cost}
@@ -169,9 +169,9 @@
           {/if}
         </div>
       {/if}
-      {#each sessionRegistry.getSubagentAttachments(entry.id).filter((view) => !view.closed) as child (subagentPathKey(child.path))}
+      {#each conversationRegistry.getSubagentAttachments(entry.id).filter((view) => !view.closed) as child (subagentPathKey(child.path))}
         {@const name = child.path.join(' / ')}
-        {@const active = child === sessionRegistry.viewedSubagentAttachment}
+        {@const active = child === conversationRegistry.viewedSubagentAttachment}
         <div class="flex items-center rounded-lg {desktop ? 'group relative' : `ml-3 ${active ? 'bg-secondary' : ''}`}">
           <button
             type="button"
@@ -189,7 +189,7 @@
               ? 'hover:text-foreground hover:bg-foreground/10 absolute right-1.5 rounded-md'
               : 'hover:bg-accent rounded-lg'}"
             aria-label={`Close view: ${name}`}
-            onclick={() => void sessionRegistry.closeSubagentView(entry.id, child.path)}
+            onclick={() => void conversationRegistry.closeSubagentView(entry.id, child.path)}
           >
             <X class="size-4" />
           </button>

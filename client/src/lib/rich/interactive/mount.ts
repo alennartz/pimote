@@ -20,7 +20,7 @@ export function restoreInteractions(entries: Array<[string, Draft]>) {
 }
 
 function fenceSource(key: string, index: number) {
-  // FNV-1a keeps the session and transcript keys out of the sent message.
+  // FNV-1a keeps the conversation and transcript keys out of the sent message.
   let hash = 0xcb_f2_9c_e4_84_22_23_25n;
   for (let i = 0; i < key.length; i++) {
     hash = BigInt.asUintN(64, (hash ^ BigInt(key.charCodeAt(i))) * 0x1_00_00_00_01_b3n);

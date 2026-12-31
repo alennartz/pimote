@@ -11,12 +11,12 @@ import { encodeReply, withAttachments } from '../../shared/dist/index.js';
 import type { ConversationMember, PimoteAgentMessage } from '../../shared/dist/index.js';
 import { createManagerDiscoveryExtension } from './manager/attachment.js';
 import { quoteContext } from './quote-context.js';
-import { createSessionSurface } from './session-surface.js';
-import type { SessionSurface, SessionSurfaceOptions } from './session-surface.js';
+import { createConversationSurface } from './conversation-surface.js';
+import type { ConversationSurface, ConversationSurfaceOptions } from './conversation-surface.js';
 
 const directories = new Set<string>();
 const sessions = new Set<AgentSession>();
-const surfaces = new Set<SessionSurface>();
+const surfaces = new Set<ConversationSurface>();
 
 afterEach(async () => {
   for (const surface of surfaces) {
@@ -71,9 +71,9 @@ async function openPi(sessionManager?: SessionManager, extension?: ExtensionFact
 async function openChatSurface(
   session: AgentSession,
   users: ReadonlyArray<string>,
-  options: Pick<SessionSurfaceOptions, 'rotationDispatch' | 'rotationPending' | 'onBeforePrompt' | 'onCodingReply'> = {},
-): Promise<SessionSurface> {
-  const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...options });
+  options: Pick<ConversationSurfaceOptions, 'rotationDispatch' | 'rotationPending' | 'onBeforePrompt' | 'onCodingReply'> = {},
+): Promise<ConversationSurface> {
+  const surface = createConversationSurface({ conversationId: session.sessionId, session, kind: 'root', connectedUsers: () => users, ...options });
   surfaces.add(surface);
   await surface.ensureInitialized();
   return surface;
@@ -305,7 +305,7 @@ it('preserves shared attribution but leaves new solo messages unlabelled during 
 it('projects passage quotes only in provider requests, including attributed staged context and later turns', async () => {
   const { session, faux } = await openPi(undefined, quoteContext);
   const surface = await openChatSurface(session, ['Alice', 'Bob']);
-  const passage = { sessionId: 'private-session', message: 'entry:original', block: 'block-id', start: 5, end: 15, excerpt: 'A < B & C' };
+  const passage = { conversationId: 'private-session', message: 'entry:original', block: 'block-id', start: 5, end: 15, excerpt: 'A < B & C' };
   const chip = { ref: 'passage:1', source: 'passage:1', title: 'Private title', passage, body: 'Why "this"?' };
   const legacy = { ...chip, ref: 'passage:2', source: 'passage:2', passage: { ...passage, excerpt: 'Old', edited: 'New > old' }, body: '' };
   const files = [{ name: 'note.txt', bytes: 14, path: '/tmp/pimote/attachments/note.txt' }];
@@ -353,7 +353,7 @@ it('leaves answers, diffs and images intact around a quoted passage', async () =
     title: 'index.ts',
     body: 'Change this.',
     diff: {
-      sessionId: 's',
+      conversationId: 's',
       historyId: 'h',
       from: 0,
       to: 1,
@@ -365,7 +365,7 @@ it('leaves answers, diffs and images intact around a quoted passage', async () =
       patch: '+ added',
     },
   };
-  const quote = { ref: 'p', source: 'p', title: 'Title', body: '', passage: { sessionId: 's', message: 'row:1', block: 'b', start: 0, end: 6, excerpt: 'Quoted' } };
+  const quote = { ref: 'p', source: 'p', title: 'Title', body: '', passage: { conversationId: 's', message: 'row:1', block: 'b', start: 0, end: 6, excerpt: 'Quoted' } };
   const requests: Array<UserMessage> = [];
   faux.setResponses([
     (context) => {
@@ -553,8 +553,8 @@ it('starts an idle root with a custom session message without sending it through
   });
   const surface = await openChatSurface(session, ['Alice']);
   faux.setResponses([fauxAssistantMessage('Received.')]);
-  const sender = { sessionId: 'other', workspacePath: '/project' };
-  await expect(surface.receiveSessionMessage(sender, '/compact')).resolves.toBe('started');
+  const sender = { conversationId: 'other', workspacePath: '/project' };
+  await expect(surface.receiveConversationMessage(sender, '/compact')).resolves.toBe('started');
   await session.waitForIdle();
   await session.prompt('Human input.');
   expect(inputs).toEqual(['Human input.']);

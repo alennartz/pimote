@@ -28,7 +28,7 @@ describe('parseLauncherQuery contract', () => {
     });
     expect(parseLauncherQuery('@webhook')).toEqual({
       raw: '@webhook',
-      category: 'sessions',
+      category: 'conversations',
       prefix: '@',
       term: 'webhook',
     });
@@ -44,7 +44,7 @@ describe('parseLauncherQuery contract', () => {
     expect(parseLauncherQuery('')).toEqual({ raw: '', category: 'all', prefix: null, term: '' });
     expect(parseLauncherQuery('   ')).toEqual({ raw: '   ', category: 'all', prefix: null, term: '' });
     expect(parseLauncherQuery('>')).toEqual({ raw: '>', category: 'commands', prefix: '>', term: '' });
-    expect(parseLauncherQuery('@  ')).toEqual({ raw: '@  ', category: 'sessions', prefix: '@', term: '' });
+    expect(parseLauncherQuery('@  ')).toEqual({ raw: '@  ', category: 'conversations', prefix: '@', term: '' });
     expect(parseLauncherQuery('#')).toEqual({ raw: '#', category: 'workspaces', prefix: '#', term: '' });
   });
 

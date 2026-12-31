@@ -2,10 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
-import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
-import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
+import { CONVERSATION_MESSAGE_TYPE } from '../../shared/dist/index.js';
+import type { RotationFact } from '../../shared/dist/index.js';
 import type { SettledReply } from './conversation-history.js';
-import { readChatPost, stagedChatPosts } from './session-chat-posts.js';
+import { readChatPost, stagedChatPosts } from './conversation-chat-posts.js';
 
 const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
 
@@ -28,7 +28,7 @@ interface SavedWork {
 
 export type WorkRuntimeToken = SessionManager | { readonly kind: 'external-work-token' };
 
-export interface WorkSessionRuntime {
+export interface WorkConversationRuntime {
   readonly id: string;
   readonly cwd: string;
   readonly file?: string;
@@ -43,7 +43,7 @@ export interface WorkSessionRuntime {
 
 interface LiveWork {
   id: string;
-  runtime: WorkSessionRuntime;
+  runtime: WorkConversationRuntime;
   anchor: string;
   started: boolean;
   running: boolean;
@@ -53,7 +53,7 @@ interface LiveWork {
   declaration?: { landed: Landed; assessment?: Partial<GoalAssessment> };
 }
 
-function phase(work: LiveWork): RotationPhase {
+function phase(work: LiveWork): RotationFact['phase'] {
   if (work.awaitingInput) {
     return 'waiting';
   }
@@ -75,7 +75,7 @@ function branchWork(manager: SessionManager) {
   while (last) {
     const message = last.type === 'message' && (last.message.role === 'user' || last.message.role === 'assistant');
     const post = last.type === 'custom' && readChatPost(last);
-    if (message || (last.type === 'custom_message' && last.customType === SESSION_MESSAGE_TYPE) || (post && !post.author)) {
+    if (message || (last.type === 'custom_message' && last.customType === CONVERSATION_MESSAGE_TYPE) || (post && !post.author)) {
       break;
     }
     last = last.parentId ? manager.getEntry(last.parentId) : undefined;
@@ -149,7 +149,7 @@ export class RotationFacts {
       if (!savedWork(entry)) {
         continue;
       }
-      // No run survived process exit. Pi may resume it when the session is opened.
+      // No run survived process exit. Pi may resume it when the conversation is opened.
       if (entry.fact.phase === 'working') {
         entry.fact = { phase: 'waiting', since: Date.now(), revision: randomUUID() };
         this.dirty = true;
@@ -159,10 +159,10 @@ export class RotationFacts {
     await this.flush();
   }
 
-  /** Boot sweep uses the complete session inventory, including archived records. */
-  async gc(validSessionIds: ReadonlySet<string>): Promise<void> {
+  /** Boot sweep uses the complete conversation inventory, including archived records. */
+  async gc(validConversationIds: ReadonlySet<string>): Promise<void> {
     for (const id of this.saved.keys()) {
-      if (!validSessionIds.has(id) && !this.live.has(id)) {
+      if (!validConversationIds.has(id) && !this.live.has(id)) {
         this.saved.delete(id);
         this.dirty = true;
       }
@@ -221,7 +221,7 @@ export class RotationFacts {
   declareRuntime(id: string, token: WorkRuntimeToken, landed: Landed, assessment?: GoalAssessment): void {
     const work = this.live.get(id);
     if (!work || work.runtime.token !== token || !work.running) {
-      throw new Error('Only the running root session can declare completion.');
+      throw new Error('Only the running coding conversation can declare Done.');
     }
     if (work.awaitingInput || work.pending || work.runtime.hasPendingInput()) {
       throw new Error('Resolve pending input before declaring completion.');
@@ -233,7 +233,7 @@ export class RotationFacts {
     this.publish(work, true);
   }
 
-  bindRuntime(runtime: WorkSessionRuntime, { replaced = false }: { replaced?: boolean } = {}) {
+  bindRuntime(runtime: WorkConversationRuntime, { replaced = false }: { replaced?: boolean } = {}) {
     const { id } = runtime;
     const branch = runtime.branch();
     const saved = this.saved.get(id);
@@ -383,7 +383,7 @@ export class RotationFacts {
           binding.started();
         } else if (event.type === 'message_start') {
           const { message } = event;
-          if (message.role === 'user' || (message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)) {
+          if (message.role === 'user' || (message.role === 'custom' && message.customType === CONVERSATION_MESSAGE_TYPE)) {
             binding.userInput();
           }
         } else if (event.type === 'compaction_start' && event.reason === 'manual') {

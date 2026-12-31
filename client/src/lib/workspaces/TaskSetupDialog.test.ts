@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { TaskChoice, TaskWorkspace } from '@pimote/shared';
 import { rotation } from '#lib/stores/rotation.svelte.js';
-import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+import { openNewConversation } from '#lib/stores/conversation-registry.svelte.js';
 import { taskWorkspace } from '#lib/task-workspaces.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import TaskSetupDialog from './TaskSetupDialog.svelte';
 
 vi.mock('#lib/task-workspaces.js', () => ({ taskWorkspace: vi.fn() }));
-vi.mock(import('#lib/stores/session-registry.svelte.js'), async (load) => ({ ...(await load()), openNewSession: vi.fn() }));
+vi.mock(import('#lib/stores/conversation-registry.svelte.js'), async (load) => ({ ...(await load()), openNewConversation: vi.fn() }));
 Element.prototype.scrollIntoView ??= () => {};
 
 const primary = '/repos/Hub';
@@ -60,7 +60,7 @@ async function type(selector: string, text: string) {
 
 beforeEach(() => {
   rotation.snapshot = { ...rotation.snapshot, tasks: [base, { ...base, id: 'elsewhere', primary: '/elsewhere', name: 'Unrelated' }] };
-  vi.mocked(openNewSession).mockResolvedValue({ id: 'session', success: true });
+  vi.mocked(openNewConversation).mockResolvedValue({ id: 'conversation', success: true });
   vi.mocked(taskWorkspace).mockImplementation(async (request) => {
     switch (request.op) {
       case 'choices': {
@@ -71,7 +71,7 @@ beforeEach(() => {
       case 'index':
         return {
           index: {
-            rows: [{ ...created, ...base, lastActivity: 1, openSessionCount: 0, openUsers: [] }],
+            rows: [{ ...created, ...base, lastActivity: 1, openConversationCount: 0, openUsers: [] }],
             counts: { active: 1, ready: 0, archived: 1 },
             total: 1,
             primaries: [{ path: primary, name: 'Hub' }],
@@ -122,7 +122,7 @@ describe('task setup', () => {
     await press(/^Create & start conversation/);
     expect(taskWorkspace).toHaveBeenCalledWith({ op: 'create', primary, name: 'Polish', basedOn: base.id, overrides: [{ name: 'API', mode: 'shared' }] });
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
-    expect(openNewSession).toHaveBeenCalledWith(created.path);
+    expect(openNewConversation).toHaveBeenCalledWith(created.path);
   });
 
   it('filters worktree branches, previews root revisions, and drops obsolete overrides before returning to inherited', async () => {
@@ -174,7 +174,7 @@ describe('task setup', () => {
     expect(onClose).not.toHaveBeenCalled();
   });
 
-  it('preserves the form on creation error and retries only the session after cancellation or failure', async () => {
+  it('preserves the form on creation error and retries only the conversation after cancellation or failure', async () => {
     await render();
     await type('input[name=name]', 'Polish');
     const goal = 'Improve keyboard navigation.\nKeep mobile shortcuts working.';
@@ -182,9 +182,9 @@ describe('task setup', () => {
     vi.mocked(taskWorkspace).mockRejectedValueOnce(new Error('Branch no longer exists'));
     await press(/^Create & start conversation/);
     expect(document.querySelector('[role=alert]')?.textContent).toBe('Branch no longer exists');
-    vi.mocked(openNewSession)
-      .mockResolvedValueOnce({ id: '', success: false, error: 'session_open_cancelled' })
-      .mockResolvedValueOnce({ id: '', success: false, error: 'Session limit reached' });
+    vi.mocked(openNewConversation)
+      .mockResolvedValueOnce({ id: '', success: false, error: 'conversation_open_cancelled' })
+      .mockResolvedValueOnce({ id: '', success: false, error: 'Conversation limit reached' });
     await press(/^Create & start conversation/);
     expect(taskWorkspace).toHaveBeenLastCalledWith({ op: 'create', primary, name: 'Polish', goal, overrides: [] });
     await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toMatch(/cancelled/i));
@@ -192,12 +192,12 @@ describe('task setup', () => {
     expect(button(/^Create & start conversation/)).toBeUndefined();
     vi.mocked(taskWorkspace).mockClear();
     await press(/^Retry conversation/);
-    await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toBe('Session limit reached'));
+    await vi.waitFor(() => expect(document.querySelector('[role=alert]')?.textContent).toBe('Conversation limit reached'));
     expect(onClose).not.toHaveBeenCalled();
     await press(/^Retry conversation/);
     await vi.waitFor(() => expect(onClose).toHaveBeenCalledOnce());
     expect(taskWorkspace).not.toHaveBeenCalled();
-    expect(openNewSession).toHaveBeenCalledTimes(3);
-    expect(openNewSession).toHaveBeenLastCalledWith(created.path);
+    expect(openNewConversation).toHaveBeenCalledTimes(3);
+    expect(openNewConversation).toHaveBeenLastCalledWith(created.path);
   });
 });

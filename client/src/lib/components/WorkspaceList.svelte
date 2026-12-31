@@ -6,8 +6,8 @@
   import type { WorkspaceInfo, ConversationInfo } from '@pimote/shared';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { openNewConversation, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import { normalizeProps, useMachine } from '@zag-js/svelte';
   import * as tree from '@zag-js/tree-view';
@@ -18,7 +18,7 @@
   import Star from '@lucide/svelte/icons/star';
   import type { HomeTarget } from '#lib/home/navigation.svelte.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
-  import SessionItem from './SessionItem.svelte';
+  import ConversationItem from './ConversationItem.svelte';
   import HubMembersDialog from './HubMembersDialog.svelte';
   import PrimaryWorkspaceHeader from './PrimaryWorkspaceHeader.svelte';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -215,7 +215,7 @@
     if (rowMenuPath && !virtualItems.some(({ row }) => row.node.value === rowMenuPath)) rowMenuPath = null;
   });
 
-  const requestedSessionLists = new SvelteSet<string>();
+  const requestedConversationLists = new SvelteSet<string>();
   const renderedPaths = $derived(virtualItems.flatMap(({ row: { node } }) => (node.kind === 'primary' && !node.contextOnly && !node.workspace.missing ? [node.value] : [])));
 
   $effect(() => {
@@ -240,15 +240,15 @@
 
   $effect(() => {
     if (connection.status !== 'connected') {
-      requestedSessionLists.clear();
+      requestedConversationLists.clear();
       return;
     }
     const paths = renderedPaths;
     untrack(() => {
       for (const path of paths) {
-        if (requestedSessionLists.has(path)) continue;
-        requestedSessionLists.add(path);
-        void workspaceStore.loadSessions(path);
+        if (requestedConversationLists.has(path)) continue;
+        requestedConversationLists.add(path);
+        void workspaceStore.loadConversations(path);
       }
     });
   });
@@ -256,10 +256,10 @@
   onMount(() =>
     connection.onEvent((event) => {
       if (event.type !== 'workspaces_changed') return;
-      for (const path of event.removedPaths) requestedSessionLists.delete(path);
+      for (const path of event.removedPaths) requestedConversationLists.delete(path);
       for (const { path } of event.changed) {
-        if (requestedSessionLists.has(path) && renderedPaths.includes(path)) void workspaceStore.refreshSessions(path);
-        else requestedSessionLists.delete(path);
+        if (requestedConversationLists.has(path) && renderedPaths.includes(path)) void workspaceStore.refreshConversations(path);
+        else requestedConversationLists.delete(path);
       }
     }),
   );
@@ -267,7 +267,7 @@
   async function refreshDirectory() {
     openError = '';
     await workspaceStore.loadWorkspaces();
-    await Promise.all(renderedPaths.map((path) => workspaceStore.refreshSessions(path)));
+    await Promise.all(renderedPaths.map((path) => workspaceStore.refreshConversations(path)));
   }
 
   let pendingReveal = $state<{ value: string; action?: 'manage' }>();
@@ -330,9 +330,9 @@
     }
   });
 
-  const activeSessionIds = $derived(new SvelteSet(sessionRegistry.activeSessions.map((s) => s.sessionId)));
-  function isOpenSession(session: ConversationInfo): boolean {
-    return activeSessionIds.has(session.id) || (session.openUsers ? session.openUsers.length > 0 : session.liveStatus != null);
+  const activeConversationIds = $derived(new SvelteSet(conversationRegistry.activeConversations.map((s) => s.conversationId)));
+  function isOpenConversation(conversation: ConversationInfo): boolean {
+    return activeConversationIds.has(conversation.id) || (conversation.openUsers ? conversation.openUsers.length > 0 : conversation.liveStatus != null);
   }
 
   let actionsMenuOpen = $state(false);
@@ -426,11 +426,11 @@
     return items;
   }
 
-  async function startSession(workspace: WorkspaceInfo) {
+  async function startConversation(workspace: WorkspaceInfo) {
     openError = '';
     try {
-      const response = await openNewSession(workspace.path, workspace.nature);
-      if (!response.success && !isSessionOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
+      const response = await openNewConversation(workspace.path, workspace.nature);
+      if (!response.success && !isConversationOpenCancelledResponse(response)) openError = response.error ?? 'Failed to open workspace';
     } catch (e) {
       openError = e instanceof Error ? e.message : 'Failed to open workspace';
     }
@@ -439,12 +439,12 @@
   const inactive = $derived.by(() => {
     if (!actionsMenuOpen && !showArchiveAllDialog) return [];
     return workspaceStore.workspaces.flatMap(({ path }) => {
-      const sessions = workspaceStore.sessions.get(path) ?? [];
-      const ids = sessions.filter((s) => !s.durable && !s.archived && !s.liveStatus && !isOpenSession(s)).map((s) => s.id);
-      return ids.length ? [{ workspacePath: path, sessionIds: ids }] : [];
+      const conversations = workspaceStore.conversations.get(path) ?? [];
+      const ids = conversations.filter((s) => !s.durable && !s.archived && !s.liveStatus && !isOpenConversation(s)).map((s) => s.id);
+      return ids.length ? [{ workspacePath: path, conversationIds: ids }] : [];
     });
   });
-  const archivableCount = $derived(inactive.reduce((count, row) => count + row.sessionIds.length, 0));
+  const archivableCount = $derived(inactive.reduce((count, row) => count + row.conversationIds.length, 0));
 
   async function archiveAll() {
     const batch = inactive;
@@ -453,7 +453,7 @@
     try {
       await Promise.all(
         batch.map(async (row) => {
-          const response = await connection.send({ type: 'archive_session', ...row, archived: true });
+          const response = await connection.send({ type: 'archive_conversation', ...row, archived: true });
           if (!response.success) throw new Error(response.error ?? 'Failed to archive conversations');
         }),
       );
@@ -607,8 +607,8 @@
               {control}
               contextOnly={node.contextOnly}
               count={node.tasks.length}
-              toggle={() => (workspace.missing ? void startSession(workspace) : toggle(path))}
-              startSession={() => void startSession(workspace)}
+              toggle={() => (workspace.missing ? void startConversation(workspace) : toggle(path))}
+              startConversation={() => void startConversation(workspace)}
               removeTag={(tag) => void updateWorkspace(workspace, { removeTags: [tag] })}
               items={manage(workspace)}
               bind:menuVisible={
@@ -634,10 +634,10 @@
             {/if}
           {:else if node.kind === 'task' && tasks}
             {@render tasks.taskRow(node.task, expanded, () => toggle(node.value), control)}
-          {:else if node.kind === 'task-session' && tasks}
-            {@render tasks.taskSession(node.task, node.session, control)}
-          {:else if node.kind === 'session'}
-            <SessionItem session={node.session} workspacePath={node.path} compact {control} />
+          {:else if node.kind === 'task-conversation' && tasks}
+            {@render tasks.taskConversation(node.task, node.conversation, control)}
+          {:else if node.kind === 'conversation'}
+            <ConversationItem conversation={node.conversation} workspacePath={node.path} compact {control} />
           {/if}
           {#if expanded && !node.children.length && ((node.kind === 'primary' && !node.contextOnly && !tasks?.loading) || (node.kind === 'task' && node.loaded))}
             <p class="text-muted-foreground pb-2 pl-12 text-[13px]">{searching ? 'No matching conversations' : 'No conversations yet'}</p>

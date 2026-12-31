@@ -88,7 +88,7 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
             var ready = false
             while (isActive && current === app.selection.connection.value) {
                 val link = saved.get<Any>("alert") as? String
-                val alert = link?.let { SessionAlert.parse(Uri.parse(it)) }
+                val alert = link?.let { ConversationAlert.parse(Uri.parse(it)) }
                 if (link != null && alert == null) {
                     queue.reset(WatchState(Page.Unavailable("Unsupported alert")))
                     return@launch
@@ -120,7 +120,7 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
                     coroutineScope {
                         val scope = CoroutineScope(coroutineContext + worker)
                         val selected = (state.value.page as? Page.Queue)?.item?.key
-                        val sessions = app.sessionsFor(scope, current, credentials) { update ->
+                        val conversations = app.conversationsFor(scope, current, credentials) { update ->
                             withContext(Dispatchers.Main.immediate) {
                                 if (current === app.selection.connection.value && theme.value != update) {
                                     app.themes.save(selection.origin, selection.profile, update)
@@ -129,7 +129,7 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
                                 }
                             }
                         }
-                        val controller = startQueue(scope, sessions, selected, alert)
+                        val controller = startQueue(scope, conversations, selected, alert)
                         controller.state.collect {
                             if (current !== app.selection.connection.value) return@collect
                             if (it.page is Page.Unavailable) {
@@ -174,7 +174,7 @@ class WatchModel(application: android.app.Application, private val saved: SavedS
         }
     }
 
-    private fun requireLogin(selection: PhoneSelection, alert: SessionAlert?) {
+    private fun requireLogin(selection: PhoneSelection, alert: ConversationAlert?) {
         app.complication.clear()
         if (selection.oauth) app.phone.report(selection, "sign-in")
         val page = when {

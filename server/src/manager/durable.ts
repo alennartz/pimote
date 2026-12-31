@@ -3,10 +3,10 @@ import { defineExtension, defineTool, section } from '@earendil-works/pi-durable
 import type { Extension, ToolRegistration } from '@earendil-works/pi-durable';
 import type { Topology } from '../federation/topology.js';
 import { pimoteDocsSection } from '../pimote-docs/index.js';
-import { createSessionMessageExtension } from '../session-message.js';
-import type { SessionDelivery } from '../session-message.js';
+import { createConversationMessageExtension } from '../conversation-message.js';
+import type { ConversationDelivery } from '../conversation-message.js';
 import type { StaticHostRegistry, StaticHostStore } from '../static-host/index.js';
-import { createStaticHostSession } from '../static-host/session.js';
+import { createStaticHostConversation } from '../static-host/conversation.js';
 import { jsonToolResult } from '../tool-result.js';
 import { createRemoteManagerExtension, registerAskManager } from './ask-manager.js';
 import { DISCOVERY } from './attachment.js';
@@ -16,18 +16,18 @@ import type { ManagerToolContext } from './types.js';
 
 interface Options {
   folder: string;
-  sessionId: string;
+  conversationId: string;
   manager: ManagerToolContext;
-  delivery: SessionDelivery;
+  delivery: ConversationDelivery;
   topology?: Topology;
   awareness?: () => Promise<string>;
   staticHost?: { registry: StaticHostRegistry; store: StaticHostStore };
 }
 
 /** Both paths are canonical: the server resolves the Manager at boot, and AgentService resolves its owner before registration. */
-export function createAgentMessagingExtension({ folder, sessionId, manager, delivery, topology, staticHost, awareness }: Options): Extension {
+export function createAgentMessagingExtension({ folder, conversationId, manager, delivery, topology, staticHost, awareness }: Options): Extension {
   const privileged = folder === manager.config.managerRoot;
-  const root = { getSessionId: () => sessionId, getSessionName: () => (privileged ? 'Manager' : undefined) };
+  const root = { getSessionId: () => conversationId, getSessionName: () => (privileged ? 'Manager' : undefined) };
   const ctx: ToolContext = { cwd: folder, sessionManager: root };
   const tools: Array<ToolRegistration> = [];
   const guidelines = new Set<string>();
@@ -59,10 +59,10 @@ export function createAgentMessagingExtension({ folder, sessionId, manager, deli
       );
     },
   };
-  createSessionMessageExtension(root, folder, delivery)(registry);
+  createConversationMessageExtension(root, folder, delivery)(registry);
   if (privileged) {
     if (staticHost) {
-      const host = createStaticHostSession({ ...staticHost, sessionId, emitCards() {}, emitNavigate() {} });
+      const host = createStaticHostConversation({ ...staticHost, conversationId, emitCards() {}, emitNavigate() {} });
       let active: Promise<void> | undefined;
       ctx.executeTool = async (_name, input, { signal }) => {
         signal?.throwIfAborted();

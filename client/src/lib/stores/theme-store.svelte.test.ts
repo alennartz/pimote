@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
+import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserConversationsChangedEvent } from '@pimote/shared';
 import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
 import { ThemeStore } from './theme-store.svelte.js';
 import type { ThemeStoreStorage } from './theme-store.svelte.js';
@@ -23,8 +23,8 @@ function storage(): ThemeStoreStorage {
   };
 }
 
-function profile(selectedThemeId: string | null): UserSessionsChangedEvent {
-  return { type: 'user_sessions_changed', sessions: [], views: [], order: [], selectedSessionId: null, orderVersion: 0, selectedThemeId, fresh: false };
+function profile(selectedThemeId: string | null): UserConversationsChangedEvent {
+  return { type: 'user_conversations_changed', conversations: [], views: [], order: [], selectedConversationId: null, orderVersion: 0, selectedThemeId, fresh: false };
 }
 
 function setup() {
@@ -73,14 +73,14 @@ describe('ThemeStore', () => {
     expect(apply).toHaveBeenLastCalledWith(expect.objectContaining({ id: 'pimote/light' }));
   });
 
-  it('gates Save on reconciliation and session adoption', async () => {
+  it('gates Save on reconciliation and conversation adoption', async () => {
     const { instance } = setup();
     await instance.loadCatalog();
     instance.preview('pimote/dark');
     expect(instance.saveDisabled).toBe(true);
     instance.handleProfile(profile('pimote/light'));
     expect(instance.saveDisabled).toBe(true);
-    instance.sessionAdoptionComplete = true;
+    instance.conversationAdoptionComplete = true;
     instance.preview('pimote/dark');
     expect(instance.saveDisabled).toBe(false);
   });
@@ -89,7 +89,7 @@ describe('ThemeStore', () => {
     const { instance, send } = setup();
     await instance.loadCatalog();
     instance.handleProfile(profile('pimote/light'));
-    instance.sessionAdoptionComplete = true;
+    instance.conversationAdoptionComplete = true;
     instance.preview('alice/custom');
     await instance.save();
     expect(send).toHaveBeenCalledWith({ type: 'set_theme', themeId: 'alice/custom' });

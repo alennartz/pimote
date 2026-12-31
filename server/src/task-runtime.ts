@@ -43,9 +43,9 @@ export function createTaskGoalExtension(getGoal: () => string | undefined): Exte
   };
 }
 
-export type SessionDoneInput = Static<ReturnType<typeof sessionDoneToolSchema>>;
+export type ConversationDoneInput = Static<ReturnType<typeof conversationDoneToolSchema>>;
 
-export function sessionDoneToolSchema(assessedGoalVersion: number | undefined) {
+export function conversationDoneToolSchema(assessedGoalVersion: number | undefined) {
   const landed = opt(
     arr(
       obj({
@@ -63,7 +63,7 @@ export function sessionDoneToolSchema(assessedGoalVersion: number | undefined) {
   });
 }
 
-export function sessionDoneToolDefinition(assessedGoalVersion: number | undefined, extra?: { criteria?: string; taskGoal?: string }) {
+export function conversationDoneToolDefinition(assessedGoalVersion: number | undefined, extra?: { criteria?: string; taskGoal?: string }) {
   const baseDescription =
     assessedGoalVersion !== undefined
       ? 'Marks this Conversation Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
@@ -74,23 +74,23 @@ export function sessionDoneToolDefinition(assessedGoalVersion: number | undefine
     extra?.taskGoal ? `Shared task goal: ${extra.taskGoal}` : undefined,
   ].filter(Boolean);
   return {
-    name: 'pimote_session_done',
+    name: 'pimote_conversation_done',
     label: 'Declare Conversation complete',
     exposure: 'model-only' as const,
     executionMode: 'sequential' as const,
     promptSnippet: 'Declare the current assignment complete.',
-    promptGuidelines: ['When the Conversation completion criteria are met, you must call pimote_session_done before your final response.'],
+    promptGuidelines: ['When the Conversation completion criteria are met, you must call pimote_conversation_done before your final response.'],
     description: contextParts.join(' '),
-    parameters: sessionDoneToolSchema(assessedGoalVersion),
+    parameters: conversationDoneToolSchema(assessedGoalVersion),
   };
 }
 
-export interface ParsedSessionDone {
+export interface ParsedConversationDone {
   landed: Record<string, string>;
   assessment?: GoalAssessment;
 }
 
-export function parseSessionDoneParams(params: SessionDoneInput, assessedGoalVersion: number | undefined): ParsedSessionDone {
+export function parseConversationDoneParams(params: ConversationDoneInput, assessedGoalVersion: number | undefined): ParsedConversationDone {
   const landed = new Map<string, string>();
   for (const { name, commit } of params.landed ?? []) {
     if (!name.trim() || landed.has(name)) {
@@ -114,7 +114,7 @@ export function validateLandedCheckouts(task: TaskWorkspace | undefined, landed:
   }
 }
 
-export function createSessionDoneExtension(
+export function createConversationDoneExtension(
   root: SessionManager,
   declare: (landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void,
   getTask: () => TaskWorkspace | undefined,
@@ -133,21 +133,21 @@ export function createSessionDoneExtension(
         }
         const { sections } = event.systemPromptOptions;
         applyTaskGoal(sections, task?.goal);
-        sections['session-completion-criteria'] = criteria;
+        sections['conversation-completion-criteria'] = criteria;
       }
     });
 
     function registerDone(assessedGoalVersion: number | undefined) {
-      const def = sessionDoneToolDefinition(assessedGoalVersion);
+      const def = conversationDoneToolDefinition(assessedGoalVersion);
       pi.registerTool({
         ...def,
         execute: async (_id, params, signal, _onUpdate, ctx) => {
           signal?.throwIfAborted();
           if (ctx.sessionManager !== root) {
-            return errorToolResult('Only the root agent can declare session completion.');
+            return errorToolResult('Only the root agent can declare conversation completion.');
           }
           try {
-            const { landed, assessment } = parseSessionDoneParams(params, assessedGoalVersion);
+            const { landed, assessment } = parseConversationDoneParams(params, assessedGoalVersion);
             declare(landed, assessment);
             return jsonToolResult({ declared: true });
           } catch (error) {

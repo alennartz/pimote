@@ -6,7 +6,7 @@ import { existsSync } from 'node:fs';
 import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 import type { WorkspaceInfo, RepoInfo } from '../../shared/dist/index.js';
-import { WorkspaceRegistry, enrichActiveSessionCounts } from './workspace-registry.js';
+import { WorkspaceRegistry, enrichActiveConversationCounts } from './workspace-registry.js';
 import { RepoIndex } from './repo-index.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import { scanWorkspaceModel } from './workspace-model/index.js';
@@ -104,7 +104,7 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
       tags: [],
       missing: false,
       repo: { path: repoA, name: 'repo-a', branch: 'main', dirty: false, ahead: 0, behind: 0 },
-      activeSessionCount: 0,
+      activeConversationCount: 0,
       externalProcessCount: 0,
     });
   });
@@ -169,9 +169,9 @@ describe('WorkspaceRegistry.list() — scan rows', () => {
     const listing = new WorkspaceListing({
       listRows: () => registry.listLazy(),
       enrichRows: (rows) => registry.enrichRows(rows),
-      sessionSummaries: { listMany: async () => new Map() },
+      conversationSummaries: { listMany: async () => new Map() },
       archivedLookup: () => new Map(),
-      listLiveSessions: () => [],
+      listLiveConversations: () => [],
     });
     const first = await listing.query({});
     expect(first.rows).toMatchObject([
@@ -742,15 +742,15 @@ describe('serve-path helpers', () => {
       archived: false,
       tags: [],
       missing: false,
-      activeSessionCount: 0,
+      activeConversationCount: 0,
       externalProcessCount: 0,
     };
   }
 
-  it('enrichActiveSessionCounts counts live sessions per exact workspace path', () => {
+  it('enrichActiveConversationCounts counts live conversations per exact workspace path', () => {
     const workspaces = [row('/a'), row('/b')];
-    enrichActiveSessionCounts(workspaces, [{ workspacePath: '/a' }, { workspacePath: '/a' }, { workspacePath: null }]);
-    expect(workspaces.map((workspace) => workspace.activeSessionCount)).toEqual([2, 0]);
+    enrichActiveConversationCounts(workspaces, [{ workspacePath: '/a' }, { workspacePath: '/a' }, { workspacePath: null }]);
+    expect(workspaces.map((workspace) => workspace.activeConversationCount)).toEqual([2, 0]);
   });
 });
 

@@ -20,7 +20,7 @@ function delta(checkoutId: string, files = 0, incomplete = false): ChangeHistory
 }
 
 function anchor(entryId: string) {
-  return { kind: 'available' as const, sessionId: 'child', entryId, branch: 'current' as const };
+  return { kind: 'available' as const, conversationId: 'child', entryId, branch: 'current' as const };
 }
 
 export function history(id = 'root'): ChangeHistoryData {
@@ -87,7 +87,7 @@ export function fullHistory(command: GetChangeHistoryCommand, source: ChangeHist
   const comparison = command.initialComparison
     ? availableComparison({
         type: 'compare_change_history',
-        sessionId: command.sessionId,
+        conversationId: command.conversationId,
         historyId: command.historyId,
         from: source.baselineId,
         to: revision.through,

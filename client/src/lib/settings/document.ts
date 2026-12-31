@@ -74,7 +74,7 @@ function fieldError(field: Field, value: SettingValue): string | undefined {
   if (Array.isArray(value) && value.some((item) => !item.trim())) {
     return 'Fill in or remove empty entries.';
   }
-  if (field.key === 'sessionDoneCriteria' && typeof value === 'string' && !value.trim()) {
+  if (field.key === 'conversationDoneCriteria' && typeof value === 'string' && !value.trim()) {
     return 'Enter criteria or reset to the default.';
   }
   if (field.type === 'number' && typeof value === 'number' && (!Number.isSafeInteger(value) || value < field.min || (field.max !== undefined && value > field.max))) {

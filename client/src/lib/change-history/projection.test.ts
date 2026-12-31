@@ -148,7 +148,7 @@ describe('change history projection', () => {
     const view = projectHistory({ ...source, points: source.points.slice(0, 6) }, ['a', 'b']);
 
     expect(view.latest?.id).toBe(15);
-    expect(view.latest?.anchor).toEqual({ kind: 'available', sessionId: 'child', entryId: 'unchanged', branch: 'current' });
+    expect(view.latest?.anchor).toEqual({ kind: 'available', conversationId: 'child', entryId: 'unchanged', branch: 'current' });
     expect(view.stops.at(-1)?.point.id).toBe(14);
   });
 

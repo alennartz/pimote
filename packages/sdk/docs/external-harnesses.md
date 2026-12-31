@@ -4,7 +4,7 @@ An external harness owns the backend session and its model context. The adapter 
 
 ## Register a harness
 
-Call `context.sessions.registerHarness(harness)` in a [Pimote extension factory](authoring.md#module-shape). Import the contract types from `@pimote/sdk/pimote`.
+Call `context.conversations.registerHarness(harness)` in a [Pimote extension factory](authoring.md#module-shape). Import the contract types from `@pimote/sdk/pimote`.
 
 ```ts
 import type { ExternalHarness, PimoteExtension } from '@pimote/sdk/pimote';
@@ -13,7 +13,7 @@ import { open } from './local-agent.js';
 const harness: ExternalHarness = { id: 'local-agent', label: 'Local Agent', open };
 
 export default ((context) => {
-  context.sessions.registerHarness(harness);
+  context.conversations.registerHarness(harness);
 }) satisfies PimoteExtension;
 ```
 
@@ -26,9 +26,9 @@ Use a stable `id` because Pimote stores it with each backend session. Pimote dis
 - If `options.signal` aborts during open, stop the attempt, release its resources, and reject `open`.
 - If the harness replays prior messages and tool events during reopen, do not pass them to `options.emit`. Pimote replays the display history it stored. The harness restores its own model context.
 
-`options.mcpServers` contains session-scoped HTTP endpoints on Pimote's existing loopback listener. Pass each `name`, `url`, and its `headers` to the harness as supplied. Keep the headers out of logs and conversation content. The contract does not supply stdio endpoints.
+`options.mcpServers` contains conversation-scoped HTTP endpoints on Pimote's existing loopback listener. Pass each `name`, `url`, and its `headers` to the harness as supplied. Keep the headers out of logs and conversation content. The contract does not supply stdio endpoints.
 
-`options.env` may contain safe session-scoped environment variables such as `AGENT_BROWSER_*` so the harness shares Pimote’s session browser namespace. Merge them without allowing overrides of authentication or home paths.
+`options.env` may contain safe conversation-scoped environment variables such as `AGENT_BROWSER_*` so the harness shares the conversation’s browser namespace. Merge them without allowing overrides of authentication or home paths.
 
 `options.instructions` may contain Pimote host instructions (for example shipped docs pointers, browser defaults, task goals, or completion criteria). Append them to the harness’s native system prompt when the harness supports system-prompt appending; do not inject them into user messages.
 
@@ -56,7 +56,7 @@ Emit `turn_usage` before `session.prompt` returns when the harness reports count
 
 ## Fork, rename, and delete a conversation
 
-Expose `session.forkConversation(cursor?)` if the harness can copy the backend session into a distinct, reopenable ID without closing or rebinding the source. Pimote calls this method between turns, saves a separate display transcript, and opens the new conversation through `open` with a fresh session grant.
+Expose `session.forkConversation(cursor?)` if the harness can copy the backend session into a distinct, reopenable ID without closing or rebinding the source. Pimote calls this method between turns, saves a separate display transcript, and opens the new conversation through `open` with a fresh conversation grant.
 
 When the harness can also branch from earlier assistant messages, set `session.acceptsForkCursor = true` and emit `{ type: 'fork_cursor', cursor }` as each assistant reply is produced. Pimote attaches that cursor to the saved assistant entry and passes it back to `forkConversation(cursor)`. When `cursor` is omitted, fork the whole conversation.
 

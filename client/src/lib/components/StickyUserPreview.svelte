@@ -8,7 +8,7 @@
 
   interface Props {
     message: PimoteAgentMessage | StreamingMessage;
-    sessionId: string;
+    conversationId: string;
     showUsernames?: boolean;
     abandonedBranchCount?: number;
     manager?: boolean;
@@ -23,7 +23,7 @@
 
   let {
     message,
-    sessionId,
+    conversationId,
     showUsernames = false,
     abandonedBranchCount = 0,
     manager = false,
@@ -85,7 +85,7 @@
           <MessageActionMenu
             open={menuOpen}
             {entryId}
-            {sessionId}
+            {conversationId}
             {abandonedBranchCount}
             {manager}
             {readOnly}
@@ -114,7 +114,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    width: var(--session-column, min(852px, 100% - 32px));
+    width: var(--conversation-column, min(852px, 100% - 32px));
     padding: 4px 7px;
     border: 1px solid var(--border);
     border-radius: 12px;

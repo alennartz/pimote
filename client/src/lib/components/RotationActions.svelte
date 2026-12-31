@@ -10,9 +10,9 @@
   import X from '@lucide/svelte/icons/x';
   import { Button } from '#lib/components/ui/button/index.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { hasSessionFeature } from '#lib/session-harness.js';
-  import { newSessionInWorkspace } from '#lib/stores/session-registry.svelte.js';
-  import { listSessionInvitees } from './session-invitees.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
+  import { newConversationInWorkspace } from '#lib/stores/conversation-registry.svelte.js';
+  import { listConversationInvitees } from './conversation-invitees.js';
   import type { Entry } from './rotation-view.js';
 
   let {
@@ -31,7 +31,7 @@
     parking: () => void;
   } = $props();
   const id = $derived(entry.id);
-  const durable = $derived(entry.session.durable || entry.row?.durable);
+  const durable = $derived(entry.conversation.durable || entry.row?.durable);
   const itemClass = 'h-11 w-full cursor-pointer justify-start gap-3 hover:bg-popover-foreground/12 focus-visible:bg-popover-foreground/12';
   let copied = $state('');
   let error = $state('');
@@ -42,14 +42,14 @@
       await navigator.clipboard.writeText(text);
       copied = field;
     } catch {
-      error = `Could not copy conversation ${field}.`;
+      error = `Could not copy ${field}.`;
     }
   }
 </script>
 
 {#snippet copyField(field: string, text: string)}
   <Button variant="ghost" class={itemClass} onclick={() => void copy(field, text)}>
-    {#if copied === field}<Check /> Copied conversation {field}{:else}<Copy /> Copy conversation {field}{/if}
+    {#if copied === field}<Check /> Copied {field}{:else}<Copy /> Copy {field}{/if}
   </Button>
 {/snippet}
 
@@ -65,19 +65,19 @@
     <Archive />{choice.label}
   </Button>
 {/each}
-{#if !durable && hasSessionFeature(entry.session, 'sharedChat')}
-  {#await listSessionInvitees(id).catch(() => []) then users}
+{#if !durable && hasConversationFeature(entry.conversation, 'sharedChat')}
+  {#await listConversationInvitees(id).catch(() => []) then users}
     {#if users.length}
       <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>
     {/if}
   {/await}
 {/if}
-{#if !durable && entry.row && entry.session.workspacePath}
+{#if !durable && entry.row && entry.conversation.workspacePath}
   <Button
     variant="ghost"
     class={itemClass}
     onclick={() => {
-      void newSessionInWorkspace(id);
+      void newConversationInWorkspace(id);
       dismiss();
     }}
   >
@@ -102,9 +102,9 @@
   <X /> Close conversation
 </Button>
 <div class="border-border my-1 border-t"></div>
-{@render copyField('ID', entry.id)}
-{#if entry.session.sessionFile}{@render copyField('file', entry.session.sessionFile)}{/if}
+{@render copyField('conversation ID', entry.id)}
+{#if entry.conversation.sessionFile}{@render copyField('Pi session file', entry.conversation.sessionFile)}{/if}
 {#if error}<p role="alert" class="text-destructive px-2">{error}</p>{/if}
-{#if !durable && entry.row && !entry.row.task && hasSessionFeature(entry.session, 'delete')}
+{#if !durable && entry.row && !entry.row.task && hasConversationFeature(entry.conversation, 'delete')}
   <Button variant="ghost" class="{itemClass} text-destructive hover:text-destructive" onclick={confirmDelete}><Trash2 /> Delete conversation</Button>
 {/if}

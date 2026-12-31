@@ -3,7 +3,7 @@ import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, PimoteMessageContent } from '../../shared/dist/index.js';
 import { toolOutputText } from './message-mapper.js';
-import { resolveFallbackRecapModel } from './session-recap.js';
+import { resolveFallbackRecapModel } from './conversation-recap.js';
 
 const TOOL_RESULT_MAX_CHARS = 2000;
 const TOOL_ARG_MAX_CHARS = 400;

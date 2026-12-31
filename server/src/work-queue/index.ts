@@ -1,7 +1,7 @@
-import { compareWork, needsAttention } from '../../../shared/dist/index.js';
-import type { WorkItem, WorkItemState } from '../../../shared/dist/index.js';
+import { compareWork } from '../../../shared/dist/index.js';
+import type { WorkItem } from '../../../shared/dist/index.js';
 
-/** The source persists its lifecycle. The queue never infers completion from a missing item or a successful command. */
+/** Return the current outstanding work. Removal needs no acknowledgement or tombstone. */
 export interface WorkSource<T> {
   readonly key: string;
   items(user: string): Iterable<WorkItem<T>>;
@@ -27,11 +27,11 @@ export function compareEntries<T>(a: QueueEntry<T>, b: QueueEntry<T>): number {
 /** Explicit Next wraps in queue order; automatic advancement returns to the highest priority alternative. */
 export function nextReady<T extends { parked: boolean }>(
   items: ReadonlyArray<T>,
-  state: (item: T) => WorkItemState,
+  isReady: (item: T) => boolean,
   current?: T,
   mode: 'priority' | 'cycle' = 'priority',
 ): T | undefined {
-  const ready = items.filter((item) => !item.parked && needsAttention(state(item)));
+  const ready = items.filter((item) => !item.parked && isReady(item));
   if (current && mode === 'cycle') {
     const next = ready[ready.indexOf(current) + 1];
     if (next) {
@@ -61,13 +61,8 @@ export class WorkQueue<T> {
   }
 
   items(user: string): Array<QueueEntry<T>> {
-    return this.snapshot(user).items;
-  }
-
-  snapshot(user: string) {
     const now = Date.now();
     const entries: Array<QueueEntry<T>> = [];
-    const completed: Array<QueueEntry<T>> = [];
     let wake = Infinity;
     for (const source of this.sources) {
       const prefs = this.preferences.schedule(user, source.key);
@@ -75,18 +70,14 @@ export class WorkQueue<T> {
         const pref = prefs.get(item.id);
         const until = pref?.parkedUntil ?? 0;
         const entry = { ...item, source: source.key, parked: until > now, locked: !!pref?.locked };
-        if (item.state === 'completed') {
-          completed.push(entry);
-        } else {
-          if (until > now) {
-            wake = Math.min(wake, until);
-          }
-          entries.push(entry);
+        if (until > now) {
+          wake = Math.min(wake, until);
         }
+        entries.push(entry);
       }
     }
     this.wakeAt(user, wake);
-    return { items: entries.sort(compareEntries), completed };
+    return entries.sort(compareEntries);
   }
 
   private wakeAt(user: string, at: number) {

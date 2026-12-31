@@ -200,7 +200,7 @@ function roster() {
     : `<ul class="tree">${children(root).map(row).join('')}</ul>`;
   return `<section class="roster">
     <div class="switch mode">${tab('tree', 'Tree', 'network', !byStatus)}${tab('status', 'By status', 'list-filter', byStatus)}</div>
-    <div class="list">${list || '<p>No subagents left in this session.</p>'}</div>
+    <div class="list">${list || '<p>No subagents left in this conversation.</p>'}</div>
   </section>`;
 }
 function usage(n) {
@@ -220,7 +220,7 @@ function inspector(n) {
     : n.held
       ? 'Future results stay here until you release them. Work can continue.'
       : hold
-        ? `Hold results to review them before they reach ${p === 'root' ? 'the root session' : `<b>${p}</b>`}. Work continues.`
+        ? `Hold results to review them before they reach ${p === 'root' ? 'the root conversation' : `<b>${p}</b>`}. Work continues.`
         : '';
   const waits = n.waits && n.state === 'waiting' ? `<div class="wait">Waiting on ${button('jump:' + n.waits, n.waits + icon('arrow-up-right'), null, 'link')}</div>` : '';
   return `<section class="inspector" aria-label="${n.id} details">
@@ -228,7 +228,7 @@ function inspector(n) {
     ${waits}
     ${hint ? `<div class="control ${n.held ? 'holding' : ''}">${pending(n) ? `<div class="result">${n.reply}</div>` : ''}<p>${hint}</p><div class="actions">${release}${hold}${interrupt}</div></div>` : ''}
     <details class="more"><summary>Details · $${n.cost.toFixed(2)} · ${n.context}% context ${icon('chevron-down')}</summary>${activity}${usage(n)}</details>
-    <div class="utilities">${button('copy:' + n.id, 'Copy session ID', 'copy')}${viewingChat() && chat === n.id ? button('chat:root', 'Close view', 'panel-right-close') : ''}${n.state !== 'error' ? button('remove:' + n.id, 'Remove', 'trash-2', 'danger') : ''}</div>
+    <div class="utilities">${button('copy:' + n.id, 'Copy conversation ID', 'copy')}${viewingChat() && chat === n.id ? button('chat:root', 'Close view', 'panel-right-close') : ''}${n.state !== 'error' ? button('remove:' + n.id, 'Remove', 'trash-2', 'danger') : ''}</div>
   </section>`;
 }
 function teamHeader() {
@@ -241,8 +241,8 @@ function teamHeader() {
   </header>`;
 }
 function agents() {
-  const session = `<div class="root"><b>${rootTitle}</b>${chat === 'root' ? '<span class="viewing">Viewing root</span>' : button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</div>`;
-  return `<aside>${teamHeader()}${expanded ? '' : session}${roster()}</aside>`;
+  const conversation = `<div class="root"><b>${rootTitle}</b>${chat === 'root' ? '<span class="viewing">Viewing root</span>' : button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</div>`;
+  return `<aside>${teamHeader()}${expanded ? '' : conversation}${roster()}</aside>`;
 }
 function chatView() {
   const current = get(chat);
@@ -266,7 +266,7 @@ function board() {
   const tag = expanded ? 'section' : 'aside';
   const label = team === 'root' ? 'Root team' : 'verify team';
   const header = expanded
-    ? `<header class="live-head">${icon('messages-square')}<h2>Team board</h2><span class="session-title">${rootTitle}</span>${button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</header>`
+    ? `<header class="live-head">${icon('messages-square')}<h2>Team board</h2><span class="conversation-title">${rootTitle}</span>${button('chat:root', 'Root chat', 'message-square-text', 'chat-link')}</header>`
     : teamHeader();
   const members = children(get(team)).map((n) => n.id);
   const picker = `<select aria-label="Switch team"><option value="root">Root team</option>${children(get('verify')).length && get('verify') !== root ? `<option value="verify" ${team === 'verify' ? 'selected' : ''}>verify team</option>` : ''}</select>`;
@@ -321,7 +321,7 @@ function fillBoard(scroll) {
 }
 function dashboard() {
   const count = `${nodes.length} ${nodes.length === 1 ? 'subagent' : 'subagents'}`;
-  return `<section class="dashboard"><header>${icon('circle-check')}<b>You’re caught up</b> · 1 session</header>
+  return `<section class="dashboard"><header>${icon('circle-check')}<b>You’re caught up</b> · 1 conversation</header>
     <div class="cards">
       <article>
         <header>${button('chat:root', rootTitle)}<span class="total">${count}</span></header>
@@ -342,7 +342,7 @@ function confirmation() {
   const [action, id] = confirmAction.split(':');
   const remove = action === 'remove';
   const verb = remove ? 'Remove' : 'Interrupt';
-  return `<div class="shade"><div class="confirm" role="alertdialog"><h3>${verb} ${id}?</h3><p>${remove ? 'This stops the subagent and removes it from the live session. Its saved chat can be resurrected from the subagent card.' : 'This stops the current work. The subagent stays in the team and you can continue in its chat.'}</p><div class="actions">${button('cancel', 'Cancel', null, 'outline')}${button('confirm', verb, null, 'solid-danger')}</div></div></div>`;
+  return `<div class="shade"><div class="confirm" role="alertdialog"><h3>${verb} ${id}?</h3><p>${remove ? 'This stops the subagent and removes it from the live conversation. Its saved chat can be resurrected from the subagent card.' : 'This stops the current work. The subagent stays in the team and you can continue in its chat.'}</p><div class="actions">${button('cancel', 'Cancel', null, 'outline')}${button('confirm', verb, null, 'solid-danger')}</div></div></div>`;
 }
 function size() {
   const width = mobile ? Math.min(398, innerWidth) : Math.max(960, expanded ? innerWidth : Math.min(1250, innerWidth - 48));
@@ -507,7 +507,7 @@ async function act(key) {
     case 'copy':
       try {
         await navigator.clipboard.writeText('demo-' + path(n));
-        notify('Sample session ID copied');
+        notify('Sample conversation ID copied');
       } catch {
         notify('Sample ID: demo-' + path(n));
       }

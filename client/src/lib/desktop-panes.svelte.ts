@@ -1,5 +1,5 @@
 import { getNavigationExpanded, setNavigationExpanded } from './stores/persistence.js';
-import { sessionRegistry } from './stores/session-registry.svelte.js';
+import { conversationRegistry } from './stores/conversation-registry.svelte.js';
 
 export const MIN_PANE_WIDTH = 288;
 export const MIN_CHAT_WIDTH = 448;
@@ -20,14 +20,14 @@ class DesktopPanes {
   agents = $state(false);
 
   get rightOpen() {
-    return this.openRoot !== null && this.openRoot === sessionRegistry.viewedSessionId;
+    return this.openRoot !== null && this.openRoot === conversationRegistry.viewedConversationId;
   }
 
   reconcile(visible: boolean) {
     if (!this.openRoot) {
       return;
     }
-    const root = sessionRegistry.subagentRoots[this.openRoot];
+    const root = conversationRegistry.subagentRoots[this.openRoot];
     // Until the provider has restored its hierarchy, an empty snapshot is not final.
     if (!visible || !this.rightOpen || (root?.ready && !root.nodes.length)) {
       this.closeRight();
@@ -41,8 +41,8 @@ class DesktopPanes {
   }
 
   toggleRight() {
-    const id = sessionRegistry.viewedSessionId;
-    if (this.rightOpen || !id || !sessionRegistry.subagentRoots[id]?.nodes.length) {
+    const id = conversationRegistry.viewedConversationId;
+    if (this.rightOpen || !id || !conversationRegistry.subagentRoots[id]?.nodes.length) {
       this.closeRight();
     } else {
       this.openRoot = id;

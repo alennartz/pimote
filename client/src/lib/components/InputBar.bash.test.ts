@@ -2,15 +2,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import InputBar from './InputBar.svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 
-function setupSession(streaming = false) {
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
-  sessionRegistry.sessions.s1.isStreaming = streaming;
+function setupConversation(streaming = false) {
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
+  conversationRegistry.conversations.s1.isStreaming = streaming;
   connection.ready = true;
-  return sessionRegistry.sessions.s1;
+  return conversationRegistry.conversations.s1;
 }
 
 function render() {
@@ -39,14 +39,14 @@ async function enterAndSubmit(target: HTMLElement, text: string) {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
 });
 
 describe('InputBar native bang command boundary', () => {
   it('shows bash mode and disables mobile autocapitalization as soon as ! is typed', async () => {
-    setupSession();
+    setupConversation();
     const view = render();
     document.body.append(view.target);
     await tick();
@@ -125,7 +125,7 @@ describe('InputBar native bang command boundary', () => {
   });
 
   it('starts a caller-correlated bash command while the model streams instead of steering it', async () => {
-    const session = setupSession(true);
+    const conversation = setupConversation(true);
     const send = vi.spyOn(connection, 'send').mockImplementation(() => new Promise(() => {}));
     const view = render();
 
@@ -134,7 +134,7 @@ describe('InputBar native bang command boundary', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'bash',
-        sessionId: 's1',
+        conversationId: 's1',
         command: 'pwd',
         excludeFromContext: false,
         id: expect.any(String),
@@ -143,13 +143,13 @@ describe('InputBar native bang command boundary', () => {
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
 
     const command = send.mock.calls[0][0] as Extract<Parameters<typeof connection.send>[0], { type: 'bash' }>;
-    expect(session.bashExecutions[command.id!]).toMatchObject({ id: command.id, command: 'pwd', status: 'running' });
+    expect(conversation.bashExecutions[command.id!]).toMatchObject({ id: command.id, command: 'pwd', status: 'running' });
 
     view.destroy();
   });
 
   it('recognizes !! before ! and preserves context exclusion while streaming', async () => {
-    setupSession(true);
+    setupConversation(true);
     const send = vi.spyOn(connection, 'send').mockImplementation(() => new Promise(() => {}));
     const view = render();
 
@@ -158,7 +158,7 @@ describe('InputBar native bang command boundary', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({
         type: 'bash',
-        sessionId: 's1',
+        conversationId: 's1',
         command: 'git status --short',
         excludeFromContext: true,
         id: expect.any(String),
@@ -170,20 +170,20 @@ describe('InputBar native bang command boundary', () => {
   });
 
   it('leaves a bare bang on the ordinary prompt path', async () => {
-    setupSession();
+    setupConversation();
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt-1', success: true });
     const view = render();
 
     await enterAndSubmit(view.target, '!');
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: '!' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', conversationId: 's1', message: '!' }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'bash' }));
 
     view.destroy();
   });
 
   it('keeps an unsuccessful bash response visible as a dispatch error', async () => {
-    const session = setupSession();
+    const conversation = setupConversation();
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'bash-error', success: false, error: 'bash_already_running' });
     const view = render();
 
@@ -191,13 +191,13 @@ describe('InputBar native bang command boundary', () => {
     await Promise.resolve();
     await tick();
 
-    expect(Object.values(session.bashExecutions)).toContainEqual(expect.objectContaining({ command: 'pwd', status: 'error', error: 'bash_already_running' }));
+    expect(Object.values(conversation.bashExecutions)).toContainEqual(expect.objectContaining({ command: 'pwd', status: 'error', error: 'bash_already_running' }));
 
     view.destroy();
   });
 
   it('keeps a socket-drop outcome pending instead of converting it into a dispatch error', async () => {
-    const session = setupSession();
+    const conversation = setupConversation();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const send = vi.spyOn(connection, 'send').mockRejectedValue(new Error('WebSocket closed'));
     const view = render();
@@ -208,14 +208,14 @@ describe('InputBar native bang command boundary', () => {
 
     const command = send.mock.calls.find(([request]) => request.type === 'bash')?.[0] as Extract<Parameters<typeof connection.send>[0], { type: 'bash' }>;
     expect(command).toBeDefined();
-    expect(session.bashExecutions[command.id!]).toMatchObject({ command: 'pwd', status: 'running' });
-    expect(session.bashExecutions[command.id!].error).toBeUndefined();
+    expect(conversation.bashExecutions[command.id!]).toMatchObject({ command: 'pwd', status: 'running' });
+    expect(conversation.bashExecutions[command.id!].error).toBeUndefined();
 
     view.destroy();
   });
 
   it('recovers an accepted command from a reconnect snapshot without re-dispatching it', async () => {
-    const session = setupSession();
+    const conversation = setupConversation();
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     const send = vi
       .spyOn(connection, 'send')
@@ -257,9 +257,9 @@ describe('InputBar native bang command boundary', () => {
     await tick();
 
     expect(bashRequestCount()).toBe(1);
-    expect(session.bashExecutions).toEqual({});
-    expect(session.messages).toContainEqual(expect.objectContaining({ role: 'bashExecution', command: 'pwd', output: '/workspace/project' }));
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_messages', sessionId: 's1' }));
+    expect(conversation.bashExecutions).toEqual({});
+    expect(conversation.messages).toContainEqual(expect.objectContaining({ role: 'bashExecution', command: 'pwd', output: '/workspace/project' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_messages', conversationId: 's1' }));
 
     view.destroy();
   });

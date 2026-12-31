@@ -83,9 +83,9 @@ function deferred<T = void>() {
   return { promise, resolve, reject };
 }
 
-function makeCtx(sessionId: string) {
+function makeCtx(conversationId: string) {
   return {
-    sessionManager: { getSessionId: () => sessionId },
+    sessionManager: { getSessionId: () => conversationId },
     cwd: '/tmp',
     isIdle: () => true,
     hasPendingMessages: () => false,
@@ -222,17 +222,17 @@ describe('createStaticHostExtension', () => {
     await handler!({ type: 'session_start', reason: 'startup' }, makeCtx('sess-X'));
 
     expect(registry.has('persisted')).toBe(true);
-    expect(registry.lookup('persisted')?.sessionId).toBe('sess-X');
+    expect(registry.lookup('persisted')?.conversationId).toBe('sess-X');
     expect(panelCards().some((c) => c.id.includes('persisted') || c.header.title === 'Persisted')).toBe(true);
   });
 
   it('on session_start with no persisted file, does nothing fatal and emits no entries', async () => {
     const handler = pi.handlers.get('session_start');
     await handler!({ type: 'session_start', reason: 'new' }, makeCtx('sess-fresh'));
-    expect(registry.listForSession('sess-fresh')).toEqual([]);
+    expect(registry.listForConversation('sess-fresh')).toEqual([]);
   });
 
-  it('replaying the same session twice does not create or erase its active registration', async () => {
+  it('replaying the same conversation twice does not create or erase its active registration', async () => {
     const folder = await bundle('replay-twice');
     await store.write('sess-X', {
       version: 1,
@@ -243,22 +243,22 @@ describe('createStaticHostExtension', () => {
     await handler({ type: 'session_start', reason: 'startup' }, makeCtx('sess-X'));
     await handler({ type: 'session_start', reason: 'startup' }, makeCtx('sess-X'));
 
-    expect(registry.listForSession('sess-X').map((entry) => entry.slug)).toEqual(['replay-twice']);
+    expect(registry.listForConversation('sess-X').map((entry) => entry.slug)).toEqual(['replay-twice']);
     expect((await store.read('sess-X'))?.entries.map((entry) => entry.slug)).toEqual(['replay-twice']);
   });
 
-  it('serializes session replay with shutdown so shutdown leaves no active registration', async () => {
+  it('serializes conversation replay with shutdown so shutdown leaves no active registration', async () => {
     const lifecycleRegistry = new InMemoryStaticHostRegistry();
     const lifecyclePi = makeFakePi();
     const readStarted = deferred();
     const releaseRead = deferred();
     const lifecycleStore: StaticHostStore = {
-      async read(sessionId) {
+      async read(conversationId) {
         readStarted.resolve();
         await releaseRead.promise;
         return {
           version: 1,
-          entries: [{ slug: 'lifecycle', folderPath: '/bundle', cardMetadata: { title: sessionId } }],
+          entries: [{ slug: 'lifecycle', folderPath: '/bundle', cardMetadata: { title: conversationId } }],
         };
       },
       async write() {},
@@ -276,9 +276,9 @@ describe('createStaticHostExtension', () => {
   });
 
   it('on session_start, re-suffixes a slug already taken and rewrites the file (no phantom)', async () => {
-    // Another session already owns the slug.
+    // Another conversation already owns the slug.
     const otherFolder = await bundle('taken-other');
-    registry.register({ slug: 'taken', folderPath: otherFolder, sessionId: 'sess-other', cardMetadata: { title: 'Other' } });
+    registry.register({ slug: 'taken', folderPath: otherFolder, conversationId: 'sess-other', cardMetadata: { title: 'Other' } });
 
     const folder = await bundle('taken-mine');
     await store.write('sess-X', {
@@ -288,9 +288,9 @@ describe('createStaticHostExtension', () => {
 
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'startup' }, makeCtx('sess-X'));
 
-    // Re-suffixed registration owned by this session, reachable (not a phantom).
+    // Re-suffixed registration owned by this conversation, reachable (not a phantom).
     expect(registry.has('taken-2')).toBe(true);
-    expect(registry.lookup('taken-2')?.sessionId).toBe('sess-X');
+    expect(registry.lookup('taken-2')?.conversationId).toBe('sess-X');
     // File rewritten to the resolved slug, so the remove tool can match it and
     // it is not re-appended/duplicated on future writes.
     const file = await store.read('sess-X');
@@ -313,7 +313,7 @@ describe('createStaticHostExtension', () => {
 
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'startup' }, makeCtx('sess-X'));
 
-    expect(registry.listForSession('sess-X').map((entry) => entry.slug)).toEqual(['legacy']);
+    expect(registry.listForConversation('sess-X').map((entry) => entry.slug)).toEqual(['legacy']);
     expect((await store.read('sess-X'))?.entries.map((entry) => entry.slug)).toEqual(['legacy']);
   });
 
@@ -340,7 +340,7 @@ describe('createStaticHostExtension', () => {
   });
 
   it('the register tool registers, persists, and emits a card', async () => {
-    // First boot the session.
+    // First boot the conversation.
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, makeCtx('sess-1'));
 
     const folder = await bundle('demo');
@@ -376,7 +376,7 @@ describe('createStaticHostExtension', () => {
     expect(await readFile(join(folder, 'index.html'), 'utf8')).toBe('<h1>hi</h1>');
   });
 
-  it('on session_shutdown, releases all registrations owned by the session', async () => {
+  it('on session_shutdown, releases all registrations owned by the conversation', async () => {
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, makeCtx('sess-1'));
     const folder = await bundle('demo');
     const reg = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;
@@ -404,7 +404,7 @@ describe('createStaticHostExtension', () => {
     expect((await store.read('manager'))?.entries[0]?.folderPath).toBe(prepared);
   });
 
-  it('leaves the persistence file on disk after shutdown (so the next session load can replay it)', async () => {
+  it('leaves the persistence file on disk after shutdown (so the next conversation load can replay it)', async () => {
     await pi.handlers.get('session_start')!({ type: 'session_start', reason: 'new' }, makeCtx('sess-1'));
     const folder = await bundle('demo');
     const reg = pi.toolDefs.find((t) => t.name === 'pimote_static_host')!;

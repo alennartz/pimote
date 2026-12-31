@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// PWA-side smoke for per-assistant and complete-session cost accounting.
+// PWA-side smoke for per-assistant and complete-conversation cost accounting.
 //
 // No live LLM is needed. The fixture is a real pi session JSONL with:
 //   - two assistant rows and matching nested tool-result usage;
@@ -19,7 +19,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -374,22 +374,22 @@ async function seedSession({ sandboxHome, workspaceDir, lines, sessionId }) {
   return sessionPath;
 }
 
-async function openSnapshot({ port, sessionId, workspacePath, label }) {
+async function openSnapshot({ port, conversationId, workspacePath, label }) {
   const probe = new WsProbe(port, `cost-smoke-${label}-${randomUUID().slice(0, 8)}`);
   await probe.open();
-  const opened = await probe.send({ type: 'open_session', workspacePath, sessionId });
+  const opened = await probe.send({ type: 'open_conversation', workspacePath, conversationId });
   if (!opened.success) {
     probe.close();
-    throw new Error(`open_session ${label} failed: ${opened.error ?? 'unknown error'}`);
+    throw new Error(`open_conversation ${label} failed: ${opened.error ?? 'unknown error'}`);
   }
-  const openedSessionId = opened.data?.sessionId ?? sessionId;
-  const fullResync = await probe.waitForEvent('full_resync', (event) => event.sessionId === openedSessionId || event.sessionId === sessionId, 15_000);
-  const metaResponse = await probe.send({ type: 'get_session_meta', sessionId: openedSessionId });
+  const openedConversationId = opened.data?.conversationId ?? conversationId;
+  const fullResync = await probe.waitForEvent('full_resync', (event) => event.conversationId === openedConversationId || event.conversationId === conversationId, 15_000);
+  const metaResponse = await probe.send({ type: 'get_conversation_meta', conversationId: openedConversationId });
   if (!metaResponse.success) {
     probe.close();
-    throw new Error(`get_session_meta ${label} failed: ${metaResponse.error ?? 'unknown error'}`);
+    throw new Error(`get_conversation_meta ${label} failed: ${metaResponse.error ?? 'unknown error'}`);
   }
-  return { probe, openedSessionId, fullResync, meta: metaResponse.data?.meta };
+  return { probe, openedConversationId, fullResync, meta: metaResponse.data?.meta };
 }
 
 function visibleCurrencyButtonsExpression() {
@@ -428,8 +428,8 @@ function dispatchBrowserEventsExpression(events) {
   })()`;
 }
 
-async function clickSessionRow(browser, workspace, firstMessage) {
-  const row = await revealHomeSession(browser.browser, workspace, firstMessage);
+async function clickConversationRow(browser, workspace, firstMessage) {
+  const row = await revealHomeConversation(browser.browser, workspace, firstMessage);
   await browser.browser(['click', row]);
   await browser.wait(2500);
 }
@@ -462,7 +462,7 @@ async function main() {
   const pricedPath = await seedSession({ sandboxHome, workspaceDir: pricedWorkspace, ...priced });
   const zeroPath = await seedSession({ sandboxHome, workspaceDir: zeroWorkspace, ...zero });
   const expected = priced.expected;
-  const expectedSessionDisplay = '$' + expected.total.toFixed(2);
+  const expectedConversationDisplay = '$' + expected.total.toFixed(2);
   const expectedRowDisplays = ['$0.92', '$0.60'];
   const expectedKnownCost = expected.input + expected.output + expected.cacheRead + expected.cacheWrite;
   const expectedUnknown = expected.total - expectedKnownCost;
@@ -473,21 +473,21 @@ async function main() {
   let browser;
   try {
     section('Fabricate persisted usage entries');
-    assert(true, `seeded priced session (Pi total ${expectedSessionDisplay}, known categories $${expectedKnownCost.toFixed(3)}, ${pricedPath})`);
-    assert(true, `seeded zero-spend session (${zeroPath})`);
+    assert(true, `seeded priced conversation (Pi total ${expectedConversationDisplay}, known categories $${expectedKnownCost.toFixed(3)}, ${pricedPath})`);
+    assert(true, `seeded zero-spend conversation (${zeroPath})`);
 
-    section('Boot pimote and inspect complete-session metadata');
+    section('Boot pimote and inspect complete-conversation metadata');
     child = startPimote({ port, sandboxHome, logPath });
     await waitForListening(child, port, logPath);
-    pricedWire = await openSnapshot({ port, sessionId: priced.sessionId, workspacePath: pricedWorkspace, label: 'priced' });
-    zeroWire = await openSnapshot({ port, sessionId: zero.sessionId, workspacePath: zeroWorkspace, label: 'zero' });
+    pricedWire = await openSnapshot({ port, conversationId: priced.sessionId, workspacePath: pricedWorkspace, label: 'priced' });
+    zeroWire = await openSnapshot({ port, conversationId: zero.sessionId, workspacePath: zeroWorkspace, label: 'zero' });
 
     const pricedMeta = pricedWire.meta;
     const zeroMeta = zeroWire.meta;
     assert(typeof pricedMeta?.lifetimeCostUsd === 'number', `priced metadata carries Pi lifetimeCostUsd (got ${JSON.stringify(pricedMeta?.lifetimeCostUsd)})`);
     assert(
       Math.abs((pricedMeta?.lifetimeCostUsd ?? 0) - expected.total) < 1e-9,
-      `priced lifetime total includes every persisted usage entry (${expectedSessionDisplay}, got ${pricedMeta?.lifetimeCostUsd})`,
+      `priced lifetime total includes every persisted usage entry (${expectedConversationDisplay}, got ${pricedMeta?.lifetimeCostUsd})`,
     );
     assert(pricedMeta?.usageBreakdown?.cost && !Object.hasOwn(pricedMeta.usageBreakdown.cost, 'total'), 'priced metadata exposes category costs without a second scalar total');
     for (const category of ['input', 'output', 'cacheRead', 'cacheWrite']) {
@@ -527,7 +527,7 @@ async function main() {
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(3000);
     await browser.installSocketProbe();
-    await clickSessionRow(browser, pricedWorkspace, 'priced prompt 1');
+    await clickConversationRow(browser, pricedWorkspace, 'priced prompt 1');
 
     const pricedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     const pricedButtonTexts = pricedButtons.map((button) => button.text);
@@ -535,7 +535,10 @@ async function main() {
       pricedButtons.every((button) => button.expanded === 'false'),
       'cost figures render as collapsed accessible buttons',
     );
-    assert(pricedButtonTexts.includes(expectedSessionDisplay), `session cost button shows authoritative ${expectedSessionDisplay} (got ${JSON.stringify(pricedButtonTexts)})`);
+    assert(
+      pricedButtonTexts.includes(expectedConversationDisplay),
+      `conversation cost button shows authoritative ${expectedConversationDisplay} (got ${JSON.stringify(pricedButtonTexts)})`,
+    );
     for (const rowDisplay of expectedRowDisplays) {
       assert(pricedButtonTexts.includes(rowDisplay), `assistant row cost button shows ${rowDisplay} (got ${JSON.stringify(pricedButtonTexts)})`);
     }
@@ -544,25 +547,28 @@ async function main() {
       'cost buttons expose accessible context labels',
     );
 
-    assert((await browser.evalBrowser(clickCostExpression(expectedSessionDisplay))) === true, 'clicking the session cost button opens its popover');
+    assert((await browser.evalBrowser(clickCostExpression(expectedConversationDisplay))) === true, 'clicking the conversation cost button opens its popover');
     await browser.wait(200);
     let dialogs = await browser.evalBrowser(visibleDialogsExpression());
-    const sessionDialog = dialogs.at(-1) ?? '';
+    const conversationDialog = dialogs.at(-1) ?? '';
     assert(
-      /Input/i.test(sessionDialog) && /Output/i.test(sessionDialog) && /Cache read/i.test(sessionDialog) && /Cache write/i.test(sessionDialog),
-      'session popover shows all four cost categories',
+      /Input/i.test(conversationDialog) && /Output/i.test(conversationDialog) && /Cache read/i.test(conversationDialog) && /Cache write/i.test(conversationDialog),
+      'conversation popover shows all four cost categories',
     );
-    assert(sessionDialog.includes('Unknown') && sessionDialog.includes(expectedSessionDisplay), 'session popover shows the positive Unknown remainder and authoritative total');
-    assert(!/Tools/i.test(sessionDialog), 'session popover has no synthetic Tools category');
     assert(
-      sessionDialog.includes(`$${expected.input.toFixed(4)}`) &&
-        sessionDialog.includes(`$${expected.output.toFixed(4)}`) &&
-        sessionDialog.includes(`$${expected.cacheRead.toFixed(4)}`) &&
-        sessionDialog.includes(`$${expected.cacheWrite.toFixed(4)}`),
-      'session popover shows four-decimal category costs',
+      conversationDialog.includes('Unknown') && conversationDialog.includes(expectedConversationDisplay),
+      'conversation popover shows the positive Unknown remainder and authoritative total',
+    );
+    assert(!/Tools/i.test(conversationDialog), 'conversation popover has no synthetic Tools category');
+    assert(
+      conversationDialog.includes(`$${expected.input.toFixed(4)}`) &&
+        conversationDialog.includes(`$${expected.output.toFixed(4)}`) &&
+        conversationDialog.includes(`$${expected.cacheRead.toFixed(4)}`) &&
+        conversationDialog.includes(`$${expected.cacheWrite.toFixed(4)}`),
+      'conversation popover shows four-decimal category costs',
     );
 
-    assert((await browser.evalBrowser(clickCostExpression('$0.92'))) === true, 'opening a row popover closes the session popover');
+    assert((await browser.evalBrowser(clickCostExpression('$0.92'))) === true, 'opening a row popover closes the conversation popover');
     await browser.wait(200);
     dialogs = await browser.evalBrowser(visibleDialogsExpression());
     const rowDialog = dialogs[0] ?? '';
@@ -577,7 +583,7 @@ async function main() {
     await browser.browser(['press', 'Escape']);
     assert((await browser.evalBrowser(visibleDialogsExpression())).length === 0, 'row popover closes after keyboard Escape');
 
-    assert((await browser.evalBrowser(clickCostExpression(expectedSessionDisplay))) === true, 'session popover reopens for outside-click testing');
+    assert((await browser.evalBrowser(clickCostExpression(expectedConversationDisplay))) === true, 'conversation popover reopens for outside-click testing');
     await browser.wait(100);
     await browser.evalBrowser(`document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, clientX: 2, clientY: 2 }))`);
     await browser.wait(150);
@@ -587,11 +593,11 @@ async function main() {
     section('Live snapshots, terminal partial fallback, resync, and reload');
     const partialOne = usage({ input: 0.05, output: 0.02, cacheRead: 0.01, cacheWrite: 0.005, total: 0.11 }, { input: 100, output: 20, cacheRead: 10, cacheWrite: 5 });
     const partialTwo = usage({ input: 0.1, output: 0.08, cacheRead: 0.04, cacheWrite: 0.03, total: 0.25 }, { input: 200, output: 50, cacheRead: 20, cacheWrite: 10 });
-    const syntheticSessionId = pricedWire.openedSessionId;
-    const partialStart = { type: 'message_start', sessionId: syntheticSessionId, role: 'assistant', usage: partialOne };
+    const syntheticConversationId = pricedWire.openedConversationId;
+    const partialStart = { type: 'message_start', conversationId: syntheticConversationId, role: 'assistant', usage: partialOne };
     const partialUpdate = {
       type: 'message_update',
-      sessionId: syntheticSessionId,
+      conversationId: syntheticConversationId,
       contentIndex: 0,
       subtype: 'start',
       content: { type: 'text', text: '' },
@@ -608,7 +614,7 @@ async function main() {
 
     const terminal = {
       type: 'message_end',
-      sessionId: syntheticSessionId,
+      conversationId: syntheticConversationId,
       message: { role: 'assistant', content: [{ type: 'text', text: 'aborted response' }], aborted: true },
     };
     await browser.evalBrowser(dispatchBrowserEventsExpression([terminal]));
@@ -621,7 +627,7 @@ async function main() {
 
     const inFlightResync = {
       ...pricedWire.fullResync,
-      sessionId: syntheticSessionId,
+      conversationId: syntheticConversationId,
       state: { ...pricedWire.fullResync.state, isStreaming: true },
       streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'in-flight response' }], usage: partialTwo },
     };
@@ -633,7 +639,7 @@ async function main() {
       'in-flight full resync restores the latest streaming usage snapshot',
     );
 
-    const resyncEvent = { ...pricedWire.fullResync, sessionId: syntheticSessionId, streamingMessage: null };
+    const resyncEvent = { ...pricedWire.fullResync, conversationId: syntheticConversationId, streamingMessage: null };
     await browser.evalBrowser(dispatchBrowserEventsExpression([resyncEvent]));
     await browser.wait(300);
     const resyncedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
@@ -642,10 +648,10 @@ async function main() {
 
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(2000);
-    await clickSessionRow(browser, pricedWorkspace, 'priced prompt 1');
+    await clickConversationRow(browser, pricedWorkspace, 'priced prompt 1');
     const reloadedButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
     assert(
-      reloadedButtons.some((button) => button.text === expectedSessionDisplay),
+      reloadedButtons.some((button) => button.text === expectedConversationDisplay),
       'reload preserves Pi complete-session total',
     );
     assert(
@@ -655,12 +661,12 @@ async function main() {
     assert(!reloadedButtons.some((button) => button.text === '$0.25'), 'reload does not restore the client-only partial fallback');
     await browser.browser(['screenshot', join(sandboxHome, 'reloaded-costs.png')], { allowFailure: true });
 
-    section('Zero-spend session hides cost disclosure');
+    section('Zero-spend conversation hides cost disclosure');
     await browser.browser(['open', `${baseUrl}/`]);
     await browser.wait(2000);
-    await clickSessionRow(browser, zeroWorkspace, 'zero prompt 1');
+    await clickConversationRow(browser, zeroWorkspace, 'zero prompt 1');
     const zeroButtons = await browser.evalBrowser(visibleCurrencyButtonsExpression());
-    assert(zeroButtons.length === 0, 'zero-spend session renders no cost button');
+    assert(zeroButtons.length === 0, 'zero-spend conversation renders no cost button');
     await browser.browser(['screenshot', join(sandboxHome, 'zero-costs.png')], { allowFailure: true });
   } catch (error) {
     console.error('[cost-smoke] FAILED:', error);

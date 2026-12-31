@@ -30,7 +30,7 @@ export class QueueLink {
 
   follow(user: string, interpreterId: string, changed: (origin: string, event: unknown) => void): QueuePeers {
     if (!Value.Check(interpreterIdSchema, interpreterId)) {
-      throw new Error('Expected a native interpreter session ID');
+      throw new Error('Expected a native interpreter conversation ID');
     }
     const peers = new Map<string, Binding>();
     const reconcile = (initial = false) => {

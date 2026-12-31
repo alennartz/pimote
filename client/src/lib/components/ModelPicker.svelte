@@ -1,16 +1,16 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
-  import { getHarnessLabel, hasSessionFeature } from '#lib/session-harness.js';
+  import { getHarnessLabel, hasConversationFeature } from '#lib/conversation-harness.js';
   import UnifiedModelPicker, { type UnifiedModelSelection } from './UnifiedModelPicker.svelte';
   import SwitchHarnessDialog from './SwitchHarnessDialog.svelte';
-  import type { SessionHarnessDescriptor, ConversationState } from '@pimote/shared';
+  import type { ConversationHarnessDescriptor, ConversationState } from '@pimote/shared';
 
   type AvailableModel = NonNullable<ConversationState['model']>;
 
   interface PendingHarnessSwitch {
-    sessionId: string;
+    conversationId: string;
     fromHarnessId: string;
     fromHarnessLabel: string;
     fromModel?: string;
@@ -30,13 +30,13 @@
   let switchError = $state<string>();
   let fetchController: AbortController | null = null;
 
-  const isChild = $derived(!!sessionRegistry.viewedSubagentAttachment);
-  const conversation = $derived(sessionRegistry.viewedConversation);
-  const switchBusy = $derived((pendingSwitch ? sessionRegistry.sessions[pendingSwitch.sessionId] : conversation)?.isSwitchingHarness === true);
+  const isChild = $derived(!!conversationRegistry.viewedSubagentAttachment);
+  const conversation = $derived(conversationRegistry.viewedConversation);
+  const switchBusy = $derived((pendingSwitch ? conversationRegistry.conversations[pendingSwitch.conversationId] : conversation)?.isSwitchingHarness === true);
   const activeModel = $derived(conversation?.model);
   const activeHarnessId = $derived(conversation?.harnessId ?? 'pi');
   const activeHarnessLabel = $derived(conversation ? getHarnessLabel(conversation) : 'Pi');
-  const streamingLock = $derived(conversation?.isStreaming === true && !hasSessionFeature(conversation, 'configureWhileRunning'));
+  const streamingLock = $derived(conversation?.isStreaming === true && !hasConversationFeature(conversation, 'configureWhileRunning'));
   const modelTitle = $derived(streamingLock ? 'Cannot change models while streaming' : activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected');
 
   const effectiveHarnesses = $derived.by(() => {
@@ -44,7 +44,7 @@
     if (catalog.some((harness) => harness.id === activeHarnessId)) {
       return catalog;
     }
-    const fallback: SessionHarnessDescriptor = {
+    const fallback: ConversationHarnessDescriptor = {
       id: activeHarnessId,
       label: activeHarnessLabel,
       models,
@@ -53,7 +53,7 @@
   });
 
   $effect(() => {
-    void conversation?.sessionId;
+    void conversation?.conversationId;
     void activeHarnessId;
     untrack(() => {
       fetchController?.abort();
@@ -69,20 +69,20 @@
   });
 
   function handleOpen() {
-    const sessionId = conversation?.sessionId;
-    if (!sessionId) return;
+    const conversationId = conversation?.conversationId;
+    if (!conversationId) return;
     changeError = undefined;
     fetchController?.abort();
     const controller = new AbortController();
     fetchController = controller;
-    void fetchModels(sessionId, controller.signal);
+    void fetchModels(conversationId, controller.signal);
   }
 
-  async function fetchModels(sessionId: string, signal: AbortSignal) {
+  async function fetchModels(conversationId: string, signal: AbortSignal) {
     loading = true;
     try {
       for (const catalog of ['snapshot', 'refresh'] as const) {
-        const res = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_available_models', catalog });
+        const res = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'get_available_models', catalog });
         if (signal.aborted) return;
         const list = res.success && (res.data as { models?: unknown } | undefined)?.models;
         if (Array.isArray(list)) models = list;
@@ -94,11 +94,11 @@
     }
   }
 
-  async function selectSameHarnessModel(sessionId: string, model: AvailableModel) {
-    const refreshMetadata = hasSessionFeature(conversation, 'sessionMetadata');
+  async function selectSameHarnessModel(conversationId: string, model: AvailableModel) {
+    const refreshMetadata = hasConversationFeature(conversation, 'conversationMetadata');
     changeError = undefined;
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, {
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, {
         type: 'set_model',
         provider: model.provider,
         modelId: model.id,
@@ -106,17 +106,19 @@
       if (!response.success) {
         changeError = response.error || 'Could not change model';
       } else if (refreshMetadata) {
-        void sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' }).catch((error) => console.error('Failed to refresh session metadata:', error));
+        void conversationRegistry
+          .sendSurfaceCommand(conversationId, { type: 'get_conversation_meta' })
+          .catch((error) => console.error('Failed to refresh conversation metadata:', error));
       }
     } catch (error) {
       changeError = (error instanceof Error && error.message) || 'Could not change model';
     }
   }
 
-  async function switchEmptyDraftHarness(sessionId: string, selection: UnifiedModelSelection) {
+  async function switchEmptyDraftHarness(conversationId: string, selection: UnifiedModelSelection) {
     changeError = undefined;
     try {
-      await sessionRegistry.switchHarness(sessionId, {
+      await conversationRegistry.switchHarness(conversationId, {
         harnessId: selection.harnessId,
         ...(selection.provider ? { provider: selection.provider } : {}),
         ...(selection.modelId ? { modelId: selection.modelId } : {}),
@@ -127,11 +129,11 @@
   }
 
   function handleSelect(selection: UnifiedModelSelection | null) {
-    const sessionId = conversation?.sessionId;
-    if (!selection || !sessionId || streamingLock || switchBusy) return;
+    const conversationId = conversation?.conversationId;
+    if (!selection || !conversationId || streamingLock || switchBusy) return;
 
     if (selection.harnessId === activeHarnessId) {
-      void selectSameHarnessModel(sessionId, {
+      void selectSameHarnessModel(conversationId, {
         provider: selection.provider,
         id: selection.modelId,
         name: selection.name,
@@ -147,13 +149,13 @@
       !conversation.isStreaming &&
       !conversation.streamingMessage;
     if (isEmptyDraft) {
-      void switchEmptyDraftHarness(sessionId, selection);
+      void switchEmptyDraftHarness(conversationId, selection);
       return;
     }
 
     switchError = undefined;
     pendingSwitch = {
-      sessionId,
+      conversationId,
       fromHarnessId: activeHarnessId,
       fromHarnessLabel: activeHarnessLabel,
       fromModel: activeModel?.name,
@@ -170,7 +172,7 @@
     if (!target || switchBusy) return;
     switchError = undefined;
     try {
-      await sessionRegistry.switchHarness(target.sessionId, {
+      await conversationRegistry.switchHarness(target.conversationId, {
         harnessId: target.toHarnessId,
         ...(target.toProvider ? { provider: target.toProvider } : {}),
         ...(target.toModelId ? { modelId: target.toModelId } : {}),

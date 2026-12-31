@@ -10,18 +10,18 @@ import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type {
   ListWorkspacesResponseData,
-  OpenSessionResponseData,
+  OpenConversationResponseData,
   PimoteCommand,
   PimoteEvent,
   PimoteResponse,
   PimoteServerMessage,
   RotationSnapshot,
   SearchLauncherResponseData,
-  UserSessionsChangedEvent,
+  UserConversationsChangedEvent,
 } from '../../../shared/dist/index.js';
 import type { FederationConfig } from './config.js';
 import { controlPath } from './control.js';
-import { sessionDirFor } from '../session-summaries.js';
+import { sessionDirFor } from '../conversation-summaries.js';
 import { originOf, qualifyId, qualifyPath } from './identity.js';
 
 let directory: string;
@@ -120,12 +120,12 @@ async function connect(server: Server, user: string) {
   const ws = new WebSocket(`${server.url.replace('http:', 'ws:')}/ws?clientId=${randomUUID()}&user=${user}`);
   sockets.push(ws);
   const events: Array<PimoteEvent> = [];
-  let profile: UserSessionsChangedEvent | undefined;
+  let profile: UserConversationsChangedEvent | undefined;
   ws.on('message', (data) => {
     const message: PimoteServerMessage = JSON.parse(data.toString());
     if ('type' in message) {
       events.push(message);
-      if (message.type === 'user_sessions_changed') {
+      if (message.type === 'user_conversations_changed') {
         profile = message;
       }
     }
@@ -195,10 +195,10 @@ beforeAll(async () => {
   });
   directory = await mkdtemp(join(await realpath(tmpdir()), 'pimote-diamond-'));
   const cwd = join(directory, 'right', 'manager');
-  const sessions = sessionDirFor(cwd, join(directory, 'right', '.pi', 'agent'));
-  await mkdir(sessions, { recursive: true });
+  const conversations = sessionDirFor(cwd, join(directory, 'right', '.pi', 'agent'));
+  await mkdir(conversations, { recursive: true });
   await writeFile(
-    join(sessions, 'saved.jsonl'),
+    join(conversations, 'saved.jsonl'),
     [JSON.stringify({ type: 'session', version: 3, id: savedManagerId, cwd, timestamp: new Date() }), JSON.stringify({ type: 'session_info', name: 'saved manager' })].join('\n'),
   );
 
@@ -235,7 +235,7 @@ it('shares control links across Home tabs, lists the leaf once and opens only th
   const results = await client.send<SearchLauncherResponseData>({ type: 'search_launcher', query: 'notebook' });
   expect(results.workspaces.map((item) => item.path).sort()).toEqual(allPaths);
   const path = join(remotePath, 'notes.md');
-  await Promise.all([client.send({ type: 'file_put', path, content: 'on the leaf' }), client.send({ type: 'list_sessions', workspacePath: remotePath })]);
+  await Promise.all([client.send({ type: 'file_put', path, content: 'on the leaf' }), client.send({ type: 'list_conversations', workspacePath: remotePath })]);
   expect(await client.send({ type: 'file_get', path })).toMatchObject({ path, content: 'on the leaf' });
   expect(links()).toHaveLength(4);
   const reverse = await connect(leaf, 'reverse');
@@ -254,71 +254,76 @@ it('streams an asset through a reverse hop without exposing the internal HTTP en
   expect((await fetch(leaf.url + '/_federation/assets' + url)).status).toBe(404);
 });
 
-it('maps a user once at the origin, merges rotation, and routes session events, reattachment and close to the owner', async () => {
+it('maps a user once at the origin, merges rotation, and routes conversation events, reattachment and close to the owner', async () => {
   const [client, mirror, owner] = await Promise.all([connect(root, 'alice'), connect(root, 'alice'), connect(leaf, 'mapped-alice')]);
-  const local = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: workspace });
-  const remote = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath });
-  const { sessionId } = remote;
-  expect(remote).toMatchObject({ workspacePath: remotePath, workspace: { path: remotePath }, initialSnapshot: { sessionId, state: { sessionId } } });
-  await expect.poll(owner.profile, eventual).toMatchObject({ sessions: [{ workspacePath: workspace }] });
-  expect(originOf(sessionId)).toBe(leaf.id);
-  expect(owner.profile()!.sessions[0].sessionId).toBe(sessionId);
+  const local = await client.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: workspace });
+  const remote = await client.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: remotePath });
+  const { conversationId } = remote;
+  expect(remote).toMatchObject({ workspacePath: remotePath, workspace: { path: remotePath }, initialSnapshot: { conversationId, state: { conversationId } } });
+  await expect.poll(owner.profile, eventual).toMatchObject({ conversations: [{ workspacePath: workspace }] });
+  expect(originOf(conversationId)).toBe(leaf.id);
+  expect(owner.profile()!.conversations[0].conversationId).toBe(conversationId);
   await expect
     .poll(mirror.profile, eventual)
-    .toMatchObject({ sessions: expect.arrayContaining([{ sessionId, workspacePath: remotePath }]), order: expect.arrayContaining([local.sessionId, sessionId]) });
-  expect(mirror.events.filter((event) => event.type === 'session_opened' && event.sessionId === sessionId)).toMatchObject([{ workspace: { path: remotePath } }]);
+    .toMatchObject({
+      conversations: expect.arrayContaining([{ conversationId, workspacePath: remotePath }]),
+      order: expect.arrayContaining([local.conversationId, conversationId]),
+    });
+  expect(mirror.events.filter((event) => event.type === 'conversation_opened' && event.conversationId === conversationId)).toMatchObject([{ workspace: { path: remotePath } }]);
 
-  const execution = await client.send({ type: 'bash', sessionId, command: 'printf %s "$HOME"', excludeFromContext: true });
+  const execution = await client.send({ type: 'bash', conversationId, command: 'printf %s "$HOME"', excludeFromContext: true });
   expect(execution).toMatchObject({ result: { exitCode: 0, output: join(directory, 'leaf') } });
-  await client.send({ type: 'set_session_name', sessionId, name: 'Two hops' });
-  expect(await client.send({ type: 'list_sessions', workspacePath: remotePath })).toMatchObject({ sessions: [{ id: sessionId, name: 'Two hops' }] });
-  expect(await owner.send({ type: 'list_sessions', workspacePath: workspace })).toMatchObject({ sessions: [{ id: sessionId, openUsers: ['mapped-alice'] }] });
+  await client.send({ type: 'set_conversation_name', conversationId, name: 'Two hops' });
+  expect(await client.send({ type: 'list_conversations', workspacePath: remotePath })).toMatchObject({ conversations: [{ id: conversationId, name: 'Two hops' }] });
+  expect(await owner.send({ type: 'list_conversations', workspacePath: workspace })).toMatchObject({ conversations: [{ id: conversationId, openUsers: ['mapped-alice'] }] });
   await owner.send({ type: 'rotation_action', action: { op: 'auto', enabled: false } });
-  await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
-  await expect.poll(() => client.events, eventual).toContainEqual({ type: 'rotation_advance', sourceId: sessionId, reason: 'park' });
+  await client.send({ type: 'rotation_action', action: { op: 'park', conversationId, park: { kind: 'manual' } } });
+  await expect.poll(() => client.events, eventual).toContainEqual({ type: 'rotation_advance', sourceId: conversationId, reason: 'park' });
   expect(owner.events.some((event) => event.type === 'rotation_advance')).toBe(false);
   await mirror.send({ type: 'rotation_action', action: { op: 'auto', enabled: false } });
-  await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: null } });
-  await client.send({ type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } });
+  await client.send({ type: 'rotation_action', action: { op: 'park', conversationId, park: null } });
+  await client.send({ type: 'rotation_action', action: { op: 'park', conversationId, park: { kind: 'manual' } } });
   expect(client.events.filter((event) => event.type === 'rotation_advance')).toHaveLength(1);
   const rows = await client.rotation();
   expect(rows).toHaveLength(2);
-  expect(rows).toContainEqual(expect.objectContaining({ sessionId, workspacePath: remotePath, park: { kind: 'manual' } }));
-  expect(rows).toContainEqual(expect.objectContaining({ sessionId: local.sessionId, workspacePath: workspace, phase: 'draft' }));
-  expect(await owner.rotation()).toMatchObject([{ sessionId, park: { kind: 'manual' } }]);
+  expect(rows).toContainEqual(expect.objectContaining({ conversationId, workspacePath: remotePath, park: { kind: 'manual' } }));
+  expect(rows).toContainEqual(expect.objectContaining({ conversationId: local.conversationId, workspacePath: workspace, phase: 'draft' }));
+  expect(await owner.rotation()).toMatchObject([{ conversationId, park: { kind: 'manual' } }]);
 
-  const order = [sessionId, local.sessionId];
-  expect(await mirror.send({ type: 'reorder_sessions', order, baseVersion: mirror.profile()!.orderVersion })).toMatchObject({ accepted: true });
-  await client.send({ type: 'view_session', sessionId, workspacePath: remotePath });
+  const order = [conversationId, local.conversationId];
+  expect(await mirror.send({ type: 'reorder_conversations', order, baseVersion: mirror.profile()!.orderVersion })).toMatchObject({ accepted: true });
+  await client.send({ type: 'view_conversation', conversationId, workspacePath: remotePath });
   const returning = await connect(root, 'alice');
-  expect(returning.profile()).toMatchObject({ order, selectedSessionId: sessionId });
-  expect(await returning.send({ type: 'open_session', sessionId, transcript: {} })).toMatchObject({ sessionId, workspacePath: remotePath });
-  expect(returning.events).toContainEqual(expect.objectContaining({ type: 'transcript_sync', sessionId }));
-  await returning.send({ type: 'close_session', sessionId });
-  await expect.poll(mirror.profile, eventual).toMatchObject({ order: [local.sessionId] });
-  await expect.poll(() => client.events, eventual).toContainEqual(expect.objectContaining({ type: 'session_closed', sessionId }));
+  expect(returning.profile()).toMatchObject({ order, selectedConversationId: conversationId });
+  expect(await returning.send({ type: 'open_conversation', conversationId, transcript: {} })).toMatchObject({ conversationId, workspacePath: remotePath });
+  expect(returning.events).toContainEqual(expect.objectContaining({ type: 'transcript_sync', conversationId }));
+  await returning.send({ type: 'close_conversation', conversationId });
+  await expect.poll(mirror.profile, eventual).toMatchObject({ order: [local.conversationId] });
+  await expect.poll(() => client.events, eventual).toContainEqual(expect.objectContaining({ type: 'conversation_closed', conversationId }));
   expect(await owner.rotation()).toEqual([]);
-  expect(await client.rotation()).toMatchObject([{ sessionId: local.sessionId }]);
-  await client.send({ type: 'close_session', sessionId: local.sessionId });
+  expect(await client.rotation()).toMatchObject([{ conversationId: local.conversationId }]);
+  await client.send({ type: 'close_conversation', conversationId: local.conversationId });
 }, 40_000);
 
 it('restores a Team only on its host while still sharing that user’s coding queue', async () => {
   const user = 'team-member';
   const owner = await connect(leaf, user);
   const team = await owner.send<{ id: string; workspacePath: string }>({ type: 'save_team', name: 'Platform', members: [], workspaces: [] });
-  const board = await owner.send<OpenSessionResponseData>({ type: 'open_session', sessionId: team.id });
-  await owner.send({ type: 'view_session', sessionId: board.sessionId, workspacePath: team.workspacePath });
+  const board = await owner.send<OpenConversationResponseData>({ type: 'open_conversation', conversationId: team.id });
+  await owner.send({ type: 'view_conversation', conversationId: board.conversationId, workspacePath: team.workspacePath });
   const returning = await connect(leaf, user);
-  expect(returning.profile()).toMatchObject({ order: [board.sessionId], selectedSessionId: board.sessionId });
-  expect(await returning.rotation()).toMatchObject([{ sessionId: board.sessionId, phase: 'active' }]);
+  expect(returning.profile()).toMatchObject({ order: [board.conversationId], selectedConversationId: board.conversationId });
+  expect(await returning.rotation()).toMatchObject([{ conversationId: board.conversationId, phase: 'active' }]);
   const client = await connect(root, user);
-  expect(client.profile()).toMatchObject({ sessions: [], order: [], selectedSessionId: null });
-  const coding = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: workspace });
-  await expect.poll(client.profile, eventual).toMatchObject({ sessions: [{ sessionId: coding.sessionId }], order: [coding.sessionId], selectedSessionId: null });
-  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
-  await returning.send({ type: 'rotation_action', action: { op: 'park', sessionId: board.sessionId, park: { kind: 'manual' } } });
-  expect(await client.rotation()).toMatchObject([{ sessionId: coding.sessionId }]);
-  expect(client.events).not.toContainEqual(expect.objectContaining({ type: 'rotation_advance', sourceId: board.sessionId }));
+  expect(client.profile()).toMatchObject({ conversations: [], order: [], selectedConversationId: null });
+  const coding = await owner.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: workspace });
+  await expect
+    .poll(client.profile, eventual)
+    .toMatchObject({ conversations: [{ conversationId: coding.conversationId }], order: [coding.conversationId], selectedConversationId: null });
+  expect(await client.rotation()).toMatchObject([{ conversationId: coding.conversationId }]);
+  await returning.send({ type: 'rotation_action', action: { op: 'park', conversationId: board.conversationId, park: { kind: 'manual' } } });
+  expect(await client.rotation()).toMatchObject([{ conversationId: coding.conversationId }]);
+  expect(client.events).not.toContainEqual(expect.objectContaining({ type: 'rotation_advance', sourceId: board.conversationId }));
 }, 20_000);
 
 it('keeps a private Manager out of search, membership and live events even with a known public ID or path alias', async () => {
@@ -327,86 +332,88 @@ it('keeps a private Manager out of search, membership and live events even with 
   const manager = qualifyPath(right.id, localRoot);
   const alias = join(directory, 'alias');
   await symlink(localRoot, alias);
-  const { sessionId } = await owner.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: localRoot });
-  expect(await owner.request({ type: 'set_session_name', sessionId, name: 'private manager' })).toMatchObject({ success: false });
-  expect(await owner.send({ type: 'open_session', workspacePath: alias })).toMatchObject({ sessionId });
+  const { conversationId } = await owner.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: localRoot });
+  expect(await owner.request({ type: 'set_conversation_name', conversationId, name: 'private manager' })).toMatchObject({ success: false });
+  expect(await owner.send({ type: 'open_conversation', workspacePath: alias })).toMatchObject({ conversationId });
   const { remoteManagers } = await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' });
   expect(remoteManagers?.map(({ id }) => id).sort()).toEqual([left.id, leaf.id].sort());
   const savedId = qualifyId(right.id, savedManagerId);
   const query = { type: 'search_launcher', query: 'manager' } as const;
-  const ownerHits = (await owner.send<SearchLauncherResponseData>(query)).sessions.filter((hit) => hit.workspacePath === localRoot);
-  expect(ownerHits).toMatchObject([{ sessionId }]);
+  const ownerHits = (await owner.send<SearchLauncherResponseData>(query)).conversations.filter((hit) => hit.workspacePath === localRoot);
+  expect(ownerHits).toMatchObject([{ conversationId }]);
   const search = await client.send<SearchLauncherResponseData>(query);
   expect(search.workspaces.map(({ path }) => path)).not.toContain(manager);
-  expect(search.sessions.some((hit) => hit.workspacePath === manager || hit.sessionId === sessionId || hit.sessionId === savedId)).toBe(false);
+  expect(search.conversations.some((hit) => hit.workspacePath === manager || hit.conversationId === conversationId || hit.conversationId === savedId)).toBe(false);
   expect(await client.rotation()).toEqual([]);
   for (const command of [
-    { type: 'open_session', sessionId: savedId },
-    { type: 'open_session', sessionId: savedId, workspacePath: qualifyPath(right.id, join(directory, 'right-manager')) },
-    { type: 'open_session', workspacePath: manager },
-    { type: 'open_session', workspacePath: qualifyPath(right.id, alias) },
-    { type: 'open_session', workspacePath: manager + '/.' },
-    { type: 'list_sessions', workspacePath: manager },
+    { type: 'open_conversation', conversationId: savedId },
+    { type: 'open_conversation', conversationId: savedId, workspacePath: qualifyPath(right.id, join(directory, 'right-manager')) },
+    { type: 'open_conversation', workspacePath: manager },
+    { type: 'open_conversation', workspacePath: qualifyPath(right.id, alias) },
+    { type: 'open_conversation', workspacePath: manager + '/.' },
+    { type: 'list_conversations', workspacePath: manager },
     { type: 'file_get', path: join(manager, 'SOUL.md') },
-    { type: 'open_session', sessionId },
-    { type: 'open_session', sessionId, workspacePath: qualifyPath(right.id, workspace) },
-    { type: 'get_state', sessionId },
-    { type: 'rotation_action', action: { op: 'park', sessionId, park: { kind: 'manual' } } },
-    { type: 'kill_conflicting_sessions', sessionIds: [sessionId] },
-    { type: 'close_session', sessionId },
+    { type: 'open_conversation', conversationId },
+    { type: 'open_conversation', conversationId, workspacePath: qualifyPath(right.id, workspace) },
+    { type: 'get_state', conversationId },
+    { type: 'rotation_action', action: { op: 'park', conversationId, park: { kind: 'manual' } } },
+    { type: 'kill_conflicting_conversations', conversationIds: [conversationId] },
+    { type: 'close_conversation', conversationId },
   ] satisfies Array<PimoteCommand>) {
     expect(await client.request(command), command.type).toMatchObject({ success: false });
   }
-  expect(JSON.stringify(client.events)).not.toContain(sessionId);
-  expect((await connect(root, 'private')).profile()).toMatchObject({ sessions: [], order: [], selectedSessionId: null });
-  expect(await owner.rotation()).toMatchObject([{ sessionId }]);
-  await owner.send({ type: 'close_session', sessionId });
+  expect(JSON.stringify(client.events)).not.toContain(conversationId);
+  expect((await connect(root, 'private')).profile()).toMatchObject({ conversations: [], order: [], selectedConversationId: null });
+  expect(await owner.rotation()).toMatchObject([{ conversationId }]);
+  await owner.send({ type: 'close_conversation', conversationId });
 }, 30_000);
 
 it('switches paths on loss, resynchronizes the existing observer and keeps the working route when an equal path recovers', async () => {
   const [client, owner] = await Promise.all([connect(root, 'outage'), connect(leaf, 'local')]);
   expect(await client.paths()).toEqual(allPaths);
-  const { sessionId } = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: remotePath, transcript: {} });
+  const { conversationId } = await client.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: remotePath, transcript: {} });
   const memberships = async () =>
-    (await owner.send<{ sessions: Array<{ id: string; openUsers: Array<string> }> }>({ type: 'list_sessions', workspacePath: workspace })).sessions.map(({ id, openUsers }) => ({
-      id,
-      openUsers,
-    }));
+    (await owner.send<{ conversations: Array<{ id: string; openUsers: Array<string> }> }>({ type: 'list_conversations', workspacePath: workspace })).conversations.map(
+      ({ id, openUsers }) => ({
+        id,
+        openUsers,
+      }),
+    );
   const managers = async () => (await client.send<ListWorkspacesResponseData>({ type: 'list_workspaces' })).remoteManagers;
   const managerRoot = qualifyPath(leaf.id, join(directory, 'leaf', 'manager'));
   expect(await managers()).toContainEqual(expect.objectContaining({ id: leaf.id, name: 'Machine leaf', managerRoot }));
-  const manager = await client.send<OpenSessionResponseData>({ type: 'open_session', workspacePath: managerRoot, transcript: {} });
-  expect(await client.send({ type: 'list_sessions', workspacePath: managerRoot })).toMatchObject({ sessions: [{ id: manager.sessionId }] });
+  const manager = await client.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: managerRoot, transcript: {} });
+  expect(await client.send({ type: 'list_conversations', workspacePath: managerRoot })).toMatchObject({ conversations: [{ id: manager.conversationId }] });
   const before = await memberships();
-  expect(await client.rotation()).toContainEqual(expect.objectContaining({ sessionId: manager.sessionId }));
-  const syncs = () => client.events.filter((event) => event.type === 'transcript_sync' && event.sessionId === sessionId).length;
+  expect(await client.rotation()).toContainEqual(expect.objectContaining({ conversationId: manager.conversationId }));
+  const syncs = () => client.events.filter((event) => event.type === 'transcript_sync' && event.conversationId === conversationId).length;
   const initial = syncs();
   const beforeSwitch = client.events.length;
   const marker = () => readFile(join(directory, 'leaf', 'executions'), 'utf8');
-  const pending = client.request({ type: 'bash', sessionId, command: 'echo started >> "$HOME/executions"; sleep 1', excludeFromContext: true });
+  const pending = client.request({ type: 'bash', conversationId, command: 'echo started >> "$HOME/executions"; sleep 1', excludeFromContext: true });
   await vi.waitFor(async () => expect(await marker()).toBe('started\n'), eventual);
   await left.stop();
   expect(await pending).toMatchObject({ success: false });
   await expect.poll(leafRoute, eventual).toMatchObject({ name: 'Machine leaf', path: [root.id, right.id, leaf.id], alternatives: [] });
   await expect.poll(syncs, eventual).toBeGreaterThan(initial);
   await expect.poll(client.paths, eventual).toEqual([workspace, qualifyPath(right.id, workspace), remotePath].sort());
-  expect(await client.rotation()).toMatchObject([{ sessionId }]);
+  expect(await client.rotation()).toMatchObject([{ conversationId }]);
   expect(await memberships()).toEqual(before);
   expect(await managers()).not.toContainEqual(expect.objectContaining({ id: leaf.id }));
-  expect(await client.request({ type: 'open_session', sessionId: manager.sessionId })).toMatchObject({ success: false });
-  expect(client.events.slice(beforeSwitch).some((event) => event.type === 'transcript_sync' && event.sessionId === manager.sessionId)).toBe(false);
-  expect(client.profile()?.order).toEqual([sessionId]);
-  expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: true });
+  expect(await client.request({ type: 'open_conversation', conversationId: manager.conversationId })).toMatchObject({ success: false });
+  expect(client.events.slice(beforeSwitch).some((event) => event.type === 'transcript_sync' && event.conversationId === manager.conversationId)).toBe(false);
+  expect(client.profile()?.order).toEqual([conversationId]);
+  expect(await client.request({ type: 'get_state', conversationId })).toMatchObject({ success: true });
   const after = syncs();
   left = await branch('left');
   await expect.poll(leafRoute, eventual).toMatchObject({ path: [root.id, right.id, leaf.id], alternatives: [[root.id, left.id, leaf.id]] });
   expect(syncs()).toBe(after);
   await expect.poll(client.paths, eventual).toEqual(allPaths);
-  expect(await client.request({ type: 'get_state', sessionId })).toMatchObject({ success: true });
-  const membershipsDuringSwitch = client.events.slice(beforeSwitch).filter((event) => event.type === 'user_sessions_changed');
+  expect(await client.request({ type: 'get_state', conversationId })).toMatchObject({ success: true });
+  const membershipsDuringSwitch = client.events.slice(beforeSwitch).filter((event) => event.type === 'user_conversations_changed');
   for (const event of membershipsDuringSwitch) {
-    expect(event.order).toContain(sessionId);
+    expect(event.order).toContain(conversationId);
   }
   expect(await marker()).toBe('started\n');
-  await client.send({ type: 'close_session', sessionId });
+  await client.send({ type: 'close_conversation', conversationId });
 }, 50_000);

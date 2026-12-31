@@ -32,12 +32,12 @@ export type LifecycleState =
   | { kind: 'dormant' }
   | {
       kind: 'activating';
-      sessionId: string;
+      conversationId: string;
       car?: boolean;
       wsUrl: string;
       pendingFrames: Array<OutgoingFrame>;
     }
-  | { kind: 'active'; sessionId: string; car?: boolean };
+  | { kind: 'active'; conversationId: string; car?: boolean };
 
 // Concern B: Outbound speak streaming
 
@@ -122,7 +122,7 @@ export interface RuntimeState {
   lifecycle: LifecycleState;
   message: MessageStreamState;
   walkback: WalkbackState;
-  /** True once the interpreter model has been applied for this session. */
+  /** True once the interpreter model has been applied for this conversation. */
   interpreterApplied: boolean;
   /**
    * Toolcall id of the most recent `speak()` for which we emitted an

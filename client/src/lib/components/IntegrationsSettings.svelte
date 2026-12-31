@@ -2,10 +2,10 @@
   import Plug from '@lucide/svelte/icons/plug';
   import SettingsGroup from '#lib/settings/SettingsGroup.svelte';
   import { onMount } from 'svelte';
-  import type { GetIntegrationsResponseData, OpenSessionResponseData } from '@pimote/shared';
+  import type { GetIntegrationsResponseData, OpenConversationResponseData } from '@pimote/shared';
   import { Button } from '#lib/components/ui/button/index.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openNewSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { openNewConversation, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
   let { dirty, onopen }: { dirty: boolean; onopen: () => void } = $props();
   let integrations = $state<GetIntegrationsResponseData>();
@@ -37,11 +37,11 @@
     opening = true;
     error = '';
     try {
-      const response = await openNewSession(connection.managerRoot);
-      const sessionId = (response.data as OpenSessionResponseData | undefined)?.sessionId;
-      const session = sessionId && sessionRegistry.sessions[sessionId];
-      if (!response.success || !session) throw new Error(response.error || 'Could not open Manager.');
-      sessionRegistry.setDraftText(session.sessionId, session.draftText ? `${session.draftText}\n\n${request}` : request);
+      const response = await openNewConversation(connection.managerRoot);
+      const conversationId = (response.data as OpenConversationResponseData | undefined)?.conversationId;
+      const conversation = conversationId && conversationRegistry.conversations[conversationId];
+      if (!response.success || !conversation) throw new Error(response.error || 'Could not open Manager.');
+      conversationRegistry.setDraftText(conversation.conversationId, conversation.draftText ? `${conversation.draftText}\n\n${request}` : request);
       onopen();
     } catch (cause) {
       error = cause instanceof Error ? cause.message : 'Could not open Manager.';

@@ -6,9 +6,9 @@ import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.ListWorkspacesCommand
 import com.pimote.android.protocol.GetRotationCommand
 import com.pimote.android.protocol.GetUiThemeCommand
-import com.pimote.android.protocol.ListSessionsCommand
+import com.pimote.android.protocol.ListConversationsCommand
 import com.pimote.android.protocol.ListUsersCommand
-import com.pimote.android.protocol.OpenSessionCommand
+import com.pimote.android.protocol.OpenConversationCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.PimoteCommand
 import com.pimote.android.protocol.PimoteEvent
@@ -426,12 +426,12 @@ class WsClientImpl(
         is CallBindCommand -> json.encodeToString(CallBindCommand.serializer(), command)
         is CallEndCommand -> json.encodeToString(CallEndCommand.serializer(), command)
         is OpenVoiceInterpreterCommand -> json.encodeToString(OpenVoiceInterpreterCommand.serializer(), command)
-        is OpenSessionCommand -> json.encodeToString(OpenSessionCommand.serializer(), command)
+        is OpenConversationCommand -> json.encodeToString(OpenConversationCommand.serializer(), command)
         is ListWorkspacesCommand -> json.encodeToString(ListWorkspacesCommand.serializer(), command)
         is ListUsersCommand -> json.encodeToString(ListUsersCommand.serializer(), command)
         is GetRotationCommand -> json.encodeToString(GetRotationCommand.serializer(), command)
         is GetUiThemeCommand -> json.encodeToString(GetUiThemeCommand.serializer(), command)
-        is ListSessionsCommand -> json.encodeToString(ListSessionsCommand.serializer(), command)
+        is ListConversationsCommand -> json.encodeToString(ListConversationsCommand.serializer(), command)
     }
 
     private fun wsUrl(origin: String, user: String): String {

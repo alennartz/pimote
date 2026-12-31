@@ -15,9 +15,9 @@ Choose a model or type an ID if it isn’t listed. The reset arrow removes an ex
 
 On desktop, open **Settings → User → Transcript** to change the maximum width of the conversation and composer. The default is 852 pixels. Turn on **Use all available space** to fill the space beside the work queue. Turn it off to return to your saved width. Phones always use the available space.
 
-The [work queue](sessions.md#work-queue) shows the highest-priority items at the bottom by default. To reverse the display for your profile, turn on **Settings → User → Work queue → Highest priority at top** and save. This doesn’t change which conversation comes next.
+The [work queue](conversations.md#work-queue) shows the highest-priority items at the bottom by default. To reverse the display for your profile, turn on **Settings → User → Work queue → Highest priority at top** and save. This doesn’t change which conversation comes next.
 
-To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what coding agents consider finished across the installation, edit **Settings → Configuration → Conversations → Completion criteria** (`sessionDoneCriteria`). By default, coding agents mark a conversation **Done** when they’ve completed all requested work and have no plausible follow-ups to offer, or when you tell them they’re done. Chatting, exploring ideas, or asking questions without a clear goal keeps the conversation open. If you ask for clarification after a conversation is **Done**, the agent marks it **Done** again after answering.
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what coding agents consider finished across the installation, edit **Settings → Configuration → Conversations → Completion criteria** (`conversationDoneCriteria`). By default, coding agents mark a conversation **Done** when they’ve completed all requested work and have no plausible follow-ups to offer, or when you tell them they’re done. Chatting, exploring ideas, or asking questions without a clear goal keeps the conversation open. If you ask for clarification after a conversation is **Done**, the agent marks it **Done** again after answering.
 
 Set **Settings → User → Default park duration** to change how long the clock parks a conversation for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change conversations you've already parked.
 
@@ -46,7 +46,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `idleTimeout`                                         | number                                            | `1800000`                                                     | Milliseconds before the reaper closes an idle runtime.                                                                                |
 | `bufferSize`                                          | number                                            | `1000`                                                        | Events retained per conversation replay buffer.                                                                                       |
 | `defaultInterpreterModel`                             | string or `{provider, modelId}`                   | automatic                                                     | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the conversation model to pi.        |
-| `sessionDoneCriteria`                                 | nonempty string                                   | see criteria above                                            | Replaces the completion criteria in the coding agent’s system prompt. Does not bypass archive checks.                                 |
+| `conversationDoneCriteria`                            | nonempty string                                   | see criteria above                                            | Replaces the completion criteria in the coding agent’s system prompt. Does not bypass archive checks.                                 |
 | `recapModel`                                          | string or `{provider, modelId}`                   | current conversation model                                    | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the conversation model. |
 | `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                                            | none                                                          | Voice signalling and interpreter endpoints.                                                                                           |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                                            | none                                                          | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).                |
@@ -58,7 +58,7 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 
 To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
 
-`defaultInterpreterModel` applies only to the [Voice Interpreter](sessions.md#voice-calls). A direct voice call keeps the conversation’s current model. Conversations started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
+`defaultInterpreterModel` applies only to the [Voice Interpreter](conversations.md#voice-calls). A direct voice call keeps the conversation’s current model. Conversations started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
 
 ### Validation
 
@@ -68,7 +68,7 @@ The server rejects a native config write, and leaves the file unchanged, when:
 - `roots` is not a non-empty array of strings;
 - `managerRoot` is set and is not a non-empty string;
 - `defaultModel` is set and is not an object with non-empty `harnessId` and `modelId` strings, or has a non-string or blank `provider` or `thinkingLevel`;
-- `sessionDoneCriteria` is set and is not a string with non-whitespace text;
+- `conversationDoneCriteria` is set and is not a string with non-whitespace text;
 - `apps` is set with an invalid `publicUrlTemplate`, non-loopback `caddyAdminUrl`, invalid `caddyListen`, or invalid `caddyServerName`;
 - `settingsFiles` is not an array of strings.
 
@@ -80,7 +80,7 @@ Pimote watches the native config file on disk and hot-reloads valid changes from
 
 | Field                                             | Applies                                                                                                             |
 | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `sessionDoneCriteria`                             | When Pimote creates a coding agent runtime.                                                                         |
+| `conversationDoneCriteria`                        | When Pimote creates a coding agent runtime.                                                                         |
 | `recapModel`                                      | On the next recap request, including in open conversations.                                                         |
 | `settingsFiles`, `defaultTheme`                   | At once.                                                                                                            |
 | `defaultModel`                                    | At once; applies to new coding conversations.                                                                       |

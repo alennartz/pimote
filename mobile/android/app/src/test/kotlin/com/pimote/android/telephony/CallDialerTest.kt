@@ -16,15 +16,15 @@ import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallEndCommand
-import com.pimote.android.protocol.OpenSessionCommand
+import com.pimote.android.protocol.OpenConversationCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
-import com.pimote.android.protocol.SessionHarnessDescriptor
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.WorkspaceMeta
-import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.driveWorkspaces
-import com.pimote.android.session.driveSessions
+import com.pimote.android.protocol.ConversationHarnessDescriptor
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.WorkspaceMeta
+import com.pimote.android.conversation.ConversationMeta
+import com.pimote.android.conversation.driveWorkspaces
+import com.pimote.android.conversation.driveConversations
 import java.util.UUID
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -83,11 +83,11 @@ class CallDialerTest {
         val driveHistory = mutableListOf<String>()
         val signals = CallSignals()
         val controller = CallControllerImpl(ws, { peer }, scope, signals = signals, serverId = "one",
-            onSessionOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
+            onConversationOpened = { id, _, _ -> opened += id }, onDriveActive = { driveHistory += it })
         val ready = CompletableDeferred<Unit>()
         val directory = MutableStateFlow(CallDirectory(
             workspaces = listOf(WorkspaceMeta("/work/coach", "Coach")),
-            openSessions = listOf(SessionMeta("s1", "/work/app", "app", "Fix\n  login", false)),
+            openConversations = listOf(ConversationMeta("s1", "/work/app", "app", "Fix\n  login", false)),
             voiceSupported = true, profileLoaded = true, workspacesLoaded = true,
         ))
         val names = mutableListOf<String>()
@@ -113,17 +113,17 @@ class CallDialerTest {
 
         fun bind() {
             val cmd = ws.sent.filterIsInstance<CallBindCommand>().last()
-            ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(cmd.sessionId, "wss://test"), null))
+            ws.respondNext(TypedResponse(cmd.id, true, CallBindResponseData(cmd.conversationId, "wss://test"), null))
         }
     }
 
     @Test
-    fun `interpreter calls bind only the private destination and keep it out of sessions and redial`() = runTest {
+    fun `interpreter calls bind only the private destination and keep it out of conversations and redial`() = runTest {
         for (car in listOf(false, true)) {
             val calls = Calls(backgroundScope)
             calls.directory.value = CallDirectory(
                 voiceSupported = true,
-                harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+                harnesses = listOf(ConversationHarnessDescriptor("text", "Text", default = true, features = emptyList())),
             )
             calls.ready.complete(Unit)
             assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI, fromCar = car))
@@ -133,7 +133,7 @@ class CallDialerTest {
             calls.ws.respondNext(TypedResponse(open.id, true, OpenVoiceInterpreterResponseData("private"), null))
             runCurrent()
             val binding = calls.ws.sent.last() as CallBindCommand
-            assertEquals("private", binding.sessionId)
+            assertEquals("private", binding.conversationId)
             assertEquals(car, binding.car == true)
             assertFalse(binding.force == true)
             calls.bind()
@@ -144,13 +144,13 @@ class CallDialerTest {
             calls.controller.endCurrentCall()
             runCurrent()
             val end = calls.ws.sent.last() as CallEndCommand
-            assertEquals("private", end.sessionId)
+            assertEquals("private", end.conversationId)
             assertEquals(binding.id, end.bindId)
         }
     }
 
     @Test
-    fun `interpreter failure never falls back to an open session`() = runTest {
+    fun `interpreter failure never falls back to an open conversation`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
         assertTrue(calls.dialer.placeCall(calls.account, PhoneAccountRules.INTERPRETER_URI))
@@ -166,16 +166,16 @@ class CallDialerTest {
     @Test
     fun `waiting for Telecom is cancellable and repeated taps cannot start a second call`() = runTest {
         val calls = Calls(backgroundScope)
-        val request = async { calls.dialer.placeCall(calls.account, "pimote:session:s1", fromCar = true) }
+        val request = async { calls.dialer.placeCall(calls.account, "pimote:conversation:s1", fromCar = true) }
         runCurrent()
-        assertFalse(calls.dialer.placeCall(calls.account, "pimote:session:s2"))
+        assertFalse(calls.dialer.placeCall(calls.account, "pimote:conversation:s2"))
         request.cancelAndJoin()
         calls.ready.complete(Unit)
         runCurrent()
         assertEquals(listOf("Fix login"), calls.names)
         assertTrue(calls.ws.sent.isEmpty())
         assertEquals(1, calls.controls.disconnects)
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation:s1"))
         calls.controller.endCurrentCall()
     }
 
@@ -185,7 +185,7 @@ class CallDialerTest {
         val other = Calls(backgroundScope)
         val dialer = first.dialer
         val second = CallAccount("two", other.directory) { PinnedController(other.controller) {} }
-        val uri = "pimote:session:s1"
+        val uri = "pimote:conversation:s1"
         val request = async { dialer.placeCall(first.account, uri) }
         runCurrent()
         assertEquals("one", dialer.serverId)
@@ -207,7 +207,7 @@ class CallDialerTest {
         assertTrue(dialer.control("one", firstId) { endCurrentCall() })
         runCurrent()
         assertTrue(first.peer.disconnected)
-        assertEquals("s1", first.ws.sent.filterIsInstance<CallEndCommand>().single().sessionId)
+        assertEquals("s1", first.ws.sent.filterIsInstance<CallEndCommand>().single().conversationId)
         assertTrue(other.ws.sent.isEmpty())
         assertTrue(dialer.placeCall(second, uri))
         runCurrent()
@@ -223,7 +223,7 @@ class CallDialerTest {
         val calls = Calls(backgroundScope)
         calls.projected = true
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation:s1"))
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.handsFree)
         val bind = calls.ws.sent.single() as CallBindCommand
@@ -237,12 +237,12 @@ class CallDialerTest {
     fun `the car call stays dialing until the peer connects and follows real endpoint and mute changes`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session%3As1", fromCar = true))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation%3As1", fromCar = true))
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertEquals(0, calls.controls.activations)
         val binding = calls.ws.sent.filterIsInstance<CallBindCommand>().single()
-        assertEquals("s1", binding.sessionId)
+        assertEquals("s1", binding.conversationId)
         assertEquals(true, binding.car)
         calls.bind()
         runCurrent()
@@ -270,7 +270,7 @@ class CallDialerTest {
     fun `remote hangup stops media without echoing disconnect or affecting the next call`() = runTest {
         val calls = Calls(backgroundScope)
         calls.ready.complete(Unit)
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation:s1"))
         runCurrent()
         calls.bind()
         runCurrent()
@@ -287,7 +287,7 @@ class CallDialerTest {
         assertEquals("Coach", calls.names.last())
         assertTrue(calls.dialer.currentCall!!.fromCar)
         assertSame(calls.controls.car, calls.controls.requested.single())
-        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenConversationCommand>().single().workspacePath)
         old.setHeld(true)
         old.disconnectedByTelecom()
         assertFalse(calls.controller.isHeld.value)
@@ -299,20 +299,20 @@ class CallDialerTest {
     fun `voice capability changes while Telecom admits a call invalidate phone and Drive destinations`() = runTest {
         val calls = Calls(backgroundScope)
         val book = calls.directory.value
-        val resume = book.driveSessions().single().destination
+        val resume = book.driveConversations().single().destination
         val create = book.driveWorkspaces().single().destination
         val request = async { calls.dialer.placeCall(calls.account, resume.dialUri) }
         runCurrent()
         val textOnly = book.copy(
-            openSessions = book.openSessions.map { it.copy(features = emptyList()) },
-            harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            openConversations = book.openConversations.map { it.copy(features = emptyList()) },
+            harnesses = listOf(ConversationHarnessDescriptor("text", "Text", default = true, features = emptyList())),
             managerRoot = "/manager",
         )
         calls.directory.value = textOnly
         calls.ready.complete(Unit)
         assertFalse(request.await())
         runCurrent()
-        assertTrue(textOnly.driveSessions().isEmpty())
+        assertTrue(textOnly.driveConversations().isEmpty())
         assertTrue(textOnly.driveWorkspaces().isEmpty())
         for (destination in listOf(create, resume)) {
             assertFalse(calls.dialer.placeCall(calls.account, destination.dialUri))
@@ -336,15 +336,15 @@ class CallDialerTest {
     }
 
     @Test
-    fun `a removed session is never bound or redirected even if Telecom was already admitting it`() = runTest {
+    fun `a removed conversation is never bound or redirected even if Telecom was already admitting it`() = runTest {
         val calls = Calls(backgroundScope)
-        val reviewed = calls.directory.value.driveSessions().single().destination
+        val reviewed = calls.directory.value.driveConversations().single().destination
         val request = async { calls.dialer.placeDriveCall(calls.account, reviewed) { true } }
         runCurrent()
         assertEquals(listOf("Fix login"), calls.names)
 
-        val replacement = calls.directory.value.openSessions.single().copy(sessionId = "s2")
-        calls.directory.value = calls.directory.value.copy(openSessions = listOf(replacement), selectedSessionId = "s2")
+        val replacement = calls.directory.value.openConversations.single().copy(conversationId = "s2")
+        calls.directory.value = calls.directory.value.copy(openConversations = listOf(replacement), selectedConversationId = "s2")
         calls.ready.complete(Unit)
         assertFalse(request.await())
         runCurrent()
@@ -355,17 +355,17 @@ class CallDialerTest {
     }
 
     @Test
-    fun `Drive opens a new session in the reviewed workspace without repurposing an open session`() = runTest {
+    fun `Drive opens a new conversation in the reviewed workspace without repurposing an open conversation`() = runTest {
         val calls = Calls(backgroundScope)
         val reviewed = calls.directory.value.driveWorkspaces().single().destination
-        calls.directory.value = calls.directory.value.copy(selectedSessionId = "s1", managerRoot = "/manager")
+        calls.directory.value = calls.directory.value.copy(selectedConversationId = "s1", managerRoot = "/manager")
         calls.ready.complete(Unit)
         assertTrue(calls.dialer.placeDriveCall(calls.account, reviewed) { true })
         runCurrent()
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.fromCar)
         assertTrue(calls.dialer.currentCall!!.launchScreenFromService)
-        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenSessionCommand>().single().workspacePath)
+        assertEquals("/work/coach", calls.ws.sent.filterIsInstance<OpenConversationCommand>().single().workspacePath)
         assertTrue(calls.ws.sent.none { it is CallBindCommand })
         calls.controller.endCurrentCall()
     }
@@ -376,10 +376,10 @@ class CallDialerTest {
         calls.ready.complete(Unit)
         calls.reject = true
         assertFalse(calls.dialer.placeCall(calls.account, "not-a-dial-uri"))
-        assertFalse(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
+        assertFalse(calls.dialer.placeCall(calls.account, "pimote:conversation:s1"))
         assertTrue(calls.ws.sent.isEmpty())
         calls.reject = false
-        assertTrue(calls.dialer.placeCall(calls.account, "pimote:session:s1"))
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation:s1"))
         calls.controls.activationResult = CallControlResult.Error(androidx.core.telecom.CallException.ERROR_UNKNOWN)
         runCurrent()
         calls.bind()

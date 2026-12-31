@@ -1,5 +1,5 @@
 import type { SubagentNodeSnapshot } from '@pimote/shared';
-import type { TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
+import type { TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
 
 // The dashboard can scroll; a children section only shows tiles that fit.
 export function agentGrid(

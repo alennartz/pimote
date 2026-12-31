@@ -6,7 +6,7 @@ import type {
   ThemeCatalogChangedEvent,
   ThemeCatalogSnapshot,
   ThemeDiagnostic,
-  UserSessionsChangedEvent,
+  UserConversationsChangedEvent,
 } from '@pimote/shared';
 import { isResolvedTheme, themeCacheKey } from '../theme-bridge.js';
 
@@ -64,7 +64,7 @@ export class ThemeStore {
   selectedThemeId: string | null = $state(null);
   previewThemeId: string | null = $state(null);
   profileReconciled = $state(false);
-  sessionAdoptionComplete = $state(false);
+  conversationAdoptionComplete = $state(false);
   private previewing = $state(false);
   private stopEvents: (() => void) | undefined;
 
@@ -102,7 +102,7 @@ export class ThemeStore {
   }
 
   /** Reconcile the shared user selection from the profile event. */
-  handleProfile(event: UserSessionsChangedEvent): void {
+  handleProfile(event: UserConversationsChangedEvent): void {
     const wasReconciled = this.profileReconciled;
     if (event.selectedThemeId !== undefined) {
       this.selectedThemeId = event.selectedThemeId;
@@ -152,14 +152,14 @@ export class ThemeStore {
   resetConnection(): void {
     this.catalog = null;
     this.profileReconciled = false;
-    this.sessionAdoptionComplete = false;
+    this.conversationAdoptionComplete = false;
     this.previewing = false;
     this.previewThemeId = null;
   }
 
   /** Save stays disabled until profile reconciliation and adoption complete. */
   get saveDisabled(): boolean {
-    return !this.profileReconciled || !this.sessionAdoptionComplete || !this.previewing;
+    return !this.profileReconciled || !this.conversationAdoptionComplete || !this.previewing;
   }
 
   /** True when the active palette is an unsaved local preview. */

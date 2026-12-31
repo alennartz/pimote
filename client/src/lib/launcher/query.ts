@@ -3,7 +3,7 @@ import type { LauncherCategory, LauncherCommand, LauncherPrefix, ParsedLauncherQ
 
 const PREFIX_MAP: Readonly<Record<LauncherPrefix, LauncherCategory>> = {
   '>': 'commands',
-  '@': 'sessions',
+  '@': 'conversations',
   '#': 'workspaces',
 };
 

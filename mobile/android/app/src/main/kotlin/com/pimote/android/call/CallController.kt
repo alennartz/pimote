@@ -11,8 +11,8 @@ import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
 import com.pimote.android.protocol.WorkspaceInfo
-import com.pimote.android.protocol.OpenSessionCommand
-import com.pimote.android.protocol.OpenSessionResponseData
+import com.pimote.android.protocol.OpenConversationCommand
+import com.pimote.android.protocol.OpenConversationResponseData
 import com.pimote.android.protocol.OpenVoiceInterpreterCommand
 import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.telephony.CallConnection
@@ -36,28 +36,28 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.serializer
 
-sealed interface SessionTarget {
-    data object VoiceInterpreter : SessionTarget {
+sealed interface ConversationTarget {
+    data object VoiceInterpreter : ConversationTarget {
         const val NAME = "Voice Interpreter"
         const val ACTION = "Call $NAME"
     }
-    data class ExistingSession(val sessionId: String) : SessionTarget
-    data class NewSessionInWorkspace(val workspacePath: String) : SessionTarget
+    data class ExistingConversation(val conversationId: String) : ConversationTarget
+    data class NewConversationInWorkspace(val workspacePath: String) : ConversationTarget
 }
 
 sealed interface CallState {
     object Idle : CallState
-    data class Dialing(val target: SessionTarget) : CallState
-    data class Binding(val sessionId: String) : CallState
-    data class Negotiating(val sessionId: String) : CallState
-    data class Active(val sessionId: String) : CallState {
+    data class Dialing(val target: ConversationTarget) : CallState
+    data class Binding(val conversationId: String) : CallState
+    data class Negotiating(val conversationId: String) : CallState
+    data class Active(val conversationId: String) : CallState {
         val startedAt = System.currentTimeMillis()
     }
-    data class Ended(val sessionId: String?, val reason: CallEndReason, val serverId: String? = null) : CallState
+    data class Ended(val conversationId: String?, val reason: CallEndReason, val serverId: String? = null) : CallState
 }
 
 enum class CallEndReason {
-    USER_HANGUP, REMOTE_HANGUP, DISPLACED, SERVER_ENDED, PEER_FAILED, BIND_FAILED, SESSION_GONE, IN_USE,
+    USER_HANGUP, REMOTE_HANGUP, DISPLACED, SERVER_ENDED, PEER_FAILED, BIND_FAILED, CONVERSATION_GONE, IN_USE,
 }
 
 data class AudioRouteSnapshot(
@@ -75,7 +75,7 @@ interface CallController {
     val audioRoute: StateFlow<AudioRouteSnapshot?>
     val isSpeakerphoneOn: StateFlow<Boolean>
 
-    fun startOutgoing(target: SessionTarget, connection: CallConnection, fromCar: Boolean = false)
+    fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean = false)
     fun endCurrentCall()
     fun abortInterpreter()
     fun onAppShutdown()
@@ -107,13 +107,13 @@ class CallControllerImpl(
     private val peerFactory: (signalUrl: String) -> SpeechmuxPeer,
     private val scope: CoroutineScope,
     private val audioRouter: CallAudioRouter? = null,
-    /** Invoked after `open_session` creates a new session so local state stays in sync. */
-    private val onSessionOpened: ((sessionId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
+    /** Invoked after `open_conversation` creates a new conversation so local state stays in sync. */
+    private val onConversationOpened: ((conversationId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
     private val canStartNewCall: () -> Boolean = { true },
     private val signals: CallSignals = CallSignals(),
     private val serverId: String? = null,
     private val allowTakeover: Boolean = false,
-    private val onSessionGone: (String) -> Unit = {},
+    private val onConversationGone: (String) -> Unit = {},
     private val onDriveActive: (String) -> Unit = {},
 ) : CallController {
     private val _state = signals.phase
@@ -127,11 +127,11 @@ class CallControllerImpl(
     private val speaker = signals.speaker
     override val isSpeakerphoneOn = signals.isSpeakerphoneOn
 
-    // Identity, not session id, distinguishes two successive attempts on the same workspace.
+    // Identity, not conversation id, distinguishes two successive attempts on the same workspace.
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
-    private class Call(val connection: CallConnection, val car: Boolean, val target: SessionTarget) {
+    private class Call(val connection: CallConnection, val car: Boolean, val target: ConversationTarget) {
         lateinit var job: Job
-        var sessionId: String? = null
+        var conversationId: String? = null
         var binding: CallBindCommand? = null
         var peer: SpeechmuxPeer? = null
         var localMute = false
@@ -140,7 +140,7 @@ class CallControllerImpl(
     private var current: Call? = null
 
     @Synchronized
-    override fun startOutgoing(target: SessionTarget, connection: CallConnection, fromCar: Boolean) {
+    override fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean) {
         endCurrentCall()
         val call = Call(connection, fromCar, target)
         call.job = scope.launch(start = CoroutineStart.LAZY) {
@@ -167,35 +167,35 @@ class CallControllerImpl(
         call.job.start()
     }
 
-    private suspend fun resolve(target: SessionTarget): String? = when (target) {
-        SessionTarget.VoiceInterpreter -> {
+    private suspend fun resolve(target: ConversationTarget): String? = when (target) {
+        ConversationTarget.VoiceInterpreter -> {
             val result = wsClient.request(OpenVoiceInterpreterCommand(newId()), OpenVoiceInterpreterResponseData.serializer())
-            result.data?.sessionId?.takeIf { result.success && it.isNotBlank() }
+            result.data?.conversationId?.takeIf { result.success && it.isNotBlank() }
         }
-        is SessionTarget.ExistingSession -> target.sessionId
-        is SessionTarget.NewSessionInWorkspace -> {
+        is ConversationTarget.ExistingConversation -> target.conversationId
+        is ConversationTarget.NewConversationInWorkspace -> {
             val result = wsClient.request(
-                OpenSessionCommand(newId(), target.workspacePath), OpenSessionResponseData.serializer(),
+                OpenConversationCommand(newId(), target.workspacePath), OpenConversationResponseData.serializer(),
             )
             result.data?.takeIf { result.success }?.also {
-                onSessionOpened?.invoke(it.sessionId, it.workspacePath ?: target.workspacePath, it.workspace)
-            }?.sessionId
+                onConversationOpened?.invoke(it.conversationId, it.workspacePath ?: target.workspacePath, it.workspace)
+            }?.conversationId
         }
     }
 
     private suspend fun connect(call: Call) = coroutineScope {
-        if (call.target is SessionTarget.NewSessionInWorkspace && !canStartNewCall()) {
+        if (call.target is ConversationTarget.NewConversationInWorkspace && !canStartNewCall()) {
             return@coroutineScope finish(call, CallEndReason.BIND_FAILED, failure = "New conversations do not support voice calls")
         }
         val id = resolve(call.target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
-            call.sessionId = id
+            call.conversationId = id
             _state.value = CallState.Binding(id)
         }
         // Speechmux can end the call before the bind reply, or while ICE is still connecting.
         launch(start = CoroutineStart.UNDISPATCHED) {
-            val end = wsClient.events.filterIsInstance<CallEndedEvent>().first { it.sessionId == id }
+            val end = wsClient.events.filterIsInstance<CallEndedEvent>().first { it.conversationId == id }
             val reason = when (end.reason) {
                 CallEndReasonWire.USER_HANGUP -> CallEndReason.USER_HANGUP
                 CallEndReasonWire.DISPLACED -> CallEndReason.DISPLACED
@@ -219,7 +219,7 @@ class CallControllerImpl(
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
             call.connection.reportActive()
-            if (call.car && call.target != SessionTarget.VoiceInterpreter) onDriveActive(id)
+            if (call.car && call.target != ConversationTarget.VoiceInterpreter) onDriveActive(id)
             _state.value = CallState.Active(id)
         }
         when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
@@ -254,10 +254,10 @@ class CallControllerImpl(
             }
             val reason = when (result.error) {
                 CallBindErrorCodes.OWNED -> if (call.car || !allowTakeover) CallEndReason.IN_USE else continue
-                CallBindErrorCodes.SESSION_NOT_FOUND -> CallEndReason.SESSION_GONE
+                CallBindErrorCodes.CONVERSATION_NOT_FOUND -> CallEndReason.CONVERSATION_GONE
                 else -> CallEndReason.BIND_FAILED
             }
-            val failure = if (result.error == CallBindErrorCodes.UNSUPPORTED_SESSION) "This conversation does not support voice calls" else null
+            val failure = if (result.error == CallBindErrorCodes.UNSUPPORTED_CONVERSATION) "This conversation does not support voice calls" else null
             finish(call, reason, failure = failure)
             return null
         }
@@ -275,7 +275,7 @@ class CallControllerImpl(
                     }
                     if (ready != WsState.Connected) return@launch
                 }
-                wsClient.send(CallEndCommand(newId(), binding.sessionId, bindId = binding.id))
+                wsClient.send(CallEndCommand(newId(), binding.conversationId, bindId = binding.id))
             }.onFailure { L.w("Call", "Could not release voice call", it) }
         }
     }
@@ -296,8 +296,8 @@ class CallControllerImpl(
                 else -> call.connection.disconnectWithError(failure ?: reason.name.lowercase())
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
-        if (reason == CallEndReason.SESSION_GONE && call.target != SessionTarget.VoiceInterpreter) call.sessionId?.let(onSessionGone)
-        _state.value = CallState.Ended(call.sessionId, reason, serverId)
+        if (reason == CallEndReason.CONVERSATION_GONE && call.target != ConversationTarget.VoiceInterpreter) call.conversationId?.let(onConversationGone)
+        _state.value = CallState.Ended(call.conversationId, reason, serverId)
     }
 
     @Synchronized
@@ -308,12 +308,12 @@ class CallControllerImpl(
     @Synchronized
     override fun abortInterpreter() {
         val call = current ?: return
-        if (call.target != SessionTarget.VoiceInterpreter) return
+        if (call.target != ConversationTarget.VoiceInterpreter) return
         val binding = call.binding ?: return
         signals.abortFailed.value = false
         scope.launch(call.job) {
             val success = try {
-                wsClient.request(CallAbortCommand(newId(), binding.sessionId), Unit.serializer()).success
+                wsClient.request(CallAbortCommand(newId(), binding.conversationId), Unit.serializer()).success
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {

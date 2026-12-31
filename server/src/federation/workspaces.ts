@@ -39,7 +39,7 @@ export function qualifyWorkspace(origin: Origin, row: WorkspaceInfo): WorkspaceI
     repo: row.repo && member(origin, row.repo),
     repos: row.repos?.map((repo) => member(origin, repo)),
     members: row.members?.map((item) => member(origin, item)),
-    matchedSessionIds: row.matchedSessionIds?.map((id) => qualifyId(origin, id)),
+    matchedConversationIds: row.matchedConversationIds?.map((id) => qualifyId(origin, id)),
   };
 }
 
@@ -59,20 +59,25 @@ function launcher(read: ReadCatalog, origins: Array<Origin>, command: SearchLaun
     origins,
     (origin) => {
       const context = command.context
-        ?.filter((row) => originOf(row.workspacePath) === origin && originOf(row.sessionId) === origin)
-        .map(({ sessionId, workspacePath, phase, since }) => ({ sessionId: unqualify(origin, sessionId), workspacePath: unqualify(origin, workspacePath), phase, since }));
+        ?.filter((row) => originOf(row.workspacePath) === origin && originOf(row.conversationId) === origin)
+        .map(({ conversationId, workspacePath, phase, since }) => ({
+          conversationId: unqualify(origin, conversationId),
+          workspacePath: unqualify(origin, workspacePath),
+          phase,
+          since,
+        }));
       return read(origin, { ...command, query: searchOn(origin, command.query), context });
     },
     (parts) =>
       launcherResponse({
         workspaces: mergeRanked(parts, (data) => data.workspaces, destinations, qualifyWorkspace),
-        sessions: mergeRanked(
+        conversations: mergeRanked(
           parts,
-          (data) => data.sessions,
+          (data) => data.conversations,
           window,
           (origin, row) => ({
             ...row,
-            sessionId: qualifyId(origin, row.sessionId),
+            conversationId: qualifyId(origin, row.conversationId),
             workspacePath: qualifyPath(origin, row.workspacePath),
             ...(row.taskId && { taskId: qualifyId(origin, row.taskId) }),
             ...(row.primary && { primary: qualifyPath(origin, row.primary) }),

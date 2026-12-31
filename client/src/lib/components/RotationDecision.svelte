@@ -6,24 +6,24 @@
   import FoldVertical from '@lucide/svelte/icons/fold-vertical';
   import Plus from '@lucide/svelte/icons/plus';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
-  import { hasSessionFeature } from '#lib/session-harness.js';
-  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
-  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
+  import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
+  import ConversationChangesButton from '#lib/change-history/ConversationChangesButton.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { newSessionInWorkspace, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { newConversationInWorkspace, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { compactSession, doneRevision, type Entry, type View } from './rotation-view.js';
+  import { compactConversation, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
   const done = $derived(
     view.current?.archives.length &&
       !view.current.archives[0].action.abort &&
-      !view.current.session.draftText &&
-      !sessionRegistry.viewedSubagentAttachment &&
-      doneRevision(view.current.session)
+      !view.current.conversation.draftText &&
+      !conversationRegistry.viewedSubagentAttachment &&
+      doneRevision(view.current.conversation)
       ? view.current
       : null,
   );
@@ -33,16 +33,16 @@
   let archiveMenu = $state<ActionMenu>();
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
-      const id = archive.sessionIds.find((id) => view.entries.has(id));
+      const id = archive.conversationIds.find((id) => view.entries.has(id));
       const affected = id && view.entries.get(id);
       return affected ? [{ archive, affected }] : [];
     }),
   );
 
-  async function startNewSession(id: string) {
+  async function startNewConversation(id: string) {
     rotation.error = null;
-    const response = await newSessionInWorkspace(id);
-    if (response && !response.success && !isSessionOpenCancelledResponse(response)) {
+    const response = await newConversationInWorkspace(id);
+    if (response && !response.success && !isConversationOpenCancelledResponse(response)) {
       rotation.error = response.error ?? 'Could not start a conversation.';
     }
   }
@@ -54,7 +54,7 @@
     const index = actions.findIndex((action) => action === event.target);
     if (index < 0) return;
     const next = event.key === 'Tab' ? actions[index + 1] : null;
-    const target = next ?? document.getElementById('session-composer');
+    const target = next ?? document.getElementById('conversation-composer');
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
@@ -63,9 +63,9 @@
 
   async function compactAndContinue(entry: Entry) {
     rotation.error = null;
-    if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
+    if (!isMobileViewport()) document.getElementById('conversation-composer')?.focus({ preventScroll: true });
     try {
-      await compactSession(entry.session);
+      await compactConversation(entry.conversation);
     } catch (error) {
       rotation.error = error instanceof Error ? error.message : 'Could not compact conversation.';
     }
@@ -140,14 +140,14 @@
               : 'md:@max-[39rem]:order-last md:@max-[39rem]:w-full'}"
           >
             {#each done.archives as choice (JSON.stringify(choice.action))}
-              {#if choice.action.scope === 'session'}
+              {#if choice.action.scope === 'conversation'}
                 {@const swipe = archiveOption && isMobileViewport()}
                 <div
                   class="flex md:min-w-0 md:flex-auto {archiveOption && !swipe ? 'has-focus-visible:ring-ring/50 rounded-lg has-focus-visible:ring-3' : ''}"
                   class:col-span-full={hasTaskAction}
                 >
                   <Button
-                    id={`archive-session-${done.id}`}
+                    id={`archive-conversation-${done.id}`}
                     class="{actionClass} {swipe
                       ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]'
                       : archiveOption
@@ -181,7 +181,7 @@
                   {/if}
                 </div>
               {:else if choice.menuOnly}
-                <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
+                <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewConversation(done.id)}>
                   <Plus />{isMobileViewport() ? 'New' : 'Start new conversation'}
                 </Button>
               {:else}
@@ -195,12 +195,12 @@
                 </Button>
               {/if}
             {/each}
-            {#if hasSessionFeature(done.session, 'autoCompaction')}
+            {#if hasConversationFeature(done.conversation, 'autoCompaction')}
               <Button
                 variant="outline"
                 class={actionClass}
                 aria-label="Compact and continue"
-                disabled={!connection.ready || done.session.isNavigatingTree}
+                disabled={!connection.ready || done.conversation.isNavigatingTree}
                 onclick={() => void compactAndContinue(done)}
               >
                 {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
@@ -208,7 +208,7 @@
               </Button>
             {/if}
           </div>
-          <SessionChangesButton labeled />
+          <ConversationChangesButton labeled />
         </section>
       {/if}
     </div>

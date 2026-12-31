@@ -80,7 +80,7 @@ describe('serveStaticHostRoute', () => {
 
   it('serves index.html when the path points at the bundle root', async () => {
     const folder = await bundle('demo', { 'index.html': '<h1>hi</h1>' });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/');
     expect(r.status).toBe(200);
@@ -89,7 +89,7 @@ describe('serveStaticHostRoute', () => {
   });
 
   it.skipIf(process.platform !== 'linux')('closes the connection and settles the route when reading fails', async () => {
-    registry.register({ slug: 'proc', folderPath: '/proc/self', sessionId: 's', cardMetadata: { title: 'Proc' } });
+    registry.register({ slug: 'proc', folderPath: '/proc/self', conversationId: 's', cardMetadata: { title: 'Proc' } });
     const warning = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {
       await expect(fetch(`http://127.0.0.1:${port}/s/proc/mem`)).rejects.toThrow();
@@ -103,7 +103,7 @@ describe('serveStaticHostRoute', () => {
     const folder = await bundle('large', { 'large.bin': '' });
     const file = join(folder, 'large.bin');
     await truncate(file, 128 * 1024 * 1024);
-    registry.register({ slug: 'large', folderPath: folder, sessionId: 's', cardMetadata: { title: 'Large' } });
+    registry.register({ slug: 'large', folderPath: folder, conversationId: 's', cardMetadata: { title: 'Large' } });
 
     const openFile = await realpath(file);
     const sourceIsOpen = async (): Promise<boolean> => {
@@ -138,7 +138,7 @@ describe('serveStaticHostRoute', () => {
     const themed = '<!doctype html>\n<html><head><script src="/pwa/theme-bridge.js"></script></head><body>Résumé</body></html>\n';
     const css = ':root { --pimote-ui-background: #abcdef; }\nbody { color: rebeccapurple; }\n';
     const folder = await bundle('reports', { 'index.html': custom, 'themed.html': themed, 'style.css': css });
-    registry.register({ slug: 'reports', folderPath: folder, sessionId: 's', cardMetadata: { title: 'Reports' } });
+    registry.register({ slug: 'reports', folderPath: folder, conversationId: 's', cardMetadata: { title: 'Reports' } });
 
     for (const [path, expected] of [
       ['/', custom],
@@ -157,7 +157,7 @@ describe('serveStaticHostRoute', () => {
       'assets/style.css': 'body{}',
       'assets/app.js': 'console.log(1)',
     });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const css = await get('/s/demo/assets/style.css');
     expect(css.status).toBe(200);
@@ -174,7 +174,7 @@ describe('serveStaticHostRoute', () => {
     const report = '<!doctype html><svg onload="console.log(1)"></svg><script>console.log("interactive")</script><script src="app.js"></script>';
     const javascript = 'console.log("interactive");';
     const folder = await bundle('demo', { 'icon.SVG': svg, 'index.html': report, 'app.js': javascript });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const image = await get('/s/demo/icon.SVG');
     expect(image.status).toBe(200);
@@ -201,7 +201,7 @@ describe('serveStaticHostRoute', () => {
 
   it('serves index.html when the path points at a subdirectory', async () => {
     const folder = await bundle('demo', { 'index.html': 'root', 'sub/index.html': 'sub' });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/sub/');
     expect(r.status).toBe(200);
@@ -228,7 +228,7 @@ describe('serveStaticHostRoute', () => {
 
   it('returns 404 when the file inside the bundle is missing', async () => {
     const folder = await bundle('demo', { 'index.html': 'root' });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/missing.txt');
     expect(r.status).toBe(404);
@@ -238,7 +238,7 @@ describe('serveStaticHostRoute', () => {
     const folder = await bundle('demo', { 'index.html': 'safe' });
     // Place a sibling secret outside the bundle folder.
     await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf8');
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     // Use percent-encoded separators so the URL parser doesn't normalise the
     // `..` segment away client-side. The handler is expected to decode the
@@ -261,7 +261,7 @@ describe('serveStaticHostRoute', () => {
     // Secret sibling outside the bundle, and a symlink inside the bundle to it.
     await writeFile(join(root, 'secret.txt'), 'SECRET', 'utf8');
     await symlink(join(root, 'secret.txt'), join(folder, 'leak.txt'));
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/leak.txt');
     expect(r.handled).toBe(true);
@@ -272,7 +272,7 @@ describe('serveStaticHostRoute', () => {
   it('still serves a symlink that stays inside the bundle', async () => {
     const folder = await bundle('demo', { 'index.html': 'safe', 'real.txt': 'INSIDE' });
     await symlink(join(folder, 'real.txt'), join(folder, 'alias.txt'));
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/alias.txt');
     expect(r.status).toBe(200);
@@ -281,7 +281,7 @@ describe('serveStaticHostRoute', () => {
 
   it('restricts report resources and connections while preserving local features', async () => {
     const folder = await bundle('demo', { 'index.html': 'hi' });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/');
     expect(r.nosniff).toBe('nosniff');
@@ -321,7 +321,7 @@ describe('serveStaticHostRoute', () => {
 
   it('sets a no-cache response for served files', async () => {
     const folder = await bundle('demo', { 'index.html': 'hi' });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const r = await get('/s/demo/');
     expect(r.cacheControl).toBeTruthy();
@@ -331,7 +331,7 @@ describe('serveStaticHostRoute', () => {
   it('sets Content-Length when uncompressed, supports ETag/304, and compresses compressible assets', async () => {
     const largeText = 'hello static host '.repeat(120);
     const folder = await bundle('demo', { 'app.js': largeText });
-    registry.register({ slug: 'demo', folderPath: folder, sessionId: 's', cardMetadata: { title: 'D' } });
+    registry.register({ slug: 'demo', folderPath: folder, conversationId: 's', cardMetadata: { title: 'D' } });
 
     const plain = await fetch(`http://127.0.0.1:${port}/s/demo/app.js`, { headers: { 'Accept-Encoding': 'identity' } });
     expect(plain.status).toBe(200);

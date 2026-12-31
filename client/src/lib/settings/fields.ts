@@ -94,7 +94,7 @@ const pimote: Array<Section> = [
       },
       {
         type: 'paragraph',
-        key: 'sessionDoneCriteria',
+        key: 'conversationDoneCriteria',
         label: 'Completion criteria',
         hint: 'Tell root agents when to mark a conversation done. Applies to new conversations.',
         placeholder: 'When requested work is complete with no plausible follow-ups, or the user says you’re done.',

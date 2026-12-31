@@ -24,10 +24,10 @@ function makeManager(): DownloadManager & {
 describe('file-download agent tool adapters', () => {
   it('pimote_send_file accepts only a path and returns server-derived metadata', async () => {
     const manager = makeManager();
-    const context: FileDownloadToolContext = { manager, sessionId: 'session-1', workspaceRoot: '/workspace/project' };
+    const context: FileDownloadToolContext = { manager, conversationId: 'conversation-1', workspaceRoot: '/workspace/project' };
     await expect(executeSendFileTool({ path: 'reports/report.pdf' }, context)).resolves.toEqual(agentResult);
     expect(manager.offer).toHaveBeenCalledWith({
-      sessionId: 'session-1',
+      conversationId: 'conversation-1',
       workspaceRoot: '/workspace/project',
       path: 'reports/report.pdf',
     });
@@ -35,23 +35,23 @@ describe('file-download agent tool adapters', () => {
 
   it('pimote_send_file does not wait for a browser click before returning', async () => {
     const manager = makeManager();
-    const context: FileDownloadToolContext = { manager, sessionId: 'session-1', workspaceRoot: '/workspace/project' };
+    const context: FileDownloadToolContext = { manager, conversationId: 'conversation-1', workspaceRoot: '/workspace/project' };
     const result = await executeSendFileTool({ path: 'report.pdf' }, context);
     expect(result).toEqual(agentResult);
     expect(manager.offer).toHaveBeenCalledTimes(1);
   });
 
-  it('pimote_cancel_file_send delegates the id with the owning session context', async () => {
+  it('pimote_cancel_file_send delegates the id with the owning conversation context', async () => {
     const manager = makeManager();
-    const context: FileDownloadToolContext = { manager, sessionId: 'session-1', workspaceRoot: '/workspace/project' };
+    const context: FileDownloadToolContext = { manager, conversationId: 'conversation-1', workspaceRoot: '/workspace/project' };
     await expect(executeCancelFileSendTool({ id: 'opaque-1' }, context)).resolves.toEqual({ cancelled: true });
-    expect(manager.cancel).toHaveBeenCalledWith('session-1', 'opaque-1');
+    expect(manager.cancel).toHaveBeenCalledWith('conversation-1', 'opaque-1');
   });
 
   it('pimote_cancel_file_send reports false when the registration is unknown or not owned', async () => {
     const manager = makeManager();
     manager.cancel.mockResolvedValue({ cancelled: false });
-    const context: FileDownloadToolContext = { manager, sessionId: 'session-2', workspaceRoot: '/workspace/project' };
+    const context: FileDownloadToolContext = { manager, conversationId: 'conversation-2', workspaceRoot: '/workspace/project' };
     await expect(executeCancelFileSendTool({ id: 'missing' }, context)).resolves.toEqual({ cancelled: false });
   });
 });

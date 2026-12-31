@@ -1,14 +1,14 @@
 import type { ConversationMember, TeamInfo } from '@pimote/shared';
-import { conversations } from '#lib/stores/conversations.svelte.js';
+import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { openNewSession, openTeam, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
-import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+import { openNewConversation, openTeam, conversationRegistry, switchToConversation } from '#lib/stores/conversation-registry.svelte.js';
+import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
 import { homeNavigation } from '#lib/home/navigation.svelte.js';
 
 export type DirectoryEntry = ConversationMember | TeamInfo;
 
-export function conversationEntry(sessionId: string | null | undefined) {
-  return [...conversations.agents, ...conversations.teams].find((entry) => connection.publicSessionId(entry.id) === sessionId);
+export function conversationEntry(conversationId: string | null | undefined) {
+  return [...conversationDirectory.agents, ...conversationDirectory.teams].find((entry) => connection.publicConversationId(entry.id) === conversationId);
 }
 
 export function subtitle(entry: DirectoryEntry) {
@@ -27,18 +27,18 @@ export function matches(entry: DirectoryEntry, query: string) {
 }
 
 export async function openConversation(entry: DirectoryEntry) {
-  const id = connection.publicSessionId(entry.id);
-  if (sessionRegistry.isActiveSession(id)) {
-    switchToSession(id);
+  const id = connection.publicConversationId(entry.id);
+  if (conversationRegistry.isActiveConversation(id)) {
+    switchToConversation(id);
   } else if ('members' in entry) {
     await openTeam(entry);
   } else {
     if (!entry.workspacePath) {
       throw new Error('Agent unavailable.');
     }
-    const response = await openNewSession(entry.workspacePath, 'agent');
+    const response = await openNewConversation(entry.workspacePath, 'agent');
     if (!response.success) {
-      if (isSessionOpenCancelledResponse(response)) {
+      if (isConversationOpenCancelledResponse(response)) {
         return;
       }
       throw new Error(response.error || 'Could not open conversation.');

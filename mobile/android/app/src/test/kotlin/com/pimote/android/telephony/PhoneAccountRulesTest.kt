@@ -89,8 +89,8 @@ class PhoneAccountRulesTest {
     // source-id encoding
 
     @Test
-    fun `sessionHandleId is session colon id`() {
-        assertEquals("session:abc-123", PhoneAccountRules.sessionHandleId("abc-123"))
+    fun `conversationHandleId is conversation colon id`() {
+        assertEquals("conversation:abc-123", PhoneAccountRules.conversationHandleId("abc-123"))
     }
 
     @Test
@@ -121,20 +121,20 @@ class PhoneAccountRulesTest {
     // parseDialUri
 
     @Test
-    fun `parseDialUri decodes a session URI`() {
-        val parsed = PhoneAccountRules.parseDialUri("pimote:session:abc-123")
-        assertEquals(PhoneAccountRules.ParsedDial.Session("abc-123"), parsed)
+    fun `parseDialUri decodes a conversation URI`() {
+        val parsed = PhoneAccountRules.parseDialUri("pimote:conversation:abc-123")
+        assertEquals(PhoneAccountRules.ParsedDial.Conversation("abc-123"), parsed)
     }
 
     @Test
-    fun `parseDialUri decodes a percent-encoded session URI`() {
+    fun `parseDialUri decodes a percent-encoded conversation URI`() {
         // Regression: TelecomManager round-trips outgoing-call URIs through
         // android.net.Uri, which percent-encodes ':' in the scheme-specific-part
         // (see Uri.fromParts). The URI delivered to ConnectionService can therefore
-        // arrive as `pimote:session%3A<id>` even though we originally constructed
-        // it as `pimote:session:<id>`. The parser must accept both.
-        val parsed = PhoneAccountRules.parseDialUri("pimote:session%3Aabc-123")
-        assertEquals(PhoneAccountRules.ParsedDial.Session("abc-123"), parsed)
+        // arrive as `pimote:conversation%3A<id>` even though we originally constructed
+        // it as `pimote:conversation:<id>`. The parser must accept both.
+        val parsed = PhoneAccountRules.parseDialUri("pimote:conversation%3Aabc-123")
+        assertEquals(PhoneAccountRules.ParsedDial.Conversation("abc-123"), parsed)
     }
 
     @Test
@@ -147,7 +147,7 @@ class PhoneAccountRulesTest {
     @Test
     fun `parseDialUri returns null for unknown scheme`() {
         assertNull(PhoneAccountRules.parseDialUri("tel:+15551234"))
-        assertNull(PhoneAccountRules.parseDialUri("session:abc"))  // no scheme
+        assertNull(PhoneAccountRules.parseDialUri("conversation:abc"))  // no scheme
     }
 
     @Test
@@ -156,8 +156,8 @@ class PhoneAccountRulesTest {
     }
 
     @Test
-    fun `parseDialUri returns null for empty session id`() {
-        assertNull(PhoneAccountRules.parseDialUri("pimote:session:"))
+    fun `parseDialUri returns null for empty conversation id`() {
+        assertNull(PhoneAccountRules.parseDialUri("pimote:conversation:"))
     }
 
     @Test

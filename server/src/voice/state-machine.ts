@@ -17,19 +17,19 @@
  */
 export type VoiceExtensionState = 'dormant' | 'active';
 
-/** Session-scoped EventBus message that activates the voice extension. */
+/** Conversation-scoped EventBus message that activates the voice extension. */
 export interface VoiceActivateMessage {
   type: 'pimote:voice:activate';
-  sessionId: string;
+  conversationId: string;
   speechmuxWsUrl: string;
   username?: string;
   car?: boolean;
 }
 
-/** Session-scoped EventBus message that deactivates the voice extension. */
+/** Conversation-scoped EventBus message that deactivates the voice extension. */
 export interface VoiceDeactivateMessage {
   type: 'pimote:voice:deactivate';
-  sessionId: string;
+  conversationId: string;
   reason?: 'user_hangup';
 }
 
@@ -40,8 +40,8 @@ export function isVoiceActivateMessage(data: unknown): data is VoiceActivateMess
     data !== null &&
     'type' in data &&
     data.type === 'pimote:voice:activate' &&
-    'sessionId' in data &&
-    typeof data.sessionId === 'string' &&
+    'conversationId' in data &&
+    typeof data.conversationId === 'string' &&
     'speechmuxWsUrl' in data &&
     typeof data.speechmuxWsUrl === 'string' &&
     (!('username' in data) || typeof data.username === 'string') &&
@@ -56,8 +56,8 @@ export function isVoiceDeactivateMessage(data: unknown): data is VoiceDeactivate
     data !== null &&
     'type' in data &&
     data.type === 'pimote:voice:deactivate' &&
-    'sessionId' in data &&
-    typeof data.sessionId === 'string' &&
+    'conversationId' in data &&
+    typeof data.conversationId === 'string' &&
     (!('reason' in data) || data.reason === 'user_hangup')
   );
 }
@@ -69,6 +69,6 @@ export const VOICE_CALL_STARTED_SENTINEL = '<voice_call_started/>';
  * Sentinel user message appended on exit from `active`/`activating` back to
  * `dormant`. Gives the agent an explicit in-history signal that the voice
  * call has ended, so subsequent turns (including future text-mode pickups
- * of the same session) don't keep mimicking prior `speak()` calls.
+ * of the same conversation) don't keep mimicking prior `speak()` calls.
  */
 export const VOICE_CALL_ENDED_SENTINEL = '<voice_call_ended/>';

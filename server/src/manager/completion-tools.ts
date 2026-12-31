@@ -9,19 +9,19 @@ import { toolObject } from '../tool-parameters.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { ManagerToolContext } from './types.js';
 
-const sessionId = str({ minLength: 1, description: 'Persistent root Conversation ID from Pimote.' });
-const scope = oneOf(['session', 'task'], { description: 'Archive just this Conversation or retire its entire task.' });
-const acceptFields = { sessionId, scope, reviewToken: str({ minLength: 1, description: 'Review token for the selected scope from completion inspection.' }) };
+const conversationId = str({ minLength: 1, description: 'Persistent root Conversation ID from Pimote.' });
+const scope = oneOf(['conversation', 'task'], { description: 'Archive just this Conversation or retire its entire task.' });
+const acceptFields = { conversationId, scope, reviewToken: str({ minLength: 1, description: 'Review token for the selected scope from completion inspection.' }) };
 const inspection = obj({
-  sessionId: str(),
+  conversationId: str(),
   workspacePath: str(),
   phase,
   since: int(),
   task: opt(obj({ id: str(), name: str(), remaining: int(), allDone: bool(), taskGoalComplete: opt(bool()) })),
   options: arr(union([obj({ scope, reviewToken: str() }), obj({ scope, blocked: str() })])),
 });
-const accepted = obj({ sessionId: str(), scope, archivedCount: int(), taskId: opt(str()) });
-const unarchived = obj({ sessionId: str(), workspacePath: str(), changed: bool() });
+const accepted = obj({ conversationId: str(), scope, archivedCount: int(), taskId: opt(str()) });
+const unarchived = obj({ conversationId: str(), workspacePath: str(), changed: bool() });
 
 const inspectionResponse = compile(inspection);
 const acceptedResponse = compile(accepted);
@@ -36,19 +36,19 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
   if (!completion) {
     return;
   }
-  async function run(id: string, signal: AbortSignal | undefined, operation: (sessionId: string, remote: string, peers?: QueuePeers) => Promise<{ sessionId: string }>) {
+  async function run(id: string, signal: AbortSignal | undefined, operation: (conversationId: string, remote: string, peers?: QueuePeers) => Promise<{ conversationId: string }>) {
     signal?.throwIfAborted();
     try {
       const peers = boundUsername === undefined ? undefined : queue?.peers;
-      const { sessionId, remote } = queueTarget(serverId, peers, id);
-      if (!remote && boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.sessionId === sessionId)) {
-        return errorToolResult('Open this session in the caller’s queue first.');
+      const { conversationId, remote } = queueTarget(serverId, peers, id);
+      if (!remote && boundUsername !== undefined && !queue?.rotation.workRows(boundUsername).some((row) => row.conversationId === conversationId)) {
+        return errorToolResult('Open this conversation in the caller’s queue first.');
       }
-      const result = await operation(sessionId, remote, peers);
-      if (remote && result.sessionId !== sessionId) {
-        throw new Error('The completion response is for a different session.');
+      const result = await operation(conversationId, remote, peers);
+      if (remote && result.conversationId !== conversationId) {
+        throw new Error('The completion response is for a different conversation.');
       }
-      return jsonToolResult({ ...result, sessionId: qualifyId(remote || serverId, result.sessionId) });
+      return jsonToolResult({ ...result, conversationId: qualifyId(remote || serverId, result.conversationId) });
     } catch (error) {
       signal?.throwIfAborted();
       return errorToolResult(error instanceof Error ? error.message : String(error));
@@ -60,13 +60,13 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
     exposure: 'direct',
     promptSnippet: 'Check Done status and available archive scopes before accepting work.',
     description:
-      'Returns sessionId, workspacePath, phase, since (Unix milliseconds or zero if unknown), optional task summary and scope options. Each option has a reviewToken or a blocked reason; Git and external activity checks run at acceptance.',
-    parameters: toolObject({ sessionId }),
+      'Returns conversationId, workspacePath, phase, since (Unix milliseconds or zero if unknown), optional task summary and scope options. Each option has a reviewToken or a blocked reason; Git and external activity checks run at acceptance.',
+    parameters: toolObject({ conversationId }),
     outputSchema: inspection,
     annotations: { readOnlyHint: true },
     execute: (_id, params, signal) =>
-      run(params.sessionId, signal, async (sessionId, remote, peers) => {
-        const read = remote ? requestAction(peers, remote, { action: 'inspect', sessionId }, inspectionResponse) : completion.inspect(sessionId, signal);
+      run(params.conversationId, signal, async (conversationId, remote, peers) => {
+        const read = remote ? requestAction(peers, remote, { action: 'inspect', conversationId }, inspectionResponse) : completion.inspect(conversationId, signal);
         const result = await (signal ? raceSignal(read, signal) : read);
         return { ...result, workspacePath: qualifyPath(remote, result.workspacePath), task: result.task && { ...result.task, id: qualifyId(remote, result.task.id) } };
       }),
@@ -79,16 +79,16 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
     promptSnippet: 'Accept reviewed Done work and archive its Conversation or entire task.',
     promptGuidelines: ['Before pimote_accept_completion, review the intended scope with pimote_inspect_completion.'],
     description:
-      'Archives an idle Done Conversation or all remaining Done Conversations and removes the task checkout after safety checks. Changed work, connected participants and pending archives block acceptance. Returns sessionId, scope, archivedCount and taskId when applicable.',
+      'Archives an idle Done Conversation or all remaining Done Conversations and removes the task checkout after safety checks. Changed work, connected participants and pending archives block acceptance. Returns conversationId, scope, archivedCount and taskId when applicable.',
     parameters: toolObject(acceptFields),
     outputSchema: accepted,
     annotations: { destructiveHint: true },
     execute: (_id, params, signal) =>
-      run(params.sessionId, signal, async (sessionId, remote, peers) => {
+      run(params.conversationId, signal, async (conversationId, remote, peers) => {
         if (!remote) {
-          return completion.accept({ ...params, sessionId }, signal);
+          return completion.accept({ ...params, conversationId }, signal);
         }
-        const result = await requestAction(peers, remote, { action: 'accept', sessionId, scope: params.scope, reviewToken: params.reviewToken }, acceptedResponse);
+        const result = await requestAction(peers, remote, { action: 'accept', conversationId, scope: params.scope, reviewToken: params.reviewToken }, acceptedResponse);
         return { ...result, taskId: result.taskId && qualifyId(remote, result.taskId) };
       }),
   });
@@ -96,15 +96,15 @@ export function registerCompletionTools(pi: ToolRegistry, { completion, queue, s
     return;
   }
   pi.registerTool({
-    name: 'pimote_unarchive_session',
+    name: 'pimote_unarchive_conversation',
     label: 'Unarchive Conversation',
     exposure: 'direct',
     executionMode: 'sequential',
     promptSnippet: 'Restore a Conversation to listings without opening or resuming it.',
-    description: 'Clears the archive flag without linking a profile and returns sessionId, workspacePath and a changed flag. Archived tasks must be restored first.',
-    parameters: toolObject({ sessionId }),
+    description: 'Clears the archive flag without linking a profile and returns conversationId, workspacePath and a changed flag. Archived tasks must be restored first.',
+    parameters: toolObject({ conversationId }),
     outputSchema: unarchived,
     annotations: { destructiveHint: false, idempotentHint: true },
-    execute: (_id, params, signal) => run(params.sessionId, signal, (id) => completion.unarchive(id, signal)),
+    execute: (_id, params, signal) => run(params.conversationId, signal, (id) => completion.unarchive(id, signal)),
   });
 }

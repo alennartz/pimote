@@ -20,12 +20,12 @@ await test('serves one fixture and runs its README tool call with the mock model
     workspaces.map((workspace) => workspace.repo?.path),
     [sandbox.workspaceDir],
   );
-  const { sessionId } = (await probe.send({ type: 'open_session', workspacePath: sandbox.workspaceDir })).data;
-  const { model } = (await probe.send({ type: 'get_state', sessionId })).data.state;
+  const { conversationId } = (await probe.send({ type: 'open_conversation', workspacePath: sandbox.workspaceDir })).data;
+  const { model } = (await probe.send({ type: 'get_state', conversationId })).data.state;
   assert.equal(`${model?.provider}/${model?.id}`, 'mock/mock');
-  assert.equal((await probe.send({ type: 'prompt', sessionId, message: 'mock:\ntool read {"path":"README.md"}\nnext\ntext "Done."' })).success, true);
-  await probe.waitForEvent('agent_end', (event) => event.sessionId === sessionId);
-  const { messages } = (await probe.send({ type: 'get_messages', sessionId })).data;
+  assert.equal((await probe.send({ type: 'prompt', conversationId, message: 'mock:\ntool read {"path":"README.md"}\nnext\ntext "Done."' })).success, true);
+  await probe.waitForEvent('agent_end', (event) => event.conversationId === conversationId);
+  const { messages } = (await probe.send({ type: 'get_messages', conversationId })).data;
   const readme = await readFile(join(sandbox.workspaceDir, 'README.md'), 'utf8');
   assert.ok(messages.some((msg) => msg.content.some((block) => block.type === 'tool_result' && block.result === readme)));
   probe.close();

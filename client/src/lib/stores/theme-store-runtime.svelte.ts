@@ -35,7 +35,7 @@ function createStore(user: string): ThemeStore {
 }
 
 export const themeRuntime = $state<{ user: string; store: ThemeStore }>({ user: currentUser(), store: createStore(currentUser()) });
-connection.onUserSessionsChanged = (event) => themeRuntime.store.handleProfile(event);
+connection.onUserConversationsChanged = (event) => themeRuntime.store.handleProfile(event);
 
 export function ensureThemeStoreUser(): ThemeStore {
   const user = currentUser();
@@ -49,7 +49,7 @@ export function ensureThemeStoreUser(): ThemeStore {
 
 export function syncThemeConnection(): void {
   const store = ensureThemeStoreUser();
-  store.sessionAdoptionComplete = connection.ready;
+  store.conversationAdoptionComplete = connection.ready;
   if (connection.status === 'disconnected' || connection.status === 'reconnecting') {
     store.resetConnection();
   }

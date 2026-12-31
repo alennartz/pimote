@@ -6,12 +6,12 @@
 // Boots a real pimote in an isolated HOME against one scan root holding
 // ~250 fabricated repositories (so the browser walks >= 3 continuation
 // windows at the default 100-row window), fabricated pi sessions for
-// recency ordering and session-tier search, and one Agent. Drives
+// recency ordering and conversation-tier search, and one Agent. Drives
 // the wire through WS probes (window continuity, pin contract, search
 // semantics, delta targeting) and the real PWA through agent-browser
 // (deep-scroll continuity, mid-scroll curation edits, query-match shrink,
 // debounced search, refresh/reconnect cache-replace, archive toggle x
-// session lists, lazy session loading).
+// conversation lists, lazy conversation loading).
 //
 // Shared boot/probe/browser helpers live in tools/manual-test/lib/.
 //
@@ -44,14 +44,14 @@ const {
   starOnRow,
   clickDialogButton,
   clickMenuItem,
-  closeRotationSession,
+  closeRotationConversation,
   workspaceScrollTop,
   workspaceScrollStep,
   installSocketProbe,
   sentLog,
   markSent,
   sentSince,
-  loadedSessionPaths,
+  loadedConversationPaths,
   pageConsole,
   closeLatestSocket,
 } = makeBrowserHelpers({ session: `workspace-paging-${process.pid}`, log });
@@ -150,13 +150,13 @@ async function dashboardReady(timeoutMs = 15_000) {
   return false;
 }
 
-/** Close a viewed session and return to the dashboard (journey 1 behavior). */
-async function closeSessionToDashboard() {
-  if (await evalBrowser("location.pathname.startsWith('/sessions/')")) {
-    await closeRotationSession();
-    await browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
+/** Close a viewed conversation and return to the dashboard (journey 1 behavior). */
+async function closeConversationToDashboard() {
+  if (await evalBrowser("location.pathname.startsWith('/conversations/')")) {
+    await closeRotationConversation();
+    await browser(['wait', '--fn', "!location.pathname.startsWith('/conversations/')"]);
   }
-  if (await evalBrowser("location.pathname === '/sessions'")) {
+  if (await evalBrowser("location.pathname === '/conversations'")) {
     await browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
   }
   await browser(['press', 'Control+/']);
@@ -199,7 +199,7 @@ async function main() {
   const fillerNumbers = Array.from({ length: N_FILLERS }, (_, i) => i + 1);
   await inBatches(fillerNumbers, 24, (n) => mkdir(join(pager(n), '.git'), { recursive: true }));
 
-  // Fabricated sessions: controlled timestamps pin recency ordering.
+  // Fabricated conversations: controlled timestamps pin recency ordering.
   const archId = await seedSession(sessionsRoot, archAnchor, 'archived drill log', 'answer', { at: at(10) });
   const subId = await seedSession(sessionsRoot, midAnchor, 'submarine repair log', 'answer', { at: at(60) });
   const gardenId = await seedSession(sessionsRoot, midAnchor, 'gardening tips', 'answer', { at: at(240) });
@@ -220,7 +220,7 @@ async function main() {
   log('sandbox HOME =', sandboxHome);
   log('root         =', rootA);
   log('port         =', port);
-  log('fillers      =', N_FILLERS, '/ scuba sessions =', SCUBA_COUNT);
+  log('fillers      =', N_FILLERS, '/ scuba conversations =', SCUBA_COUNT);
 
   let child;
   let probeA;
@@ -279,37 +279,39 @@ async function main() {
 
     section('W — two-tier search semantics (server-authoritative)');
     const qSub = await probeA.listWorkspaces({ limit: 3, query: 'submarine' });
-    assert(qSub.data.total === 1 && qSub.data.workspaces[0]?.path === midAnchor, 'session firstMessage tier matches one workspace');
-    assert(JSON.stringify(qSub.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([subId]), 'session tier returns exactly the matched session ids');
+    assert(qSub.data.total === 1 && qSub.data.workspaces[0]?.path === midAnchor, 'conversation firstMessage tier matches one workspace');
+    assert(JSON.stringify(qSub.data.workspaces[0]?.matchedConversationIds) === JSON.stringify([subId]), 'conversation tier returns exactly the matched conversation ids');
     const qZebra = await probeA.listWorkspaces({ limit: 3, query: 'zebra' });
     assert(
-      qZebra.data.total === 1 && qZebra.data.workspaces[0]?.path === alphaAnchor && JSON.stringify(qZebra.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([zebraId]),
-      'session name/firstMessage tier narrows to the matched session only',
+      qZebra.data.total === 1 && qZebra.data.workspaces[0]?.path === alphaAnchor && JSON.stringify(qZebra.data.workspaces[0]?.matchedConversationIds) === JSON.stringify([zebraId]),
+      'conversation name/firstMessage tier narrows to the matched conversation only',
     );
     const qGarden = await probeA.listWorkspaces({ limit: 3, query: 'gardening tips' });
     assert(
-      qGarden.data.total === 1 && qGarden.data.workspaces[0]?.path === midAnchor && JSON.stringify(qGarden.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([gardenId]),
-      'second session of a workspace matches independently',
+      qGarden.data.total === 1 &&
+        qGarden.data.workspaces[0]?.path === midAnchor &&
+        JSON.stringify(qGarden.data.workspaces[0]?.matchedConversationIds) === JSON.stringify([gardenId]),
+      'second conversation of a workspace matches independently',
     );
     const qRoutine = await probeA.listWorkspaces({ limit: 3, query: 'routine standup' });
     assert(
       qRoutine.data.total === 1 &&
         qRoutine.data.workspaces[0]?.path === alphaAnchor &&
-        JSON.stringify(qRoutine.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([routineId]),
-      'sibling session ids are excluded from matchedSessionIds',
+        JSON.stringify(qRoutine.data.workspaces[0]?.matchedConversationIds) === JSON.stringify([routineId]),
+      'sibling conversation ids are excluded from matchedConversationIds',
     );
     const qName = await probeA.listWorkspaces({ limit: 3, query: 'alpha-anch' });
     assert(qName.data.total === 1 && qName.data.workspaces[0]?.path === alphaAnchor, 'workspace name tier matches');
-    assert(qName.data.workspaces[0]?.matchedSessionIds === undefined, 'workspace-tier matches omit matchedSessionIds');
+    assert(qName.data.workspaces[0]?.matchedConversationIds === undefined, 'workspace-tier matches omit matchedConversationIds');
     const qTag = await probeA.listWorkspaces({ limit: 3, query: 'pinned-edit' });
     assert(qTag.data.total === 1 && qTag.data.workspaces[0]?.path === pager(7), 'tag tier matches');
     const qAgent = await probeA.listWorkspaces({ limit: 3, query: 'Solar Sage' });
     assert(qAgent.data.total === 1 && qAgent.data.workspaces[0]?.path === solarAgent, 'Agent display-name tier matches');
     const qScuba = await probeA.listWorkspaces({ limit: 25, query: 'scuba' });
-    assert(qScuba.data.total === SCUBA_COUNT, `session tier matches across the full set (${qScuba.data.total})`);
+    assert(qScuba.data.total === SCUBA_COUNT, `conversation tier matches across the full set (${qScuba.data.total})`);
     const qDeep = await probeA.listWorkspaces({ limit: 3, query: `scuba drill ${pad3(SCUBA_COUNT)}` });
     assert(qDeep.data.total === 1 && qDeep.data.workspaces[0]?.path === pager(SCUBA_COUNT), 'rows outside every fetched window can match (full-set filtering)');
-    assert((qDeep.data.workspaces[0]?.matchedSessionIds ?? []).length === 1, 'deep match carries its matched session id');
+    assert((qDeep.data.workspaces[0]?.matchedConversationIds ?? []).length === 1, 'deep match carries its matched conversation id');
 
     section('W — archive filter × rows and totals');
     await probeA.send({ type: 'update_workspace', workspacePath: archAnchor, archived: true });
@@ -328,7 +330,7 @@ async function main() {
       qArchOn.data.total === 1 && qArchOn.data.workspaces[0]?.path === archAnchor && qArchOn.data.workspaces[0]?.archived === true,
       'includeArchived restores archived matches',
     );
-    assert(JSON.stringify(qArchOn.data.workspaces[0]?.matchedSessionIds) === JSON.stringify([archId]), 'archived match carries its session id');
+    assert(JSON.stringify(qArchOn.data.workspaces[0]?.matchedConversationIds) === JSON.stringify([archId]), 'archived match carries its conversation id');
 
     section('W — file_put refreshes Agent discovery');
     await probeA.send({ type: 'file_put', path: join(solarAgent, 'SOUL.md'), content: 'Study the sun.\n' });
@@ -363,20 +365,20 @@ async function main() {
     assert(await dashboardReady(), 'Home renders the search field and primary workspace rows');
     await browser(['screenshot', join(shotsDir, '01-dashboard.png')], { allowFailure: true });
 
-    section('B — lazy session loading (rendered rows only)');
+    section('B — lazy conversation loading (rendered rows only)');
     await markSent();
     await wait(3000);
-    const trickle = await sinceMark('m.type === "list_sessions"');
-    assert(trickle.length === 0, `no session-list fan-out trickle after settle (${trickle.length} stray requests)`);
+    const trickle = await sinceMark('m.type === "list_conversations"');
+    assert(trickle.length === 0, `no conversation-list fan-out trickle after settle (${trickle.length} stray requests)`);
     await markSent();
     const preStep = new Set((await workspaceScrollStep(0))?.paths ?? []);
     await workspaceScrollStep(0.7);
     await wait(900);
     const postStep = new Set((await workspaceScrollStep(0))?.paths ?? []);
     const freshRows = [...postStep].filter((p) => !preStep.has(p));
-    const stepReqs = await sinceMark('m.type === "list_sessions"');
-    assert(stepReqs.length <= freshRows.length + 4, `session lists follow rendered rows (${stepReqs.length} requests / ${freshRows.length} new rows)`);
-    assert(freshRows.length === 0 || stepReqs.length >= 1, 'newly rendered rows request their session lists');
+    const stepReqs = await sinceMark('m.type === "list_conversations"');
+    assert(stepReqs.length <= freshRows.length + 4, `conversation lists follow rendered rows (${stepReqs.length} requests / ${freshRows.length} new rows)`);
+    assert(freshRows.length === 0 || stepReqs.length >= 1, 'newly rendered rows request their conversation lists');
 
     section('B — two-tier search in the UI (authoritative, debounced)');
     await browser(['press', '/']);
@@ -389,22 +391,22 @@ async function main() {
     await wait(1400);
     await workspaceScrollTop();
     const subText = await rowBlockText(midAnchor);
-    assert(subText.includes('submarine repair log'), 'session-tier match renders its matched session');
-    assert(!subText.includes('gardening tips'), 'session-tier match narrows the preview to matchedSessionIds');
+    assert(subText.includes('submarine repair log'), 'conversation-tier match renders its matched conversation');
+    assert(!subText.includes('gardening tips'), 'conversation-tier match narrows the preview to matchedConversationIds');
     await browser(['click', `[data-workspace-path="${midAnchor}"]`]);
-    assert(!(await rowBlockText(midAnchor)).includes('submarine repair log'), 'matching sessions can be collapsed');
+    assert(!(await rowBlockText(midAnchor)).includes('submarine repair log'), 'matching conversations can be collapsed');
     await browser(['click', `[data-workspace-path="${midAnchor}"]`]);
     const expanded = await rowBlockText(midAnchor);
-    assert(expanded.includes('submarine repair log') && !expanded.includes('gardening tips'), 'expanding a session-tier match keeps only matched sessions');
+    assert(expanded.includes('submarine repair log') && !expanded.includes('gardening tips'), 'expanding a conversation-tier match keeps only matched conversations');
     await browser(['fill', SEARCH_INPUT, 'alpha-anch']);
     await browser(['wait', `[data-workspace-path="${alphaAnchor}"]`]);
-    assert(!(await rowBlockText(alphaAnchor)).includes('zebra migration checklist'), 'collapsed workspace-tier matches do not preview unrelated sessions');
+    assert(!(await rowBlockText(alphaAnchor)).includes('zebra migration checklist'), 'collapsed workspace-tier matches do not preview unrelated conversations');
     await browser(['press', 'ArrowDown']);
     await browser(['wait', `[data-home-selected] [data-workspace-path="${alphaAnchor}"]`]);
     await browser(['press', 'Enter']);
-    await browser(['wait', 'button[aria-label="New session in alpha-anchor"]']);
+    await browser(['wait', 'button[aria-label="New conversation in alpha-anchor"]']);
     const alphaText = await rowBlockText(alphaAnchor);
-    assert(alphaText.includes('zebra migration checklist') && alphaText.includes('routine standup notes'), 'workspace-tier match keeps all its sessions');
+    assert(alphaText.includes('zebra migration checklist') && alphaText.includes('routine standup notes'), 'workspace-tier match keeps all its conversations');
     await browser(['find', 'role', 'button', 'click', '--name', 'Agents', '--exact']);
     await fillSelector('[aria-label="Search agents"]', 'Solar Scholar');
     await browser(['wait', 'section[aria-label="Agents"] button[data-home-result]:has-text("Solar Scholar")']);
@@ -424,9 +426,9 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    section('B — archive toggle × session lists (no fan-out)');
+    section('B — archive toggle × conversation lists (no fan-out)');
     await workspaceScrollTop();
-    const everLoaded = new Set(await loadedSessionPaths());
+    const everLoaded = new Set(await loadedConversationPaths());
     const coldCandidates = [pager(55), pager(60), pager(65), pager(70), pager(75), pager(80), pager(85), pager(90), pager(95), pager(98)];
     const win1 = await probeA.send({ type: 'list_workspaces', offset: 0, limit: 100 });
     const coldPath =
@@ -439,7 +441,7 @@ async function main() {
     const toggled = await clickMenuItem('Show archived');
     await wait(1500);
     assert(toggled === true, 'toolbar exposes Show archived');
-    const toggleReqs = await sinceMark('m.type === "list_sessions"');
+    const toggleReqs = await sinceMark('m.type === "list_conversations"');
     const togglePaths = new Set(toggleReqs.map((m) => m.workspacePath));
     soft(
       coldPath === undefined || !togglePaths.has(coldPath),
@@ -541,10 +543,10 @@ async function main() {
     await fillSelector(SEARCH_INPUT, '');
     await wait(800);
 
-    section('B — session-delete shrink mid-scan (session-tier query)');
+    section('B — conversation-delete shrink mid-scan (conversation-tier query)');
     await fillSelector(SEARCH_INPUT, 'scuba');
     await wait(1500);
-    await probeA.send({ type: 'delete_session', workspacePath: pager(5), sessionId: scubaIds.get(pager(5)) });
+    await probeA.send({ type: 'delete_conversation', workspacePath: pager(5), conversationId: scubaIds.get(pager(5)) });
     await wait(2500); // client restart + server metadata refresh
     // Server truth: the still-matching rows (archived rows never match).
     const scubaBefore = (await probeA.listWorkspaces({ limit: 100, query: 'scuba' })).data.workspaces.map((r) => r.path);
@@ -554,7 +556,7 @@ async function main() {
     const sFull = await scrollPass({ frac: 0.85 });
     const sUnion = new Set([...sPass.seen, ...sFull.seen]);
     const sMissing = scubaBefore.filter((p) => !sUnion.has(p));
-    assert(sMissing.length === 0, `deleting a matched session mid-scan skips no rows (missing ${sMissing.length}: ${sMissing.slice(0, 4).join(', ')})`);
+    assert(sMissing.length === 0, `deleting a matched conversation mid-scan skips no rows (missing ${sMissing.length}: ${sMissing.slice(0, 4).join(', ')})`);
     soft(
       sSeenAfter.has(pager(5)) === false && !sFull.seen.has(pager(5)),
       'deleted match leaves the active query view',
@@ -573,14 +575,14 @@ async function main() {
     await browser(['find', 'role', 'button', 'click', '--name', 'Next', '--exact']);
     await browser(['wait', '--fn', `Array.from(document.querySelectorAll('[role="dialog"] button:enabled')).some(b => b.textContent.trim() === 'Create')`]);
     assert(await clickDialogButton('Create'), 'repository wizard creates the workspace');
-    await browser(['wait', '#session-composer:not(:disabled)']);
+    await browser(['wait', '#conversation-composer:not(:disabled)']);
     const epsilonDir = join(rootA, 'epsilon-refresh');
     const epsilonGit = await stat(join(epsilonDir, '.git')).then(
       () => true,
       () => false,
     );
     assert(epsilonGit, 'created workspace exists on disk (mkdir + git init)');
-    assert(await closeSessionToDashboard(), 'Home is reachable after closing the session');
+    assert(await closeConversationToDashboard(), 'Home is reachable after closing the conversation');
     assert((await rowText(epsilonDir)).includes('epsilon-refresh'), 'the created workspace appears via delta before refresh');
     const repins = () => sinceMark('m.type === "list_workspaces" && m.repin === true');
     assert((await repins()).length === 0, 'creating a workspace preserves the pinned order');
@@ -595,7 +597,7 @@ async function main() {
 
     section('B — reconnect cache-replace (no phantom rows)');
     const hubPath = join(rootA, 'hub-phantom');
-    await closeSessionToDashboard(); // in case a restored session reclaimed the view
+    await closeConversationToDashboard(); // in case a restored conversation reclaimed the view
     await installSocketProbe(); // idempotent; fresh after any page reload
     await probeA.send({ type: 'create_hub', name: 'hub-phantom', root: rootA, memberPaths: [alphaAnchor] });
     await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === hubPath), 25_000);
@@ -620,7 +622,7 @@ async function main() {
     }
     assert(reconnected === true, `client reconnects and refetches its workspace window (${await pageDiag()})`);
     await wait(1500);
-    await closeSessionToDashboard(); // session restore can reclaim the view on reconnect
+    await closeConversationToDashboard(); // conversation restore can reclaim the view on reconnect
     await workspaceScrollTop();
     assert((await rowRenderedNow(hubPath)) === false, 'archived hub does not survive the reconnect (no phantom row)');
     assert((await starOnRow(pager(70))) === true, `a change made while disconnected heals on reconnect (cache-replace) (${await pageDiag()})`);
@@ -628,7 +630,7 @@ async function main() {
 
     section('B — delta-arrived rows appear and are findable');
     const newborn = join(rootA, 'newborn-repo');
-    await closeSessionToDashboard();
+    await closeConversationToDashboard();
     await probeA.send({ type: 'create_workspace', root: rootA, name: 'newborn-repo' });
     await probeB.waitForEvent('workspaces_changed', (e) => e.changed?.some((r) => r.path === newborn), 25_000);
     await wait(1200);

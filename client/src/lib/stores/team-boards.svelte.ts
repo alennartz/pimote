@@ -54,11 +54,11 @@ class BoardHistory {
     if (this.loading) {
       return;
     }
-    const { sessionId, boardId, latest } = this.board;
+    const { conversationId, boardId, latest } = this.board;
     this.loading = true;
     this.error = null;
     try {
-      const response = await connection.send({ type: 'subagent_board_read', sessionId, boardId, before });
+      const response = await connection.send({ type: 'subagent_board_read', conversationId, boardId, before });
       if (!response.success) {
         throw new Error(response.error ?? 'Could not load posts.');
       }
@@ -85,7 +85,7 @@ class BoardHistory {
 }
 
 export class TeamBoard {
-  readonly sessionId: string;
+  readonly conversationId: string;
   readonly boardId: string;
   readonly label: string;
   readonly parentPath: SubagentBoard['parentPath'];
@@ -100,12 +100,12 @@ export class TeamBoard {
   posting = $state(false);
   postError = $state('');
 
-  constructor(sessionId: string, board: SubagentBoard) {
-    this.sessionId = sessionId;
+  constructor(conversationId: string, board: SubagentBoard) {
+    this.conversationId = conversationId;
     this.boardId = board.boardId;
     this.parentPath = board.parentPath;
     this.label = board.parentPath.length ? board.parentPath.join(' / ') + ' board' : 'Root board';
-    this.seen = Math.min(board.latest, getBoardReadPosition(sessionId, board.boardId));
+    this.seen = Math.min(board.latest, getBoardReadPosition(conversationId, board.boardId));
     this.update(board);
   }
 
@@ -159,7 +159,7 @@ export class TeamBoard {
       return;
     }
     this.seen = sequence;
-    setBoardReadPosition(this.sessionId, this.boardId, sequence);
+    setBoardReadPosition(this.conversationId, this.boardId, sequence);
   }
 
   async publish(): Promise<void> {
@@ -170,7 +170,7 @@ export class TeamBoard {
     this.posting = true;
     this.postError = '';
     try {
-      const response = await connection.send({ type: 'subagent_board_post', sessionId: this.sessionId, boardId: this.boardId, message });
+      const response = await connection.send({ type: 'subagent_board_post', conversationId: this.conversationId, boardId: this.boardId, message });
       if (!response.success) {
         throw new Error(response.error ?? 'Could not post to this board.');
       }
@@ -195,7 +195,7 @@ export class TeamBoards {
   teams = $state.raw<ReadonlyArray<TeamBoard>>([]);
   selectedId = $state<string | null>(null);
 
-  constructor(private readonly sessionId: string) {}
+  constructor(private readonly conversationId: string) {}
 
   get current(): TeamBoard | undefined {
     return this.teams.find((team) => team.boardId === this.selectedId) ?? this.teams[0];
@@ -210,7 +210,7 @@ export class TeamBoards {
     this.teams = ordered.map((board) => {
       const existing = this.teams.find((team) => team.boardId === board.boardId);
       if (!existing) {
-        return new TeamBoard(this.sessionId, board);
+        return new TeamBoard(this.conversationId, board);
       }
       existing.update(board);
       return existing;

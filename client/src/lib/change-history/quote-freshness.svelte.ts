@@ -13,7 +13,7 @@ function isResult(data: unknown, count: number): data is CheckChangeQuotesRespon
   return isObject(data) && 'stale' in data && Array.isArray(data.stale) && data.stale.every((index) => Number.isInteger(index) && index >= 0 && index < count);
 }
 
-export function watchQuoteFreshness(session: () => string | undefined, chips: () => ReadonlyArray<ReplyChip>) {
+export function watchQuoteFreshness(conversation: () => string | undefined, chips: () => ReadonlyArray<ReplyChip>) {
   const quotes = $derived(chips().flatMap((chip) => (chip.diff ? [chip.diff] : [])));
   const target = $derived.by(() => {
     if (!quotes.length) {
@@ -22,11 +22,11 @@ export function watchQuoteFreshness(session: () => string | undefined, chips: ()
     if (quotes.length > MAX_DIFF_QUOTES) {
       return 'tooMany';
     }
-    const sessionId = session();
-    if (!sessionId || quotes.some((quote) => quote.sessionId !== sessionId)) {
-      return 'wrongSession';
+    const conversationId = conversation();
+    if (!conversationId || quotes.some((quote) => quote.conversationId !== conversationId)) {
+      return 'wrongConversation';
     }
-    return { sessionId, quotes: quotes.map(reference) };
+    return { conversationId, quotes: quotes.map(reference) };
   });
   // Only a change to the quoted snapshots, not typing in a comment, needs another read.
   const key = $derived(typeof target === 'string' ? undefined : JSON.stringify(target));
@@ -67,7 +67,7 @@ export function watchQuoteFreshness(session: () => string | undefined, chips: ()
       return;
     }
     const unsubscribe = connection.onEvent((event) => {
-      if (event.type === 'change_history_changed' && event.sessionId === current.sessionId && current.quotes.some((quote) => quote.historyId === event.historyId)) {
+      if (event.type === 'change_history_changed' && event.conversationId === current.conversationId && current.quotes.some((quote) => quote.historyId === event.historyId)) {
         void check();
       }
     });

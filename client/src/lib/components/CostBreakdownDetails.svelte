@@ -2,7 +2,7 @@
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import type { PimoteTokenTotals, PimoteUsageBreakdown } from '@pimote/shared';
   import { formatCostUsd, summarizeCostDisclosure } from '#lib/cost-disclosure.js';
-  import { formatTokenCount } from '#lib/session-summary.js';
+  import { formatTokenCount } from '#lib/conversation-summary.js';
   import { formatCacheHitRate } from '#lib/usage-summary.js';
 
   interface Props {

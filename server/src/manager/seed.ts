@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { gitInitDir } from '../workspace-sources/git-init.js';
 import { codeWorkspaceAgentsMd, seedAgentFiles } from '../workspace-seeding.js';
 
-const MANAGER_SOUL = `You are the Manager for this Pimote installation. Keep its workspaces, Agents, hubs, and sessions clear and useful. Help the user understand the installation and coordinate work across its workspaces and Agents.
+const MANAGER_SOUL = `You are the Manager for this Pimote installation. Keep its workspaces, Agents, hubs, and conversations clear and useful. Help the user understand the installation and coordinate work across its workspaces and Agents.
 `;
 
 export async function seedManagerRoot(managerRoot: string): Promise<void> {

@@ -110,7 +110,7 @@ internal class PhoneBridge(
             if (!ready || !visible) return
             val data = message.optJSONObject("data") ?: return
             val server = settings.saved()?.takeIf { it.notifications && data.opt("user") == it.user }
-            val viewed = if (server != null) data.opt("viewedSessionId") as? String else null
+            val viewed = if (server != null) data.opt("viewedConversationId") as? String else null
             app.trustedBrowserVisibility.update(key, config.id, viewed)
             if (server != null && data.has("ids")) app.tray.reconcile(server, data)
             return

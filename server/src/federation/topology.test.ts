@@ -247,7 +247,7 @@ describe('path-vector discovery', () => {
 });
 
 describe('sharing and forwarding', () => {
-  it('relays blind replies independently of the Manager and session routes, only with onward permission', () => {
+  it('relays blind replies independently of the Manager and conversation routes, only with onward permission', () => {
     const home = node(a, { id: b, import: true, allowReshare: true });
     const relay = node(b, { id: a, share: 'everything', shareManager: true }, { id: c, import: true, share: 'everything' });
     const laptop = node(c, { id: b, share: 'local', shareManager: true, allowReshare: true });

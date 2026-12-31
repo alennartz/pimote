@@ -2,7 +2,15 @@ import { randomUUID } from 'node:crypto';
 import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
 import type { SubagentBoardEvent, SubagentTopologyEvent } from '@pimote/sdk/subagents';
-import type { MessageEndEvent, PimoteCodemodeCall, PimoteSessionEvent, PimoteUsage, SessionChatEvent, SessionChatSnapshot, ConversationMeta } from '../../shared/dist/index.js';
+import type {
+  MessageEndEvent,
+  PimoteCodemodeCall,
+  PimoteConversationEvent,
+  PimoteUsage,
+  ConversationChatEvent,
+  ConversationChatSnapshot,
+  ConversationMeta,
+} from '../../shared/dist/index.js';
 import { limitToolExecutionResultImages, mapAgentMessage, mapAgentMessageUsage, mapCustomEntry, toolOutputText } from './message-mapper.js';
 import type { CustomEntryVisibility } from './message-mapper.js';
 
@@ -17,12 +25,12 @@ export interface TreeNavigationEndEvent {
 
 export type IncomingSdkEvent = AgentSessionEvent | TreeNavigationStartEvent | TreeNavigationEndEvent;
 
-type ReplayStreamEvent = Extract<PimoteSessionEvent, { cursor: number }>;
-type Unstamped<T> = T extends unknown ? Omit<T, 'sessionId' | 'cursor' | 'timestamp'> : never;
+type ReplayStreamEvent = Extract<PimoteConversationEvent, { cursor: number }>;
+type Unstamped<T> = T extends unknown ? Omit<T, 'conversationId' | 'cursor' | 'timestamp'> : never;
 
 interface BufferEntry {
   cursor: number;
-  event?: PimoteSessionEvent;
+  event?: PimoteConversationEvent;
   byteLength?: number;
 }
 
@@ -65,11 +73,11 @@ export class EventBuffer {
   private count = 0;
   private hasBufferedEvent = false;
   private _cursor: number;
-  /** Cursors below this floor cannot be replayed after a session reset. */
+  /** Cursors below this floor cannot be replayed after a conversation reset. */
   private replayFloor: number;
   private pendingPromptEcho: string | undefined;
   private metadataSentSinceTurnEnd = false;
-  private latestChat?: SessionChatEvent;
+  private latestChat?: ConversationChatEvent;
   private latestChatByteLength = 0;
   private lastEmittedUpdateUsage: PimoteUsage | undefined;
 
@@ -79,10 +87,10 @@ export class EventBuffer {
     private readonly isCustomEntryVisible?: CustomEntryVisibility,
     /** Initial cursor and replay floor. Cross-buffer uniqueness is not enforced. */
     private readonly baseCursor = 0,
-    /** Entry ids of the session's context messages, attached to each final
+    /** Entry ids of the conversation's context messages, attached to each final
      *  agent_end so clients can target messages that arrived by streaming. */
     private readonly getMessageEntryIds?: () => Array<string> | undefined,
-    private readonly getSessionMeta?: () => ConversationMeta | undefined,
+    private readonly getConversationMeta?: () => ConversationMeta | undefined,
   ) {
     this.buffer = new Array<BufferEntry | undefined>(capacity);
     this._cursor = baseCursor;
@@ -104,7 +112,7 @@ export class EventBuffer {
   }
 
   /**
-   * Invalidate replay positions held before a session reset without emitting an
+   * Invalidate replay positions held before a conversation reset without emitting an
    * artificial event. The cursor advances once so a client at the previous end
    * cannot be mistaken for caught up, and the new cursor becomes the first
    * valid replay position.
@@ -136,15 +144,15 @@ export class EventBuffer {
    */
   onEvent(
     sdkEvent: IncomingSdkEvent,
-    sessionId: string,
-    sendLive: (event: PimoteSessionEvent) => void,
+    conversationId: string,
+    sendLive: (event: PimoteConversationEvent) => void,
     getLastMessage?: (event: IncomingSdkEvent) => AgentMessage | undefined,
     /** Adds presentation data to a mapped event before it is sent and buffered. */
-    annotate?: (event: PimoteSessionEvent) => PimoteSessionEvent,
+    annotate?: (event: PimoteConversationEvent) => PimoteConversationEvent,
   ): void {
     const cursor = sdkEvent.type === 'bash_execution_update' ? this._cursor : ++this._cursor;
 
-    const mapped = this.mapEvent(sdkEvent, sessionId, cursor, getLastMessage);
+    const mapped = this.mapEvent(sdkEvent, conversationId, cursor, getLastMessage);
     if (!mapped) {
       return;
     }
@@ -153,52 +161,56 @@ export class EventBuffer {
     this.bufferIfReplayable(pimoteEvent);
   }
 
-  publish(sessionId: string, event: Unstamped<ReplayStreamEvent>, sendLive: (event: PimoteSessionEvent) => void): void {
-    const stamped: PimoteSessionEvent = { ...event, sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
+  publish(conversationId: string, event: Unstamped<ReplayStreamEvent>, sendLive: (event: PimoteConversationEvent) => void): void {
+    const stamped: PimoteConversationEvent = { ...event, conversationId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
     this.bufferIfReplayable(stamped);
     sendLive(stamped);
   }
 
   /** A missed codemode update needs the surface's latest rows, not a replay of its large details. */
-  publishCodemodeCall(sessionId: string, parentToolCallId: string, call: PimoteCodemodeCall, sendLive: (event: PimoteSessionEvent) => void): void {
+  publishCodemodeCall(conversationId: string, parentToolCallId: string, call: PimoteCodemodeCall, sendLive: (event: PimoteConversationEvent) => void): void {
     this.invalidateReplay();
-    sendLive({ type: 'codemode_call_update', sessionId, cursor: this._cursor, timestamp: new Date().toISOString(), parentToolCallId, call });
+    sendLive({ type: 'codemode_call_update', conversationId, cursor: this._cursor, timestamp: new Date().toISOString(), parentToolCallId, call });
   }
 
-  publishSessionChat(sessionId: string, chat: SessionChatSnapshot, sendLive: (event: SessionChatEvent) => void): void {
-    const event: SessionChatEvent = { type: 'session_chat', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), chat };
+  publishConversationChat(conversationId: string, chat: ConversationChatSnapshot, sendLive: (event: ConversationChatEvent) => void): void {
+    const event: ConversationChatEvent = { type: 'conversation_chat', conversationId, cursor: ++this._cursor, timestamp: new Date().toISOString(), chat };
     this.latestChat = event;
     this.latestChatByteLength = 0;
     this.pushBufferEntry({ cursor: event.cursor });
     sendLive(event);
   }
 
-  publishChatMessage(sessionId: string, message: MessageEndEvent['message'], clientMessageId: string | undefined, sendLive: (event: MessageEndEvent) => void): void {
-    const event: MessageEndEvent = { type: 'message_end', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), message, clientMessageId };
+  publishChatMessage(conversationId: string, message: MessageEndEvent['message'], clientMessageId: string | undefined, sendLive: (event: MessageEndEvent) => void): void {
+    const event: MessageEndEvent = { type: 'message_end', conversationId, cursor: ++this._cursor, timestamp: new Date().toISOString(), message, clientMessageId };
     this.pushToBuffer(event);
     sendLive(event);
   }
 
-  publishSessionMeta(sessionId: string, sendLive: (event: PimoteSessionEvent) => void): void {
-    const meta = this.getSessionMeta?.();
+  publishConversationMeta(conversationId: string, sendLive: (event: PimoteConversationEvent) => void): void {
+    const meta = this.getConversationMeta?.();
     if (!meta) {
       return;
     }
-    const event: PimoteSessionEvent = { type: 'session_meta_updated', sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString(), meta };
+    const event: PimoteConversationEvent = { type: 'conversation_meta_updated', conversationId, cursor: ++this._cursor, timestamp: new Date().toISOString(), meta };
     this.pushToBuffer(event);
     sendLive(event);
   }
 
   /** Child topology and individual posts share the root's bounded replay stream. */
-  appendSubagentEvent(event: SubagentTopologyEvent | Extract<SubagentBoardEvent, { kind: 'post' }>, sessionId: string, sendLive: (event: PimoteSessionEvent) => void): void {
-    const base = { sessionId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
-    const mapped: PimoteSessionEvent = event.kind === 'post' ? { ...base, type: 'subagent_board_post', post: event.post } : { ...event, ...base, type: 'subagent_event' };
+  appendSubagentEvent(
+    event: SubagentTopologyEvent | Extract<SubagentBoardEvent, { kind: 'post' }>,
+    conversationId: string,
+    sendLive: (event: PimoteConversationEvent) => void,
+  ): void {
+    const base = { conversationId, cursor: ++this._cursor, timestamp: new Date().toISOString() };
+    const mapped: PimoteConversationEvent = event.kind === 'post' ? { ...base, type: 'subagent_board_post', post: event.post } : { ...event, ...base, type: 'subagent_event' };
     this.pushToBuffer(mapped);
     sendLive(mapped);
   }
 
   /** Replay a client cursor only when it names this buffer. */
-  replayFor(fromCursor: number, replayId: string | undefined, project?: (event: PimoteSessionEvent) => PimoteSessionEvent): Array<PimoteSessionEvent> | null {
+  replayFor(fromCursor: number, replayId: string | undefined, project?: (event: PimoteConversationEvent) => PimoteConversationEvent): Array<PimoteConversationEvent> | null {
     if (replayId !== this.replayId || !Number.isSafeInteger(fromCursor)) {
       return null;
     }
@@ -210,7 +222,7 @@ export class EventBuffer {
    * Returns null if fromCursor is too old (full resync needed).
    * Returns empty array if client is caught up.
    */
-  replay(fromCursor: number, project?: (event: PimoteSessionEvent) => PimoteSessionEvent): Array<PimoteSessionEvent> | null {
+  replay(fromCursor: number, project?: (event: PimoteConversationEvent) => PimoteConversationEvent): Array<PimoteConversationEvent> | null {
     if (fromCursor < this.baseCursor || fromCursor < this.replayFloor || fromCursor > this._cursor) {
       return null;
     }
@@ -231,7 +243,7 @@ export class EventBuffer {
       return null;
     }
 
-    const events: Array<PimoteSessionEvent> = [];
+    const events: Array<PimoteConversationEvent> = [];
     let bytes = 0;
     let idx = this.head;
     for (let i = 0; i < this.count; i++) {
@@ -276,11 +288,11 @@ export class EventBuffer {
 
   private mapEvent(
     sdkEvent: IncomingSdkEvent,
-    sessionId: string,
+    conversationId: string,
     cursor: number,
     getLastMessage?: (event: IncomingSdkEvent) => AgentMessage | undefined,
-  ): PimoteSessionEvent | null {
-    const base = { sessionId, cursor, timestamp: new Date().toISOString() };
+  ): PimoteConversationEvent | null {
+    const base = { conversationId, cursor, timestamp: new Date().toISOString() };
 
     switch (sdkEvent.type) {
       case 'agent_start':
@@ -292,7 +304,7 @@ export class EventBuffer {
         if (sdkEvent.willRetry) {
           return { ...base, type: 'agent_end', willRetry: true };
         }
-        const result = { ...base, type: 'agent_end' } as Extract<PimoteSessionEvent, { type: 'agent_end' }>;
+        const result = { ...base, type: 'agent_end' } as Extract<PimoteConversationEvent, { type: 'agent_end' }>;
         if (this.getMessageEntryIds) {
           result.messageEntryIds = this.getMessageEntryIds();
         }
@@ -303,9 +315,9 @@ export class EventBuffer {
         return { ...base, type: 'turn_start' };
 
       case 'turn_end': {
-        const meta = this.getSessionMeta?.();
+        const meta = this.getConversationMeta?.();
         this.metadataSentSinceTurnEnd = meta !== undefined;
-        const result = { ...base, type: 'turn_end' } as Extract<PimoteSessionEvent, { type: 'turn_end' }>;
+        const result = { ...base, type: 'turn_end' } as Extract<PimoteConversationEvent, { type: 'turn_end' }>;
         if (meta) {
           result.meta = meta;
         }
@@ -320,7 +332,7 @@ export class EventBuffer {
           ...base,
           type: 'message_start',
           role: sdkEvent.message.role,
-        } as Extract<PimoteSessionEvent, { type: 'message_start' }>;
+        } as Extract<PimoteConversationEvent, { type: 'message_start' }>;
         if (usage) {
           result.usage = usage;
         }
@@ -357,7 +369,7 @@ export class EventBuffer {
         const delta = 'delta' in ame ? ame.delta : '';
         const usage = mapAgentMessageUsage(sdkEvent.message) ?? ('partial' in ame ? mapAgentMessageUsage(ame.partial) : undefined);
 
-        const result: PimoteSessionEvent & { type: 'message_update' } = {
+        const result: PimoteConversationEvent & { type: 'message_update' } = {
           ...base,
           type: 'message_update',
           contentIndex,
@@ -409,7 +421,7 @@ export class EventBuffer {
           ...base,
           type: 'message_end',
           message: message ? mapAgentMessage(message) : { role: 'assistant', content: [] },
-        } as Extract<PimoteSessionEvent, { type: 'message_end' }>;
+        } as Extract<PimoteConversationEvent, { type: 'message_end' }>;
         if (clientMessageId !== undefined) {
           result.clientMessageId = clientMessageId;
         }
@@ -442,7 +454,7 @@ export class EventBuffer {
           toolCallId: sdkEvent.toolCallId,
           result: limitToolExecutionResultImages(sdkEvent.result),
           isError: sdkEvent.isError || undefined,
-        } as Extract<PimoteSessionEvent, { type: 'tool_execution_end' }>;
+        } as Extract<PimoteConversationEvent, { type: 'tool_execution_end' }>;
         if (sdkEvent.durationMs !== undefined) {
           result.durationMs = sdkEvent.durationMs;
         }
@@ -457,14 +469,14 @@ export class EventBuffer {
         };
 
       case 'compaction_end': {
-        const meta = this.getSessionMeta?.();
+        const meta = this.getConversationMeta?.();
         const result = {
           ...base,
           type: 'auto_compaction_end',
           result: sdkEvent.result,
           aborted: sdkEvent.aborted,
           willRetry: sdkEvent.willRetry,
-        } as Extract<PimoteSessionEvent, { type: 'auto_compaction_end' }>;
+        } as Extract<PimoteConversationEvent, { type: 'auto_compaction_end' }>;
         if (sdkEvent.errorMessage) {
           result.errorMessage = sdkEvent.errorMessage;
         }
@@ -490,7 +502,7 @@ export class EventBuffer {
           type: 'auto_retry_end',
           success: sdkEvent.success,
           attempt: sdkEvent.attempt,
-        } as Extract<PimoteSessionEvent, { type: 'auto_retry_end' }>;
+        } as Extract<PimoteConversationEvent, { type: 'auto_retry_end' }>;
         if (sdkEvent.finalError) {
           result.finalError = sdkEvent.finalError;
         }
@@ -515,9 +527,9 @@ export class EventBuffer {
       case 'agent_settled': {
         this.pendingPromptEcho = undefined;
         this.lastEmittedUpdateUsage = undefined;
-        const meta = sdkEvent.aborted || !this.metadataSentSinceTurnEnd ? this.getSessionMeta?.() : undefined;
+        const meta = sdkEvent.aborted || !this.metadataSentSinceTurnEnd ? this.getConversationMeta?.() : undefined;
         this.metadataSentSinceTurnEnd = false;
-        const result = { ...base, type: 'agent_settled' } as Extract<PimoteSessionEvent, { type: 'agent_settled' }>;
+        const result = { ...base, type: 'agent_settled' } as Extract<PimoteConversationEvent, { type: 'agent_settled' }>;
         if (sdkEvent.aborted) {
           result.aborted = true;
         }
@@ -546,8 +558,8 @@ export class EventBuffer {
         return null;
 
       case 'bash_execution_update': {
-        const result: Extract<PimoteSessionEvent, { type: 'bash_execution_update' }> = {
-          sessionId,
+        const result: Extract<PimoteConversationEvent, { type: 'bash_execution_update' }> = {
+          conversationId,
           timestamp: base.timestamp,
           type: 'bash_execution_update',
           delta: sdkEvent.delta,
@@ -566,7 +578,7 @@ export class EventBuffer {
     }
   }
 
-  private bufferIfReplayable(event: PimoteSessionEvent): void {
+  private bufferIfReplayable(event: PimoteConversationEvent): void {
     switch (event.type) {
       case 'message_update':
       case 'tool_execution_update':
@@ -580,7 +592,7 @@ export class EventBuffer {
     }
   }
 
-  private pushToBuffer(event: PimoteSessionEvent): void {
+  private pushToBuffer(event: PimoteConversationEvent): void {
     if (!('cursor' in event)) {
       return;
     }

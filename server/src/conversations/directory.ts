@@ -1,10 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import { homedir } from 'node:os';
 import { basename, matchesGlob } from 'node:path';
-import { isTeamSessionId } from '../../../shared/dist/index.js';
+import { isTeamConversationId } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
 import { readAgentConfig, workspacePatterns, writeAgentWorkspaces } from '../agents/config.js';
-import { agentSessionId, isAgentSessionId } from '../agents/id.js';
+import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
 import { ConversationRecords } from './records.js';
@@ -73,7 +73,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
       const name = row.path === this.options.managerRoot ? 'Manager' : local?.name?.trim() || row.agent?.name?.trim() || row.name || basename(row.path);
       return {
         kind: 'agent',
-        id: agentSessionId(row.path),
+        id: agentConversationId(row.path),
         name,
         handle: handle(name),
         workspacePath: row.path,
@@ -91,7 +91,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
     const teams = this.teams().filter((team) => team.members.some((member) => member.kind === (actingAgentId ? 'agent' : 'human') && member.id === (actingAgentId ?? user)));
     const members: Array<ConversationMember> = [];
     const affinity = new Set<string>();
-    if (conversationId && isTeamSessionId(conversationId)) {
+    if (conversationId && isTeamConversationId(conversationId)) {
       const team = teams.find((candidate) => candidate.id === conversationId);
       if (!team) {
         throw new Error('Team not found.');
@@ -100,7 +100,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
     } else {
       if (conversationId) {
         const ids = new Set(this.members(conversationId));
-        if (isAgentSessionId(conversationId)) {
+        if (isAgentConversationId(conversationId)) {
           ids.add(conversationId);
         } else {
           members.push({ kind: 'coding', name: 'Coding agent', handle: 'coding', id: conversationId });
@@ -129,7 +129,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
   }
 
   async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
-    const agent = (await this.folders()).find((row) => agentSessionId(row.path) === agentId);
+    const agent = (await this.folders()).find((row) => agentConversationId(row.path) === agentId);
     if (!agent) {
       throw new Error('Agent not found.');
     }

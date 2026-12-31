@@ -22,7 +22,7 @@ export type Action =
   | { kind: 'inject_silent_user_message'; customType: string; text: string }
   | { kind: 'open_ws'; url: string }
   | { kind: 'close_ws' }
-  | { kind: 'emit_deactivate_request'; sessionId: string; reason?: 'user_hangup' }
+  | { kind: 'emit_deactivate_request'; conversationId: string; reason?: 'user_hangup' }
 
   // Outbound to speechmux
   // Application frames wait for ws:opened; abort acknowledgements never queue.

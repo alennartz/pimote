@@ -7,7 +7,7 @@
 //      messages, speechmux WS frames) into typed `Event` values.
 //   2. Calls `reduce(state, event)` and writes back the new state.
 //   3. Interprets the emitted `Action` values into actual side effects:
-//      session-owned voice submission/abort, WS open/close/send, EventBus emit.
+//      conversation-owned voice submission/abort, WS open/close/send, EventBus emit.
 //
 // **Why the redesign.** The previous monolithic implementation conflated
 // lifecycle, streaming, and walkback into a single record of orthogonal
@@ -27,7 +27,7 @@ import { callPrompt } from './call-prompt.js';
 import { applyVoicePromptSection } from './prompt-section.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './speechmux-client.js';
-import type { VoiceSessionControl } from './utterance-queue.js';
+import type { VoiceConversationControl } from './utterance-queue.js';
 import { VoiceUtteranceQueue } from './utterance-queue.js';
 import { isVoiceActivateMessage, isVoiceDeactivateMessage, VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 import type { VoiceDeactivateMessage } from './state-machine.js';
@@ -41,7 +41,7 @@ import type { Action as FsmAction } from './fsm/actions.js';
 import { reduce } from './fsm/reducer.js';
 
 /** Verbose per-delta / per-frame voice tracing is opt-in to avoid hot-path
- *  JSON.stringify + console.log overhead during streaming and dormant sessions. */
+ *  JSON.stringify + console.log overhead during streaming and dormant conversations. */
 function isVoiceTraceEnabled(): boolean {
   return process.env.PIMOTE_VOICE_TRACE === '1';
 }
@@ -67,7 +67,7 @@ function traceEvent(event: FsmEvent): string | null {
     case 'sdk:context':
       return `sdk:context(messages=${event.messages.length})`;
     case 'eb:activate':
-      return `eb:activate(${event.msg.sessionId})`;
+      return `eb:activate(${event.msg.conversationId})`;
     default:
       return null;
   }
@@ -113,14 +113,14 @@ export interface ResolvedInterpreterModel {
 
 export interface CreateVoiceExtensionOptions {
   /** Private interpreter calls only. Start returns the initial work queue for the greeting.
-   * Stop releases the subscription and session, even if activation failed before start. */
+   * Stop releases the subscription and conversation, even if activation failed before start. */
   interpreter?: { start: () => string | Promise<string>; stop: () => void };
-  /** Interpreter model ref. Empty leaves the session model to pi. */
+  /** Interpreter model ref. Empty leaves the conversation model to pi. */
   defaultInterpreterModel: string;
   /** Resolve a full model ref — provider, id, `:level` suffix — via pi's reference parser. */
   resolveModelRef: (ref: string) => Promise<ResolvedInterpreterModel | undefined>;
-  /** Session-owned operations, bound before extensions receive session_start. */
-  getSession: () => VoiceSessionControl;
+  /** Conversation-owned operations, bound before extensions receive session_start. */
+  getConversation: () => VoiceConversationControl;
   /** Optional client factory override — tests inject a fake. */
   speechmuxClientFactory?: SpeechmuxClientFactory;
 }
@@ -129,12 +129,12 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
   const clientFactory = opts.speechmuxClientFactory ?? createDefaultSpeechmuxClientFactory();
 
   return (pi: ExtensionAPI) => {
-    // Per-extension-instance state (per pimote session)
+    // Per-extension-instance state (per pimote conversation)
     let state: RuntimeState = initialState();
     let queueSnapshot: Promise<string | undefined> | undefined;
     const failInterpreterCall = () => {
       if (opts.interpreter && state.lifecycle.kind !== 'dormant') {
-        pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId });
+        pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', conversationId: state.lifecycle.conversationId });
       }
     };
     async function startQueue(generation: number) {
@@ -149,7 +149,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       }
     }
     const utterances = new VoiceUtteranceQueue(
-      opts.getSession,
+      opts.getConversation,
       (error) => {
         console.warn('[voice] user message submission failed', error);
         failInterpreterCall();
@@ -425,11 +425,11 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
         }
 
         case 'emit_deactivate_request': {
-          // Speechmux failures carry the sessionId here because the reducer
+          // Speechmux failures carry the conversationId here because the reducer
           // has already gone dormant by the time we emit the request.
           const msg: VoiceDeactivateMessage = {
             type: 'pimote:voice:deactivate',
-            sessionId: action.sessionId,
+            conversationId: action.conversationId,
           };
           if (action.reason) {
             msg.reason = action.reason;
@@ -500,7 +500,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
 
     // SDK hooks
 
-    // Runtime replacement first aborts the outgoing session, then emits
+    // Runtime replacement first aborts the outgoing conversation, then emits
     // shutdown. Cancel before that abort can release a pending utterance.
     pi.on('session_before_switch', () => utterances.cancelPending());
     pi.on('session_before_fork', (event) => {
@@ -513,7 +513,7 @@ export function createVoiceExtension(opts: CreateVoiceExtensionOptions): Extensi
       setSpeakToolActive(false);
       utterances.cancelPending();
       if (state.lifecycle.kind !== 'dormant') {
-        await dispatch({ type: 'eb:deactivate', msg: { type: 'pimote:voice:deactivate', sessionId: state.lifecycle.sessionId } });
+        await dispatch({ type: 'eb:deactivate', msg: { type: 'pimote:voice:deactivate', conversationId: state.lifecycle.conversationId } });
       }
     });
 

@@ -68,7 +68,7 @@ const MAX_RESULTS = 50;
 /**
  * `fd`-backed `@`-file-path autocomplete. Mirrors pi's interactive TUI `@`
  * behavior (`CombinedAutocompleteProvider` / `walkDirectoryWithFd`): parse the
- * incoming `@`-token, shell out to `fd` to walk the session's working tree, and
+ * incoming `@`-token, shell out to `fd` to walk the conversation's working tree, and
  * map the results into the generic `AutocompleteResponseItem` shape the client
  * already renders.
  *
@@ -113,7 +113,7 @@ export type FdRunner = (invocation: FdInvocation) => Promise<FdRunResult>;
 export interface CompleteFileRefsInput {
   /** The `@`-token as typed, e.g. `@`, `@src/`, `@"my dir/`. */
   prefix: string;
-  /** Session working directory; bare/relative/`./`/`../` prefixes resolve against this. */
+  /** Conversation working directory; bare/relative/`./`/`../` prefixes resolve against this. */
   cwd: string;
   /** Optional `fd` executable path; defaults to probing PATH and common install
    * dirs for `fd`/`fdfind` via {@link resolveFdPath}. */

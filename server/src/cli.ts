@@ -217,7 +217,7 @@ function printSetupIntro(configPath: string, stateDir: string, isUpdate: boolean
   console.log(isUpdate ? '[pimote] Updating Pimote setup.' : '[pimote] Welcome to Pimote.');
   console.log('');
   console.log('Pimote runs a local web app for pi. It discovers your workspaces under the roots you choose,');
-  console.log('starts a local server, and opens your pi sessions in the browser.');
+  console.log('starts a local server, and opens your pi conversations in the browser.');
   console.log('');
   console.log('Before you start chatting, make sure pi has at least one working provider/model');
   console.log('configured, either through API keys or your existing pi login setup.');

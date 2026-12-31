@@ -2,8 +2,8 @@ import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { PimoteAgentMessage, TranscriptAttachment, TranscriptEntry, TranscriptQuery, TranscriptWindow } from '../../shared/dist/index.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapCustomEntry } from './message-mapper.js';
-import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './session-chat-posts.js';
-import type { SessionSurfaceSync } from './session-surface.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './conversation-chat-posts.js';
+import type { ConversationSurfaceSync } from './conversation-surface.js';
 import { lightMessage } from './transcript-light.js';
 import { transcriptWindow } from './transcript-window.js';
 
@@ -325,7 +325,7 @@ export function externalTranscriptHistory(messages: ReadonlyArray<PimoteAgentMes
   return transcriptReader(path, ({ entry, ref }) => (entry.entryId ? entry : { ...entry, entryId: ref.id }));
 }
 
-export function externalTranscriptSync(sync: SessionSurfaceSync, attachment: TranscriptAttachment): SessionSurfaceSync {
+export function externalTranscriptSync(sync: ConversationSurfaceSync, attachment: TranscriptAttachment): ConversationSurfaceSync {
   const { snapshot, ...rest } = sync;
   if (!snapshot) {
     return sync;
@@ -334,5 +334,5 @@ export function externalTranscriptSync(sync: SessionSurfaceSync, attachment: Tra
   const last = messages.at(-1);
   const leafId = last ? externalEntryId(last, messages.length - 1) : null;
   const window = attachment.initial && externalTranscriptHistory(messages).window(attachment.initial);
-  return { ...rest, transcript: { ...baseline, type: 'transcript_sync', sessionId: snapshot.state.sessionId, leafId, window } };
+  return { ...rest, transcript: { ...baseline, type: 'transcript_sync', conversationId: snapshot.state.conversationId, leafId, window } };
 }

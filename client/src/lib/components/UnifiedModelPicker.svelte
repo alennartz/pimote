@@ -18,7 +18,7 @@
   import { Input } from '#lib/components/ui/input/index.js';
   import { fuzzyFilter } from '#lib/fuzzy.js';
   import HarnessIcon from './HarnessIcon.svelte';
-  import { HARNESS_DEFAULT_MODEL_ID, type HarnessModelInfo, type SessionHarnessDescriptor } from '@pimote/shared';
+  import { HARNESS_DEFAULT_MODEL_ID, type HarnessModelInfo, type ConversationHarnessDescriptor } from '@pimote/shared';
 
   export interface UnifiedModelSelection {
     harnessId: string;
@@ -67,7 +67,7 @@
     onOpen,
     onSelect,
   }: {
-    harnesses: ReadonlyArray<SessionHarnessDescriptor>;
+    harnesses: ReadonlyArray<ConversationHarnessDescriptor>;
     liveModels?: ReadonlyArray<HarnessModelInfo>;
     activeHarnessId?: string;
     selectedHarnessId?: string;
@@ -90,7 +90,7 @@
   let searchInput: HTMLInputElement | null = $state(null);
   let contentElement: HTMLDivElement | null = $state(null);
 
-  function formatGroupHeading(harness: SessionHarnessDescriptor, provider: string): string {
+  function formatGroupHeading(harness: ConversationHarnessDescriptor, provider: string): string {
     const trimmed = provider.trim();
     if (!trimmed || trimmed.toLowerCase() === harness.label.toLowerCase() || trimmed.toLowerCase() === harness.id.toLowerCase()) {
       return harness.label;

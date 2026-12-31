@@ -5,10 +5,10 @@ import { parseSessionEntries, SessionManager, truncateTail } from '@earendil-wor
 import type { AgentSession, FileEntry, SessionEntry } from '@earendil-works/pi-coding-agent';
 import { attachmentPreview } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, ConversationInfo, TaskResult } from '../../shared/dist/index.js';
-import type { ManagedSlot } from './session-manager.js';
-import { projectChatEntries } from './session-chat-posts.js';
-import type { SessionRecords } from './session-records.js';
-import { checkedBranch } from './session-change-history/transcript.js';
+import type { ManagedSlot } from './conversation-manager.js';
+import { projectChatEntries } from './conversation-chat-posts.js';
+import type { ConversationRecords } from './conversation-records.js';
+import { checkedBranch } from './conversation-change-history/transcript.js';
 
 export interface ConversationMessage {
   role: 'user' | 'assistant';
@@ -108,8 +108,8 @@ export function recentConversationMessages(newestFirst: Iterable<ConversationMes
   return { messages, truncated: false };
 }
 
-const MAX_SESSION_BYTES = 64 * 1024 * 1024;
-const MAX_SESSION_LINES = 100_000;
+const MAX_CONVERSATION_BYTES = 64 * 1024 * 1024;
+const MAX_CONVERSATION_LINES = 100_000;
 const MAX_TRANSCRIPT_TEXT_BYTES = 8 * 1024 * 1024;
 
 async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
@@ -119,15 +119,15 @@ async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
     if (!info.isFile() || !info.size) {
       throw new Error('Invalid session file');
     }
-    if (info.size > MAX_SESSION_BYTES) {
-      throw new Error('Session file is too large to read as a transcript');
+    if (info.size > MAX_CONVERSATION_BYTES) {
+      throw new Error('Conversation file is too large to read as a transcript');
     }
     const entries: Array<FileEntry> = [];
     const ids = new Set<string>();
     let lines = 0;
     for await (const line of file.readLines({ end: info.size - 1, autoClose: false })) {
-      if (++lines > MAX_SESSION_LINES) {
-        throw new Error('Session file is too large to read as a transcript');
+      if (++lines > MAX_CONVERSATION_LINES) {
+        throw new Error('Conversation file is too large to read as a transcript');
       }
       if (!line.trim()) {
         continue;
@@ -150,7 +150,7 @@ export async function readTaskTranscript(path: string, cwd: string, id: string):
   const entries = await transcriptEntries(path);
   const header = entries[0];
   if (header?.type !== 'session' || header.id !== id || header.cwd !== cwd) {
-    throw new Error('Session does not belong to this task');
+    throw new Error('Conversation does not belong to this task');
   }
   const manager = SessionManager.inMemory(undefined, undefined, entries);
   const branch = checkedBranch(manager, manager.getLeafId());
@@ -183,7 +183,7 @@ export interface RecentConversationSources {
   livePiSlot(id: string): ManagedSlot | undefined;
   isLivePiAvailable(id: string): boolean;
   external?: ExternalTranscriptSource;
-  records: Pick<SessionRecords, 'resolveSessionPath'>;
+  records: Pick<ConversationRecords, 'resolveConversationPath'>;
 }
 
 export async function readRecentConversation(
@@ -209,7 +209,7 @@ export async function readRecentConversation(
     }
     return recentConversationMessages(externalMessagesNewestFirst(messages), limit);
   }
-  const file = await sources.records.resolveSessionPath(workspacePath, id);
+  const file = await sources.records.resolveConversationPath(workspacePath, id);
   signal?.throwIfAborted();
   if (!file) {
     throw new Error('No saved conversation is available.');
@@ -221,7 +221,7 @@ export async function readRecentConversation(
 }
 
 export async function readFullTaskTranscript(
-  sources: { external?: ExternalTranscriptSource; records: Pick<SessionRecords, 'resolveSessionPath'> },
+  sources: { external?: ExternalTranscriptSource; records: Pick<ConversationRecords, 'resolveConversationPath'> },
   workspacePath: string,
   id: string,
 ): Promise<NonNullable<TaskResult['transcript']>> {
@@ -231,9 +231,9 @@ export async function readFullTaskTranscript(
       return taskTranscript(messages, externalMessageText);
     }
   }
-  const file = await sources.records.resolveSessionPath(workspacePath, id);
+  const file = await sources.records.resolveConversationPath(workspacePath, id);
   if (!file) {
-    throw new Error('Session not found');
+    throw new Error('Conversation not found');
   }
   return readTaskTranscript(file, workspacePath, id);
 }

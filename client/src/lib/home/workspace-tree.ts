@@ -1,13 +1,13 @@
 import { collection } from '@zag-js/tree-view';
-import type { ConversationInfo, TaskIndexRow, TaskSession, TaskState, WorkspaceInfo } from '@pimote/shared';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { ConversationInfo, TaskIndexRow, TaskConversation, TaskState, WorkspaceInfo } from '@pimote/shared';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { userIdentity } from '#lib/stores/user-identity.svelte.js';
 import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
 
 export interface TreeTasks {
   rows: Array<TaskIndexRow>;
   tab: 'all' | TaskState;
-  sessions: (task: TaskIndexRow) => Array<TaskSession> | undefined;
+  conversations: (task: TaskIndexRow) => Array<TaskConversation> | undefined;
 }
 
 type Folder = { kind: 'folder'; count: number };
@@ -15,24 +15,24 @@ type Entry =
   | Folder
   | { kind: 'primary'; workspace: WorkspaceInfo; tasks: Array<TaskIndexRow>; contextOnly: boolean }
   | { kind: 'task'; task: TaskIndexRow; loaded: boolean }
-  | { kind: 'session'; session: ConversationInfo; path: string }
-  | { kind: 'task-session'; session: TaskSession; task: TaskIndexRow };
+  | { kind: 'conversation'; conversation: ConversationInfo; path: string }
+  | { kind: 'task-conversation'; conversation: TaskConversation; task: TaskIndexRow };
 export type HomeNode = Entry & { value: string; label: string; children: Array<HomeNode> };
 
-function group(session: ConversationInfo | TaskSession) {
-  if (session.archived) {
+function group(conversation: ConversationInfo | TaskConversation) {
+  if (conversation.archived) {
     return 3;
   }
-  if (sessionRegistry.isActiveSession(session.id) || session.openUsers?.includes(userIdentity.connectionName)) {
+  if (conversationRegistry.isActiveConversation(conversation.id) || conversation.openUsers?.includes(userIdentity.connectionName)) {
     return 0;
   }
-  return session.openUsers?.length ? 1 : 2;
+  return conversation.openUsers?.length ? 1 : 2;
 }
-function modified(session: ConversationInfo | TaskSession) {
-  return 'updatedAt' in session ? session.updatedAt : Date.parse(session.modified);
+function modified(conversation: ConversationInfo | TaskConversation) {
+  return 'updatedAt' in conversation ? conversation.updatedAt : Date.parse(conversation.modified);
 }
-function conversations<T extends ConversationInfo | TaskSession>(sessions: Array<T>, includeArchived = false) {
-  return sessions.filter((s) => !s.archived || includeArchived || workspaceStore.showArchived).sort((a, b) => group(a) - group(b) || modified(b) - modified(a));
+function sortedConversations<T extends ConversationInfo | TaskConversation>(conversations: Array<T>, includeArchived = false) {
+  return conversations.filter((s) => !s.archived || includeArchived || workspaceStore.showArchived).sort((a, b) => group(a) - group(b) || modified(b) - modified(a));
 }
 
 export function foldersOf(workspace: WorkspaceInfo) {
@@ -48,7 +48,7 @@ export function workspaceTree(matches: Array<WorkspaceInfo>, tasks: TreeTasks | 
   const expandedValue: Array<string> = [];
   const entries = new Map(matches.map((w) => [w.path, w]));
   const directHits = new Set(entries.keys());
-  // A task or one of its sessions can match without its primary matching.
+  // A task or one of its conversations can match without its primary matching.
   if (searching) {
     for (const workspace of workspaceStore.workspaces) {
       if (workspace.nature === 'code' && owners.has(workspace.path) && !(workspaceStore.hideMissing && workspace.missing)) {
@@ -87,32 +87,39 @@ export function workspaceTree(matches: Array<WorkspaceInfo>, tasks: TreeTasks | 
     if (workspace.missing) {
       continue;
     }
-    const previews = searching && !contextOnly ? workspaceStore.matchingSessions(path) : [];
+    const previews = searching && !contextOnly ? workspaceStore.matchingConversations(path) : [];
     const open = expand(path, filtered || (searching && (!!previews.length || !!owned.length)));
     for (const task of owned) {
       const value = 'task:' + task.id;
-      const expanded = expand(value, searching && !!task.matchedSessions?.length);
-      const history = expanded ? tasks?.sessions(task) : undefined;
+      const expanded = expand(value, searching && !!task.matchedConversations?.length);
+      const history = expanded ? tasks?.conversations(task) : undefined;
       children.push({
         kind: 'task',
         value,
         label: task.name,
         task,
         loaded: !!history,
-        children: conversations(history ?? [], task.state === 'archived').map((session) => ({
-          kind: 'task-session',
+        children: sortedConversations(history ?? [], task.state === 'archived').map((conversation) => ({
+          kind: 'task-conversation',
           task,
-          session,
-          value: 'session:' + session.id,
-          label: session.name || session.firstMessage || session.id,
+          conversation,
+          value: 'conversation:' + conversation.id,
+          label: conversation.name || conversation.firstMessage || conversation.id,
           children: [],
         })),
       });
     }
     if (open && !contextOnly) {
-      const sessions = searching && !expandAll && !choices.has(path) ? previews : workspaceStore.visibleSessions(path);
-      for (const session of conversations(sessions)) {
-        children.push({ kind: 'session', path, session, value: 'session:' + session.id, label: session.name || session.firstMessage || session.id, children: [] });
+      const conversations = searching && !expandAll && !choices.has(path) ? previews : workspaceStore.visibleConversations(path);
+      for (const conversation of sortedConversations(conversations)) {
+        children.push({
+          kind: 'conversation',
+          path,
+          conversation,
+          value: 'conversation:' + conversation.id,
+          label: conversation.name || conversation.firstMessage || conversation.id,
+          children: [],
+        });
       }
     }
   }

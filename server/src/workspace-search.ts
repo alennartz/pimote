@@ -57,7 +57,7 @@ export function workspacePage<T>(ordered: ReadonlyArray<T>, pathOf: (item: T) =>
 }
 
 export const pathRank = 1;
-export const sessionRank = 2;
+export const conversationRank = 2;
 
 export function nameRank(name: string, query: string): number {
   const lower = name.toLowerCase();

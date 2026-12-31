@@ -1,6 +1,6 @@
 import type { AssistantRowUsage, PimoteAgentMessage, PimoteUsage, RecentTurnCost, StreamingMessage } from './protocol.js';
 
-/** Use the same incremental costs as the transcript, without indexing a whole session on every turn. */
+/** Use the same incremental costs as the transcript, without indexing a whole conversation on every turn. */
 export function recentTurnCost<T extends { role: string }>(messages: ReadonlyArray<T>, project: (message: T) => PimoteAgentMessage): RecentTurnCost | undefined {
   const recent: Array<PimoteAgentMessage> = [];
   let rows = 0;

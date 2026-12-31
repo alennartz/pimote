@@ -19,7 +19,7 @@ import { once } from 'node:events';
 import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { createServer as createNetServer } from 'node:net';
-import { revealHomeSession } from '../lib/browser.mjs';
+import { revealHomeConversation } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -255,13 +255,13 @@ async function main() {
   const fetchLog = join(sandboxHome, 'registry-fetches.log');
   const logPath = join(sandboxHome, 'pimote.log');
   await configure({ configPath, roots: [scanRoot], port, updateCheck: true });
-  const sessionId = await seedSession({ sandboxHome, workspaceDir });
+  const conversationId = await seedSession({ sandboxHome, workspaceDir });
   const baseUrl = `http://127.0.0.1:${port}`;
   const shotsDir = process.env.UN_SHOTS ? pathResolve(process.env.UN_SHOTS) : sandboxHome;
   await mkdir(shotsDir, { recursive: true });
   log('sandbox HOME =', sandboxHome);
   log('workspace   =', workspaceDir);
-  log('session     =', sessionId);
+  log('conversation     =', conversationId);
   log('port        =', port);
 
   let child;
@@ -298,7 +298,7 @@ async function main() {
     const stackText = String(await evalBrowser('document.body.innerText'));
     const installVisible = stackText.includes('Install Pimote for quick access');
     assert(installVisible, 'synthetic beforeinstallprompt renders the existing InstallBanner');
-    if (!landingText.includes('Enable notifications to know when sessions finish.')) {
+    if (!landingText.includes('Enable notifications to know when conversations finish.')) {
       log('NotificationBanner not observed: headless Chromium lacks PushManager/service-worker support; InstallBanner was used as the sibling-slot substitute');
     }
     await browser(['screenshot', join(shotsDir, 'mobile-banner-stack.png')], { allowFailure: true });
@@ -313,13 +313,13 @@ async function main() {
     assert(!dismissedText.includes('Update available:'), 'dismissing removes the interrupting update banner');
     assert((await evalBrowser('localStorage.getItem("pimote:dismissedUpdateVersion")')) === NEWER_VERSION, 'dismissal persists the latest version key');
 
-    await browser(['click', await revealHomeSession(browser, workspaceDir, '0 msgs')]);
-    const mobileSession = 'button[aria-label="Session actions"]';
-    await browser(['wait', mobileSession]);
-    const markerPresent = await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`);
-    assert(markerPresent === true, 'the mobile Session button keeps an ambient dot after dismissal');
+    await browser(['click', await revealHomeConversation(browser, workspaceDir, '0 msgs')]);
+    const mobileConversation = 'button[aria-label="Conversation actions"]';
+    await browser(['wait', mobileConversation]);
+    const markerPresent = await evalBrowser(`Boolean(document.querySelector('${mobileConversation} span[aria-hidden="true"]'))`);
+    assert(markerPresent === true, 'the mobile Conversation button keeps an ambient dot after dismissal');
 
-    await browser(['click', mobileSession]);
+    await browser(['click', mobileConversation]);
     await browser(['wait', '--text', 'Pimote update']);
     const settingsText = String(await evalBrowser('document.body.innerText'));
     const settingsHref = await evalBrowser(
@@ -327,15 +327,15 @@ async function main() {
     );
     assert(
       settingsText.includes(`Pimote update`) && settingsText.includes(`Running ${CURRENT_VERSION}`) && settingsText.includes(`Available ${NEWER_VERSION}`),
-      'Session details retain running/available detail after dismissal',
+      'Conversation details retain running/available detail after dismissal',
     );
-    assert(settingsHref === `https://github.com/alennartz/pimote/releases/tag/pimote-v${NEWER_VERSION}`, 'Session details keep the supplied release link');
+    assert(settingsHref === `https://github.com/alennartz/pimote/releases/tag/pimote-v${NEWER_VERSION}`, 'Conversation details keep the supplied release link');
     await browser(['press', 'Escape']);
 
     section('Desktop StatusBar twin and visual layout');
     await browser(['set', 'viewport', '1280', '900']);
     await browser(['wait', '500']);
-    assert(await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`), 'desktop Session actions keeps the ambient update marker');
+    assert(await evalBrowser(`Boolean(document.querySelector('${mobileConversation} span[aria-hidden="true"]'))`), 'desktop Conversation actions keeps the ambient update marker');
     await browser(['screenshot', join(shotsDir, 'desktop-ambient-marker.png')], { allowFailure: true });
 
     section('Reload and reconnect preserve dismissal');
@@ -380,8 +380,8 @@ async function main() {
     assert(!disabledText.includes('Update available:'), 'updateCheck:false emits no banner');
     assert((await evalBrowser('document.querySelectorAll(\'[title^="Pimote update:"]\').length')) === 0, 'updateCheck:false emits no desktop ambient marker');
     await browser(['set', 'viewport', '360', '760']);
-    await browser(['wait', mobileSession]);
-    assert(!(await evalBrowser(`Boolean(document.querySelector('${mobileSession} span[aria-hidden="true"]'))`)), 'updateCheck:false emits no mobile settings dot');
+    await browser(['wait', mobileConversation]);
+    assert(!(await evalBrowser(`Boolean(document.querySelector('${mobileConversation} span[aria-hidden="true"]'))`)), 'updateCheck:false emits no mobile settings dot');
     assert((await fetchCount(fetchLog)) === beforeDisabledFetches, 'updateCheck:false makes no npm registry request');
 
     section('Equal and older registry versions stay silent');

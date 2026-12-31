@@ -6,7 +6,7 @@ import com.pimote.android.net.WsRequestTimeout
 import com.pimote.android.net.WsState
 import com.pimote.android.protocol.GetUiThemeCommand
 import com.pimote.android.protocol.ThemeCatalogChangedEvent
-import com.pimote.android.protocol.UserSessionsChangedEvent
+import com.pimote.android.protocol.UserConversationsChangedEvent
 import java.util.UUID
 import kotlinx.coroutines.flow.conflate
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -21,7 +21,7 @@ import kotlinx.serialization.json.JsonElement
 
 fun WsClient.uiThemes() = merge(
     events.filterIsInstance<ThemeCatalogChangedEvent>().map { Unit },
-    events.filterIsInstance<UserSessionsChangedEvent>().map { it.selectedThemeId }
+    events.filterIsInstance<UserConversationsChangedEvent>().map { it.selectedThemeId }
         .onStart { emit(null) }.distinctUntilChanged().drop(1).map { Unit },
     state.filter { it == WsState.Connected }.map { Unit },
 ).conflate().mapNotNull {

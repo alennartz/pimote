@@ -3,9 +3,9 @@ import { externalSettledReply, readRecentConversation } from '../conversation-hi
 import type { SettledReply } from '../conversation-history.js';
 import type { Rotation } from '../rotation.js';
 import type { RotationFacts } from '../rotation-facts.js';
-import type { ManagedSlot, PimoteSessionManager } from '../session-manager.js';
-import { createRecapAccess } from '../session-recap.js';
-import type { SessionRecords } from '../session-records.js';
+import type { ManagedSlot, PimoteConversationManager } from '../conversation-manager.js';
+import { createRecapAccess } from '../conversation-recap.js';
+import type { ConversationRecords } from '../conversation-records.js';
 import type { UserProfiles } from '../user-profiles.js';
 
 export interface PendingQuestion {
@@ -25,7 +25,7 @@ export interface ExternalConversations {
 }
 
 function questions(slot: ManagedSlot, username: string) {
-  return [...slot.sessionState.pendingUiResponses].flatMap(([requestId, { event, question }]) => {
+  return [...slot.conversationState.pendingUiResponses].flatMap(([requestId, { event, question }]) => {
     if (!question || event.type !== 'extension_ui_request' || event.method !== 'select' || typeof event.title !== 'string' || !Array.isArray(event.options)) {
       return [];
     }
@@ -39,20 +39,20 @@ export class ConversationWorkAccess {
     private readonly profiles: UserProfiles,
     private readonly rotation: Rotation,
     private readonly facts: RotationFacts,
-    private readonly sessions: PimoteSessionManager,
-    private readonly records: Pick<SessionRecords, 'resolveSessionPath'>,
+    private readonly conversations: PimoteConversationManager,
+    private readonly records: Pick<ConversationRecords, 'resolveConversationPath'>,
     private readonly external?: () => ExternalConversations | undefined,
   ) {}
 
-  preview(username: string, { sessionId: id, workspacePath, phase, teamName }: RotationRow) {
-    const slot = this.sessions.getSession(id);
+  preview(username: string, { conversationId: id, workspacePath, phase, teamName }: RotationRow) {
+    const slot = this.conversations.getConversation(id);
     const external = slot ? undefined : this.external?.();
     const summary = external?.getSummary(id);
     if ((slot && slot.workspacePath !== workspacePath) || (summary && (summary.archived || summary.cwd !== workspacePath))) {
       return;
     }
     const reply =
-      !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
+      !slot?.conversationState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
         ? summary
           ? external?.settledReply
             ? external.settledReply(id)
@@ -69,8 +69,8 @@ export class ConversationWorkAccess {
   read(id: ConversationId, workspacePath: string, limit: number, signal: AbortSignal | undefined, recheck: () => void) {
     return readRecentConversation(
       {
-        livePiSlot: (sessionId) => this.sessions.getSession(sessionId),
-        isLivePiAvailable: (sessionId) => !!this.sessions.messageRecipient(sessionId),
+        livePiSlot: (conversationId) => this.conversations.getConversation(conversationId),
+        isLivePiAvailable: (conversationId) => !!this.conversations.messageRecipient(conversationId),
         external: this.external?.(),
         records: this.records,
       },
@@ -83,7 +83,7 @@ export class ConversationWorkAccess {
   }
 
   async answer(username: string, id: ConversationId, workspacePath: string, requestId: string, vote: QuestionVote) {
-    const slot = this.sessions.getSession(id);
+    const slot = this.conversations.getConversation(id);
     if (!slot) {
       const external = this.external?.();
       const summary = external?.getSummary(id);
@@ -97,10 +97,10 @@ export class ConversationWorkAccess {
       }
       return { outcome: 'answered' };
     }
-    const pending = slot.sessionState.pendingUiResponses.get(requestId);
+    const pending = slot.conversationState.pendingUiResponses.get(requestId);
     if (
       slot.workspacePath !== workspacePath ||
-      !this.sessions.messageRecipient(id) ||
+      !this.conversations.messageRecipient(id) ||
       !pending?.question ||
       pending.event.type !== 'extension_ui_request' ||
       pending.event.method !== 'select'
@@ -108,8 +108,8 @@ export class ConversationWorkAccess {
       throw new Error('This question is no longer pending.');
     }
     const anchor = slot.session.sessionManager.getLeafId();
-    const accepted = pending.question.respond({ type: 'extension_ui_response', sessionId: id, requestId, vote }, username);
-    const voting = slot.sessionState.pendingUiResponses.has(requestId);
+    const accepted = pending.question.respond({ type: 'extension_ui_response', conversationId: id, requestId, vote }, username);
+    const voting = slot.conversationState.pendingUiResponses.has(requestId);
     if (!accepted && !voting) {
       throw new Error('This question is no longer pending.');
     }

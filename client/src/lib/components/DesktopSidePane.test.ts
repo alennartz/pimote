@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { mount, tick, unmount, createRawSnippet } from 'svelte';
 import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import DesktopSidePane from './DesktopSidePane.svelte';
 import PaneToggle from './PaneToggle.svelte';
@@ -12,18 +12,18 @@ function setupPane(side: 'left' | 'right' = 'right') {
   desktopPanes.containerWidth = 1280;
   desktopPanes.leftWidth = 320;
   desktopPanes.rightWidth = 344;
-  sessionRegistry.addSession('panes', '/w', 'test');
-  sessionRegistry.switchTo('panes');
-  sessionRegistry.handleEvent({
+  conversationRegistry.addConversation('panes', '/w', 'test');
+  conversationRegistry.switchTo('panes');
+  conversationRegistry.handleEvent({
     type: 'subagent_snapshot',
-    sessionId: 'panes',
+    conversationId: 'panes',
     ready: true,
     sequence: 1,
     nodes: [
       {
         path: ['worker'],
         incarnation: '1',
-        sessionId: 'child',
+        conversationId: 'child',
         state: 'idle',
         usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
         channels: [],
@@ -100,28 +100,28 @@ afterEach(async () => {
   if (desktopPanes.rightOpen) {
     desktopPanes.toggleRight();
   }
-  sessionRegistry.removeSession('panes');
+  conversationRegistry.removeConversation('panes');
   desktopPanes.leftExpanded = false;
 });
 
 describe('DesktopSidePane', () => {
-  it('starts collapsed and keeps the same navigation choice across Home, sessions and Live overview', async () => {
-    sessionRegistry.addSession('panes', '/w', 'test');
-    sessionRegistry.goHome();
+  it('starts collapsed and keeps the same navigation choice across Home, conversations and Live overview', async () => {
+    conversationRegistry.addConversation('panes', '/w', 'test');
+    conversationRegistry.goHome();
     mounted.add(mount(PaneToggle, { target: document.body }));
     const toggle = document.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
 
     toggle.click();
-    sessionRegistry.switchTo('panes');
+    conversationRegistry.switchTo('panes');
     await tick();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
-    sessionRegistry.goIdle();
+    conversationRegistry.goIdle();
     await tick();
     expect(toggle.getAttribute('aria-expanded')).toBe('true');
 
     toggle.click();
-    sessionRegistry.goHome();
+    conversationRegistry.goHome();
     await tick();
     expect(toggle.getAttribute('aria-expanded')).toBe('false');
   });

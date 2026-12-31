@@ -1,6 +1,6 @@
 # Antigravity in Pimote
 
-Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). Its models appear alongside Pi in the **Model** picker. Choose an Antigravity model under **Default model** in [Settings](settings.md) to use it for new coding conversations. You can switch to or from Antigravity inside an existing conversation from the **Model** picker, compacting context into a fresh backend session while keeping earlier branches intact. Manager can find, archive, and resume external conversations. In `pimote_start_session`, choose a registered `harnessId` to start a new external conversation. Omitting it starts the configured default.
+Antigravity is an optional [external harness](../../packages/sdk/docs/external-harnesses.md). Its models appear alongside Pi in the **Model** picker. Choose an Antigravity model under **Default model** in [Settings](settings.md) to use it for new coding conversations. You can switch to or from Antigravity inside an existing conversation from the **Model** picker, compacting context into a fresh backend session while keeping earlier branches intact. Manager can find, archive, and resume external conversations. In `pimote_start_conversation`, choose a registered `harnessId` to start a new external conversation. Omitting it starts the configured default.
 
 ## Install the adapter from source
 
@@ -40,6 +40,6 @@ Archive closes the live runtime and leaves its conversation history intact. If t
 
 ## Limits
 
-The adapter launches Antigravity over ACP v1 with `--dangerously-skip-permissions`. Pimote supplies its MCP tools over a session-authorized HTTP endpoint on its existing listener. No additional MCP listener or background MCP process is required.
+The adapter launches Antigravity over ACP v1 with `--dangerously-skip-permissions`. Pimote supplies its MCP tools over an HTTP endpoint authorized for that conversation on its existing listener. No additional MCP listener or background MCP process is required.
 
 Antigravity runs with the service account's local permissions without tool approval prompts. Isolation belongs to the host environment. Interactive questions from Antigravity appear directly in the conversation dialog. This adapter does not offer Pi extension UI, voice, or child controls. Incoming conversation messages steer the active turn while a turn runs.

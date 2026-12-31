@@ -84,17 +84,17 @@
   <body>
     <div class="wrap">
       <h1>Wire Protocol Performance Review</h1>
-      <p class="dek">Remaining performance trade-offs in session open and reconnect.</p>
+      <p class="dek">Remaining performance trade-offs in conversation open and reconnect.</p>
       <p class="meta">
-        Scope: <code>shared/src/protocol.ts</code>, server wire paths (<code>ws-handler</code>, <code>session-surface</code>, <code>event-buffer</code>), client consumption
+        Scope: <code>shared/src/protocol.ts</code>, server wire paths (<code>ws-handler</code>, <code>conversation-surface</code>, <code>event-buffer</code>), client consumption
       </p>
 
       <h2>Open trade-offs</h2>
       <ul class="clean">
         <li>
-          <strong>Workspace info awaited inline in <code>open_session</code></strong> — <code>resolveWorkspaceInfo</code> can run cold Git probes before the response completes.
-          Existing-session replay or resync can already precede the response. Separating the row lookup could reduce response latency, but clients that open a session outside
-          discovered workspaces still need its workspace row.
+          <strong>Workspace info awaited inline in <code>open_conversation</code></strong> — <code>resolveWorkspaceInfo</code> can run cold Git probes before the response
+          completes. Existing-conversation replay or resync can already precede the response. Separating the row lookup could reduce response latency, but clients that open a
+          conversation outside discovered workspaces still need its workspace row.
         </li>
         <li>
           <strong>Streaming events are not buffered</strong> — reconnecting mid-stream falls back to a full resync by design (streaming deltas are live-only). A bounded tail of

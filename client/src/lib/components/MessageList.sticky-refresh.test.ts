@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
@@ -44,8 +44,8 @@ afterEach(async () => {
   }
   component = undefined;
   TestResizeObserver.instances = [];
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
@@ -72,18 +72,18 @@ it('refreshes the sticky target after a pinned stream moves the viewport', async
       setTimeout(resolve, 0);
     });
 
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
-  const session = sessionRegistry.viewed!;
-  session.messages = Array.from({ length: 100 }, (_, index) => ({
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
+  const conversation = conversationRegistry.viewed!;
+  conversation.messages = Array.from({ length: 100 }, (_, index) => ({
     role: index === 50 || index === 91 ? ('user' as const) : ('assistant' as const),
     entryId: `entry-${index}`,
     content: [{ type: 'text' as const, text: `message ${index}` }],
   }));
-  session.messageKeys = session.messages.map((_, index) => `m${index}`);
-  session.isStreaming = true;
-  session.streamingKey = 'stream';
-  session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'answer', streaming: true }] };
+  conversation.messageKeys = conversation.messages.map((_, index) => `m${index}`);
+  conversation.isStreaming = true;
+  conversation.streamingKey = 'stream';
+  conversation.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'answer', streaming: true }] };
 
   const target = document.createElement('div');
   document.body.append(target);

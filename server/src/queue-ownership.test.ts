@@ -41,7 +41,7 @@ describe('QueueOwnership', () => {
     expect(ledger.snapshot().steering).toEqual([{ clientId: undefined, text: 'from-voice' }]);
   });
 
-  it('drops intents that pi never queues once the session settles', () => {
+  it('drops intents that pi never queues once the conversation settles', () => {
     const ledger = new QueueOwnership();
     ledger.intend('steering', 'client-a', 'handled-by-extension');
     ledger.clearIntents();

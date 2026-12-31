@@ -1,7 +1,7 @@
-export const editorTextRequest = $state({ sessionId: '', text: '', seq: 0 });
+export const editorTextRequest = $state({ conversationId: '', text: '', seq: 0 });
 
-export function setEditorText(sessionId: string, text: string) {
-  editorTextRequest.sessionId = sessionId;
+export function setEditorText(conversationId: string, text: string) {
+  editorTextRequest.conversationId = conversationId;
   editorTextRequest.text = text;
   editorTextRequest.seq++;
 }

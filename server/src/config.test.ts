@@ -23,11 +23,11 @@ function configJson(fields: Record<string, unknown>): string {
   return JSON.stringify({ roots: ['/workspace'], ...fields });
 }
 
-it('accepts session completion criteria and rejects unusable overrides', () => {
-  const sessionDoneCriteria = 'Finish the acceptance run.';
-  expect(parseConfig(configJson({ sessionDoneCriteria })).sessionDoneCriteria).toBe(sessionDoneCriteria);
+it('accepts conversation completion criteria and rejects unusable overrides', () => {
+  const conversationDoneCriteria = 'Finish the acceptance run.';
+  expect(parseConfig(configJson({ conversationDoneCriteria })).conversationDoneCriteria).toBe(conversationDoneCriteria);
   for (const invalid of [null, false, 5, {}, '   ']) {
-    expect(() => parseConfig(configJson({ sessionDoneCriteria: invalid }))).toThrow(/sessionDoneCriteria/);
+    expect(() => parseConfig(configJson({ conversationDoneCriteria: invalid }))).toThrow(/conversationDoneCriteria/);
   }
 });
 

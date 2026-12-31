@@ -2,7 +2,7 @@
   import { untrack } from 'svelte';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { getExtensionEditorHost } from '#lib/stores/extension-editor-host.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -20,7 +20,7 @@
   let currentInput = $derived(current?.method === 'input' ? current : null);
 
   $effect(() => {
-    editorHost.setViewedSession(sessionRegistry.viewedSurfaceSessionId);
+    editorHost.setViewedConversation(conversationRegistry.viewedSurfaceConversationId);
   });
 
   $effect(() => {
@@ -37,7 +37,7 @@
   function sendInputResponse(data: { value?: string; confirmed?: boolean; cancelled?: boolean }) {
     const request = currentInput;
     if (!request) return;
-    void uiQueue.sendResponse(request.requestId, request.sessionId, data);
+    void uiQueue.sendResponse(request.requestId, request.conversationId, data);
   }
 
   function handleCancelInput() {
@@ -80,8 +80,8 @@
   {/if}
 </Dialog.Root>
 
-<!-- Editor workspaces render as global session surfaces on desktop. On mobile
-     the session page mounts them inside its scroll flow instead. -->
+<!-- Editor workspaces render as global conversation surfaces on desktop. On mobile
+     the conversation page mounts them inside its scroll flow instead. -->
 {#if !isMobileViewport()}
   <ExtensionEditorWorkspaces />
 {/if}

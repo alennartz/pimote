@@ -65,7 +65,7 @@ const it = test.extend('apps', async ({ onTestFinished }): Promise<AppFixture> =
       const server = new McpServer({ name: 'pimote', version: '1' }, { capabilities: { tools: {} } });
       registerAppTools(server, {
         getService: () => service,
-        sessionId: 'external-session',
+        conversationId: 'external-conversation',
         workspacePath: '/srv/project',
         signal: new AbortController().signal,
         acceptsToolCalls: () => true,
@@ -115,8 +115,8 @@ it('publishes the Pi App contracts with their prompt guidelines', async ({ apps 
   expect(register?.description).not.toContain('pimote_docs');
 });
 
-it('uses the shared catalog and returns the app with trusted session attribution', async ({ apps }) => {
-  await apps.service.register({ ...appInput, slug: 'notes', title: 'Notes', createdBySessionId: 'other-session' });
+it('uses the shared catalog and returns the app with trusted conversation attribution', async ({ apps }) => {
+  await apps.service.register({ ...appInput, slug: 'notes', title: 'Notes', createdByConversationId: 'other-conversation' });
   const client = await apps.connect({ serverId: 'home' });
   const registered = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, description: ' ', icon: '' } });
   expect(registered.isError).not.toBe(true);
@@ -126,7 +126,7 @@ it('uses the shared catalog and returns the app with trusted session attribution
       title: 'Planner',
       target: 'http://127.0.0.1:5173',
       url: 'https://planner.apps.example.com',
-      createdBySessionId: 'home~external-session',
+      createdByConversationId: 'home~external-conversation',
       workspacePath: '/srv/project',
     },
     sync: { status: 'synced' },
@@ -139,12 +139,12 @@ it('uses the shared catalog and returns the app with trusted session attribution
   const listed = await client.callTool({ name: 'pimote_app_list' });
   expect(listed.structuredContent).toMatchObject({
     apps: [
-      { slug: 'notes', createdBySessionId: 'home~other-session' },
-      { slug: 'planner', createdBySessionId: 'home~external-session' },
+      { slug: 'notes', createdByConversationId: 'home~other-conversation' },
+      { slug: 'planner', createdByConversationId: 'home~external-conversation' },
     ],
     sync: { status: 'synced' },
   });
-  expect(apps.service.get('planner')?.createdBySessionId).toBe('external-session');
+  expect(apps.service.get('planner')?.createdByConversationId).toBe('external-conversation');
 
   const removed = await client.callTool({ name: 'pimote_app_remove', arguments: { slug: 'notes' } });
   expect(removed.structuredContent).toMatchObject({ removed: true, sync: { status: 'synced' } });
@@ -159,7 +159,7 @@ it('rejects blocked targets and untrusted attribution without changing the catal
   expect(blocked.isError).toBe(true);
   expect(blocked.structuredContent).toMatchObject({ error: expect.stringContaining('Pimote server port') });
 
-  const forged = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, createdBySessionId: 'forged', workspacePath: '/forged' } });
+  const forged = await client.callTool({ name: 'pimote_app_register', arguments: { ...appInput, createdByConversationId: 'forged', workspacePath: '/forged' } });
   expect(forged.isError).toBe(true);
   expect(apps.service.list()).toEqual([]);
 });
@@ -187,30 +187,33 @@ interface ScopeState {
   acceptsToolCalls: boolean;
 }
 
-it.for(['disabled gateway', 'missing service', 'inactive session', 'aborted grant'] as const)('rejects calls from a cached catalog after %s', async (restriction, { apps }) => {
-  await apps.service.register(appInput);
-  const scope: ScopeState = { service: apps.service, acceptsToolCalls: true };
-  const controller = new AbortController();
-  const client = await apps.connect({ getService: () => scope.service, signal: controller.signal, acceptsToolCalls: () => scope.acceptsToolCalls });
+it.for(['disabled gateway', 'missing service', 'inactive conversation', 'aborted grant'] as const)(
+  'rejects calls from a cached catalog after %s',
+  async (restriction, { apps }) => {
+    await apps.service.register(appInput);
+    const scope: ScopeState = { service: apps.service, acceptsToolCalls: true };
+    const controller = new AbortController();
+    const client = await apps.connect({ getService: () => scope.service, signal: controller.signal, acceptsToolCalls: () => scope.acceptsToolCalls });
 
-  switch (restriction) {
-    case 'disabled gateway':
-      await apps.service.disable();
-      break;
-    case 'missing service':
-      scope.service = undefined;
-      break;
-    case 'inactive session':
-      scope.acceptsToolCalls = false;
-      break;
-    case 'aborted grant':
-      controller.abort();
-      break;
-  }
+    switch (restriction) {
+      case 'disabled gateway':
+        await apps.service.disable();
+        break;
+      case 'missing service':
+        scope.service = undefined;
+        break;
+      case 'inactive conversation':
+        scope.acceptsToolCalls = false;
+        break;
+      case 'aborted grant':
+        controller.abort();
+        break;
+    }
 
-  const listed = await client.callTool({ name: 'pimote_app_list' });
-  expect(listed.isError).toBe(true);
-  const removed = await client.callTool({ name: 'pimote_app_remove', arguments: { slug: 'planner' } });
-  expect(removed.isError).toBe(true);
-  expect(apps.service.get('planner')).toBeDefined();
-});
+    const listed = await client.callTool({ name: 'pimote_app_list' });
+    expect(listed.isError).toBe(true);
+    const removed = await client.callTool({ name: 'pimote_app_remove', arguments: { slug: 'planner' } });
+    expect(removed.isError).toBe(true);
+    expect(apps.service.get('planner')).toBeDefined();
+  },
+);

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserSessionsChangedEvent } from '@pimote/shared';
+import type { PimoteCommand, PimoteResponse, ThemeCatalogSnapshot, UserConversationsChangedEvent } from '@pimote/shared';
 import { resolvedTheme } from '../../../../shared/test/theme-fixtures.js';
 import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
@@ -57,8 +57,8 @@ async function render() {
   return { store, send, apply };
 }
 
-function profile(selectedThemeId: string | null): UserSessionsChangedEvent {
-  return { type: 'user_sessions_changed', sessions: [], views: [], order: [], selectedSessionId: null, orderVersion: 0, selectedThemeId, fresh: false };
+function profile(selectedThemeId: string | null): UserConversationsChangedEvent {
+  return { type: 'user_conversations_changed', conversations: [], views: [], order: [], selectedConversationId: null, orderVersion: 0, selectedThemeId, fresh: false };
 }
 
 describe('Appearance settings', () => {
@@ -76,7 +76,7 @@ describe('Appearance settings', () => {
     await tick();
     expect(button(/^Save$/i).disabled).toBe(true);
     store.handleProfile(profile('pimote/light'));
-    store.sessionAdoptionComplete = true;
+    store.conversationAdoptionComplete = true;
     button(/Alice Custom/i).click();
     await tick();
     const status = document.querySelector('[role="status"]');
@@ -94,7 +94,7 @@ describe('Appearance settings', () => {
   it('saves the chosen theme and can clear the override', async () => {
     const { store, send } = await render();
     store.handleProfile(profile('pimote/light'));
-    store.sessionAdoptionComplete = true;
+    store.conversationAdoptionComplete = true;
     button(/Alice Custom/i).click();
     await tick();
     button(/^Save$/i).click();
@@ -109,10 +109,10 @@ describe('Appearance settings', () => {
     expect(send).toHaveBeenCalledWith({ type: 'set_theme', themeId: null });
   });
 
-  it('saves a theme and session preferences together without switching profile', async () => {
+  it('saves a theme and conversation preferences together without switching profile', async () => {
     const { store, send } = await render();
     store.handleProfile(profile('pimote/light'));
-    store.sessionAdoptionComplete = true;
+    store.conversationAdoptionComplete = true;
     button(/Alice Custom/i).click();
     await tick();
     expect(document.querySelector<HTMLInputElement>('[aria-label="User name"]')!.disabled).toBe(true);

@@ -4,10 +4,10 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { fileEditorStore } from '#lib/stores/file-editor.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { openConversation, type DirectoryEntry } from './directory.js';
   import ConversationEditor from './ConversationEditor.svelte';
 
@@ -15,10 +15,10 @@
   let editing = $state(untrack(() => !id));
   let busy = $state(false);
   let error = $state('');
-  const team = $derived(conversations.teams.find((team) => team.id === id));
-  const agent = $derived(conversations.agents.find((agent) => agent.id === id));
+  const team = $derived(conversationDirectory.teams.find((team) => team.id === id));
+  const agent = $derived(conversationDirectory.agents.find((agent) => agent.id === id));
   const entry = $derived(team ?? agent);
-  const teams = $derived(conversations.teams.filter((team) => team.members.some((member) => member.kind === 'agent' && member.id === id)));
+  const teams = $derived(conversationDirectory.teams.filter((team) => team.members.some((member) => member.kind === 'agent' && member.id === id)));
   const title = $derived(!id ? 'New team' : !entry ? 'Conversation' : !editing ? entry.name : team ? 'Edit team' : 'Edit workspace affinity');
 
   async function open(entry: DirectoryEntry) {
@@ -56,13 +56,13 @@
       {/if}
     </Dialog.Header>
     {#if id && !entry}
-      <p role="alert">{conversations.error || 'This conversation is unavailable.'}</p>
+      <p role="alert">{conversationDirectory.error || 'This conversation is unavailable.'}</p>
     {:else if editing}
       <ConversationEditor {team} {agent} {onClose} />
     {:else if entry}
       {#if error}<p class="text-destructive" role="alert">{error}</p>{/if}
       <div>
-        {#if connection.publicSessionId(entry.id) !== sessionRegistry.viewedSessionId}
+        {#if connection.publicConversationId(entry.id) !== conversationRegistry.viewedConversationId}
           <Button variant="ghost" class="min-h-10 w-full justify-start" disabled={busy} onclick={() => void open(entry)}><MessageSquare />Open conversation</Button>
         {/if}
         {#if agent?.workspacePath}
@@ -80,7 +80,7 @@
             <button
               type="button"
               class="enabled:hover:bg-accent flex min-h-10 w-full items-center gap-2 rounded-lg px-2 text-left"
-              disabled={member.kind !== 'agent' || !conversations.agents.some((agent) => agent.id === member.id)}
+              disabled={member.kind !== 'agent' || !conversationDirectory.agents.some((agent) => agent.id === member.id)}
               onclick={() => (homeNavigation.dialog = { kind: 'manage', id: member.id })}
             >
               <span class="min-w-0 flex-1 truncate">{member.name}</span>

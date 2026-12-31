@@ -181,7 +181,7 @@ export function taskSetup({ primary, tasks, stack, sharing, icon, sheet, create 
     <div class="taskFields"><label>Task name<input name="name" maxlength="160" required autofocus placeholder="e.g. Saved searches"></label>
       <div><span class="startLabel">Start from</span><div class="basePicker"></div></div></div>
     <div class="taskOptions"></div>
-    <div class="taskSubmit"><button class="primary" disabled>Create &amp; start session ${icon('arrow')}</button></div></form>`,
+    <div class="taskSubmit"><button class="primary" disabled>Create &amp; start conversation ${icon('arrow')}</button></div></form>`,
   );
   const form = document.querySelector('.taskSetup');
   form
@@ -215,11 +215,11 @@ export function taskSetup({ primary, tasks, stack, sharing, icon, sheet, create 
     return `<button class="checkoutField" type="button" data-pick="${key}" aria-label="${label}: ${caption}" aria-haspopup="dialog" aria-expanded="false">${icon(symbol)}<span>${caption}</span>${icon('down')}</button>`;
   }
   function sharedInfo(row) {
-    const sessions = sharing(row);
-    if (!sessions.length) {
-      return '<small>No sessions</small>';
+    const conversations = sharing(row);
+    if (!conversations.length) {
+      return '<small>No conversations</small>';
     }
-    return `<details><summary>${sessions.length} session${sessions.length === 1 ? '' : 's'}</summary><ul>${sessions.map((title) => `<li>${title}</li>`).join('')}</ul></details>`;
+    return `<details><summary>${conversations.length} conversation${conversations.length === 1 ? '' : 's'}</summary><ul>${conversations.map((title) => `<li>${title}</li>`).join('')}</ul></details>`;
   }
   function memberRow(row) {
     const changed = overrides.has(row.key);

@@ -6,7 +6,7 @@
 //   MY_PI_PATH=/path/to/my-pi node tools/manual-test/subagents/run.mjs
 //
 // Optional environment variables:
-//   KEEP_SANDBOX=1     keep the temp HOME, sessions, and server log
+//   KEEP_SANDBOX=1     keep the temp HOME, conversations, and server log
 //   SMOKE_TIMEOUT_MS   per-wait timeout in milliseconds (default 30000)
 //
 // See README.md in this directory.
@@ -168,7 +168,7 @@ function nextPresentation(current, update) {
   return value ?? null;
 }
 
-// Transcript: a minimal client model of one session surface
+// Transcript: a minimal client model of one conversation surface
 
 class Transcript {
   constructor() {
@@ -374,7 +374,7 @@ class Client {
     this.port = port;
     this.clientId = clientId;
     this.pending = new Map();
-    this.sessions = new Map();
+    this.conversations = new Map();
     this.views = new Map();
     this.topology = new Map();
     this.boards = new Map();
@@ -460,17 +460,17 @@ class Client {
     this.dispatch(message);
   }
 
-  transcript(sessionId) {
-    let transcript = this.sessions.get(sessionId);
+  transcript(conversationId) {
+    let transcript = this.conversations.get(conversationId);
     if (!transcript) {
       transcript = new Transcript();
-      this.sessions.set(sessionId, transcript);
+      this.conversations.set(conversationId, transcript);
     }
     return transcript;
   }
 
-  view(sessionId, path) {
-    const key = `${sessionId}|${path.join('/')}`;
+  view(conversationId, path) {
+    const key = `${conversationId}|${path.join('/')}`;
     let transcript = this.views.get(key);
     if (!transcript) {
       transcript = new Transcript();
@@ -479,17 +479,17 @@ class Client {
     return transcript;
   }
 
-  nodes(sessionId) {
-    let nodes = this.topology.get(sessionId);
+  nodes(conversationId) {
+    let nodes = this.topology.get(conversationId);
     if (!nodes) {
       nodes = new Map();
-      this.topology.set(sessionId, nodes);
+      this.topology.set(conversationId, nodes);
     }
     return nodes;
   }
 
-  node(sessionId, id) {
-    return this.nodes(sessionId).get(id);
+  node(conversationId, id) {
+    return this.nodes(conversationId).get(id);
   }
 
   dispatch(event) {
@@ -501,24 +501,24 @@ class Client {
         return;
       case 'buffered_events':
         for (const item of event.events) {
-          this.dispatch({ sessionId: event.sessionId, ...item });
+          this.dispatch({ conversationId: event.conversationId, ...item });
         }
         return;
-      case 'session_restore':
+      case 'conversation_restore':
         this.restores.push(event);
         return;
       case 'subagent_boards':
-        this.boards.set(event.sessionId, event.boards);
+        this.boards.set(event.conversationId, event.boards);
         return;
       case 'subagent_board_post': {
-        const posts = this.posts.get(event.sessionId) ?? [];
+        const posts = this.posts.get(event.conversationId) ?? [];
         posts.push(event.post);
-        this.posts.set(event.sessionId, posts);
-        this.transcript(event.sessionId).apply(event);
+        this.posts.set(event.conversationId, posts);
+        this.transcript(event.conversationId).apply(event);
         return;
       }
       case 'subagent_snapshot': {
-        const nodes = this.nodes(event.sessionId);
+        const nodes = this.nodes(event.conversationId);
         nodes.clear();
         for (const node of event.nodes ?? event.snapshot?.nodes ?? []) {
           nodes.set(node.path.join('/'), node);
@@ -526,8 +526,8 @@ class Client {
         return;
       }
       case 'subagent_event': {
-        this.transcript(event.sessionId).apply({ type: 'subagent_event', cursor: event.cursor });
-        const nodes = this.nodes(event.sessionId);
+        this.transcript(event.conversationId).apply({ type: 'subagent_event', cursor: event.cursor });
+        const nodes = this.nodes(event.conversationId);
         if (event.kind === 'node_added' || event.kind === 'node_updated') {
           nodes.set(event.node.path.join('/'), event.node);
         } else if (event.kind === 'node_removed') {
@@ -536,50 +536,52 @@ class Client {
         return;
       }
       case 'subagent_view_snapshot':
-        this.view(event.sessionId, event.path).reset(event);
+        this.view(event.conversationId, event.path).reset(event);
         return;
       case 'subagent_view_event':
-        this.view(event.sessionId, event.path).apply(event.event);
+        this.view(event.conversationId, event.path).apply(event.event);
         return;
       case 'agent_start':
-        this.running.set(event.sessionId, true);
-        this.transcript(event.sessionId).apply(event);
+        this.running.set(event.conversationId, true);
+        this.transcript(event.conversationId).apply(event);
         return;
       case 'agent_settled':
-        this.running.set(event.sessionId, false);
-        this.transcript(event.sessionId).apply(event);
+        this.running.set(event.conversationId, false);
+        this.transcript(event.conversationId).apply(event);
         return;
       default:
-        if (typeof event.sessionId === 'string') {
-          this.transcript(event.sessionId).apply(event);
+        if (typeof event.conversationId === 'string') {
+          this.transcript(event.conversationId).apply(event);
         }
     }
   }
 
-  async openNewSession(workspacePath) {
-    const data = await this.request({ type: 'open_session', workspacePath });
+  async openNewConversation(workspacePath) {
+    const data = await this.request({ type: 'open_conversation', workspacePath });
     if (data.initialSnapshot) {
-      this.transcript(data.sessionId).reset(data.initialSnapshot);
+      this.transcript(data.conversationId).reset(data.initialSnapshot);
     }
-    return data.sessionId;
+    return data.conversationId;
   }
 
-  /** Attach to an existing session and wait for its restore to complete. */
-  async attach(sessionId, lastCursor) {
+  /** Attach to an existing conversation and wait for its restore to complete. */
+  async attach(conversationId, lastCursor) {
     const since = this.restores.length;
-    const command = { type: 'open_session', sessionId };
+    const command = { type: 'open_conversation', conversationId };
     if (lastCursor !== undefined) {
       command.lastCursor = lastCursor;
     }
     const data = await this.request(command);
-    await waitFor(`${this.clientId} restore of ${sessionId}`, () => this.restores.slice(since).some((event) => event.sessionId === sessionId && event.status === 'completed'));
+    await waitFor(`${this.clientId} restore of ${conversationId}`, () =>
+      this.restores.slice(since).some((event) => event.conversationId === conversationId && event.status === 'completed'),
+    );
     return data;
   }
 
-  async openView(sessionId, path) {
+  async openView(conversationId, path) {
     const deadline = Date.now() + WAIT_MS;
     for (;;) {
-      const response = await this.send({ type: 'subagent_open_view', sessionId, path });
+      const response = await this.send({ type: 'subagent_open_view', conversationId, path });
       if (response.success) {
         return response.data;
       }
@@ -889,16 +891,16 @@ async function waitQuiet(clients, label) {
 }
 
 /** Root idle, every child settled, and the transport quiet. */
-async function waitSettled(client, sessionId, label, others = []) {
+async function waitSettled(client, conversationId, label, others = []) {
   await waitFor(`settled (${label})`, () => {
-    if (client.running.get(sessionId) || control.active > 0 || control.parked > 0) {
+    if (client.running.get(conversationId) || control.active > 0 || control.parked > 0) {
       return false;
     }
-    return [...client.nodes(sessionId).values()].every((node) => node.state !== 'running' && node.state !== 'waiting');
+    return [...client.nodes(conversationId).values()].every((node) => node.state !== 'running' && node.state !== 'waiting');
   });
   await waitQuiet([client, ...others], label);
-  if (client.running.get(sessionId)) {
-    await waitSettled(client, sessionId, label, others);
+  if (client.running.get(conversationId)) {
+    await waitSettled(client, conversationId, label, others);
   }
 }
 
@@ -906,8 +908,8 @@ async function waitGate(name) {
   await waitFor(`model request at gate ${name}`, () => gates.arrived(name));
 }
 
-async function waitNodeState(client, sessionId, id, states) {
-  await waitFor(`${id} in state ${states.join('|')}`, () => states.includes(client.node(sessionId, id)?.state));
+async function waitNodeState(client, conversationId, id, states) {
+  await waitFor(`${id} in state ${states.join('|')}`, () => states.includes(client.node(conversationId, id)?.state));
 }
 
 /** Short list of card kinds and states, for the run log. */
@@ -928,12 +930,12 @@ function checkSameCards(journey, label, expected, actual, expectedName, actualNa
 }
 
 /** Cards from live events must equal cards from a fresh `full_resync`. */
-async function compareRoot(journey, port, live, sessionId, label) {
+async function compareRoot(journey, port, live, conversationId, label) {
   const fresh = await new Client(port, `smoke-fresh-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`).open();
   try {
-    await fresh.attach(sessionId);
-    const freshCards = fresh.transcript(sessionId).cards();
-    checkSameCards(journey, label, live.transcript(sessionId).cards(), freshCards, 'live', 'fresh full_resync');
+    await fresh.attach(conversationId);
+    const freshCards = fresh.transcript(conversationId).cards();
+    checkSameCards(journey, label, live.transcript(conversationId).cards(), freshCards, 'live', 'fresh full_resync');
     return freshCards;
   } finally {
     await fresh.close();
@@ -941,14 +943,14 @@ async function compareRoot(journey, port, live, sessionId, label) {
 }
 
 /** Child view cards from live view events must equal a freshly opened view. */
-async function compareView(journey, port, live, sessionId, path, label) {
+async function compareView(journey, port, live, conversationId, path, label) {
   const fresh = await new Client(port, `smoke-view-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`).open();
   try {
-    await fresh.attach(sessionId);
-    await fresh.openView(sessionId, path);
+    await fresh.attach(conversationId);
+    await fresh.openView(conversationId, path);
     await sleep(QUIET_MS);
-    const freshCards = fresh.view(sessionId, path).cards();
-    checkSameCards(journey, label, live.view(sessionId, path).cards(), freshCards, 'live view', 'fresh view snapshot');
+    const freshCards = fresh.view(conversationId, path).cards();
+    checkSameCards(journey, label, live.view(conversationId, path).cards(), freshCards, 'live view', 'fresh view snapshot');
     return freshCards;
   } finally {
     await fresh.close();
@@ -964,62 +966,62 @@ function cardsOfKind(entries, kind) {
 async function journeyBoard(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j1-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.workspaceDir);
-  ctx.sessions.J1 = { sessionId, views: [['j1w']] };
-  await live.request({ type: 'prompt', sessionId, message: '[J1] Ask a child a question on the board.' });
+  const conversationId = await live.openNewConversation(ctx.workspaceDir);
+  ctx.conversations.J1 = { conversationId, views: [['j1w']] };
+  await live.request({ type: 'prompt', conversationId, message: '[J1] Ask a child a question on the board.' });
   await waitGate('J1.question');
-  await waitNodeState(live, sessionId, 'j1w', ['waiting']);
-  await live.openView(sessionId, ['j1w']);
+  await waitNodeState(live, conversationId, 'j1w', ['waiting']);
+  await live.openView(conversationId, ['j1w']);
   await waitQuiet([live], 'J1 waiting');
-  const board = live.boards.get(sessionId)?.find((entry) => !entry.parentPath.length);
+  const board = live.boards.get(conversationId)?.find((entry) => !entry.parentPath.length);
   if (!board || !board.members.includes('j1w')) {
     throw new Error('Expected a root board containing j1w');
   }
-  const where = { sessionId, boardId: board.boardId };
-  await compareRoot(journey, ctx.port, live, sessionId, 'waiting');
-  await compareView(journey, ctx.port, live, sessionId, ['j1w'], 'waiting (child view)');
+  const where = { conversationId, boardId: board.boardId };
+  await compareRoot(journey, ctx.port, live, conversationId, 'waiting');
+  await compareView(journey, ctx.port, live, conversationId, ['j1w'], 'waiting (child view)');
   gates.release('J1.question');
-  await waitFor('board reply to parent', () => live.posts.get(sessionId)?.some((post) => post.author === 'j1w' && post.message.includes('42')));
-  await waitSettled(live, sessionId, 'J1 settled');
+  await waitFor('board reply to parent', () => live.posts.get(conversationId)?.some((post) => post.author === 'j1w' && post.message.includes('42')));
+  await waitSettled(live, conversationId, 'J1 settled');
 
   const { post } = await live.request({ type: 'subagent_board_post', ...where, message: '@j1w Double-check that.' });
   journey.check(post.author === 'user' && post.sequence === 4, 'Expected a human post after the assignment and two agent posts');
-  await waitFor('woken worker confirmation', () => live.posts.get(sessionId)?.some((entry) => entry.message === 'Checked twice.'));
-  await waitSettled(live, sessionId, 'J1 confirmed');
+  await waitFor('woken worker confirmation', () => live.posts.get(conversationId)?.some((entry) => entry.message === 'Checked twice.'));
+  await waitSettled(live, conversationId, 'J1 confirmed');
   const { posts } = await live.request({ type: 'subagent_board_read', ...where });
-  journey.check(posts.length === 5 && !firstDifference(posts, live.posts.get(sessionId)), 'Board history does not match ordered live posts');
+  journey.check(posts.length === 5 && !firstDifference(posts, live.posts.get(conversationId)), 'Board history does not match ordered live posts');
   const page = await live.request({ type: 'subagent_board_read', ...where, before: 4, limit: 2 });
   journey.check(!firstDifference(page.posts, posts.slice(1, 3)), 'History pagination did not return the two preceding posts');
-  ctx.sessions.J1.posts = posts;
-  const entries = live.transcript(sessionId).cards();
+  ctx.conversations.J1.posts = posts;
+  const entries = live.transcript(conversationId).cards();
   journey.check(cardsOfKind(entries, 'delegation').length === 1, 'settled: expected one delegation card');
-  journey.check(live.transcript(sessionId).updatesApplied > 0, 'settled: no presentation_update reached the live client');
-  journey.check(live.transcript(sessionId).updatesDropped === 0, `settled: ${live.transcript(sessionId).updatesDropped} presentation_update(s) did not apply`);
-  ctx.final.J1 = await compareRoot(journey, ctx.port, live, sessionId, 'settled');
+  journey.check(live.transcript(conversationId).updatesApplied > 0, 'settled: no presentation_update reached the live client');
+  journey.check(live.transcript(conversationId).updatesDropped === 0, `settled: ${live.transcript(conversationId).updatesDropped} presentation_update(s) did not apply`);
+  ctx.final.J1 = await compareRoot(journey, ctx.port, live, conversationId, 'settled');
 
-  const viewEntries = live.view(sessionId, ['j1w']).cards();
+  const viewEntries = live.view(conversationId, ['j1w']).cards();
   journey.check(viewEntries.filter((row) => row.key.startsWith('board_post:')).length === 2, 'Expected two board posts from j1w');
-  ctx.finalViews.J1 = await compareView(journey, ctx.port, live, sessionId, ['j1w'], 'settled (child view)');
+  ctx.finalViews.J1 = await compareView(journey, ctx.port, live, conversationId, ['j1w'], 'settled (child view)');
 }
 
 async function journeyAwait(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j2-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.workspaceDir);
-  ctx.sessions.J2 = { sessionId, views: [] };
-  await live.request({ type: 'prompt', sessionId, message: '[J2] Delegate two reports and await them after they finish.' });
+  const conversationId = await live.openNewConversation(ctx.workspaceDir);
+  ctx.conversations.J2 = { conversationId, views: [] };
+  await live.request({ type: 'prompt', conversationId, message: '[J2] Delegate two reports and await them after they finish.' });
 
   await waitGate('J2.await');
   gates.release('J2.children');
-  await waitNodeState(live, sessionId, 'j2a', ['idle']);
-  await waitNodeState(live, sessionId, 'j2b', ['idle']);
+  await waitNodeState(live, conversationId, 'j2a', ['idle']);
+  await waitNodeState(live, conversationId, 'j2b', ['idle']);
   await waitQuiet([live], 'J2 children settled');
-  await compareRoot(journey, ctx.port, live, sessionId, 'children settled');
+  await compareRoot(journey, ctx.port, live, conversationId, 'children settled');
 
   gates.release('J2.await');
-  await waitSettled(live, sessionId, 'J2 settled');
+  await waitSettled(live, conversationId, 'J2 settled');
 
-  const entries = live.transcript(sessionId).cards();
+  const entries = live.transcript(conversationId).cards();
   const awaited = cardsOfKind(entries, 'await');
   journey.check(awaited.length === 1, `settled: expected one await card, found ${awaited.length}`);
   journey.check(awaited[0]?.state === 'complete', `settled: await card state is ${awaited[0]?.state}, expected complete`);
@@ -1036,34 +1038,34 @@ async function journeyAwait(ctx, journey) {
     cardsOfKind(entries, 'completion').length === 0,
     `settled: the wait consumed the settlements, but ${cardsOfKind(entries, 'completion').length} completion card(s) arrived`,
   );
-  ctx.final.J2 = await compareRoot(journey, ctx.port, live, sessionId, 'settled');
+  ctx.final.J2 = await compareRoot(journey, ctx.port, live, conversationId, 'settled');
 }
 
 async function journeyBatch(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j3-live').open();
   ctx.clients.push(live);
-  const sessionId = await live.openNewSession(ctx.workspaceDir);
-  ctx.sessions.J3 = { sessionId, views: [] };
-  await live.request({ type: 'prompt', sessionId, message: '[J3] Delegate three reports and stop.' });
+  const conversationId = await live.openNewConversation(ctx.workspaceDir);
+  ctx.conversations.J3 = { conversationId, views: [] };
+  await live.request({ type: 'prompt', conversationId, message: '[J3] Delegate three reports and stop.' });
 
   await waitGate('J3.final');
   gates.release('J3.children');
   for (const id of ['j3a', 'j3b', 'j3c']) {
-    await waitNodeState(live, sessionId, id, ['idle']);
+    await waitNodeState(live, conversationId, id, ['idle']);
   }
   await waitQuiet([live], 'J3 children settled');
-  await compareRoot(journey, ctx.port, live, sessionId, 'children settled');
+  await compareRoot(journey, ctx.port, live, conversationId, 'children settled');
 
   gates.release('J3.final');
-  await waitSettled(live, sessionId, 'J3 settled');
+  await waitSettled(live, conversationId, 'J3 settled');
 
-  const entries = live.transcript(sessionId).cards();
+  const entries = live.transcript(conversationId).cards();
   const rows = entries.filter((entry) => entry.key.startsWith('subagents#') && (entry.cards ?? []).some((card) => card.kind === 'completion'));
   const batch = rows.find((entry) => entry.cards.filter((card) => card.kind === 'completion').length === 3);
   journey.check(Boolean(batch), `settled: expected one subagents row with three completion cards, found rows with ${rows.map((entry) => entry.cards.length).join(', ') || 'none'}`);
   const paths = (batch?.cards ?? []).map((card) => card.data?.result?.path?.at(-1)).sort();
   journey.check(sameJson(paths, ['j3a', 'j3b', 'j3c']), `settled: batch covers ${clip(paths)}`);
-  ctx.final.J3 = await compareRoot(journey, ctx.port, live, sessionId, 'settled');
+  ctx.final.J3 = await compareRoot(journey, ctx.port, live, conversationId, 'settled');
 }
 
 /** The state an await card reports for one child id. */
@@ -1075,18 +1077,18 @@ async function journeyReconnect(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j4-live').open();
   const watcher = await new Client(ctx.port, 'smoke-j4-watch').open();
   ctx.clients.push(live, watcher);
-  const sessionId = await live.openNewSession(ctx.workspaceDir);
-  ctx.sessions.J4 = { sessionId, views: [] };
-  await watcher.attach(sessionId);
-  await live.request({ type: 'prompt', sessionId, message: '[J4] Delegate two tasks and await both.' });
+  const conversationId = await live.openNewConversation(ctx.workspaceDir);
+  ctx.conversations.J4 = { conversationId, views: [] };
+  await watcher.attach(conversationId);
+  await live.request({ type: 'prompt', conversationId, message: '[J4] Delegate two tasks and await both.' });
 
-  const awaitCard = (client) => cardsOfKind(client.transcript(sessionId).cards(), 'await')[0];
+  const awaitCard = (client) => cardsOfKind(client.transcript(conversationId).cards(), 'await')[0];
 
   await waitGate('j4a.task');
   await waitGate('j4b.task');
   await waitFor('active await card', () => awaitCard(live)?.state === 'active');
   await waitQuiet([live, watcher], 'J4 both running');
-  await compareRoot(journey, ctx.port, live, sessionId, 'both running');
+  await compareRoot(journey, ctx.port, live, conversationId, 'both running');
 
   await live.close();
   gates.release('j4a.task');
@@ -1094,12 +1096,12 @@ async function journeyReconnect(ctx, journey) {
   await waitQuiet([watcher], 'J4 j4a settled');
 
   const reconnected = new Client(ctx.port, 'smoke-j4-live');
-  reconnected.sessions = live.sessions;
+  reconnected.conversations = live.conversations;
   reconnected.topology = live.topology;
   await reconnected.open();
   ctx.clients.push(reconnected);
-  const cursor = live.transcript(sessionId).cursor;
-  const restore = await reconnected.attach(sessionId, cursor);
+  const cursor = live.transcript(conversationId).cursor;
+  const restore = await reconnected.attach(conversationId, cursor);
   journey.note(`reconnect from cursor ${cursor}: ${restore.restoreMode}`);
   await waitQuiet([reconnected, watcher], 'J4 reconnected');
 
@@ -1107,53 +1109,53 @@ async function journeyReconnect(ctx, journey) {
   journey.check(progress?.state === 'active', `reconnected: await card state is ${progress?.state}, expected active`);
   journey.check(statusOf(progress, 'j4a') === 'idle', `reconnected: j4a status is ${statusOf(progress, 'j4a')}, expected idle`);
   journey.check(statusOf(progress, 'j4b') === 'running', `reconnected: j4b status is ${statusOf(progress, 'j4b')}, expected running`);
-  await compareRoot(journey, ctx.port, reconnected, sessionId, 'reconnected');
-  await compareRoot(journey, ctx.port, watcher, sessionId, 'reconnected (watcher)');
+  await compareRoot(journey, ctx.port, reconnected, conversationId, 'reconnected');
+  await compareRoot(journey, ctx.port, watcher, conversationId, 'reconnected (watcher)');
 
   gates.release('j4b.task');
-  await waitSettled(reconnected, sessionId, 'J4 settled', [watcher]);
+  await waitSettled(reconnected, conversationId, 'J4 settled', [watcher]);
   const done = awaitCard(reconnected);
   journey.check(done?.state === 'complete', `settled: await card state is ${done?.state}, expected complete`);
-  ctx.final.J4 = await compareRoot(journey, ctx.port, reconnected, sessionId, 'settled');
-  await compareRoot(journey, ctx.port, watcher, sessionId, 'settled (watcher)');
+  ctx.final.J4 = await compareRoot(journey, ctx.port, reconnected, conversationId, 'settled');
+  await compareRoot(journey, ctx.port, watcher, conversationId, 'settled (watcher)');
 }
 
 async function journeyHold(ctx, journey) {
   const live = await new Client(ctx.port, 'smoke-j6-live').open();
   const watcher = await new Client(ctx.port, 'smoke-j6-watch').open();
   ctx.clients.push(live, watcher);
-  const sessionId = await live.openNewSession(ctx.workspaceDir);
-  await watcher.attach(sessionId);
-  await live.request({ type: 'prompt', sessionId, message: '[J6] Delegate one report and await it.' });
+  const conversationId = await live.openNewConversation(ctx.workspaceDir);
+  await watcher.attach(conversationId);
+  await live.request({ type: 'prompt', conversationId, message: '[J6] Delegate one report and await it.' });
 
-  const awaitCard = () => cardsOfKind(watcher.transcript(sessionId).cards(), 'await')[0];
+  const awaitCard = () => cardsOfKind(watcher.transcript(conversationId).cards(), 'await')[0];
   const path = ['j6w'];
   await waitGate('j6w.task');
   await waitFor('await is active', () => awaitCard()?.state === 'active');
-  const node = live.node(sessionId, 'j6w');
+  const node = live.node(conversationId, 'j6w');
   if (!node) {
     throw new Error('expected j6w in the live hierarchy');
   }
-  const setHold = (client, held) => client.request({ type: 'subagent_set_hold', sessionId, path, incarnation: node.incarnation, held });
+  const setHold = (client, held) => client.request({ type: 'subagent_set_hold', conversationId, path, incarnation: node.incarnation, held });
   await setHold(live, true);
-  await live.openView(sessionId, path);
+  await live.openView(conversationId, path);
   await live.close();
   gates.release('j6w.task');
 
-  await waitFor('held child settlement after the view disconnects', () => watcher.node(sessionId, 'j6w')?.heldSettlement === 'idle');
+  await waitFor('held child settlement after the view disconnects', () => watcher.node(conversationId, 'j6w')?.heldSettlement === 'idle');
   await waitFor('await shows the held child', () => statusOf(awaitCard(), 'j6w') === 'held');
   journey.check(awaitCard()?.state === 'active', 'the await finished while the child remained held');
   journey.note('the child settled and the await stayed held after the viewer disconnected');
 
-  await watcher.openView(sessionId, path);
+  await watcher.openView(conversationId, path);
   await setHold(watcher, false);
-  await waitSettled(watcher, sessionId, 'J6 released with the child view still open');
+  await waitSettled(watcher, conversationId, 'J6 released with the child view still open');
   const settled = awaitCard()?.data?.result?.statuses?.find((item) => item.path?.at(-1) === 'j6w');
-  journey.check(watcher.node(sessionId, 'j6w')?.held === false, 'the topology still reports a hold after release');
+  journey.check(watcher.node(conversationId, 'j6w')?.held === false, 'the topology still reports a hold after release');
   journey.check(awaitCard()?.state === 'complete', 'the await did not complete after the hold was released');
   journey.check(settled?.state === 'idle' && settled.output === 'held result', `unexpected released settlement: ${clip(settled)}`);
-  journey.check(cardsOfKind(watcher.transcript(sessionId).cards(), 'completion').length === 0, 'the released answer also arrived as a completion notice');
-  await compareRoot(journey, ctx.port, watcher, sessionId, 'released');
+  journey.check(cardsOfKind(watcher.transcript(conversationId).cards(), 'completion').length === 0, 'the released answer also arrived as a completion notice');
+  await compareRoot(journey, ctx.port, watcher, conversationId, 'released');
 }
 
 async function journeyReopen(ctx, journey) {
@@ -1166,26 +1168,26 @@ async function journeyReopen(ctx, journey) {
 
   const reader = await new Client(ctx.port, 'smoke-reopen').open();
   ctx.clients.push(reader);
-  const reopened = Object.entries(ctx.sessions).filter(([name]) => ctx.final[name]);
+  const reopened = Object.entries(ctx.conversations).filter(([name]) => ctx.final[name]);
   journey.check(reopened.length > 0, 'no earlier journey reached its settled point, so nothing could be reopened');
-  for (const [name, { sessionId, views }] of reopened) {
-    const data = await reader.attach(sessionId);
+  for (const [name, { conversationId, views }] of reopened) {
+    const data = await reader.attach(conversationId);
     journey.check(data.restoreMode === 'disk_full_resync', `${name}: restore mode is ${data.restoreMode}, expected disk_full_resync`);
-    checkSameCards(journey, `${name} reopened`, ctx.final[name], reader.transcript(sessionId).cards(), 'settled', 'reopened session');
-    const saved = ctx.sessions[name].posts;
+    checkSameCards(journey, `${name} reopened`, ctx.final[name], reader.transcript(conversationId).cards(), 'settled', 'reopened conversation');
+    const saved = ctx.conversations[name].posts;
     if (saved) {
       const { boardId } = saved[0];
-      await waitFor('restored subagent board', () => reader.boards.get(sessionId)?.some((board) => board.boardId === boardId));
-      const { posts } = await reader.request({ type: 'subagent_board_read', sessionId, boardId });
+      await waitFor('restored subagent board', () => reader.boards.get(conversationId)?.some((board) => board.boardId === boardId));
+      const { posts } = await reader.request({ type: 'subagent_board_read', conversationId, boardId });
       journey.check(!firstDifference(saved, posts), 'Board history changed on restart');
     }
     for (const path of views) {
       if (!ctx.finalViews[name]) {
         continue;
       }
-      await reader.openView(sessionId, path);
+      await reader.openView(conversationId, path);
       await sleep(QUIET_MS);
-      checkSameCards(journey, `${name} reopened view ${path.join('/')}`, ctx.finalViews[name], reader.view(sessionId, path).cards(), 'settled view', 'reopened view');
+      checkSameCards(journey, `${name} reopened view ${path.join('/')}`, ctx.finalViews[name], reader.view(conversationId, path).cards(), 'settled view', 'reopened view');
     }
   }
 }
@@ -1210,7 +1212,7 @@ async function main() {
   const controlServer = await startControlServer();
   process.env.SUBAGENT_SMOKE_CONTROL_URL = controlServer.url;
   const sandbox = await createSandbox(subagentsExtension);
-  const ctx = { sandbox, port: sandbox.port, workspaceDir: sandbox.workspaceDir, server: undefined, clients: [], sessions: {}, final: {}, finalViews: {} };
+  const ctx = { sandbox, port: sandbox.port, workspaceDir: sandbox.workspaceDir, server: undefined, clients: [], conversations: {}, final: {}, finalViews: {} };
   console.log(`[subagents-smoke] my-pi: ${myPiPath}`);
   console.log(`[subagents-smoke] sandbox: ${sandbox.home}`);
   console.log(`[subagents-smoke] server: http://127.0.0.1:${sandbox.port}`);
@@ -1250,7 +1252,7 @@ async function main() {
       ['J2', 'wait after settlement', journeyAwait],
       ['J3', 'completion batch', journeyBatch],
       ['J4', 'reconnect during progress', journeyReconnect],
-      ['J5', 'reopen saved sessions after a server restart', journeyReopen],
+      ['J5', 'reopen saved conversations after a server restart', journeyReopen],
       ['J6', 'hold and release a settlement independently of view leases', journeyHold],
     ];
     for (const [name, title, run] of journeys) {

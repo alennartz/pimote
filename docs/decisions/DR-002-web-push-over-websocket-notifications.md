@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-Pimote needs to notify users when background sessions finish working. The core use case is "fire off a prompt, close the app, get notified when done" — delivery must work when no active connection exists between client and server.
+Pimote needs to notify users when background conversations finish working. The core use case is "fire off a prompt, close the app, get notified when done" — delivery must work when no active connection exists between client and server.
 
 Two approaches were considered: Web Push via the VAPID protocol, or triggering the browser `Notification` API from WebSocket messages.
 

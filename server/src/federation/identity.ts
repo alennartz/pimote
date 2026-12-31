@@ -1,5 +1,5 @@
 /** A gateway projects remote paths and IDs. The final client hop only
- * qualifies native session IDs; paths, task IDs and remote IDs stay put. */
+ * qualifies local conversation IDs; paths, task IDs and remote IDs stay put. */
 export type Projection = string | { localId: string };
 
 export function remoteOrigin(origin: Projection): string {
@@ -17,10 +17,10 @@ export function qualifyId(origin: Projection, id: string): string {
   return origin && id ? `${origin}~${id}` : id;
 }
 
-export function localSessionId(serverId: string, id: string): string {
+export function localConversationId(serverId: string, id: string): string {
   const native = id.startsWith(`${serverId}~`) ? id.slice(serverId.length + 1) : id;
   if (!native || native.includes('~') || native.includes('/')) {
-    throw new Error('Expected a local session ID');
+    throw new Error('Expected a local conversation ID');
   }
   return native;
 }

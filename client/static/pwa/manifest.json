@@ -1,7 +1,7 @@
 {
   "name": "Pimote",
   "short_name": "Pimote",
-  "description": "Remote control and session management for pi coding agent",
+  "description": "Remote control and conversation management for pi coding agent",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

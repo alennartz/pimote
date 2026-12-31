@@ -10,11 +10,11 @@
  *
  * Covered:
  *   - offered toast chooses the exact offered item from a multi-item snapshot
- *   - dismissing the toast leaves a session-local fallback inbox
+ *   - dismissing the toast leaves a conversation-local fallback inbox
  *   - one-click native browser download streams bytes and consumes once
  *   - source preservation, 404 on a second redemption, and silent restore
  *     after a server restart/reopen
- *   - another session has no access to the first session's pending inbox
+ *   - another conversation has no access to the first conversation's pending inbox
  *
  * OS-level Web Push delivery is environment-bounded in headless Chromium; the
  * client push planner and notification-intent contracts are exercised by the
@@ -28,7 +28,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { WORK_QUEUE, revealHomeSession } from '../lib/browser.mjs';
+import { WORK_QUEUE, revealHomeConversation } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -253,16 +253,16 @@ async function main() {
   const port = await getFreePort();
   await writeFile(join(configDir, 'config.json'), JSON.stringify({ roots: [scanRoot], port, bufferSize: 100 }, null, 2));
 
-  const ownerSessionId = randomUUID();
-  const otherSessionId = randomUUID();
+  const ownerConversationId = randomUUID();
+  const otherConversationId = randomUUID();
   const ownerMessage = 'hello from download smoke';
-  const otherMessage = 'hello from other session';
-  const ownerSessionPath = await seedSession({ sandboxHome, workspaceDir, sessionId: ownerSessionId, firstMessage: ownerMessage });
-  const otherSessionPath = await seedSession({ sandboxHome, workspaceDir: otherWorkspaceDir, sessionId: otherSessionId, firstMessage: otherMessage });
+  const otherMessage = 'hello from other conversation';
+  const ownerSessionPath = await seedSession({ sandboxHome, workspaceDir, sessionId: ownerConversationId, firstMessage: ownerMessage });
+  const otherSessionPath = await seedSession({ sandboxHome, workspaceDir: otherWorkspaceDir, sessionId: otherConversationId, firstMessage: otherMessage });
   const offerId = 'manual-download-offer-001';
   const pendingId = 'manual-download-pending-002';
   await mkdir(downloadStoreDir, { recursive: true });
-  const storePath = join(downloadStoreDir, `${ownerSessionId}.json`);
+  const storePath = join(downloadStoreDir, `${ownerConversationId}.json`);
   await writeFile(
     storePath,
     JSON.stringify(
@@ -287,10 +287,10 @@ async function main() {
     join(extensionDir, 'manual-file-download-offer.js'),
     `export default function(pi) {
   pi.on('session_start', (_event, ctx) => {
-    if (process.env.PIMOTE_MANUAL_EMIT !== '1' || ctx.sessionManager.getSessionId() !== ${JSON.stringify(ownerSessionId)}) return;
+    if (process.env.PIMOTE_MANUAL_EMIT !== '1' || ctx.sessionManager.getSessionId() !== ${JSON.stringify(ownerConversationId)}) return;
     pi.events.emit('pimote:downloads', {
       type: 'download_update',
-      sessionId: ${JSON.stringify(ownerSessionId)},
+      conversationId: ${JSON.stringify(ownerConversationId)},
       cause: 'offered',
       offeredDownloadId: ${JSON.stringify(offerId)},
       downloads: [
@@ -307,15 +307,15 @@ async function main() {
   let child;
   const baseUrl = `http://127.0.0.1:${port}`;
   try {
-    section('Connect and open the owner session');
+    section('Connect and open the owner conversation');
     child = startPimote({ port, sandboxHome, logPath, emitOffer: true });
     await waitForListening(child, port, logPath);
     assert(true, `sandbox server listening on ${baseUrl}`);
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
-    const owner = await revealHomeSession(abCmd, workspaceDir, ownerMessage);
+    const owner = await revealHomeConversation(abCmd, workspaceDir, ownerMessage);
     const landing = (await abCmd(['snapshot', '-i'])).stdout;
-    assert(landing.includes(ownerMessage), 'expanding the workspace exposes the seeded owner session');
+    assert(landing.includes(ownerMessage), 'expanding the workspace exposes the seeded owner conversation');
     await abCmd(['click', owner]);
     await abCmd(['wait', '3000']);
 
@@ -337,7 +337,7 @@ async function main() {
     assert(Number(dismissed) === 0, 'dismissing the toast leaves no duplicate actionable prompt');
 
     async function openOutputs() {
-      await abCmd(['click', 'button[aria-label="Session actions"]']);
+      await abCmd(['click', 'button[aria-label="Conversation actions"]']);
       await abCmd(['wait', '[role="dialog"]']);
     }
     async function closeOutputs() {
@@ -353,7 +353,7 @@ async function main() {
       offerText: Array.from(document.querySelectorAll('a[href="/d/${offerId}"]')).some((link) => link.textContent?.includes('offer.txt')),
       pendingText: Array.from(document.querySelectorAll('a[href="/d/${pendingId}"]')).some((link) => link.textContent?.includes('pending.txt'))
     })`);
-    assert(inboxState?.heading, 'fallback inbox opens for the viewed owner session');
+    assert(inboxState?.heading, 'fallback inbox opens for the viewed owner conversation');
     assert(inboxState?.offerHref === `/d/${offerId}` && inboxState?.pendingHref === `/d/${pendingId}`, 'inbox preserves native links for both pending registrations');
     if (!(inboxState?.offerText && inboxState?.pendingText)) {
       console.log('[file-downloads-smoke] inbox state:', JSON.stringify(inboxState), 'snapshot:', inboxSnapshot.slice(0, 4000));
@@ -379,17 +379,17 @@ async function main() {
     assert(remaining.length === 1 && remaining[0] === `/d/${pendingId}`, 'consumption removes only the claimed download from Outputs');
     await closeOutputs();
 
-    section('Session-local isolation');
-    await abCmd(['click', await revealHomeSession(abCmd, otherWorkspaceDir, otherMessage)]);
+    section('Conversation-local isolation');
+    await abCmd(['click', await revealHomeConversation(abCmd, otherWorkspaceDir, otherMessage)]);
     await abCmd(['wait', '1800']);
     await openOutputs();
-    assert((await pending()).length === 0, 'another viewed session has no owner-session download inbox');
+    assert((await pending()).length === 0, 'another viewed conversation has no owner-conversation download inbox');
     await closeOutputs();
     await abCmd(WORK_QUEUE);
     await abCmd(['click', `[data-desktop-queue] [data-rotation-row][aria-label="${ownerMessage}"]`]);
     await abCmd(['wait', '1500']);
     await openOutputs();
-    assert((await pending()).length === 1, 'switching back restores only the owner session pending download');
+    assert((await pending()).length === 1, 'switching back restores only the owner conversation pending download');
 
     section('Reconnect/reopen and silent restore');
     await abCmd(['close'], { allowFailure: true });
@@ -398,9 +398,9 @@ async function main() {
     child = startPimote({ port, sandboxHome, logPath, emitOffer: false });
     await waitForListening(child, port, logPath);
     await abCmd(['open', `${baseUrl}/`]);
-    const restoredOwner = await revealHomeSession(abCmd, workspaceDir, ownerMessage);
+    const restoredOwner = await revealHomeConversation(abCmd, workspaceDir, ownerMessage);
     const reopenedLanding = (await abCmd(['snapshot', '-i'])).stdout;
-    assert(reopenedLanding.includes(ownerMessage), 'reopen discovers the persisted owner session');
+    assert(reopenedLanding.includes(ownerMessage), 'reopen discovers the persisted owner conversation');
     await abCmd(['click', restoredOwner]);
     await abCmd(['wait', '2200']);
     await openOutputs();

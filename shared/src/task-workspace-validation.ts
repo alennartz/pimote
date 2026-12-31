@@ -1,5 +1,5 @@
 import { MAX_TASK_GOAL_LENGTH } from './task-workspaces.js';
-import type { TaskCheckout, TaskChoice, TaskGitStatus, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from './task-workspaces.js';
+import type { TaskCheckout, TaskChoice, TaskGitStatus, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskConversation, TaskWorkspace } from './task-workspaces.js';
 
 type Check = (value: unknown) => boolean;
 type Fields<T> = { [Key in keyof T]-?: Check };
@@ -85,7 +85,7 @@ function isTaskRequest(value: unknown): value is TaskRequest {
     case 'restore':
       return matches(params, { id: text, replacements: (map) => refs(map, false) });
     case 'transcript':
-      return matches(params, { id: text, sessionId: text });
+      return matches(params, { id: text, conversationId: text });
     default:
       return false;
   }
@@ -123,7 +123,7 @@ export function isTaskWorkspace(value: unknown): value is TaskWorkspace {
   return matches(value, workspace);
 }
 
-const session: Fields<TaskSession> = {
+const conversation: Fields<TaskConversation> = {
   id: text,
   name: string,
   updatedAt: Number.isFinite,
@@ -136,16 +136,16 @@ const session: Fields<TaskSession> = {
   harnessLabel: optionalText,
   features: optional(listOf(text)),
 };
-const sessions = listOf((item) => matches(item, session));
-const listedTask = { ...workspace, sessions };
+const conversations = listOf((item) => matches(item, conversation));
+const listedTask = { ...workspace, conversations };
 const indexRow: Fields<TaskIndexRow> = {
   ...workspace,
   basedOnName: optionalText,
   lastActivity: Number.isFinite,
-  openSessionCount: count,
+  openConversationCount: count,
   openUsers: listOf(string),
-  matchedSessionIds: optional(listOf(text)),
-  matchedSessions: optional(sessions),
+  matchedConversationIds: optional(listOf(text)),
+  matchedConversations: optional(conversations),
 };
 const index: Fields<TaskIndex> = {
   rows: listOf((row) => matches(row, indexRow)),

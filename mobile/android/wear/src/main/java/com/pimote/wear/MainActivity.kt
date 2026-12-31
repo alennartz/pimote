@@ -147,7 +147,7 @@ class WearApp : Application() {
         return WatchImages({ phone.credentials(account) }, { authorized(account, it) })
     }
 
-    internal fun sessionsFor(
+    internal fun conversationsFor(
         scope: CoroutineScope,
         account: WatchConnection,
         credentials: Credentials,
@@ -162,7 +162,7 @@ class WearApp : Application() {
                 }
             }
         }
-        return sessions(scope, pinned, "https://${credentials.host}", credentials.profile, account.id, onTheme) { version, pending ->
+        return conversations(scope, pinned, "https://${credentials.host}", credentials.profile, account.id, onTheme) { version, pending ->
             if (selection.connection.value === account) alerts.reconcile(credentials, version, pending)
         }
     }
@@ -180,7 +180,7 @@ class WearApp : Application() {
         if (selection.connection.value !== account) return@withContext null
         val credentials = withTimeoutOrNull(3_000) { phone.credentials(account) } ?: return@withContext null
         try {
-            sessionsFor(this, account, credentials).rotation().summary().takeIf { selection.connection.value === account }
+            conversationsFor(this, account, credentials).rotation().summary().takeIf { selection.connection.value === account }
         } finally {
             coroutineContext.cancelChildren()
         }

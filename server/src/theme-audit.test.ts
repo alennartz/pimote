@@ -99,20 +99,24 @@ describe('theme audit', () => {
     expect(report.findings.some((finding) => finding.rule === 'terminal.extension-status.red')).toBe(true);
   });
 
-  it('checks every pair of selected and unselected session-chip states', () => {
+  it('checks every pair of selected and unselected conversation-chip states', () => {
     const theme = resolvedTheme('test/light');
     theme.ui['primary-foreground'] = '#555555';
     theme.ui['status-streaming-on-primary'] = '#555555';
     theme.ui['status-reconnecting-on-primary'] = '#555555';
 
-    const stateFindings = auditThemes([theme]).findings.filter(({ metric, rule }) => metric === 'deltaE2000' && rule.startsWith('ui.session-chip.'));
-    const selectedFindings = stateFindings.filter(({ rule }) => rule.startsWith('ui.session-chip.selected.'));
-    const unselectedFindings = stateFindings.filter(({ rule }) => rule.startsWith('ui.session-chip.unselected.'));
+    const stateFindings = auditThemes([theme]).findings.filter(({ metric, rule }) => metric === 'deltaE2000' && rule.startsWith('ui.conversation-chip.'));
+    const selectedFindings = stateFindings.filter(({ rule }) => rule.startsWith('ui.conversation-chip.selected.'));
+    const unselectedFindings = stateFindings.filter(({ rule }) => rule.startsWith('ui.conversation-chip.unselected.'));
 
     expect(selectedFindings).toHaveLength(3);
     expect(unselectedFindings).toHaveLength(3);
     expect(selectedFindings.map(({ rule }) => rule)).toEqual(
-      expect.arrayContaining(['ui.session-chip.selected.idle-vs-streaming', 'ui.session-chip.selected.idle-vs-attention', 'ui.session-chip.selected.streaming-vs-attention']),
+      expect.arrayContaining([
+        'ui.conversation-chip.selected.idle-vs-streaming',
+        'ui.conversation-chip.selected.idle-vs-attention',
+        'ui.conversation-chip.selected.streaming-vs-attention',
+      ]),
     );
     expect([...selectedFindings, ...unselectedFindings].every(({ severity }) => severity === 'error')).toBe(true);
   });
@@ -124,7 +128,7 @@ describe('theme audit', () => {
     theme.ui['status-streaming-on-primary'] = 'oklch(0.98 0.02 161.7)';
     theme.ui['status-reconnecting-on-primary'] = 'oklch(0.981 0.0907 47.949)';
 
-    const findings = auditThemes([theme]).findings.filter(({ rule }) => rule === 'ui.session-chip.selected.streaming-vs-attention.luminance');
+    const findings = auditThemes([theme]).findings.filter(({ rule }) => rule === 'ui.conversation-chip.selected.streaming-vs-attention.luminance');
 
     expect(findings).toEqual([expect.objectContaining({ metric: 'contrast', minimum: 1.5, severity: 'error' })]);
   });
@@ -146,12 +150,12 @@ describe('theme audit', () => {
     theme.ui['status-streaming-on-primary'] = '#777777';
     theme.ui['status-reconnecting-on-primary'] = '#ffffff';
 
-    const findings = auditThemes([theme]).findings.filter(({ metric, rule }) => metric === 'deltaE2000' && rule.startsWith('ui.session-chip.selected.'));
+    const findings = auditThemes([theme]).findings.filter(({ metric, rule }) => metric === 'deltaE2000' && rule.startsWith('ui.conversation-chip.selected.'));
 
     expect(findings).toEqual([]);
   });
 
-  it('checks streaming and needs-attention icons on selected session chips', () => {
+  it('checks streaming and needs-attention icons on selected conversation chips', () => {
     const theme = resolvedTheme('test/light');
     theme.ui.primary = '#ffffff';
     theme.ui['status-streaming-on-primary'] = '#ffffff';
@@ -159,8 +163,8 @@ describe('theme audit', () => {
 
     const report = auditThemes([theme]);
 
-    expect(report.findings.some((finding) => finding.rule === 'ui.session-chip.streaming')).toBe(true);
-    expect(report.findings.some((finding) => finding.rule === 'ui.session-chip.needs-attention')).toBe(true);
+    expect(report.findings.some((finding) => finding.rule === 'ui.conversation-chip.streaming')).toBe(true);
+    expect(report.findings.some((finding) => finding.rule === 'ui.conversation-chip.needs-attention')).toBe(true);
   });
 
   it('grades chip icon contrast as error below 1.5 and warning below 3', () => {
@@ -171,12 +175,12 @@ describe('theme audit', () => {
 
     const severityByRule = new Map(
       auditThemes([theme])
-        .findings.filter(({ rule }) => rule === 'ui.session-chip.streaming' || rule === 'ui.session-chip.needs-attention')
+        .findings.filter(({ rule }) => rule === 'ui.conversation-chip.streaming' || rule === 'ui.conversation-chip.needs-attention')
         .map(({ rule, severity }) => [rule, severity]),
     );
 
-    expect(severityByRule.get('ui.session-chip.streaming')).toBe('error');
-    expect(severityByRule.get('ui.session-chip.needs-attention')).toBe('warning');
+    expect(severityByRule.get('ui.conversation-chip.streaming')).toBe('error');
+    expect(severityByRule.get('ui.conversation-chip.needs-attention')).toBe('warning');
   });
 
   it('checks hover surfaces for menus and buttons', () => {

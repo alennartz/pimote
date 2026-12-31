@@ -1,10 +1,10 @@
 import type { AssistantRowUsage, PimoteAgentMessage, PimoteCodemodeCall, PimoteMessageContent, StreamingMessage, SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
 import { indexToolResultUsage, summarizeAssistantRowUsage } from '@pimote/shared';
-import type { PerSessionState } from './stores/session-registry.svelte.js';
+import type { PerConversationState } from './stores/conversation-registry.svelte.js';
 import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from './subagent-card.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
 
-type Execution = PerSessionState['toolExecutions'][string];
+type Execution = PerConversationState['toolExecutions'][string];
 
 export interface AgentStep {
   key: string;
@@ -12,8 +12,8 @@ export interface AgentStep {
   execution?: Execution;
 }
 
-export function lastRequest(session: PerSessionState): PimoteAgentMessage | undefined {
-  return session.messages.findLast((item) => item.role === 'user' && item.display !== false);
+export function lastRequest(conversation: PerConversationState): PimoteAgentMessage | undefined {
+  return conversation.messages.findLast((item) => item.role === 'user' && item.display !== false);
 }
 
 export function textMessage(text: string): PimoteAgentMessage {
@@ -41,7 +41,7 @@ function nestedStep(call: PimoteCodemodeCall): AgentStep {
   };
 }
 
-function assistantStep(session: PerSessionState, message: StreamingMessage, key: string): AgentStep | undefined {
+function assistantStep(conversation: PerConversationState, message: StreamingMessage, key: string): AgentStep | undefined {
   let latest: AgentStep | undefined;
   for (let i = message.content.length - 1; i >= 0; i--) {
     const block = message.content[i];
@@ -58,7 +58,7 @@ function assistantStep(session: PerSessionState, message: StreamingMessage, key:
       continue;
     }
     const id = block.toolCallId;
-    const execution = id && Object.hasOwn(session.toolExecutions, id) ? session.toolExecutions[id] : undefined;
+    const execution = id && Object.hasOwn(conversation.toolExecutions, id) ? conversation.toolExecutions[id] : undefined;
     const calls = execution?.codemodeCallsByMessageKey?.[key] ?? execution?.codemodeCalls;
     const call = calls?.findLast((item) => item.status === 'running') ?? calls?.at(-1);
     const step = call ? nestedStep(call) : { key: `${key}:${i}`, block, execution };
@@ -71,19 +71,19 @@ function assistantStep(session: PerSessionState, message: StreamingMessage, key:
   return latest;
 }
 
-export function currentStep(session: PerSessionState): AgentStep | undefined {
-  if (session.isCompacting) {
+export function currentStep(conversation: PerConversationState): AgentStep | undefined {
+  if (conversation.isCompacting) {
     return { key: 'compaction', block: { type: 'text', text: 'Compacting context…' } };
   }
-  const live = session.streamingMessage;
+  const live = conversation.streamingMessage;
   if (live?.role === 'assistant' && live.display !== false) {
-    const step = assistantStep(session, live, session.streamingKey ?? 'stream');
+    const step = assistantStep(conversation, live, conversation.streamingKey ?? 'stream');
     if (step) {
       return step;
     }
   }
-  for (let i = session.messages.length - 1; i >= 0; i--) {
-    const message = session.messages[i];
+  for (let i = conversation.messages.length - 1; i >= 0; i--) {
+    const message = conversation.messages[i];
     if (message.display === false) {
       continue;
     }
@@ -91,7 +91,7 @@ export function currentStep(session: PerSessionState): AgentStep | undefined {
       break;
     }
     if (message.role === 'assistant') {
-      return assistantStep(session, message, session.messageKeys[i] ?? String(i));
+      return assistantStep(conversation, message, conversation.messageKeys[i] ?? String(i));
     }
   }
   return undefined;
@@ -105,7 +105,7 @@ export interface FeedRow {
 }
 
 /** Only the tail of this reply, in transcript order. The pinned request is never part of the scrolling area. */
-export function transcriptTail(session: PerSessionState, limit: number): Array<FeedRow> {
+export function transcriptTail(conversation: PerConversationState, limit: number): Array<FeedRow> {
   const rows: Array<FeedRow> = [];
   const results: Array<PimoteAgentMessage> = [];
   function add(message: StreamingMessage, key: string, streaming: boolean) {
@@ -114,12 +114,12 @@ export function transcriptTail(session: PerSessionState, limit: number): Array<F
       rows.push({ key, message: { role: 'assistant', content, usage: message.usage }, streaming });
     }
   }
-  const live = session.streamingMessage;
+  const live = conversation.streamingMessage;
   if (live?.role === 'assistant' && live.display !== false) {
-    add(live, session.streamingKey ?? 'stream', true);
+    add(live, conversation.streamingKey ?? 'stream', true);
   }
-  for (let i = session.messages.length - 1; i >= 0 && rows.length < limit; i--) {
-    const message = session.messages[i];
+  for (let i = conversation.messages.length - 1; i >= 0 && rows.length < limit; i--) {
+    const message = conversation.messages[i];
     if (message.display === false) {
       continue;
     }
@@ -127,7 +127,7 @@ export function transcriptTail(session: PerSessionState, limit: number): Array<F
       break;
     }
     if (message.role === 'assistant') {
-      add(message, session.messageKeys[i] ?? String(i), false);
+      add(message, conversation.messageKeys[i] ?? String(i), false);
     }
     if (message.role === 'toolResult' && message.usage) {
       results.push(message);

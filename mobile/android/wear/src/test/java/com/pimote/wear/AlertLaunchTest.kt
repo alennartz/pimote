@@ -23,20 +23,20 @@ class AlertLaunchTest {
     private val account = "8da2cd218d5d476aa571554c09b1223526b49de8965b658110800c984d563cfa"
     private val app get() = RuntimeEnvironment.getApplication()
     private val scheme get() = if (app.packageName.endsWith(".debug")) "pimote-android-debug" else "pimote-android"
-    private val link get() = "$scheme://session?account=$account&sessionId=peer%2Fsession&kind=interaction&notificationId=24"
+    private val link get() = "$scheme://conversation?account=$account&conversationId=peer%2Fconversation&kind=interaction&notificationId=24"
     private fun view(link: String) = Intent(Intent.ACTION_VIEW, Uri.parse(link)).addCategory(Intent.CATEGORY_BROWSABLE)
 
     @Test fun destinationMatchesOnlyTheSignedInServerAndProfile() {
-        val alert = requireNotNull(SessionAlert.parse(Uri.parse(link)))
-        assertEquals("peer/session", alert.sessionId)
+        val alert = requireNotNull(ConversationAlert.parse(Uri.parse(link)))
+        assertEquals("peer/conversation", alert.conversationId)
         assertTrue(alert.matches(Credentials("example.org", "alex", "watch-token")))
         assertTrue(alert.matches(Credentials("example.org", "alex", null)))
         assertFalse(alert.matches(Credentials("example.org:8443", "alex", null)))
-        assertNull(SessionAlert.parse(Uri.parse(link.replace("$scheme:", "pimote:"))))
+        assertNull(ConversationAlert.parse(Uri.parse(link.replace("$scheme:", "pimote:"))))
         assertFalse(alert.matches(Credentials("example.org", "sam", "watch-token")))
         assertFalse(alert.matches(Credentials("other.example.org", "alex", "watch-token")))
-        assertNull(SessionAlert.parse(Uri.parse("$link&sessionId=other")))
-        assertNull(SessionAlert.parse(Uri.parse(link.replace("interaction", "download"))))
+        assertNull(ConversationAlert.parse(Uri.parse("$link&conversationId=other")))
+        assertNull(ConversationAlert.parse(Uri.parse(link.replace("interaction", "download"))))
     }
 
     @Test fun coldAndWarmLinksDoNotFallBackToLoginOrAnUnrelatedQueue() {

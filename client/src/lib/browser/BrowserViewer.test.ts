@@ -57,7 +57,7 @@ it('starts on the linked browser and allows switching to another agent in the sa
   const connect = vi.fn((_name: string) => openSocket());
   const instance = mount(BrowserViewer, {
     target: document.body,
-    props: { sessionId: 'root', names: ['alice', 'bob', 'root'], preferred: 'bob', connect, deliver: vi.fn() },
+    props: { conversationId: 'root', names: ['alice', 'bob', 'root'], preferred: 'bob', connect, deliver: vi.fn() },
   });
   try {
     await tick();
@@ -81,7 +81,7 @@ it('starts on the linked browser and allows switching to another agent in the sa
 it('forwards a security key for one sign-in and leaves approval to the user', async () => {
   const socket = openSocket();
   const open = vi.spyOn(window, 'open');
-  const instance = mount(BrowserViewer, { target: document.body, props: { sessionId: 's', names: ['demo'], connect: () => socket, deliver: vi.fn() } });
+  const instance = mount(BrowserViewer, { target: document.body, props: { conversationId: 's', names: ['demo'], connect: () => socket, deliver: vi.fn() } });
   try {
     await tick();
     expect(document.body.textContent).not.toMatch(/security key/i);
@@ -116,7 +116,7 @@ it('forwards a security key for one sign-in and leaves approval to the user', as
 it('rejects unsafe approval links and origins and drops pending requests on disconnect', async () => {
   vi.useFakeTimers();
   const connect = vi.fn(openSocket);
-  const instance = mount(BrowserViewer, { target: document.body, props: { sessionId: 's', names: ['demo'], connect, deliver: vi.fn() } });
+  const instance = mount(BrowserViewer, { target: document.body, props: { conversationId: 's', names: ['demo'], connect, deliver: vi.fn() } });
   try {
     await tick();
     const socket = connect.mock.results[0].value;
@@ -174,7 +174,7 @@ it('fits the first frame to the viewer, picks a parent and an area from differen
     return pixels.get(this) ?? '';
   });
   const deliver = vi.fn<(text: string, images: Array<string>) => Promise<void>>().mockRejectedValueOnce(new Error('Offline')).mockResolvedValue(undefined);
-  const instance = mount(BrowserViewer, { target: document.body, props: { sessionId: 's', names: ['demo'], connect: () => socket, deliver } });
+  const instance = mount(BrowserViewer, { target: document.body, props: { conversationId: 's', names: ['demo'], connect: () => socket, deliver } });
   try {
     await tick();
     const canvas = queryHtml(document, 'canvas');

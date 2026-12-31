@@ -1,6 +1,6 @@
 import type { ExternalHarnessSession } from '@pimote/sdk/pimote';
 import { raceSignal } from './concurrency.js';
-import type { ExternalSessionPreferences } from './external-session-storage.js';
+import type { ExternalConversationPreferences } from './external-conversation-storage.js';
 
 async function restoreChoice(setting: ExternalHarnessSession['models'], id: string | undefined, label: string, signal: AbortSignal): Promise<void> {
   signal.throwIfAborted();
@@ -12,11 +12,11 @@ async function restoreChoice(setting: ExternalHarnessSession['models'], id: stri
     await raceSignal(setting.select(id), signal);
   } catch (error) {
     signal.throwIfAborted();
-    console.warn(`[ExternalSessions] Could not restore the saved ${label}:`, error);
+    console.warn(`[ExternalConversations] Could not restore the saved ${label}:`, error);
   }
 }
 
-export async function applyInitialPreferences(runtime: ExternalHarnessSession, preferences: ExternalSessionPreferences, signal: AbortSignal): Promise<void> {
+export async function applyInitialPreferences(runtime: ExternalHarnessSession, preferences: ExternalConversationPreferences, signal: AbortSignal): Promise<void> {
   async function apply(setting: ExternalHarnessSession['models'], id: string | undefined, label: string) {
     signal.throwIfAborted();
     const selection = setting?.snapshot();
@@ -35,7 +35,7 @@ export async function applyInitialPreferences(runtime: ExternalHarnessSession, p
   await apply(runtime.thinking, preferences.thinkingLevel, 'thinking level');
 }
 
-export async function restoreExternalPreferences(runtime: ExternalHarnessSession, preferences: ExternalSessionPreferences, signal: AbortSignal): Promise<void> {
+export async function restoreExternalPreferences(runtime: ExternalHarnessSession, preferences: ExternalConversationPreferences, signal: AbortSignal): Promise<void> {
   await restoreChoice(runtime.models, preferences.modelId, 'model', signal);
   await restoreChoice(runtime.thinking, preferences.thinkingLevel, 'thinking level', signal);
 }

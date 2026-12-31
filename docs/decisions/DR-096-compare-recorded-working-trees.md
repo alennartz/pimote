@@ -6,7 +6,7 @@ Accepted
 
 ## Context
 
-A session can start with uncommitted work, commit changes during the session, and later undo an edit. A diff against HEAD includes pre-existing dirt and can lose committed session work. Concatenating tool patches cannot reliably represent external edits or the net difference between arbitrary endpoints.
+A conversation can start with uncommitted work, commit changes during the conversation, and later undo an edit. A diff against HEAD includes pre-existing dirt and can lose committed conversation work. Concatenating tool patches cannot reliably represent external edits or the net difference between arbitrary endpoints.
 
 ## Decision
 
@@ -14,4 +14,4 @@ Capture working-tree contents as Git trees through a recorder-owned private inde
 
 ## Consequences
 
-Endpoint comparisons can preserve committed session changes and exclude unchanged work already present at the baseline. Intermediate observations retain changes later undone. Historical contents enter Git's object database, including eligible uncommitted files, and distinct snapshots consume storage. Files over the capture size limit have metadata but no captured contents. Concurrent edits can be observed at different times, and later ignore-rule changes affect later captures rather than rewriting earlier ones.
+Endpoint comparisons can preserve committed conversation changes and exclude unchanged work already present at the baseline. Intermediate observations retain changes later undone. Historical contents enter Git's object database, including eligible uncommitted files, and distinct snapshots consume storage. Files over the capture size limit have metadata but no captured contents. Concurrent edits can be observed at different times, and later ignore-rule changes affect later captures rather than rewriting earlier ones.

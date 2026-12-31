@@ -73,7 +73,7 @@ function isPersistedAppRecord(value: unknown): value is PersistedAppRecord {
     typeof value.updatedAt === 'string' &&
     (!('description' in value) || value.description === undefined || typeof value.description === 'string') &&
     (!('icon' in value) || value.icon === undefined || typeof value.icon === 'string') &&
-    (!('createdBySessionId' in value) || value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
+    (!('createdByConversationId' in value) || value.createdByConversationId === undefined || typeof value.createdByConversationId === 'string') &&
     (!('workspacePath' in value) || value.workspacePath === undefined || typeof value.workspacePath === 'string')
   );
 }
@@ -125,8 +125,8 @@ export class FileAppStore implements AppStore {
       if (entry.icon !== undefined) {
         app.icon = entry.icon;
       }
-      if (entry.createdBySessionId !== undefined) {
-        app.createdBySessionId = entry.createdBySessionId;
+      if (entry.createdByConversationId !== undefined) {
+        app.createdByConversationId = entry.createdByConversationId;
       }
       if (entry.workspacePath !== undefined) {
         app.workspacePath = entry.workspacePath;

@@ -35,12 +35,12 @@ function toolNamed(toolDefs: Array<FakeToolDef>, name: string): FakeToolDef {
 
 function makePorts(overrides: Partial<ManagerToolContext> = {}): ManagerToolContext {
   return {
-    sessions: {
-      getAllSessions: vi.fn(() => []),
-      listDiskSessions: vi.fn(async () => []),
-      openSession: vi.fn(async () => 'session-new'),
-      archiveSessions: vi.fn(async () => []),
-      resumeSession: vi.fn(async (sessionId: string) => ({ sessionId, outcome: 'not_found' as const })),
+    conversations: {
+      getAllConversations: vi.fn(() => []),
+      listDiskConversations: vi.fn(async () => []),
+      openConversation: vi.fn(async () => 'conversation-new'),
+      archiveConversations: vi.fn(async () => []),
+      resumeConversation: vi.fn(async (conversationId: string) => ({ conversationId, outcome: 'not_found' as const })),
     },
     workspaces: {
       list: vi.fn(async () => [] as Array<WorkspaceInfo>),

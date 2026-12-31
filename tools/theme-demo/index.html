@@ -320,19 +320,19 @@
           opacity: 0;
         }
       }
-      .session-chips {
+      .conversation-chips {
         display: flex;
         flex-wrap: wrap;
         align-items: flex-start;
         gap: 12px 16px;
       }
-      .session-chip-example {
+      .conversation-chip-example {
         display: flex;
         flex-direction: column;
         align-items: flex-start;
         gap: 4px;
       }
-      .session-chip {
+      .conversation-chip {
         display: inline-flex;
         align-items: center;
         gap: 6px;
@@ -347,11 +347,11 @@
         line-height: 1.5;
         white-space: nowrap;
       }
-      .session-chip.selected {
+      .conversation-chip.selected {
         background: var(--pimote-ui-primary);
         color: var(--pimote-ui-primary-foreground);
       }
-      .session-chip-icon {
+      .conversation-chip-icon {
         position: relative;
         display: inline-flex;
         width: 18px;
@@ -360,7 +360,7 @@
         align-items: center;
         justify-content: center;
       }
-      .session-chip-icon .workspace-icon {
+      .conversation-chip-icon .workspace-icon {
         position: relative;
         width: 18px;
         height: 18px;
@@ -371,7 +371,7 @@
         stroke-linejoin: round;
         stroke-width: 2.75;
       }
-      .session-chip-icon .ping {
+      .conversation-chip-icon .ping {
         position: absolute;
         top: 50%;
         left: 50%;
@@ -382,7 +382,7 @@
         transform: translate(-50%, -50%);
         animation: status-ping 1.5s ease-out infinite;
       }
-      .session-chip-caption {
+      .conversation-chip-caption {
         color: var(--pimote-ui-muted-foreground);
         font-size: 0.7rem;
       }
@@ -786,7 +786,7 @@
           </section>
 
           <section class="panel">
-            <h2>Buttons, session chips, statuses, and links</h2>
+            <h2>Buttons, conversation chips, statuses, and links</h2>
             <div class="buttons" style="margin-bottom: 12px">
               <button type="button" class="button primary">Primary action</button>
               <button type="button" class="button secondary">Secondary</button>
@@ -815,7 +815,7 @@
                 Syncing
               </span>
             </div>
-            <div id="session-chips" class="session-chips" style="margin-bottom: 10px"></div>
+            <div id="conversation-chips" class="conversation-chips" style="margin-bottom: 10px"></div>
             <pre class="status-code"><code>&lt;button class="bg-primary text-primary-foreground rounded-full py-1 pr-3 pl-1"&gt;
   &lt;svg class="text-status-streaming-on-primary size-4.5" /&gt;
   Project
@@ -831,11 +831,11 @@
             <h2>Context menu hover state</h2>
             <p>Regular menu items use the popover surface. The hovered item uses the accent surface.</p>
             <div class="menu-demo" role="menu" aria-label="Theme demo context menu">
-              <div class="menu-item" role="menuitem">Open session</div>
-              <div class="menu-item hovered" role="menuitem">Rename session</div>
-              <div class="menu-item" role="menuitem">Archive session</div>
+              <div class="menu-item" role="menuitem">Open conversation</div>
+              <div class="menu-item hovered" role="menuitem">Rename conversation</div>
+              <div class="menu-item" role="menuitem">Archive conversation</div>
               <div class="menu-separator" role="separator"></div>
-              <div class="menu-item" role="menuitem">Session details</div>
+              <div class="menu-item" role="menuitem">Conversation details</div>
             </div>
           </section>
 
@@ -930,7 +930,7 @@
       const summary = document.querySelector('#audit-summary');
       const palette = document.querySelector('#palette');
       const ansiPalette = document.querySelector('#ansi-palette');
-      const sessionChips = document.querySelector('#session-chips');
+      const conversationChips = document.querySelector('#conversation-chips');
       const bashTerminal = document.querySelector('#bash-terminal');
       const extensionTerminal = document.querySelector('#extension-terminal');
       const metrics = document.querySelector('#metrics');
@@ -990,7 +990,7 @@
         scheme.textContent = `${theme.colorScheme} · ${theme.source}`;
         localStorage.setItem('pimote-theme-demo', theme.id);
         renderPalette(theme);
-        renderSessionChips();
+        renderConversationChips();
         renderAnsi(theme);
         renderAudit(theme);
       }
@@ -1038,19 +1038,19 @@
           entries.filter(isAnsi).sort(([left], [right]) => left.localeCompare(right)),
         );
       }
-      const sessionWorkspaceIcon = `<svg class="workspace-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-5 6 5 6" /><path d="m16 6 5 6-5 6" /><path d="m13.5 4-3 16" /></svg>`;
-      function renderSessionChips() {
+      const conversationWorkspaceIcon = `<svg class="workspace-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m8 6-5 6 5 6" /><path d="m16 6 5 6-5 6" /><path d="m13.5 4-3 16" /></svg>`;
+      function renderConversationChips() {
         const states = [
           ['Streaming', 'working', (selected) => (selected ? 'var(--pimote-ui-status-streaming-on-primary)' : 'var(--pimote-ui-status-streaming)'), true],
           ['Idle', 'idle', (selected) => (selected ? 'var(--pimote-ui-primary-foreground)' : 'var(--pimote-ui-secondary-foreground)'), false],
           ['Needs attention', 'attention', (selected) => (selected ? 'var(--pimote-ui-status-reconnecting-on-primary)' : 'var(--pimote-ui-status-reconnecting)'), false],
         ];
-        sessionChips.innerHTML = states
+        conversationChips.innerHTML = states
           .flatMap(([label, detail, colorFor, pulse]) =>
             [false, true].map((selected) => {
               const color = colorFor(selected);
               const pulseMarkup = pulse ? `<span class="ping" style="--ping-color: ${color}"></span>` : '';
-              return `<div class="session-chip-example"><span class="session-chip${selected ? ' selected' : ''}"><span class="session-chip-icon" style="color: ${color}">${pulseMarkup}${sessionWorkspaceIcon}</span><span>Project</span></span><span class="session-chip-caption">${selected ? 'selected' : 'unselected'} · ${detail}</span></div>`;
+              return `<div class="conversation-chip-example"><span class="conversation-chip${selected ? ' selected' : ''}"><span class="conversation-chip-icon" style="color: ${color}">${pulseMarkup}${conversationWorkspaceIcon}</span><span>Project</span></span><span class="conversation-chip-caption">${selected ? 'selected' : 'unselected'} · ${detail}</span></div>`;
             }),
           )
           .join('');

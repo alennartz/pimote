@@ -8,8 +8,8 @@ import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
 import com.pimote.android.protocol.CallReadyEvent
-import com.pimote.android.protocol.OpenSessionCommand
-import com.pimote.android.protocol.OpenSessionResponseData
+import com.pimote.android.protocol.OpenConversationCommand
+import com.pimote.android.protocol.OpenConversationResponseData
 import com.pimote.android.voice.PeerConnectionFailed
 import com.pimote.android.voice.PeerState
 import kotlinx.coroutines.CoroutineScope
@@ -60,7 +60,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
         val bind = ws.sent.filterIsInstance<CallBindCommand>().single()
         ws.respondNext(
@@ -76,25 +76,25 @@ class CallControllerTest {
     // happy paths
 
     @Test
-    fun `existing-session call drives Idle to Active in order`() = runTest {
+    fun `existing-conversation call drives Idle to Active in order`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
 
         // Bind request was issued.
         val bindCmd = ws.sent.single { it is CallBindCommand } as CallBindCommand
-        assertEquals("S1", bindCmd.sessionId)
+        assertEquals("S1", bindCmd.conversationId)
         assertEquals(false, bindCmd.force ?: false)
 
         ws.respondNext(
             TypedResponse(
                 id = bindCmd.id,
                 success = true,
-                data = CallBindResponseData(sessionId = "S1", webrtcSignalUrl = "wss://m"),
+                data = CallBindResponseData(conversationId = "S1", webrtcSignalUrl = "wss://m"),
                 error = null,
             ),
         )
@@ -103,41 +103,41 @@ class CallControllerTest {
         // Peer was asked to connect with the URL from the bind response.
         assertEquals(listOf("wss://m" to "S1"), peer.connectCalls)
         // Now emit call_ready and verify Active.
-        ws.emit(CallReadyEvent(sessionId = "S1"))
+        ws.emit(CallReadyEvent(conversationId = "S1"))
         advanceUntilIdle()
 
         assertTrue(cc.state.value is CallState.Active)
-        assertEquals("S1", (cc.state.value as CallState.Active).sessionId)
+        assertEquals("S1", (cc.state.value as CallState.Active).conversationId)
         assertTrue(conn.transitions.contains("active"))
     }
 
     @Test
-    fun `new-session-in-workspace opens session before binding`() = runTest {
+    fun `new-conversation-in-workspace opens conversation before binding`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), conn)
+        cc.startOutgoing(ConversationTarget.NewConversationInWorkspace("/work/repo"), conn)
         advanceUntilIdle()
 
-        val openCmd = ws.sent.first() as OpenSessionCommand
+        val openCmd = ws.sent.first() as OpenConversationCommand
         assertEquals("/work/repo", openCmd.workspacePath)
 
         ws.respondNext(
-            TypedResponse(openCmd.id, success = true, data = OpenSessionResponseData("S2"), error = null),
+            TypedResponse(openCmd.id, success = true, data = OpenConversationResponseData("S2"), error = null),
         )
         advanceUntilIdle()
 
         val bindCmd = ws.sent.last { it is CallBindCommand } as CallBindCommand
-        assertEquals("S2", bindCmd.sessionId)
+        assertEquals("S2", bindCmd.conversationId)
 
         ws.respondNext(
             TypedResponse(bindCmd.id, success = true, data = CallBindResponseData("S2", "wss://m"), error = null),
         )
         advanceUntilIdle()
 
-        ws.emit(CallReadyEvent(sessionId = "S2"))
+        ws.emit(CallReadyEvent(conversationId = "S2"))
         advanceUntilIdle()
 
         assertEquals(CallState.Active("S2"), cc.state.value)
@@ -152,7 +152,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
 
         val first = ws.sent.last { it is CallBindCommand } as CallBindCommand
@@ -175,24 +175,24 @@ class CallControllerTest {
     }
 
     @Test
-    fun `session_not_found bind failure ends with SESSION_GONE without force retry or call_end`() = runTest {
+    fun `conversation_not_found bind failure ends with CONVERSATION_GONE without force retry or call_end`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
         val first = ws.sent.last { it is CallBindCommand } as CallBindCommand
         ws.respondNext(
-            TypedResponse<CallBindResponseData>(first.id, success = false, data = null, error = CallBindErrorCodes.SESSION_NOT_FOUND),
+            TypedResponse<CallBindResponseData>(first.id, success = false, data = null, error = CallBindErrorCodes.CONVERSATION_NOT_FOUND),
         )
         advanceUntilIdle()
 
         val ended = cc.state.value
         assertTrue(ended is CallState.Ended)
-        assertEquals(CallEndReason.SESSION_GONE, (ended as CallState.Ended).reason)
-        assertEquals("S1", ended.sessionId)
+        assertEquals(CallEndReason.CONVERSATION_GONE, (ended as CallState.Ended).reason)
+        assertEquals("S1", ended.conversationId)
         assertTrue(conn.transitions.any { it.startsWith("disconnectWithError:") })
         // Definitive failure: exactly one bind, no force retry, nothing to tell the server.
         assertEquals(1, ws.sent.count { it is CallBindCommand })
@@ -207,7 +207,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
         val first = ws.sent.last { it is CallBindCommand } as CallBindCommand
         ws.respondNext(
@@ -222,52 +222,52 @@ class CallControllerTest {
     }
 
     @Test
-    fun `a session that cannot bind voice fails without falling back to a new conversation`() = runTest {
+    fun `a conversation that cannot bind voice fails without falling back to a new conversation`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("text-session"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("text-conversation"), conn)
         advanceUntilIdle()
         val bind = ws.sent.filterIsInstance<CallBindCommand>().single()
-        ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, CallBindErrorCodes.UNSUPPORTED_SESSION))
+        ws.respondNext(TypedResponse<CallBindResponseData>(bind.id, false, null, CallBindErrorCodes.UNSUPPORTED_CONVERSATION))
         advanceUntilIdle()
 
-        assertEquals(CallState.Ended("text-session", CallEndReason.BIND_FAILED), cc.state.value)
-        assertTrue(ws.sent.none { it is OpenSessionCommand || it is CallEndCommand })
+        assertEquals(CallState.Ended("text-conversation", CallEndReason.BIND_FAILED), cc.state.value)
+        assertTrue(ws.sent.none { it is OpenConversationCommand || it is CallEndCommand })
         assertTrue(peer.connectCalls.isEmpty())
     }
 
     @Test
-    fun `an outdated workspace shortcut cannot open a new session when the default no longer supports calls`() = runTest {
+    fun `an outdated workspace shortcut cannot open a new conversation when the default no longer supports calls`() = runTest {
         val ws = FakeWsClient()
         val cc = CallControllerImpl(ws, { FakeSpeechmuxPeer() }, TestScope(StandardTestDispatcher(testScheduler)), canStartNewCall = { false })
 
-        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), FakeCallConnection())
+        cc.startOutgoing(ConversationTarget.NewConversationInWorkspace("/work/repo"), FakeCallConnection())
         advanceUntilIdle()
 
         assertEquals(CallState.Ended(null, CallEndReason.BIND_FAILED), cc.state.value)
-        assertTrue(ws.sent.none { it is OpenSessionCommand })
+        assertTrue(ws.sent.none { it is OpenConversationCommand })
     }
 
     @Test
-    fun `open_session failure ends with BIND_FAILED and null sessionId`() = runTest {
+    fun `open_conversation failure ends with BIND_FAILED and null conversationId`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/p"), conn)
+        cc.startOutgoing(ConversationTarget.NewConversationInWorkspace("/p"), conn)
         advanceUntilIdle()
-        val open = ws.sent.first() as OpenSessionCommand
+        val open = ws.sent.first() as OpenConversationCommand
         ws.respondNext(
-            TypedResponse<OpenSessionResponseData>(open.id, success = false, data = null, error = "open_session_failed"),
+            TypedResponse<OpenConversationResponseData>(open.id, success = false, data = null, error = "open_conversation_failed"),
         )
         advanceUntilIdle()
 
         val ended = cc.state.value as CallState.Ended
-        assertEquals(null, ended.sessionId)
+        assertEquals(null, ended.conversationId)
         assertEquals(CallEndReason.BIND_FAILED, ended.reason)
         // No call_bind ever issued.
         assertTrue(ws.sent.none { it is CallBindCommand })
@@ -282,7 +282,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
         val bind = ws.sent.last { it is CallBindCommand } as CallBindCommand
         ws.respondNext(
@@ -292,7 +292,7 @@ class CallControllerTest {
 
         val ended = cc.state.value as CallState.Ended
         assertEquals(CallEndReason.PEER_FAILED, ended.reason)
-        assertEquals("S1", ended.sessionId)
+        assertEquals("S1", ended.conversationId)
         assertTrue(conn.transitions.any { it.startsWith("disconnectWithError:") })
         assertTrue(ws.sent.any { it is CallEndCommand })
     }
@@ -346,10 +346,10 @@ class CallControllerTest {
     // event filtering
 
     @Test
-    fun `events for a different sessionId are ignored while Active`() = runTest {
+    fun `events for a different conversationId are ignored while Active`() = runTest {
         val (cc, ws, peer) = startActiveCall()
 
-        // call_ended for a stranger session — must be ignored.
+        // call_ended for a stranger conversation — must be ignored.
         ws.emit(CallEndedEvent("OTHER", reason = CallEndReasonWire.SERVER_ENDED))
         advanceUntilIdle()
 
@@ -364,7 +364,7 @@ class CallControllerTest {
         val cc = newController(ws, peer, TestScope(StandardTestDispatcher(testScheduler)))
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
         val first = ws.sent.last { it is CallBindCommand } as CallBindCommand
         ws.respondNext(
@@ -382,7 +382,7 @@ class CallControllerTest {
         assertEquals(2, ws.sent.count { it is CallBindCommand })
         val ended = cc.state.value as CallState.Ended
         assertEquals(CallEndReason.BIND_FAILED, ended.reason)
-        assertEquals("S1", ended.sessionId)
+        assertEquals("S1", ended.conversationId)
         assertTrue(conn.transitions.any { it.startsWith("disconnectWithError:") })
     }
 
@@ -416,7 +416,7 @@ class CallControllerTest {
         cc.setAudioRoute(AudioRoute.SPEAKER)
         assertTrue(conn.routeRequests.isEmpty())
 
-        cc.startOutgoing(SessionTarget.ExistingSession("S1"), conn)
+        cc.startOutgoing(ConversationTarget.ExistingConversation("S1"), conn)
         advanceUntilIdle()
 
         cc.setAudioRoute(AudioRoute.SPEAKER)
@@ -450,7 +450,7 @@ class CallControllerTest {
     }
 
     @Test
-    fun `NewSessionInWorkspace notifies onSessionOpened when open_session succeeds`() = runTest {
+    fun `NewConversationInWorkspace notifies onConversationOpened when open_conversation succeeds`() = runTest {
         val ws = FakeWsClient()
         val peer = FakeSpeechmuxPeer()
         val opened = mutableListOf<Pair<String, String>>()
@@ -458,24 +458,24 @@ class CallControllerTest {
             wsClient = ws,
             peerFactory = { peer },
             scope = TestScope(StandardTestDispatcher(testScheduler)),
-            onSessionOpened = { sid, workspacePath, _ -> opened.add(sid to workspacePath) },
+            onConversationOpened = { conversationId, workspacePath, _ -> opened.add(conversationId to workspacePath) },
         )
         val conn = FakeCallConnection()
 
-        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/work/repo"), conn)
+        cc.startOutgoing(ConversationTarget.NewConversationInWorkspace("/work/repo"), conn)
         advanceUntilIdle()
 
-        val openCmd = ws.sent.filterIsInstance<OpenSessionCommand>().single()
+        val openCmd = ws.sent.filterIsInstance<OpenConversationCommand>().single()
         ws.respondNext(
             TypedResponse(
                 openCmd.id,
                 success = true,
-                data = OpenSessionResponseData(sessionId = "new-sess", workspacePath = "/work/repo"),
+                data = OpenConversationResponseData(conversationId = "new-conversation", workspacePath = "/work/repo"),
                 error = null,
             ),
         )
         advanceUntilIdle()
 
-        assertEquals(listOf("new-sess" to "/work/repo"), opened)
+        assertEquals(listOf("new-conversation" to "/work/repo"), opened)
     }
 }

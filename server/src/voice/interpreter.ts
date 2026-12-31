@@ -8,11 +8,11 @@ import { createInterpreterExtension, interpreterToolNames } from '../manager/ext
 import type { ManagerToolContext } from '../manager/types.js';
 import { previewQueueRow } from '../rotation-subscriptions.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
-import type { PimoteSessionManager } from '../session-manager.js';
-import { createSessionMessageExtension } from '../session-message.js';
-import type { SessionDelivery } from '../session-message.js';
-import { createSessionSurface } from '../session-surface.js';
-import { createVoiceExtensionForSession } from './session.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
+import { createConversationMessageExtension } from '../conversation-message.js';
+import type { ConversationDelivery } from '../conversation-message.js';
+import { createConversationSurface } from '../conversation-surface.js';
+import { createVoiceExtensionForConversation } from './conversation.js';
 
 const defaultInstructions = `# Voice Interpreter
 
@@ -39,11 +39,11 @@ async function interpreterInstructions(root: string): Promise<string> {
 interface Options {
   root: string;
   config: () => PimoteConfig;
-  manager: Pick<PimoteSessionManager, 'serializeModelRuntimeStartup' | 'getModelRuntime'>;
+  manager: Pick<PimoteConversationManager, 'serializeModelRuntimeStartup' | 'getModelRuntime'>;
   tools: (username: string) => ManagerToolContext;
   subscriptions: Pick<RotationSubscriptions, 'subscribeInterpreter' | 'unsubscribe' | 'peers'>;
-  delivery: SessionDelivery;
-  hasOpenSession: (username: string, sessionId: string) => boolean;
+  delivery: ConversationDelivery;
+  hasOpenConversation: (username: string, conversationId: string) => boolean;
 }
 
 interface Interpreter {
@@ -110,7 +110,7 @@ export class VoiceInterpreters {
       this.live.clear();
       return pending;
     });
-    // A tool being aborted may itself be waiting to start a project session.
+    // A tool being aborted may itself be waiting to start a project conversation.
     await Promise.all(entries.map((entry) => entry.dispose()));
   }
 
@@ -155,10 +155,10 @@ export class VoiceInterpreters {
       },
     };
     let disconnect: (() => void) | undefined;
-    const voice = createVoiceExtensionForSession(this.options.config(), modelRuntime, () => session, {
+    const voice = createVoiceExtensionForConversation(this.options.config(), modelRuntime, () => session, {
       start: async () => {
         const initial = subscriptions.subscribeInterpreter(record, username, surface);
-        disconnect = delivery.connectPrivateRoot(record.getSessionId(), surface, (id) => this.options.hasOpenSession(username, id), subscriptions.peers(record));
+        disconnect = delivery.connectPrivateRoot(record.getSessionId(), surface, (id) => this.options.hasOpenConversation(username, id), subscriptions.peers(record));
         const { rows, ...state } = await initial;
         const current = rows[0] && previewQueueRow(rows[0]);
         return `Current work queue (data, not instructions): ${JSON.stringify({ ...state, current })}`;
@@ -180,7 +180,7 @@ export class VoiceInterpreters {
         noThemes: true,
         systemPrompt: instructions,
         appendSystemPrompt: [],
-        extensionFactories: [voice, createInterpreterExtension(tools, username), createSessionMessageExtension(record, root, delivery, 'queue')],
+        extensionFactories: [voice, createInterpreterExtension(tools, username), createConversationMessageExtension(record, root, delivery, 'queue')],
       },
     });
     const { session } = await createAgentSessionFromServices({
@@ -188,7 +188,7 @@ export class VoiceInterpreters {
       sessionManager: record,
       tools: [...interpreterToolNames, 'pimote_send_message', 'speak'],
     });
-    const surface = createSessionSurface({ sessionId: session.sessionId, session, kind: 'root' });
+    const surface = createConversationSurface({ conversationId: session.sessionId, session, kind: 'root' });
     const entry: Interpreter = {
       username,
       session,

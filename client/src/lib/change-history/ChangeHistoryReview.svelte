@@ -8,13 +8,13 @@
 
   let {
     review,
-    sessionName = 'Conversation changes',
+    conversationName = 'Conversation changes',
     scrollContainer,
     feedback,
     onShowTranscript = () => {},
   }: {
     review: ChangeHistoryReview;
-    sessionName?: string;
+    conversationName?: string;
     scrollContainer?: HTMLElement;
     feedback?: ReviewFeedback;
     onShowTranscript?: (pointId: number) => void;
@@ -75,7 +75,7 @@
   }
 
   export function restore(snapshot: ViewSnapshot): void {
-    if (snapshot.review.sessionId !== review.state.sessionId || snapshot.review.historyId !== review.state.historyId) return;
+    if (snapshot.review.conversationId !== review.state.conversationId || snapshot.review.historyId !== review.state.historyId) return;
     pendingRestore = snapshot;
     diffMode = snapshot.diffMode ?? 'unified';
     filesHidden = snapshot.filesHidden ?? false;
@@ -295,15 +295,15 @@
     <details class="review-details" bind:this={reviewDetails}>
       <summary aria-label="Review details" title={scope.length > 1 ? 'Review details and repositories' : 'Review details'} data-review-focus="review-details">
         <GitCompareArrows size={19} class="text-status-active shrink-0" aria-hidden="true" />
-        <h1 title={sessionName}>{sessionName}</h1>
-        {#if !compact && sessionName !== 'Conversation changes'}<span class="section-name">/</span><span class="section-name">Conversation changes</span>{/if}
+        <h1 title={conversationName}>{conversationName}</h1>
+        {#if !compact && conversationName !== 'Conversation changes'}<span class="section-name">/</span><span class="section-name">Conversation changes</span>{/if}
         {#if scope.length > 1 && (!compact || review.state.repoIds.length < scope.length)}
           <span class="repo-count" title="Repositories">{review.state.repoIds.length}/{scope.length} {compact ? 'repos' : 'repositories'}</span>
         {/if}
         <ChevronDown size={14} class="shrink-0" aria-hidden="true" />
       </summary>
       <div class="review-details-content">
-        <h2>{sessionName}</h2>
+        <h2>{conversationName}</h2>
         {#if review.state.history}
           <p>{review.state.projection?.stops.length ?? 0} recorded changes</p>
           <p>From {beforeLabel}<br />To {afterLabel}</p>

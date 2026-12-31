@@ -1,8 +1,8 @@
 import type { ChatDelivery, CommandInfo, PromptCommandInfo } from '@pimote/shared';
 import { parseBangBashCommand } from './bash-command.js';
-import { hasSessionFeature } from './session-harness.js';
+import { hasConversationFeature } from './conversation-harness.js';
 import { serverCapabilities } from './stores/server-capabilities.svelte.js';
-import type { PerSessionState } from './stores/session-registry.svelte.js';
+import type { PerConversationState } from './stores/conversation-registry.svelte.js';
 
 export interface ComposerCommandItem extends PromptCommandInfo {
   externalHarnessId?: string;
@@ -11,11 +11,11 @@ export interface ComposerCommandItem extends PromptCommandInfo {
 }
 
 interface ComposerContext {
-  session: Pick<
-    PerSessionState,
-    'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'isSwitchingHarness' | 'chat' | 'durable' | 'team' | 'sessionName'
+  conversation: Pick<
+    PerConversationState,
+    'harnessId' | 'harnessLabel' | 'features' | 'promptCommands' | 'isStreaming' | 'isRestoring' | 'isSwitchingHarness' | 'chat' | 'durable' | 'team' | 'conversationName'
   > | null;
-  rootSessionId: string | null;
+  rootConversationId: string | null;
   child: boolean;
   connected: boolean;
   commands: ReadonlyArray<CommandInfo>;
@@ -27,33 +27,34 @@ const compactCommand: ComposerCommandItem = { name: 'compact', description: 'Com
 const handoffCommand: ComposerCommandItem = { name: 'handoff', description: 'Hand off to a new conversation' };
 const newCommand: ComposerCommandItem = { name: 'new', description: 'Start a new conversation' };
 
-export function composerPolicy({ session, rootSessionId, child, connected, commands, recapEligible }: ComposerContext) {
-  const noSession = rootSessionId === null;
-  const isPending = rootSessionId?.startsWith('pending-') ?? false;
-  const streaming = session?.isStreaming ?? false;
-  const canSteer = hasSessionFeature(session, 'promptWhileRunning');
-  const queuedPrompts = hasSessionFeature(session, 'queuedPrompts');
-  const sharedChat = hasSessionFeature(session, 'sharedChat');
-  const hasChatSnapshot = !child && session?.chat !== undefined;
+export function composerPolicy({ conversation, rootConversationId, child, connected, commands, recapEligible }: ComposerContext) {
+  const noConversation = rootConversationId === null;
+  const isPending = rootConversationId?.startsWith('pending-') ?? false;
+  const streaming = conversation?.isStreaming ?? false;
+  const canSteer = hasConversationFeature(conversation, 'promptWhileRunning');
+  const queuedPrompts = hasConversationFeature(conversation, 'queuedPrompts');
+  const sharedChat = hasConversationFeature(conversation, 'sharedChat');
+  const hasChatSnapshot = !child && conversation?.chat !== undefined;
   const chatEnabled = sharedChat && hasChatSnapshot;
   const queuesFollowUp = streaming && queuedPrompts && hasChatSnapshot && !canSteer;
-  const canStageContext = !streaming && hasSessionFeature(session, 'stageContext');
-  const ready = !noSession && !isPending && connected && !!session && !session.isSwitchingHarness;
-  const canPost = ready && !session.isRestoring;
-  const canSend = ready && (canSteer || (!session.isRestoring && (!streaming || queuesFollowUp)));
+  const canStageContext = !streaming && hasConversationFeature(conversation, 'stageContext');
+  const ready = !noConversation && !isPending && connected && !!conversation && !conversation.isSwitchingHarness;
+  const canPost = ready && !conversation.isRestoring;
+  const canSend = ready && (canSteer || (!conversation.isRestoring && (!streaming || queuesFollowUp)));
   const primaryDelivery = queuesFollowUp ? 'followUp' : 'steer';
 
-  const supportsShell = hasSessionFeature(session, 'shell');
-  const supportsNativeCommands = hasSessionFeature(session, 'commands');
-  const canCompact = hasSessionFeature(session, 'autoCompaction') || (!child && hasSessionFeature(session, 'manualCompaction'));
-  const canHandoff = !child && hasSessionFeature(session, 'handoff');
+  const supportsShell = hasConversationFeature(conversation, 'shell');
+  const supportsNativeCommands = hasConversationFeature(conversation, 'commands');
+  const canCompact = hasConversationFeature(conversation, 'autoCompaction') || (!child && hasConversationFeature(conversation, 'manualCompaction'));
+  const canHandoff = !child && hasConversationFeature(conversation, 'handoff');
   const nativeCommands = supportsNativeCommands
     ? commands.filter((command) => command.name !== 'new' && command.name !== recapCommand.name && (!canHandoff || command.name !== 'handoff'))
     : [];
-  const promptCommands = !supportsNativeCommands && hasSessionFeature(session, 'promptCommands') ? (session?.promptCommands ?? []) : [];
-  const canReplaceWithFresh = !child && (supportsNativeCommands || hasSessionFeature(session, 'pimoteNewSession')) && !promptCommands.some((command) => command.name === 'new');
-  const supportsRecap = hasSessionFeature(session, 'recap') && !promptCommands.some((command) => command.name === recapCommand.name);
-  const canUseTree = hasSessionFeature(session, 'treeNavigation');
+  const promptCommands = !supportsNativeCommands && hasConversationFeature(conversation, 'promptCommands') ? (conversation?.promptCommands ?? []) : [];
+  const canReplaceWithFresh =
+    !child && (supportsNativeCommands || hasConversationFeature(conversation, 'pimoteNewConversation')) && !promptCommands.some((command) => command.name === 'new');
+  const supportsRecap = hasConversationFeature(conversation, 'recap') && !promptCommands.some((command) => command.name === recapCommand.name);
+  const canUseTree = hasConversationFeature(conversation, 'treeNavigation');
 
   const interceptedExternalNames = new Set<string>();
   if (canCompact) {
@@ -69,10 +70,10 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     interceptedExternalNames.add(recapCommand.name);
   }
 
-  const harnessId = session?.harnessId;
+  const harnessId = conversation?.harnessId;
   const harnessDescriptor = harnessId ? serverCapabilities.harnessById(harnessId) : undefined;
   const externalHarnessId = harnessId && harnessId !== 'pi' ? harnessId : undefined;
-  const externalHarnessLabel = externalHarnessId ? (harnessDescriptor?.label ?? session?.harnessLabel ?? externalHarnessId) : undefined;
+  const externalHarnessLabel = externalHarnessId ? (harnessDescriptor?.label ?? conversation?.harnessLabel ?? externalHarnessId) : undefined;
   const externalHarnessIcon = externalHarnessId ? harnessDescriptor?.icon : undefined;
 
   const externalPromptCommands: Array<ComposerCommandItem> = promptCommands
@@ -97,16 +98,16 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
   ];
 
   function placeholder({ mobile, draft, done }: { mobile: boolean; draft: boolean; done: boolean }) {
-    if (noSession) {
+    if (noConversation) {
       return undefined;
     }
     if (isPending) {
       return 'Starting conversation…';
     }
-    if (session?.team) {
-      return session.sessionName ? `Message ${session.sessionName}…` : 'Post to the Team…';
+    if (conversation?.team) {
+      return conversation.conversationName ? `Message ${conversation.conversationName}…` : 'Post to the Team…';
     }
-    if (session?.isSwitchingHarness) {
+    if (conversation?.isSwitchingHarness) {
       return 'Switching harness…';
     }
     if (done) {
@@ -137,10 +138,10 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
   }
 
   function deliveries(input: string, directed = false): Array<ChatDelivery> {
-    if (session?.team || directed) {
+    if (conversation?.team || directed) {
       return ['steer'];
     }
-    if (session?.durable) {
+    if (conversation?.durable) {
       return streaming ? ['steer', 'followUp'] : ['steer'];
     }
     if (isBangCommand(input)) {
@@ -205,7 +206,7 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
   }
 
   function submission(text: string, requested: ChatDelivery, directed = false) {
-    if (session?.team || directed) {
+    if (conversation?.team || directed) {
       return { kind: 'chat', delivery: 'steer', canUseTree: false, preserveImages: false } as const;
     }
     const local = localCommand(text);
@@ -218,37 +219,37 @@ export function composerPolicy({ session, rootSessionId, child, connected, comma
     const slash = text.startsWith('/');
     const useSharedChat = sharedChat && (canSteer || (chatEnabled && !streaming && !slash));
     const staged = requested === 'nextTurn';
-    const delivery = queuesFollowUp ? 'followUp' : staged || useSharedChat || session?.durable ? requested : undefined;
+    const delivery = queuesFollowUp ? 'followUp' : staged || useSharedChat || conversation?.durable ? requested : undefined;
     const tree = isTreeCommand(text);
     if (((chatEnabled && useSharedChat) || queuesFollowUp || staged) && !isBangCommand(text)) {
       return { kind: 'chat', delivery, canUseTree, preserveImages: streaming && tree } as const;
     }
     const isNativeSlashCommand = (supportsNativeCommands && slash) || tree;
     if (streaming) {
-      return { kind: 'steer', delivery, canUseTree, isNativeSlashCommand, showPill: !session?.durable && queuedPrompts && !isNativeSlashCommand } as const;
+      return { kind: 'steer', delivery, canUseTree, isNativeSlashCommand, showPill: !conversation?.durable && queuedPrompts && !isNativeSlashCommand } as const;
     }
     return { kind: 'prompt', delivery, canUseTree, optimistic: !isNativeSlashCommand } as const;
   }
 
   return {
-    noSession,
+    noConversation,
     isPending,
     canSend,
     canPost,
-    canCancel: streaming && hasSessionFeature(session, 'cancel'),
-    acceptsImages: hasSessionFeature(session, 'imageInput'),
+    canCancel: streaming && hasConversationFeature(conversation, 'cancel'),
+    acceptsImages: hasConversationFeature(conversation, 'imageInput'),
     acceptsImageOnly: !streaming || queuesFollowUp,
-    publishesTyping: chatEnabled && canSend && hasSessionFeature(session, 'chatTyping'),
-    recallsQueue: !session?.durable && queuedPrompts && !chatEnabled,
-    handlesDeliveryKeys: !!session?.durable || chatEnabled || queuesFollowUp || canStageContext,
+    publishesTyping: chatEnabled && canSend && hasConversationFeature(conversation, 'chatTyping'),
+    recallsQueue: !conversation?.durable && queuedPrompts && !chatEnabled,
+    handlesDeliveryKeys: !!conversation?.durable || chatEnabled || queuesFollowUp || canStageContext,
     streamingDelivery: streaming && (canSteer || queuesFollowUp),
     deliveries,
     placeholder,
-    showModel: hasSessionFeature(session, 'modelSelection'),
-    showThinking: hasSessionFeature(session, 'thinkingLevel'),
-    showUsage: hasSessionFeature(session, 'usage') || hasSessionFeature(session, 'contextUsage'),
-    supportsVoice: !child && hasSessionFeature(session, 'voice'),
-    supportsFileReferences: hasSessionFeature(session, 'fileReferences'),
+    showModel: hasConversationFeature(conversation, 'modelSelection'),
+    showThinking: hasConversationFeature(conversation, 'thinkingLevel'),
+    showUsage: hasConversationFeature(conversation, 'usage') || hasConversationFeature(conversation, 'contextUsage'),
+    supportsVoice: !child && hasConversationFeature(conversation, 'voice'),
+    supportsFileReferences: hasConversationFeature(conversation, 'fileReferences'),
     supportsNativeCommands,
     offersSlashSuggestions: supportsNativeCommands || canReplaceWithFresh || canCompact || canHandoff || externalPromptCommands.length > 0,
     isRecap: (name: string) => supportsRecap && name === recapCommand.name,

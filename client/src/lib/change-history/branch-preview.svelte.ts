@@ -12,7 +12,7 @@ export function fileCount({ counts }: ChangeHistoryBranchPreview['repositories']
 }
 
 /** Read once while visible; coalesce invalidations received during the read. */
-export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string; details?: boolean } | null, visible: () => boolean = () => true) {
+export function watchBranchPreview(target: () => { conversationId: string; childConversationId?: string; details?: boolean } | null, visible: () => boolean = () => true) {
   let preview = $state.raw<ChangeHistoryBranchPreview | null>();
   let message = $state<string | null>(null);
 
@@ -32,7 +32,7 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
     let unsubscribe: (() => void) | undefined;
 
     function invalidate(event: PimoteEvent): void {
-      if (event.type !== 'change_history_changed' || event.sessionId !== request.sessionId || (historyId && event.historyId !== historyId)) {
+      if (event.type !== 'change_history_changed' || event.conversationId !== request.conversationId || (historyId && event.historyId !== historyId)) {
         return;
       }
       invalidated = true;

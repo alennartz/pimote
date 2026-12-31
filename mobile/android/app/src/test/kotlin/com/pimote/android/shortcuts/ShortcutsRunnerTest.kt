@@ -1,10 +1,10 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.protocol.SessionHarnessDescriptor
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.SessionRepository
-import com.pimote.android.session.WorkspaceMeta
+import com.pimote.android.protocol.ConversationHarnessDescriptor
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.ConversationMeta
+import com.pimote.android.conversation.ConversationRepository
+import com.pimote.android.conversation.WorkspaceMeta
 import com.pimote.android.settings.Settings
 import io.mockk.every
 import io.mockk.mockk
@@ -41,8 +41,8 @@ class ShortcutsRunnerTest {
             workspaces = listOf(WorkspaceMeta("/repos/app", "app")),
         )
         val original = MutableStateFlow(book)
-        val oldRepository = mockk<SessionRepository> { every { directory } returns original }
-        val newRepository = mockk<SessionRepository> { every { directory } returns MutableStateFlow(book) }
+        val oldRepository = mockk<ConversationRepository> { every { directory } returns original }
+        val newRepository = mockk<ConversationRepository> { every { directory } returns MutableStateFlow(book) }
         backgroundScope.launch { runner.pruneStale() }
         backgroundScope.launch { runner.follow(first, oldRepository) }
         advanceTimeBy(1_000)
@@ -50,14 +50,14 @@ class ShortcutsRunnerTest {
 
         val textDefault = book.copy(
             voiceSupported = true,
-            harnesses = listOf(SessionHarnessDescriptor("text", "Text", default = true, features = emptyList())),
-            openSessions = listOf(SessionMeta("id", "/repos/app", "app", "Call", false, features = listOf("voice"))),
-            selectedSessionId = "id",
+            harnesses = listOf(ConversationHarnessDescriptor("text", "Text", default = true, features = emptyList())),
+            openConversations = listOf(ConversationMeta("id", "/repos/app", "app", "Call", false, features = listOf("voice"))),
+            selectedConversationId = "id",
         )
         original.value = textDefault
         advanceTimeBy(1_000)
         assertEquals(listOf(ShortcutsSync.FALLBACK_PARAMETER), launcher.published.map { it.capabilityParameter })
-        original.value = textDefault.copy(openSessions = emptyList(), selectedSessionId = null)
+        original.value = textDefault.copy(openConversations = emptyList(), selectedConversationId = null)
         advanceTimeBy(1_000)
         assertTrue(launcher.published.isEmpty())
         original.value = book

@@ -6,7 +6,7 @@ import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { afterEach, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config.js';
 import type { PushNotificationService } from '../push-notification.js';
-import { PimoteSessionManager } from '../session-manager.js';
+import { PimoteConversationManager } from '../conversation-manager.js';
 import { browserShell } from './shell.js';
 
 afterEach(() => {
@@ -23,9 +23,9 @@ it.each(['available', 'missing'] as const)('sends browser guidance in its own se
   runtime.registerNativeProvider(faux.provider);
   vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
   const push = { notify: async () => {} } as unknown as PushNotificationService;
-  const manager = await PimoteSessionManager.create(parseConfig(JSON.stringify({ roots: [cwd] })), push, { browserShell });
+  const manager = await PimoteConversationManager.create(parseConfig(JSON.stringify({ roots: [cwd] })), push, { browserShell });
   try {
-    const { session } = manager.getSlot(await manager.openSession(cwd))!;
+    const { session } = manager.getSlot(await manager.openConversation(cwd))!;
     await session.setModel(faux.getModel());
     const requests: Array<Record<string, string>> = [];
     faux.setResponses([

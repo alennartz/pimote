@@ -38,19 +38,19 @@ pimote_create_task { primary: "/srv/repos/platform", name: "Saved searches", goa
 pimote_find_tasks { primary: "/srv/repos/platform" }
 ```
 
-Use checkout names from `pimote_task_choices`. Skip overrides for members with `agent: true`; their checkout mode is always `agent`. Pass `basedOn` with a task ID to preview or create a stack. If the first conversation fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_session`, or a saved `sessionId` to `pimote_resume_session`.
+Use checkout names from `pimote_task_choices`. Skip overrides for members with `agent: true`; their checkout mode is always `agent`. Pass `basedOn` with a task ID to preview or create a stack. If the first conversation fails to open, the task remains available. Pass its `path` as `workspacePath` to `pimote_start_conversation`, or a saved `conversationId` to `pimote_resume_conversation`.
 
 Use `pimote_search_tasks` across primaries. Filter with `query`, `primary`, or `tab` (`active` includes ready tasks, `ready` shows cleanup candidates, `archived` shows retired tasks). Set `includeArchived: true` to include archived results in a general search. If `truncated` is true, pass `nextOffset` as `offset` for the next page.
 
-For checkout details and conversation IDs, pass `primary` and an optional `taskId` to `pimote_find_tasks`. Read a conversation with `pimote_task_transcript { taskId, sessionId }` without reopening it, even after cleanup.
+For checkout details and conversation IDs, pass `primary` and an optional `taskId` to `pimote_find_tasks`. Read a conversation with `pimote_task_transcript { taskId, conversationId }` without reopening it, even after cleanup.
 
 ## Ready, archive, and restore
 
-In the [work queue](sessions.md#work-queue), **Archive conversation** accepts one result. If every unarchived conversation in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done conversation, **Archive conversation** leaves the task and its checkouts intact. Closed, unarchived conversations still count.
+In the [work queue](conversations.md#work-queue), **Archive conversation** accepts one result. If every unarchived conversation in the task is Done, **Archive entire task** accepts all of them and removes the dedicated checkouts. Even for the last Done conversation, **Archive conversation** leaves the task and its checkouts intact. Closed, unarchived conversations still count.
 
 When all unarchived conversations are Done but the task goal hasn’t been marked complete, **Start new conversation** replaces the **Archive entire task** button. It opens another conversation in this task without archiving the current one. To reveal **Archive entire task**, use the arrow beside **Archive conversation** on desktop. On mobile, swipe up on **Archive** or hold it to open the menu. A tap archives only the conversation.
 
-Each coding agent reports when it considers its assignment complete with `pimote_session_done`. Only tasks with a goal offer the optional `taskGoalComplete` flag. The latest explicit assessment from a Done conversation, including an archived one, determines the suggestion. Only `true` promotes **Archive entire task** to a button; omitting the flag leaves any earlier assessment unchanged. This never overrides archive safety checks.
+Each coding agent reports when it considers its assignment complete with `pimote_conversation_done`. Only tasks with a goal offer the optional `taskGoalComplete` flag. The latest explicit assessment from a Done conversation, including an archived one, determines the suggestion. Only `true` promotes **Archive entire task** to a button; omitting the flag leaves any earlier assessment unchanged. This never overrides archive safety checks.
 
 For squash merges, include `landed` entries of `{ name, commit }` (checkout basename and full target commit ID). A declaration is not proof of a merge.
 
@@ -79,5 +79,5 @@ Archiving removes dedicated checkouts and links, keeping shared files, task reco
 
 - `pimote_isolate_task_checkout { taskId, name, branch }` gives one shared repository its own checkout. Close the task’s conversations first.
 - `pimote_mark_task_ready { taskId }` queues manual cleanup. Supply `landed: [{ name, commit }]` for squash merges. `pimote_reopen_task { taskId }` undoes readiness and clears recorded landed commits.
-- `pimote_archive_tasks { primary, taskIds }` removes dedicated worktrees for the selected ready tasks. Review each result: a skipped task has a reason, and successful removals are not rolled back. To accept Done work and archive its conversations together, use [conversation completion](sessions.md#start-resume-archive) instead.
+- `pimote_archive_tasks { primary, taskIds }` removes dedicated worktrees for the selected ready tasks. Review each result: a skipped task has a reason, and successful removals are not rolled back. To accept Done work and archive its conversations together, use [conversation completion](conversations.md#start-resume-archive) instead.
 - `pimote_restore_task { taskId }` recreates an archived task without opening a conversation. For unavailable commits, supply `replacements: [{ name, ref }]` with a branch or full commit ID.

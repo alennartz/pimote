@@ -52,8 +52,8 @@ export function reduceWalkback(prev: WalkbackState, event: Event, ctx: WalkbackC
       if (f.type === 'user') {
         return { next: prev, actions: [] };
       }
-      // `session_closed` is a session-level teardown signal, not a turn-level
-      // barge-in. Deactivation handles session end; treating it as a barge-in
+      // `session_closed` is a conversation-level teardown signal, not a turn-level
+      // barge-in. Deactivation handles conversation end; treating it as a barge-in
       // would record a spurious interrupt entry and walk the
       // last spoken turn back to empty text — truncating the assistant's final
       // utterance out of the persisted history that survives into text mode.

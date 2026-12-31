@@ -11,7 +11,7 @@ import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
-import { sessionRegistry } from '../stores/session-registry.svelte.js';
+import { conversationRegistry } from '../stores/conversation-registry.svelte.js';
 import { handleError } from '../../hooks.client.js';
 import { clearBrowserError } from '../browser-error-report.js';
 import { phone } from '../phone.svelte.js';
@@ -387,8 +387,8 @@ describe('Settings dialog rendering', () => {
       if (command.type === 'get_integrations') {
         return { id: 'status', success: true, data: { browser: { status, version: '1.2.3' }, subagents } };
       }
-      if (command.type === 'open_session') {
-        return { id: 'open', success: true, data: { sessionId: 'manager-test' } };
+      if (command.type === 'open_conversation') {
+        return { id: 'open', success: true, data: { conversationId: 'manager-test' } };
       }
       return { id: 'other', success: false };
     });
@@ -399,11 +399,11 @@ describe('Settings dialog rendering', () => {
       await vi.waitFor(() => expect(document.body.textContent).toContain('1.2.3'));
       button(`${action} via Manager`).click();
       await vi.waitFor(() => expect(store.open).toBe(false));
-      expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/manager' });
-      expect(sessionRegistry.viewed?.draftText).toContain(request);
+      expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/manager' });
+      expect(conversationRegistry.viewed?.draftText).toContain(request);
       expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
     } finally {
-      sessionRegistry.removeSessionQuietly('manager-test');
+      conversationRegistry.removeConversationQuietly('manager-test');
       connection.ready = false;
       connection.managerRoot = null;
       send.mockRestore();
@@ -418,7 +418,11 @@ describe('Settings dialog rendering', () => {
       await handleError({
         kind: 'unknown',
         error,
-        event: { params: { sessionId: 'private-session' }, route: { id: '/sessions/[sessionId]' }, url: new URL('https://example.test/sessions/private-session?secret=1') },
+        event: {
+          params: { conversationId: 'private-conversation' },
+          route: { id: '/conversations/[conversationId]' },
+          url: new URL('https://example.test/conversations/private-conversation?secret=1'),
+        },
       });
       await handleError({
         kind: 'framework',
@@ -431,10 +435,10 @@ describe('Settings dialog rendering', () => {
       await choosePane('Browser diagnostics');
       const report = control('Browser diagnostics').querySelector('pre')?.textContent;
       expect(report).toContain('Pimote browser error (500)');
-      expect(report).toContain('Route: /sessions/[sessionId]');
+      expect(report).toContain('Route: /conversations/[conversationId]');
       expect(report).toContain('TypeError: Could not render transcript');
       expect(report).toContain('transcript.js:12:8');
-      expect(report).not.toContain('private-session');
+      expect(report).not.toContain('private-conversation');
       expect(report).not.toContain('secret=1');
       button('Clear report').click();
       await tick();

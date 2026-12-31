@@ -1,6 +1,6 @@
 <script lang="ts">
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-  import { openBrowserSocket, type Directory } from '#lib/stores/session-browsers.svelte.js';
+  import { openBrowserSocket, type Directory } from '#lib/stores/conversation-browsers.svelte.js';
   import { BrowserStream } from './browser-stream.svelte';
 
   let { directory, name, expanded }: { directory: Directory; name: string; expanded: boolean } = $props();

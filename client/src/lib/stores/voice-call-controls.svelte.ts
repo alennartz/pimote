@@ -7,28 +7,28 @@ import type { VoiceCallState, VoiceCallStore } from './voice-call.svelte.js';
 export class VoiceCallControls {
   constructor(
     private readonly browser: VoiceCallStore,
-    private readonly abortSession: (sessionId: string) => Promise<void>,
+    private readonly abortConversation: (conversationId: string) => Promise<void>,
   ) {}
 
   private profileMatches = $derived(phone.settings?.user === userIdentity.connectionName);
   readonly phoneCall = $derived.by(() => (this.browser.state.phase === 'idle' && phone.connected && this.profileMatches ? phone.call : null));
   state: VoiceCallState = $derived.by(() => this.phoneCall ?? this.browser.state);
 
-  startCall(sessionId: string): Promise<void> {
-    return this.start(sessionId);
+  startCall(conversationId: string): Promise<void> {
+    return this.start(conversationId);
   }
 
   startInterpreterCall(): Promise<void> {
     return this.start(null);
   }
 
-  private async start(sessionId: string | null): Promise<void> {
+  private async start(conversationId: string | null): Promise<void> {
     if (!phone.connected) {
       if (phone.requiresNativeCall) {
         this.state = { ...this.state, lastError: 'phone_unreachable' };
         return;
       }
-      return sessionId === null ? this.browser.startInterpreterCall() : this.browser.startCall(sessionId);
+      return conversationId === null ? this.browser.startInterpreterCall() : this.browser.startCall(conversationId);
     }
     if (this.state.phase !== 'idle') {
       throw new Error('voice_call_already_in_progress');
@@ -43,7 +43,7 @@ export class VoiceCallControls {
     }
     // Opening Android must happen inside the user gesture. Never fall back
     // to a second microphone or bind when the launch fails.
-    const opened = phone.open('call.start', { sessionId });
+    const opened = phone.open('call.start', { conversationId });
     this.state = { ...this.state, lastError: opened ? null : 'phone_unreachable' };
   }
 
@@ -102,11 +102,11 @@ export class VoiceCallControls {
     this.dismissError();
     if (call.interpreter) {
       this.send('call.abort');
-    } else if (call.sessionId) {
+    } else if (call.conversationId) {
       // Direct abort recovers queued drafts in this tab; only the interpreter
       // needs the private holder's socket.
       try {
-        await this.abortSession(call.sessionId);
+        await this.abortConversation(call.conversationId);
       } catch {
         if (this.phoneCall?.id === call.id) {
           this.state = { ...this.state, lastError: 'call_abort_failed' };

@@ -31,8 +31,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openNewSession } from '#lib/stores/session-registry.svelte.js';
-  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { openNewConversation } from '#lib/stores/conversation-registry.svelte.js';
+  import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { Input } from '#lib/components/ui/input/index.js';
@@ -57,8 +57,8 @@
   let parentError = $state('');
   let error = $state('');
   let creating = $state(false);
-  /** The created workspace's path: kept across a failed `open_session`, so a
-   *  retry only re-opens the session (re-sending creation would answer
+  /** The created workspace's path: kept across a failed `open_conversation`, so a
+   *  retry only re-opens the conversation (re-sending creation would answer
    *  `Directory already exists`). */
   let createdWorkspacePath = $state('');
 
@@ -136,7 +136,7 @@
     error = '';
   }
 
-  /** Create the workspace, then open a session in it. Failures surface in the wizard. */
+  /** Create the workspace, then open a conversation in it. Failures surface in the wizard. */
   async function createAndOpen(): Promise<void> {
     if (kind === null || creating) return;
     if (createdWorkspacePath === '') {
@@ -159,9 +159,9 @@
         workspacePath = (response.data as { workspacePath: string }).workspacePath;
         createdWorkspacePath = workspacePath;
       }
-      const openResponse = await openNewSession(workspacePath, kind === 'agent' ? 'agent' : 'code');
+      const openResponse = await openNewConversation(workspacePath, kind === 'agent' ? 'agent' : 'code');
       if (!openResponse.success) {
-        if (!isSessionOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open conversation';
+        if (!isConversationOpenCancelledResponse(openResponse)) error = openResponse.error ?? 'Failed to open conversation';
         return;
       }
       creating = false;

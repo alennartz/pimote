@@ -22,10 +22,10 @@ import { once } from 'node:events';
 export const MANAGER_INPUT = 'textarea[aria-label="Message Manager"]';
 export const WORKSPACE_INPUT = '[data-rotation-rail] input[aria-label="Search workspaces"]';
 export const WORK_QUEUE = ['eval', `document.querySelector('[data-desktop-queue] button[aria-expanded="false"]')?.click()`];
-export const CURRENT_SESSION = '[data-desktop-queue] [data-rotation-row][aria-current="true"]';
+export const CURRENT_CONVERSATION = '[data-desktop-queue] [data-rotation-row][aria-current="true"]';
 
-/** A seeded session in an initially collapsed primary, not its possible duplicate in the queue. */
-export async function revealHomeSession(browser, workspace, title) {
+/** A seeded conversation in an initially collapsed primary, not its possible duplicate in the queue. */
+export async function revealHomeConversation(browser, workspace, title) {
   await browser(['wait', '--fn', 'Boolean(document.querySelector("[data-rotation-rail]"))']);
   await browser(['press', 'Control+/']);
   await browser(['wait', WORKSPACE_INPUT]);
@@ -129,15 +129,15 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (await evalBrowser(expr)) === true;
   }
 
-  /** Close one session using the rotation menu on desktop or phone. */
-  async function closeRotationSession(row = CURRENT_SESSION) {
+  /** Close one conversation using the rotation menu on desktop or phone. */
+  async function closeRotationConversation(row = CURRENT_CONVERSATION) {
     const mobile = await evalBrowser('Boolean(document.querySelector("[data-rotation-bar]"))');
     if (mobile) {
       await browser(['focus', '[data-rotation-queue]']);
       await browser(['press', 'ArrowUp']);
-      await browser(['click', '[data-rotation-menu] [aria-label="Current session actions"]']);
-    } else if (row === CURRENT_SESSION && await evalBrowser("Boolean(document.querySelector('.draft-composer'))")) {
-      await browser(['focus', '#session-composer']);
+      await browser(['click', '[data-rotation-menu] [aria-label="Current conversation actions"]']);
+    } else if (row === CURRENT_CONVERSATION && (await evalBrowser("Boolean(document.querySelector('.draft-composer'))"))) {
+      await browser(['focus', '#conversation-composer']);
       await browser(['press', 'Escape']);
       return;
     } else {
@@ -145,14 +145,14 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
       await browser(['focus', row]);
       await browser(['press', 'Shift+F10']);
     }
-    await browser(['find', 'role', 'button', 'click', '--name', 'Close session', '--exact']);
+    await browser(['find', 'role', 'button', 'click', '--name', 'Close conversation', '--exact']);
   }
 
   // workspace-list helpers
 
   /**
    * Scroll the dashboard until a virtualized row enters the rendered range.
-   * Rows land asynchronously and the list re-sorts live (loaded session lists
+   * Rows land asynchronously and the list re-sorts live (loaded conversation lists
    * move rows), so a row can sit above the sweep frontier when its data lands
    * or its recency resolves. Scan downward, then upward, then downward again
    * before giving up.
@@ -246,7 +246,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (await evalBrowser(`Boolean(document.querySelector('[data-workspace-path="' + ${JSON.stringify(path)} + '"]'))`)) === true;
   }
 
-  /** Full row block text: row head (chips/badges) plus its session block. */
+  /** Full row block text: row head (chips/badges) plus its conversation block. */
   async function rowBlockText(path) {
     return String(
       await evalBrowser(`(() => {
@@ -347,9 +347,9 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     return (await evalBrowser(`(window.__pmSent ?? []).slice(window.__pmSentMark ?? 0).filter((m) => (${filterExpr}))`)) ?? [];
   }
 
-  /** Distinct workspacePaths with any list_sessions send since page load. */
-  async function loadedSessionPaths() {
-    return (await evalBrowser(`[...new Set((window.__pmSent ?? []).filter((m) => m.type === 'list_sessions').map((m) => m.workspacePath))]`)) ?? [];
+  /** Distinct workspacePaths with any list_conversations send since page load. */
+  async function loadedConversationPaths() {
+    return (await evalBrowser(`[...new Set((window.__pmSent ?? []).filter((m) => m.type === 'list_conversations').map((m) => m.workspacePath))]`)) ?? [];
   }
 
   /** Tail of the page console (diagnosis for failed assertions). */
@@ -388,7 +388,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     evalBrowser,
     fillSelector,
     typeBurst,
-    closeRotationSession,
+    closeRotationConversation,
     wait,
     revealWorkspace,
     rowText,
@@ -405,7 +405,7 @@ export function makeBrowserHelpers({ session, log = () => {} }) {
     sentLog,
     markSent,
     sentSince,
-    loadedSessionPaths,
+    loadedConversationPaths,
     pageConsole,
     resetSent,
     closeLatestSocket,

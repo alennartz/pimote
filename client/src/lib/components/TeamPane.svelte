@@ -3,15 +3,15 @@
   import { ArrowLeft, Check, ChevronDown, Expand, MessageSquareText, MessagesSquare, Minimize2, Network, X } from '@lucide/svelte';
   import type { AgentPath } from '@pimote/shared';
   import { openAgentChat } from '#lib/open-agent-chat.js';
-  import { getSessionDisplayName } from '#lib/session-summary.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { getConversationDisplayName } from '#lib/conversation-summary.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import AgentTree from './AgentTree.svelte';
   import BoardPane from './BoardPane.svelte';
   import { Button } from './ui/button/index.js';
   import * as Popover from './ui/popover/index.js';
 
   interface Props {
-    rootSessionId: string;
+    rootConversationId: string;
     agents: boolean;
     onAgents: () => void;
     onBack: () => void;
@@ -20,11 +20,11 @@
     expanded?: boolean;
   }
 
-  let { rootSessionId, agents, onAgents, onBack, onClose, onExpand, expanded = false }: Props = $props();
+  let { rootConversationId, agents, onAgents, onBack, onClose, onExpand, expanded = false }: Props = $props();
   const paneId = $props.id();
-  const root = $derived(sessionRegistry.sessions[rootSessionId]);
-  const title = $derived(getSessionDisplayName(root) ?? root?.workspaceName ?? 'Root conversation');
-  const hierarchy = $derived(sessionRegistry.subagentRoots[rootSessionId]);
+  const root = $derived(conversationRegistry.conversations[rootConversationId]);
+  const title = $derived(getConversationDisplayName(root) ?? root?.workspaceName ?? 'Root conversation');
+  const hierarchy = $derived(conversationRegistry.subagentRoots[rootConversationId]);
   const boards = $derived(hierarchy?.boards);
   const current = $derived(boards?.current);
   const otherUnread = $derived((boards?.unread ?? 0) - (current?.unread ?? 0));
@@ -58,7 +58,7 @@
 
   function openChat(path: AgentPath): void {
     if (expanded) onExpand?.();
-    void openAgentChat(rootSessionId, path);
+    void openAgentChat(rootConversationId, path);
   }
 </script>
 
@@ -186,7 +186,7 @@
           </div>
         </header>
       {/snippet}
-      {#key rootSessionId}<AgentTree {rootSessionId} showRoot={!combined} onOpenChat={openChat} header={expanded ? expandedHeader : undefined} />{/key}
+      {#key rootConversationId}<AgentTree {rootConversationId} showRoot={!combined} onOpenChat={openChat} header={expanded ? expandedHeader : undefined} />{/key}
     </aside>
   {/if}
 </div>

@@ -12,10 +12,10 @@ import { unqualify } from './federation/identity.js';
 import { Federation } from './federation/server.js';
 import type { WebSocket } from 'ws';
 import type { PimoteConfig } from './config.js';
-import type { EventSocket, PimoteSessionManager } from './session-manager.js';
-import type { SessionRecords } from './session-records.js';
+import type { EventSocket, PimoteConversationManager } from './conversation-manager.js';
+import type { ConversationRecords } from './conversation-records.js';
 import type { PushNotificationService } from './push-notification.js';
-import type { FileSessionMetadataStore } from './session-metadata.js';
+import type { FileConversationMetadataStore } from './conversation-metadata.js';
 import { WsHandler, takeOverClientSlot } from './ws-handler.js';
 import type { ClientRegistry, WsServerDependencies } from './ws-handler.js';
 import { securityKeys } from './browser/security-key/index.js';
@@ -52,17 +52,17 @@ import { handleImageHttpRoute } from './image-http.js';
 import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';
 import { ThemePreferences } from './theme-preferences.js';
-import { ExternalSessions } from './external-sessions.js';
-import { describeHarnesses, NATIVE_HARNESS_ID } from './session-features.js';
-import { buildExternalHostContext } from './session-host-context.js';
-import { resolveFallbackRecapModel } from './session-recap.js';
+import { ExternalConversations } from './external-conversations.js';
+import { describeHarnesses, NATIVE_HARNESS_ID } from './conversation-features.js';
+import { buildExternalHostContext } from './conversation-host-context.js';
+import { resolveFallbackRecapModel } from './conversation-recap.js';
 import { createPimoteMcpEndpoint } from './pimote-mcp.js';
-import { createExternalSessionManagement } from './external-session-management.js';
+import { createExternalConversationManagement } from './external-conversation-management.js';
 import { prepareExternalWorkspace } from './external-workspace.js';
 import { ConversationOrchestrator } from './conversation-orchestrator.js';
 import { ConversationStore } from './conversation-store.js';
 import { generateCompactionCheckpoint } from './conversation-distill.js';
-import { resolveSessionAcrossWorkspaces } from './session-records.js';
+import { resolveConversationAcrossWorkspaces } from './conversation-records.js';
 
 const __dirname = fileURLToPath(new URL('.', import.meta.url));
 
@@ -395,17 +395,17 @@ export interface PimoteServer {
   wss: WebSocketServer;
   clientRegistry: ClientRegistry;
   start(port: number, host?: '127.0.0.1'): Promise<number>;
-  externalSessionManagement?: ReturnType<typeof createExternalSessionManagement>;
-  closeExternalSessions?(): Promise<void>;
+  externalConversationManagement?: ReturnType<typeof createExternalConversationManagement>;
+  closeExternalConversations?(): Promise<void>;
   close(): Promise<void>;
 }
 
 export async function createServer(
   config: PimoteConfig,
-  sessionManager: PimoteSessionManager,
-  sessionRecords: SessionRecords,
+  conversationManager: PimoteConversationManager,
+  conversationRecords: ConversationRecords,
   pushNotificationService: PushNotificationService,
-  sessionMetadataStore: FileSessionMetadataStore,
+  conversationMetadataStore: FileConversationMetadataStore,
   voiceOrchestrator: VoiceOrchestrator | undefined,
   staticHostRegistry: StaticHostRegistry,
   fileDownloads: DownloadManager,
@@ -538,38 +538,38 @@ export async function createServer(
     });
   });
 
-  // Wire up session manager callbacks for sidebar broadcasts. Status and close
-  // callbacks also invalidate the workspace listing's session-derived metadata for
-  // the affected workspace — session activity, so no workspace delta.
-  const publishNativeSidebar = (sessionId: string, workspacePath: string) =>
-    WsHandler.broadcastSidebarUpdate(sessionId, workspacePath, sessionManager, clientRegistry, externalWorkspaceActivity(workspacePath));
-  sessionManager.onStatusChange = (sessionId, workspacePath) => {
-    workspaceListing?.invalidateSessionMetadata([workspacePath]);
-    publishNativeSidebar(sessionId, workspacePath);
+  // Wire up conversation manager callbacks for sidebar broadcasts. Status and close
+  // callbacks also invalidate the workspace listing's conversation-derived metadata for
+  // the affected workspace — conversation activity, so no workspace delta.
+  const publishNativeSidebar = (conversationId: string, workspacePath: string) =>
+    WsHandler.broadcastSidebarUpdate(conversationId, workspacePath, conversationManager, clientRegistry, externalWorkspaceActivity(workspacePath));
+  conversationManager.onStatusChange = (conversationId, workspacePath) => {
+    workspaceListing?.invalidateConversationMetadata([workspacePath]);
+    publishNativeSidebar(conversationId, workspacePath);
   };
-  sessionManager.onSessionClosed = sessionManager.onStatusChange;
-  sessionManager.onGitBranchChange = publishNativeSidebar;
+  conversationManager.onConversationClosed = conversationManager.onStatusChange;
+  conversationManager.onGitBranchChange = publishNativeSidebar;
   // A re-key collision evicts the existing slot before the runtime is disposed.
-  sessionManager.onSlotEvicted = (sessionId) => {
-    const slot = sessionManager.getSlot(sessionId);
+  conversationManager.onSlotEvicted = (conversationId) => {
+    const slot = conversationManager.getSlot(conversationId);
     if (!slot) {
       return;
     }
     for (const clientId of slot.observers.keys()) {
-      clientRegistry.get(clientId)?.sendSessionClosedEvent(sessionId, 'replaced');
+      clientRegistry.get(clientId)?.sendConversationClosedEvent(conversationId, 'replaced');
     }
   };
 
   // A shared rekey moves every holder's profile link to the new id and tells
   // each affected user's connections. Observing connections are excluded —
-  // they are about to receive session_replaced and apply the swap locally.
+  // they are about to receive conversation_replaced and apply the swap locally.
   // The hook fires even for observerless slots, so holders follow extension-
   // and voice-driven switches too.
-  sessionManager.onSlotRekeyed = (oldId, newId, workspacePath, observerClientIds) => {
+  conversationManager.onSlotRekeyed = (oldId, newId, workspacePath, observerClientIds) => {
     if (!userProfiles) {
       return;
     }
-    return WsHandler.relinkSessionAcrossRekey(userProfiles, clientRegistry, oldId, newId, workspacePath, observerClientIds);
+    return WsHandler.relinkConversationAcrossRekey(userProfiles, clientRegistry, oldId, newId, workspacePath, observerClientIds);
   };
 
   // Workspace registry mutations (update / createHub / membership) report the
@@ -598,19 +598,19 @@ export async function createServer(
     },
   });
   const browsers = browserSockets(clientRegistry, keys);
-  const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((sessionId, historyId) => {
-    const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', sessionId, historyId };
+  const stopChangeHistorySubscription = globalSettings?.changeHistoryRecorder?.onChange((conversationId, historyId) => {
+    const event: ChangeHistoryChangedEvent = { type: 'change_history_changed', conversationId, historyId };
     WsHandler.broadcastEvent(clientRegistry, event);
   });
   const themePreferences = effectiveThemeCatalog && userProfiles ? new ThemePreferences({ catalog: effectiveThemeCatalog, profiles: userProfiles }) : undefined;
   function registerClient(ws: EventSocket & { close(): void }, clientId: string, user: string, invites: boolean, role?: { shareManager: boolean } | Federation) {
     const handler = new WsHandler(
       config.managerRoot,
-      sessionManager,
-      sessionRecords,
+      conversationManager,
+      conversationRecords,
       ws,
       pushNotificationService,
-      sessionMetadataStore,
+      conversationMetadataStore,
       clientId,
       clientRegistry,
       voiceOrchestrator,
@@ -626,7 +626,7 @@ export async function createServer(
       invites,
       role,
       localId,
-      externalSessions,
+      externalConversations,
       conversationOrchestrator,
     );
     takeOverClientSlot(clientRegistry, clientId, handler);
@@ -641,11 +641,11 @@ export async function createServer(
       (socket, { clientId, user, invites, shareManager }) => {
         const handler = registerClient(socket, clientId, user, invites, { shareManager: shareManager === true });
         if (userProfiles) {
-          handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+          handler.sendToClient(WsHandler.userConversationsEvent(userProfiles, user));
         }
         return handler;
       },
-      sessionManager.delivery,
+      conversationManager.delivery,
       globalSettings?.workQueue,
     );
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
@@ -667,24 +667,24 @@ export async function createServer(
         managerRoot: config.managerRoot,
         getAppService: currentAppService,
         sendMessage:
-          sessionManager.delivery &&
+          conversationManager.delivery &&
           ((scope, target, message) => {
-            const sender = { sessionId: scope.sessionId, sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
-            return sessionManager.delivery.sendFrom(sender, target, message);
+            const sender = { conversationId: scope.conversationId, conversationName: externalConversations?.getSummary(scope.conversationId)?.name, workspacePath: scope.cwd };
+            return conversationManager.delivery.sendFrom(sender, target, message);
           }),
         askManager:
-          sessionManager.delivery &&
+          conversationManager.delivery &&
           (async (scope, message) => {
-            const sender = { sessionId: scope.sessionId, sessionName: externalSessions?.getSummary(scope.sessionId)?.name, workspacePath: scope.cwd };
-            const sessionId = await sessionManager.delivery.askFrom(sender, message);
-            return { sessionId, url: `/sessions/${encodeURIComponent(sessionId)}` };
+            const sender = { conversationId: scope.conversationId, conversationName: externalConversations?.getSummary(scope.conversationId)?.name, workspacePath: scope.cwd };
+            const conversationId = await conversationManager.delivery.askFrom(sender, message);
+            return { conversationId, url: `/conversations/${encodeURIComponent(conversationId)}` };
           }),
         declareDone:
           globalSettings.rotationFacts &&
           ((scope, landed, assessment) => {
-            const slot = externalSessions?.getLive(scope.sessionId);
+            const slot = externalConversations?.getLive(scope.conversationId);
             if (!slot) {
-              throw new Error('Only the running root session can declare completion.');
+              throw new Error('Only the running coding conversation can declare Done.');
             }
             slot.declareDone(landed, assessment);
           }),
@@ -694,7 +694,7 @@ export async function createServer(
           registry: staticHostRegistry,
           store: reportStore,
           notifyDownload: (scope, event) => {
-            const name = externalSessions?.getLive(scope.sessionId)?.summary().name;
+            const name = externalConversations?.getLive(scope.conversationId)?.summary().name;
             void notifyDownloadOffer(event, scope.cwd, name, (payload) => pushNotificationService.notify(payload));
           },
         },
@@ -703,13 +703,13 @@ export async function createServer(
   async function prepareCodingWorkspace(workspacePath: string) {
     const tasks = globalSettings?.taskWorkspaces;
     await tasks?.verify(workspacePath);
-    await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks, sessionManager);
+    await prepareExternalWorkspace(workspacePath, workspaceRegistry, repoIndex, tasks, conversationManager);
   }
   const conversationOrchestratorRef: OrchestratorRef = { current: undefined };
-  const externalSessions: ExternalSessions | undefined =
-    globalSettings?.getExternalHarnesses && globalSettings.externalSessionsDirectory && mcp
-      ? await ExternalSessions.load({
-          directory: globalSettings.externalSessionsDirectory,
+  const externalConversations: ExternalConversations | undefined =
+    globalSettings?.getExternalHarnesses && globalSettings.externalConversationsDirectory && mcp
+      ? await ExternalConversations.load({
+          directory: globalSettings.externalConversationsDirectory,
           conversations: globalSettings.conversations,
           prepareExternalWorkspace: prepareCodingWorkspace,
           harnesses: globalSettings.getExternalHarnesses,
@@ -722,39 +722,39 @@ export async function createServer(
           distillCompaction: ({ messages, customInstructions, signal }) =>
             generateCompactionCheckpoint({
               messages,
-              modelRuntime: sessionManager.getModelRuntime(),
+              modelRuntime: conversationManager.getModelRuntime(),
               recapModel: readConfig().recapModel,
               customPrompt: customInstructions,
               signal,
             }),
-          hasConversationTree: (sessionId) => conversationOrchestratorRef.current?.hasTreeSync(sessionId) ?? false,
-          hostContext: (sessionId, cwd) =>
-            buildExternalHostContext(sessionId, cwd, {
+          hasConversationTree: (conversationId) => conversationOrchestratorRef.current?.hasTreeSync(conversationId) ?? false,
+          hostContext: (conversationId, cwd) =>
+            buildExternalHostContext(conversationId, cwd, {
               getTask: (path) => globalSettings.taskWorkspaces?.getByPath(path),
               primaryFor: (path) => globalSettings.taskWorkspaces?.primaryFor?.(path) ?? globalSettings.taskWorkspaces?.getByPath(path)?.primary,
               doneEnabled: () => !!globalSettings.rotationFacts,
-              doneCriteria: () => globalSettings.configRuntime?.snapshot().sessionDoneCriteria ?? config.sessionDoneCriteria,
+              doneCriteria: () => globalSettings.configRuntime?.snapshot().conversationDoneCriteria ?? config.conversationDoneCriteria,
             }),
           changeHistoryRecorder: globalSettings.changeHistoryRecorder,
           notify: (payload) => pushNotificationService.notify(payload),
           recapAvailable: () => {
-            const modelRuntime = sessionManager.getModelRuntime?.();
+            const modelRuntime = conversationManager.getModelRuntime?.();
             return !!(userProfiles && modelRuntime && resolveFallbackRecapModel(modelRuntime, globalSettings.configRuntime?.snapshot().recapModel));
           },
-          recordParticipation: userProfiles ? (username, sessionId, entryId) => userProfiles.recordParticipation(username, sessionId, entryId) : undefined,
+          recordParticipation: userProfiles ? (username, conversationId, entryId) => userProfiles.recordParticipation(username, conversationId, entryId) : undefined,
           onStatusChange: (slot, activityChanged) => {
             if (activityChanged) {
               globalSettings.refreshRotation?.(slot.id, slot.workspacePath);
             }
             const summary = slot.summary();
             const { gitBranch, gitScope } = slot.meta();
-            const native = sessionManager.getAllSessions().filter((live) => live.workspacePath === slot.workspacePath);
-            const activity = summarizeWorkspaceActivity([...native.map(({ sessionState }) => sessionState), ...externalWorkspaceActivity(slot.workspacePath)]);
-            workspaceListing?.invalidateSessionMetadata([slot.workspacePath]);
+            const native = conversationManager.getAllConversations().filter((live) => live.workspacePath === slot.workspacePath);
+            const activity = summarizeWorkspaceActivity([...native.map(({ conversationState }) => conversationState), ...externalWorkspaceActivity(slot.workspacePath)]);
+            workspaceListing?.invalidateConversationMetadata([slot.workspacePath]);
             for (const handler of clientRegistry.values()) {
               handler.sendToClient({
-                type: 'session_state_changed',
-                sessionId: slot.id,
+                type: 'conversation_state_changed',
+                conversationId: slot.id,
                 workspacePath: slot.workspacePath,
                 harnessId: slot.harnessId,
                 harnessLabel: slot.harnessLabel,
@@ -764,7 +764,7 @@ export async function createServer(
                 ...activity,
                 gitBranch: gitScope === undefined ? undefined : gitBranch,
                 gitScope,
-                sessionName: summary.name ?? '',
+                conversationName: summary.name ?? '',
                 firstMessage: summary.firstMessage,
                 messageCount: summary.messageCount,
               });
@@ -772,59 +772,59 @@ export async function createServer(
           },
         })
       : undefined;
-  const externalWorkspaceActivity = (workspacePath: string) => externalSessions?.workspaceActivity(workspacePath) ?? [];
+  const externalWorkspaceActivity = (workspacePath: string) => externalConversations?.workspaceActivity(workspacePath) ?? [];
   const conversationStore = globalSettings?.conversationStore ?? new ConversationStore(join(PIMOTE_STATE_DIR, 'conversations'));
   const conversationOrchestrator = new ConversationOrchestrator({
-    sessionManager,
-    externalSessions,
+    conversationManager,
+    externalConversations,
     conversationStore,
-    sessionRecords,
+    conversationRecords,
     beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
     getExternalHarnesses: () => globalSettings?.getExternalHarnesses?.() ?? [],
     getConfig: readConfig,
-    modelCatalog: globalSettings?.harnessModelCatalog ?? new HarnessModelCatalog({ stateDirectory: PIMOTE_STATE_DIR, modelRuntime: sessionManager.getModelRuntime?.() }),
+    modelCatalog: globalSettings?.harnessModelCatalog ?? new HarnessModelCatalog({ stateDirectory: PIMOTE_STATE_DIR, modelRuntime: conversationManager.getModelRuntime?.() }),
     preparePiWorkspace: async (workspacePath) => {
       const tasks = globalSettings?.taskWorkspaces;
       if (!tasks?.getByPath(workspacePath)) {
         await tasks?.verify(workspacePath);
         await repoIndex?.runOpenHooks(workspacePath);
       }
-      if (await sessionManager.agentFolder?.(workspacePath)) {
+      if (await conversationManager.agentFolder?.(workspacePath)) {
         throw new Error('Agent workspaces have one pinned conversation');
       }
     },
     prepareExternalWorkspace: prepareCodingWorkspace,
-    findPiSessionRecord: async (sessionId, workspacePath) => {
+    findPiConversationRecord: async (conversationId, workspacePath) => {
       if (workspacePath) {
-        const filePath = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
+        const filePath = await conversationRecords.resolveConversationPath(workspacePath, conversationId);
         if (filePath) {
           return { workspacePath, sessionFilePath: filePath };
         }
       }
       const listed = workspaceRegistry ? (await workspaceRegistry.listLazy()).map((workspace) => workspace.path) : [];
       const taskPaths = globalSettings?.taskWorkspaces?.paths() ?? [];
-      return resolveSessionAcrossWorkspaces(sessionRecords, [...listed, ...taskPaths], config.managerRoot, sessionId);
+      return resolveConversationAcrossWorkspaces(conversationRecords, [...listed, ...taskPaths], config.managerRoot, conversationId);
     },
     onHarnessSwitched: async (event) => {
       for (const handler of clientRegistry.values()) {
-        if (handler.hasSubscribedSession(event.sessionId)) {
+        if (handler.hasSubscribedConversation(event.conversationId)) {
           await handler.reattachAfterHarnessSwitch(event);
         }
       }
-      workspaceListing?.invalidateSessionMetadata([event.workspacePath]);
+      workspaceListing?.invalidateConversationMetadata([event.workspacePath]);
       if (event.toHarnessId === NATIVE_HARNESS_ID) {
-        publishNativeSidebar(event.sessionId, event.workspacePath);
+        publishNativeSidebar(event.conversationId, event.workspacePath);
       } else {
-        const slot = externalSessions?.getLive(event.sessionId);
+        const slot = externalConversations?.getLive(event.conversationId);
         if (slot) {
           const summary = slot.summary();
           const { gitBranch, gitScope } = slot.meta();
-          const native = sessionManager.getAllSessions().filter((live) => live.workspacePath === slot.workspacePath);
-          const activity = summarizeWorkspaceActivity([...native.map(({ sessionState }) => sessionState), ...externalWorkspaceActivity(slot.workspacePath)]);
+          const native = conversationManager.getAllConversations().filter((live) => live.workspacePath === slot.workspacePath);
+          const activity = summarizeWorkspaceActivity([...native.map(({ conversationState }) => conversationState), ...externalWorkspaceActivity(slot.workspacePath)]);
           for (const handler of clientRegistry.values()) {
             handler.sendToClient({
-              type: 'session_state_changed',
-              sessionId: slot.id,
+              type: 'conversation_state_changed',
+              conversationId: slot.id,
               workspacePath: slot.workspacePath,
               harnessId: slot.harnessId,
               harnessLabel: slot.harnessLabel,
@@ -834,7 +834,7 @@ export async function createServer(
               ...activity,
               gitBranch: gitScope === undefined ? undefined : gitBranch,
               gitScope,
-              sessionName: summary.name ?? '',
+              conversationName: summary.name ?? '',
               firstMessage: summary.firstMessage,
               messageCount: summary.messageCount,
             });
@@ -842,17 +842,17 @@ export async function createServer(
         }
       }
     },
-    linkSessionForUser: async (username, sessionId, workspacePath) => {
+    linkConversationForUser: async (username, conversationId, workspacePath) => {
       if (!userProfiles) {
         throw new Error('The work queue is unavailable.');
       }
-      if (await userProfiles.link(username, { sessionId, workspacePath })) {
-        WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, username);
+      if (await userProfiles.link(username, { conversationId, workspacePath })) {
+        WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistry, username);
       }
     },
-    broadcastSessionEvent: (sessionId, event) => {
+    broadcastConversationEvent: (conversationId, event) => {
       for (const handler of clientRegistry.values()) {
-        if (handler.hasSubscribedSession(sessionId)) {
+        if (handler.hasSubscribedConversation(conversationId)) {
           handler.sendToClient(event);
         }
       }
@@ -860,26 +860,26 @@ export async function createServer(
   });
   conversationOrchestratorRef.current = conversationOrchestrator;
   await conversationOrchestrator.initialize();
-  const externalSessionManagement =
-    externalSessions &&
-    createExternalSessionManagement(externalSessions, {
+  const externalConversationManagement =
+    externalConversations &&
+    createExternalConversationManagement(externalConversations, {
       beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
       prepare: prepareCodingWorkspace,
       opened: async (slot, username) => {
         if (username === undefined) {
-          await WsHandler.announceManagedExternalSession(slot, sessionManager, workspaceRegistry, clientRegistry, externalWorkspaceActivity(slot.workspacePath).length);
-        } else if (userProfiles && (await userProfiles.link(username, { sessionId: slot.id, workspacePath: slot.workspacePath }))) {
-          WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistry, username);
+          await WsHandler.announceManagedExternalConversation(slot, conversationManager, workspaceRegistry, clientRegistry, externalWorkspaceActivity(slot.workspacePath).length);
+        } else if (userProfiles && (await userProfiles.link(username, { conversationId: slot.id, workspacePath: slot.workspacePath }))) {
+          WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistry, username);
         }
       },
-      archived: async (sessionId, workspacePath, archived) => {
+      archived: async (conversationId, workspacePath, archived) => {
         if (archived) {
-          await WsHandler.unlinkExternalSessionForObservers(sessionId, clientRegistry, userProfiles, 'archived');
+          await WsHandler.unlinkExternalConversationForObservers(conversationId, clientRegistry, userProfiles, 'archived');
         }
-        globalSettings?.refreshRotation?.(sessionId, workspacePath);
-        workspaceListing?.invalidateSessionMetadata([workspacePath]);
+        globalSettings?.refreshRotation?.(conversationId, workspacePath);
+        workspaceListing?.invalidateConversationMetadata([workspacePath]);
         for (const handler of clientRegistry.values()) {
-          handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived });
+          handler.sendToClient({ type: 'conversation_archived', conversationId, workspacePath, archived });
         }
       },
     });
@@ -899,9 +899,9 @@ export async function createServer(
       return;
     }
     if (url.pathname === '/ws/browser') {
-      const sessionId = url.searchParams.get('sessionId');
-      if (sessionId) {
-        url.searchParams.set('sessionId', unqualify(localId, sessionId));
+      const conversationId = url.searchParams.get('conversationId');
+      if (conversationId) {
+        url.searchParams.set('conversationId', unqualify(localId, conversationId));
       }
     }
     if (federation?.upgrade(req, socket, head, url)) {
@@ -961,7 +961,7 @@ export async function createServer(
       return;
     }
 
-    const handler = registerClient(ws, clientId, user, url.searchParams.get('sessionInvites') === '1', federation);
+    const handler = registerClient(ws, clientId, user, url.searchParams.get('conversationInvites') === '1', federation);
 
     // Advertise capabilities once per connection so clients can hide
     // affordances for disabled features. Voice is enabled iff an
@@ -980,12 +980,12 @@ export async function createServer(
       handler.sendToClient(appsChangedEvent(service.snapshot(), service.isEnabled()));
     }
 
-    // Connect burst: the user's profile — open-session set, chip order, and
-    // selected session — with the derived freshness flag. `fresh` gates the
+    // Connect burst: the user's profile — open-conversation set, chip order, and
+    // selected conversation — with the derived freshness flag. `fresh` gates the
     // client's one-time migration of its pre-existing local set; a reconnecting
-    // client lands on `selectedSessionId` without replaying missed follows.
+    // client lands on `selectedConversationId` without replaying missed follows.
     if (userProfiles) {
-      handler.sendToClient(WsHandler.userSessionsEvent(userProfiles, user));
+      handler.sendToClient(WsHandler.userConversationsEvent(userProfiles, user));
       handler.sendToClient(userProfiles.notificationState(user));
     }
 
@@ -1003,7 +1003,7 @@ export async function createServer(
       );
       // Only clean up if this handler is still the current entry.
       // If a new handler replaced us (stale-connection reconnect), the new
-      // handler owns the sessions — don't orphan them.
+      // handler owns the conversations — don't orphan them.
       if (clientRegistry.get(clientId) === handler) {
         clientRegistry.delete(clientId);
         handler.cleanup();
@@ -1023,21 +1023,21 @@ export async function createServer(
   });
 
   const gitRefreshTimer =
-    externalSessions && globalSettings?.changeHistoryRecorder
+    externalConversations && globalSettings?.changeHistoryRecorder
       ? setInterval(() => {
-          void externalSessions.refreshObservedGit().catch((error: unknown) => console.warn('[ExternalSessions] Git refresh failed:', error));
+          void externalConversations.refreshObservedGit().catch((error: unknown) => console.warn('[ExternalConversations] Git refresh failed:', error));
         }, 3000).unref()
       : undefined;
-  const closeExternalSessions = async (): Promise<void> => {
+  const closeExternalConversations = async (): Promise<void> => {
     clearInterval(gitRefreshTimer);
-    await externalSessions?.shutdown();
+    await externalConversations?.shutdown();
   };
 
   return {
     httpServer,
     wss,
     clientRegistry,
-    externalSessionManagement,
+    externalConversationManagement,
     async start(port: number, host?: '127.0.0.1'): Promise<number> {
       await keys?.start();
       return new Promise((resolve, reject) => {
@@ -1058,9 +1058,9 @@ export async function createServer(
         });
       });
     },
-    closeExternalSessions,
+    closeExternalConversations,
     async close(): Promise<void> {
-      await closeExternalSessions();
+      await closeExternalConversations();
       return new Promise((resolve, reject) => {
         if (userProfiles) {
           userProfiles.onNotificationChange = undefined;

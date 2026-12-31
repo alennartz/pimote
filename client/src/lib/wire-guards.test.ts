@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { isFileGetData, isSessionChatSnapshot } from './wire-guards.js';
+import { isFileGetData, isConversationChatSnapshot } from './wire-guards.js';
 
-describe('isSessionChatSnapshot', () => {
+describe('isConversationChatSnapshot', () => {
   const kickoff = { startedAtMs: 10, deadlineMs: 30, held: true };
   const chat = { participants: ['Ada'], pending: [] };
 
@@ -11,7 +11,7 @@ describe('isSessionChatSnapshot', () => {
     { ...chat, typingUsers: ['Ada', 'Bob'], kickoff: { ...kickoff, manualHeld: true, heldBy: 'Bob', autoHeld: true, pausedAtMs: 20 } },
     { ...chat, typingUsers: undefined, kickoff: { ...kickoff, manualHeld: undefined, heldBy: undefined, autoHeld: undefined, pausedAtMs: undefined } },
   ])('accepts compatible chat activity snapshots', (snapshot) => {
-    expect(isSessionChatSnapshot(snapshot)).toBe(true);
+    expect(isConversationChatSnapshot(snapshot)).toBe(true);
   });
 
   it.each([
@@ -22,7 +22,7 @@ describe('isSessionChatSnapshot', () => {
       kickoff: { ...kickoff, ...invalid },
     })),
   ])('rejects malformed chat activity snapshots', (snapshot) => {
-    expect(isSessionChatSnapshot(snapshot)).toBe(false);
+    expect(isConversationChatSnapshot(snapshot)).toBe(false);
   });
 });
 

@@ -6,7 +6,7 @@ import { mount, tick, unmount } from 'svelte';
 import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { managerDraft } from '#lib/home/manager-draft.svelte.js';
 import Home from '../../routes/+page.svelte';
 
@@ -28,11 +28,11 @@ afterEach(async () => {
   managerDraft.text = '';
   managerDraft.error = '';
   appsStore.reset();
-  for (const sessionId of Object.keys(sessionRegistry.sessions)) {
-    sessionRegistry.removeSession(sessionId);
-    connection.removeSubscribedSession(sessionId);
+  for (const conversationId of Object.keys(conversationRegistry.conversations)) {
+    conversationRegistry.removeConversation(conversationId);
+    connection.removeSubscribedConversation(conversationId);
   }
-  sessionRegistry.applyUserSessionFacts({ order: [], selectedSessionId: null, orderVersion: 0 });
+  conversationRegistry.applyUserConversationFacts({ order: [], selectedConversationId: null, orderVersion: 0 });
   connection.ready = false;
   connection.freshProfile = false;
   connection.managerRoot = null;
@@ -63,7 +63,7 @@ describe('Manager draft', () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
       id: 'test',
       success: true,
-      data: command.type === 'open_session' ? { sessionId: 'manager', workspacePath: '/w/manager' } : {},
+      data: command.type === 'open_conversation' ? { conversationId: 'manager', workspacePath: '/w/manager' } : {},
     }));
     const target = await renderManagerDraft();
     const input = target.querySelector('textarea')!;
@@ -75,20 +75,20 @@ describe('Manager draft', () => {
     enter({ shiftKey: true });
     enter({ isComposing: true });
     expect(send).not.toHaveBeenCalled();
-    expect(sessionRegistry.viewedSessionId).toBeNull();
+    expect(conversationRegistry.viewedConversationId).toBeNull();
     enter();
     enter();
     await vi.waitFor(() => expect(input.value).toBe(''));
-    expect(send.mock.calls.filter(([cmd]) => ['open_session', 'submit_chat_message'].includes(cmd.type)).map(([cmd]) => cmd)).toEqual([
-      { type: 'open_session', workspacePath: '/w/manager' },
-      { type: 'submit_chat_message', sessionId: 'manager', message: 'Plan release', delivery: 'steer', clientMessageId: expect.any(String) },
+    expect(send.mock.calls.filter(([cmd]) => ['open_conversation', 'submit_chat_message'].includes(cmd.type)).map(([cmd]) => cmd)).toEqual([
+      { type: 'open_conversation', workspacePath: '/w/manager' },
+      { type: 'submit_chat_message', conversationId: 'manager', message: 'Plan release', delivery: 'steer', clientMessageId: expect.any(String) },
     ]);
   });
 
   it('keeps the local draft across a failed open and remount', async () => {
     connection.ready = true;
     connection.managerRoot = '/w/manager';
-    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: false, error: 'No session' });
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'open', success: false, error: 'No conversation' });
     const target = await renderManagerDraft();
     const input = target.querySelector('textarea')!;
     input.value = 'Keep me';
@@ -101,15 +101,15 @@ describe('Manager draft', () => {
     expect(restored.querySelector('textarea')!.value).toBe('Keep me');
   });
 
-  it.each(['server rejection', 'transport error'])('moves the draft to the opened Manager session after a %s', async (failure) => {
+  it.each(['server rejection', 'transport error'])('moves the draft to the opened Manager conversation after a %s', async (failure) => {
     const managerRoot = '/w/manager';
-    const sessionId = `manager-${failure.replace(' ', '-')}`;
+    const conversationId = `manager-${failure.replace(' ', '-')}`;
     connection.ready = true;
     connection.managerRoot = managerRoot;
     let failed = false;
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
-      if (command.type === 'open_session') {
-        return { id: 'open', success: true, data: { sessionId, workspacePath: managerRoot } };
+      if (command.type === 'open_conversation') {
+        return { id: 'open', success: true, data: { conversationId, workspacePath: managerRoot } };
       }
       if (command.type === 'submit_chat_message' && !failed) {
         failed = true;
@@ -128,11 +128,11 @@ describe('Manager draft', () => {
     await tick();
 
     const sendButton = () => target.querySelector<HTMLButtonElement>('button[aria-label="Send"]');
-    const chatCommand = { type: 'submit_chat_message', sessionId, message: 'Check release notes', delivery: 'steer' };
+    const chatCommand = { type: 'submit_chat_message', conversationId, message: 'Check release notes', delivery: 'steer' };
     sendButton()!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining(chatCommand)));
-    await vi.waitFor(() => expect(sessionRegistry.viewed?.draftText).toBe('  Check release notes  '));
-    expect(sessionRegistry.viewedSessionId).toBe(sessionId);
+    await vi.waitFor(() => expect(conversationRegistry.viewed?.draftText).toBe('  Check release notes  '));
+    expect(conversationRegistry.viewedConversationId).toBe(conversationId);
     expect(draft.value).toBe('');
   });
 });

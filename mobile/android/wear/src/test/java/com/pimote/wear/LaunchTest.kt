@@ -42,10 +42,10 @@ class LaunchTest {
     }
 
     @Config(sdk = [35], qualifiers = "w192dp-h192dp-round-watch")
-    @Test fun waitingSessionOffersDetailsAndConfirmedArchiveInMoreActions() {
+    @Test fun waitingConversationOffersDetailsAndConfirmedArchiveInMoreActions() {
         val actions = mutableListOf<Action>()
-        show(Item(Decision("session", "v1"), "Pimote", "Question", false, "How about this?", canArchive = true,
-            details = SessionDetails(gitBranch = "wear-os", costUsd = 12.34, contextPercent = 74.0, contextWindow = 200000)),
+        show(Item(Decision("conversation", "v1"), "Pimote", "Question", false, "How about this?", canArchive = true,
+            details = ConversationDetails(gitBranch = "wear-os", costUsd = 12.34, contextPercent = 74.0, contextWindow = 200000)),
             onAction = { actions.add(it) })
         scrollToEnd()
         screen.onNodeWithText("Archive", substring = true).assertDoesNotExist()
@@ -65,8 +65,8 @@ class LaunchTest {
         screen.runOnIdle { assertEquals(listOf(Action.Archive), actions) }
     }
 
-    @Test fun doneSessionPairsParkAndArchiveBelowVoiceReply() {
-        show(Item(Decision("session", "v1"), "Pimote", "Question", true, "Long reply. ".repeat(200), canArchive = true))
+    @Test fun doneConversationPairsParkAndArchiveBelowVoiceReply() {
+        show(Item(Decision("conversation", "v1"), "Pimote", "Question", true, "Long reply. ".repeat(200), canArchive = true))
         val reply = screen.onNodeWithText("Reply")
         reply.assertIsNotDisplayed()
         scrollToEnd()

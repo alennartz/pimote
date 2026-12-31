@@ -1,8 +1,8 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.SessionRepository
-import com.pimote.android.session.buildSessionWorkspaceGroups
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.ConversationRepository
+import com.pimote.android.conversation.buildConversationWorkspaceGroups
 import com.pimote.android.settings.Settings
 import com.pimote.android.util.L
 import kotlinx.coroutines.FlowPreview
@@ -38,7 +38,7 @@ internal class ShortcutsRunner(
     }
 
     @OptIn(FlowPreview::class)
-    suspend fun follow(config: Settings.Config, repository: SessionRepository) {
+    suspend fun follow(config: Settings.Config, repository: ConversationRepository) {
         combine(selected, repository.directory) { current, book ->
             book.takeIf { current == config && it.workspacesLoaded && it.profileLoaded }
         }.debounce(500).collect { book ->
@@ -50,10 +50,10 @@ internal class ShortcutsRunner(
     @Synchronized
     private fun publish(config: Settings.Config, book: CallDirectory) {
         if (settings.current.value != config || !config.hasRequiredGrant(signedIn.value)) return
-        val sessions = book.callableSessions
+        val conversations = book.callableConversations
         val workspaces = book.newCallWorkspaces
-        val desired = if (workspaces.isNotEmpty() || sessions.isNotEmpty()) {
-            val groups = buildSessionWorkspaceGroups(workspaces, sessions)
+        val desired = if (workspaces.isNotEmpty() || conversations.isNotEmpty()) {
+            val groups = buildConversationWorkspaceGroups(workspaces, conversations)
             ShortcutsSync.computeDesiredShortcuts(groups, manager.getMaxShortcutCountPerActivity(), config.id)
         } else emptyList()
         if (desired != manager.getDynamicShortcuts()) manager.setDynamicShortcuts(desired)

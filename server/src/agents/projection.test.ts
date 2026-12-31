@@ -1,6 +1,6 @@
 import { fauxAssistantMessage, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
 import { expect, it } from 'vitest';
-import type { PimoteSessionEvent } from '../../../shared/dist/index.js';
+import type { PimoteConversationEvent } from '../../../shared/dist/index.js';
 import { transcriptEvent } from '../transcript-event.js';
 import { agentProjection } from './projection.js';
 
@@ -12,7 +12,7 @@ type Message = Page['entries'][number]['message'];
 function fixture(messages: Array<Message>) {
   const subscribers = new Set<Listener>();
   const chat = {
-    id: 'agent-session',
+    id: 'agent-conversation',
     folder: '/agents/Designer',
     isStreaming: true,
     model: { provider: 'test', modelId: 'test-model' },
@@ -105,7 +105,7 @@ it('pages in both directions outside the retained tail and respects a historic l
 it('correlates live prompts and deltas, snapshots a partial once, and includes non-transcript spend in turn metadata', async () => {
   const { chat, emit } = fixture([]);
   const projection = await agentProjection(chat);
-  const live: Array<PimoteSessionEvent> = [];
+  const live: Array<PimoteConversationEvent> = [];
   projection.subscribe((event) => live.push(transcriptEvent(event, projection.history)));
   emit({ type: 'message_start', message: question, clientMessageId: 'client' });
   emit({ type: 'message_end', message: question, entryId: 'agent-entry-1', clientMessageId: 'client' });

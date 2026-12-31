@@ -1,4 +1,4 @@
-// WorkspaceStore — manages workspace and session listing
+// WorkspaceStore — manages workspace and conversation listing
 import type {
   ListWorkspacesCommand,
   ListWorkspacesResponseData,
@@ -6,16 +6,16 @@ import type {
   WorkspacesChangedEvent,
   PimoteEvent,
   ConversationInfo,
-  SessionStateChangedEvent,
-  SessionDeletedEvent,
-  SessionRenamedEvent,
-  SessionArchivedEvent,
+  ConversationStateChangedEvent,
+  ConversationDeletedEvent,
+  ConversationRenamedEvent,
+  ConversationArchivedEvent,
 } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { getHideMissing, getShowArchived, setHideMissing, setShowArchived } from './persistence.js';
-import { sessionRegistry } from './session-registry.svelte.js';
-import { isWorkspaceInfo, isObject, isSessionInfo } from '../wire-guards.js';
+import { conversationRegistry } from './conversation-registry.svelte.js';
+import { isWorkspaceInfo, isObject, isConversationInfo } from '../wire-guards.js';
 
 function isRemoteManager(item: unknown): boolean {
   return (
@@ -66,16 +66,16 @@ function isDisbandHubData(data: unknown): data is { removedWorktreePaths: Array<
   return isObject(data) && 'removedWorktreePaths' in data && Array.isArray(data.removedWorktreePaths) && data.removedWorktreePaths.every((path) => typeof path === 'string');
 }
 
-function isSessionListData(data: unknown): data is { sessions: Array<ConversationInfo> } {
-  return isObject(data) && 'sessions' in data && Array.isArray(data.sessions) && data.sessions.every(isSessionInfo);
+function isConversationListData(data: unknown): data is { conversations: Array<ConversationInfo> } {
+  return isObject(data) && 'conversations' in data && Array.isArray(data.conversations) && data.conversations.every(isConversationInfo);
 }
 
-interface OpenSessionActivity {
+interface OpenConversationActivity {
   readonly workspacePath: string;
   readonly modified: string | null;
 }
 
-interface InFlightSessionLoad {
+interface InFlightConversationLoad {
   includeArchived: boolean;
   requestId: number;
   promise: Promise<void>;
@@ -114,48 +114,48 @@ function toTimestamp(value: string): number {
   return Number.isFinite(timestamp) ? timestamp : 0;
 }
 
-interface SortedSessions {
+interface SortedConversations {
   readonly sorted: Array<ConversationInfo>;
   readonly maxModified: number;
 }
 
 type ConversationCapabilities = Pick<ConversationInfo, 'harnessId' | 'harnessLabel' | 'features'>;
 
-function mergedCapabilities(session: ConversationInfo, update: ConversationCapabilities): ConversationCapabilities {
+function mergedCapabilities(conversation: ConversationInfo, update: ConversationCapabilities): ConversationCapabilities {
   return {
-    harnessId: update.harnessId ?? session.harnessId,
-    harnessLabel: update.harnessLabel ?? session.harnessLabel,
-    features: update.features !== undefined ? [...update.features] : session.features,
+    harnessId: update.harnessId ?? conversation.harnessId,
+    harnessLabel: update.harnessLabel ?? conversation.harnessLabel,
+    features: update.features !== undefined ? [...update.features] : conversation.features,
   };
 }
 
-function sortSessionsByRecency(sessions: ReadonlyArray<ConversationInfo>): SortedSessions {
-  if (sessions.length === 0) {
+function sortConversationsByRecency(conversations: ReadonlyArray<ConversationInfo>): SortedConversations {
+  if (conversations.length === 0) {
     return { sorted: [], maxModified: 0 };
   }
-  const keyed = sessions.map((session) => ({
-    session,
-    modified: toTimestamp(session.modified),
-    created: toTimestamp(session.created),
+  const keyed = conversations.map((conversation) => ({
+    conversation,
+    modified: toTimestamp(conversation.modified),
+    created: toTimestamp(conversation.created),
   }));
-  keyed.sort((a, b) => b.modified - a.modified || b.created - a.created || a.session.id.localeCompare(b.session.id));
+  keyed.sort((a, b) => b.modified - a.modified || b.created - a.created || a.conversation.id.localeCompare(b.conversation.id));
   return {
-    sorted: keyed.map((entry) => entry.session),
+    sorted: keyed.map((entry) => entry.conversation),
     maxModified: keyed[0].modified,
   };
 }
 
 export class WorkspaceStore {
-  constructor(private readonly readOpenSessionActivity: () => ReadonlyArray<OpenSessionActivity> = () => []) {}
+  constructor(private readonly readOpenConversationActivity: () => ReadonlyArray<OpenConversationActivity> = () => []) {}
 
   workspaces: Array<WorkspaceInfo> = $state([]);
   /** Canonical workspace objects by the workspace's own path — the in-memory
    *  workspace model. Every wire row (list windows, workspaces_changed deltas,
-   *  session payloads) collapses onto one object per path, so holders such
-   *  as open sessions keep a stable pointer and see metadata updates. */
+   *  conversation payloads) collapses onto one object per path, so holders such
+   *  as open conversations keep a stable pointer and see metadata updates. */
   private workspaceByKey = $state(new SvelteMap<string, WorkspaceInfo>());
   roots: Array<string> = $state([]);
-  sessions = $state(new SvelteMap<string, Array<ConversationInfo>>());
+  conversations = $state(new SvelteMap<string, Array<ConversationInfo>>());
   loading: boolean = $state(false);
   showArchived: boolean = $state(getShowArchived());
   hideMissing: boolean = $state(getHideMissing());
@@ -171,10 +171,10 @@ export class WorkspaceStore {
   private fetchedPrefix = new Set<string>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- pagination bookkeeping, not reactive UI state
   private activeQuery: string = $state('');
   private queryMatchPaths = new SvelteSet<string>();
-  private querySessionMatches = new SvelteMap<string, ReadonlySet<string> | undefined>();
-  /** Cached max `Date.parse(session.modified)` per immutable session-list array
+  private queryConversationMatches = new SvelteMap<string, ReadonlySet<string> | undefined>();
+  /** Cached max `Date.parse(conversation.modified)` per immutable conversation-list array
    *  so `visibleWorkspaces` avoids re-parsing timestamps across every workspace. */
-  private readonly maxSessionTimestampByList = new WeakMap<ReadonlyArray<ConversationInfo>, number>();
+  private readonly maxConversationTimestampByList = new WeakMap<ReadonlyArray<ConversationInfo>, number>();
   private requestGeneration = 0;
   private workspaceWindowInFlight: { context: WorkspaceWindowContext; promise: Promise<void> } | null = null;
   /** A window the epoch guard discarded: re-issued once the in-flight slot
@@ -188,40 +188,40 @@ export class WorkspaceStore {
   private searchWaiters: Array<() => void> = [];
   private candidateSearchTimer: ReturnType<typeof setTimeout> | null = null;
   private candidateSearchGeneration = 0;
-  private sessionLoadsInFlight: Map<string, InFlightSessionLoad> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- in-flight request registry, not reactive UI state
-  private nextSessionRequestId = 0;
+  private conversationLoadsInFlight: Map<string, InFlightConversationLoad> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- in-flight request registry, not reactive UI state
+  private nextConversationRequestId = 0;
   /** Newest wire epoch seen. Older response computations cannot overwrite deltas. */
   private workspacesEpoch = 0;
-  /** Per-workspace count of structural session changes (deletes, archive-filter
+  /** Per-workspace count of structural conversation changes (deletes, archive-filter
    *  transitions). A listing taken before the bump is superseded by events and
    *  must be discarded and refetched, never applied. */
-  private sessionStructuralEpoch: Map<string, number> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
-  /** Per-workspace ids whose local entries were mutated by session_state_changed /
-   *  session_renamed while a listing was in flight. A fresh listing must merge
+  private conversationStructuralEpoch: Map<string, number> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
+  /** Per-workspace ids whose local entries were mutated by conversation_state_changed /
+   *  conversation_renamed while a listing was in flight. A fresh listing must merge
    *  these event updates in instead of replacing them wholesale. */
-  private touchedSessions: Map<string, Set<string>> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
+  private touchedConversations: Map<string, Set<string>> = new Map(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
 
-  private maxSessionTimestamp(sessions: ReadonlyArray<ConversationInfo>): number {
-    const cached = this.maxSessionTimestampByList.get(sessions);
+  private maxConversationTimestamp(conversations: ReadonlyArray<ConversationInfo>): number {
+    const cached = this.maxConversationTimestampByList.get(conversations);
     if (cached !== undefined) {
       return cached;
     }
     let max = 0;
-    for (const session of sessions) {
-      const stamp = toTimestamp(session.modified);
+    for (const conversation of conversations) {
+      const stamp = toTimestamp(conversation.modified);
       if (stamp > max) {
         max = stamp;
       }
     }
-    this.maxSessionTimestampByList.set(sessions, max);
+    this.maxConversationTimestampByList.set(conversations, max);
     return max;
   }
 
-  private setWorkspaceSessions(workspacePath: string, sessions: Array<ConversationInfo>, maxModified?: number): void {
+  private setWorkspaceConversations(workspacePath: string, conversations: Array<ConversationInfo>, maxModified?: number): void {
     if (maxModified !== undefined) {
-      this.maxSessionTimestampByList.set(sessions, maxModified);
+      this.maxConversationTimestampByList.set(conversations, maxModified);
     }
-    this.sessions.set(workspacePath, sessions);
+    this.conversations.set(workspacePath, conversations);
   }
 
   private isVisible(row: WorkspaceInfo): boolean {
@@ -230,10 +230,10 @@ export class WorkspaceStore {
 
   /**
    * Workspaces with tree filters applied, favorites first. Within each
-   * tier, most recent activity — live sessions first, then the row's carried
+   * tier, most recent activity — live conversations first, then the row's carried
    * `lastActivity` (the ordering fact the pinned order sorts on), then loaded
-   * session lists — name as tiebreak. Mirrors the server's pinned order from
-   * row data alone, so rows rank correctly before lazy session lists load.
+   * conversation lists — name as tiebreak. Mirrors the server's pinned order from
+   * row data alone, so rows rank correctly before lazy conversation lists load.
    * Cached: recomputes once per dependency change, not per read.
    */
   readonly visibleWorkspaces = $derived.by(() => {
@@ -251,21 +251,21 @@ export class WorkspaceStore {
     }
     const list = this.workspaces.filter((workspace) => this.isVisible(workspace));
     const openActivityByWorkspace = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
-    for (const session of this.readOpenSessionActivity()) {
-      const stamp = session.modified ? toTimestamp(session.modified) : Number.MAX_SAFE_INTEGER;
-      const prev = openActivityByWorkspace.get(session.workspacePath);
+    for (const conversation of this.readOpenConversationActivity()) {
+      const stamp = conversation.modified ? toTimestamp(conversation.modified) : Number.MAX_SAFE_INTEGER;
+      const prev = openActivityByWorkspace.get(conversation.workspacePath);
       if (prev === undefined || stamp > prev) {
-        openActivityByWorkspace.set(session.workspacePath, stamp);
+        openActivityByWorkspace.set(conversation.workspacePath, stamp);
       }
     }
     const recencyByPath = new Map<string, number>(); // eslint-disable-line svelte/prefer-svelte-reactivity -- local pure projection, not reactive state
     for (const workspace of list) {
-      if (workspace.activeSessionCount > 0) {
+      if (workspace.activeConversationCount > 0) {
         recencyByPath.set(workspace.path, Number.MAX_SAFE_INTEGER);
         continue;
       }
-      const sessions = this.sessions.get(workspace.path);
-      const loaded = sessions ? this.maxSessionTimestamp(sessions) : 0;
+      const conversations = this.conversations.get(workspace.path);
+      const loaded = conversations ? this.maxConversationTimestamp(conversations) : 0;
       const carried = workspace.lastActivity ?? 0;
       const openStamp = openActivityByWorkspace.get(workspace.path) ?? 0;
       recencyByPath.set(workspace.path, Math.max(loaded, carried, openStamp));
@@ -330,7 +330,7 @@ export class WorkspaceStore {
     this.activeQuery = query.trim();
     this.requestGeneration++;
     this.queryMatchPaths.clear();
-    this.querySessionMatches.clear();
+    this.queryConversationMatches.clear();
     this.nextOffset = 0;
     this.fetchedPrefix.clear();
     this.more = false;
@@ -441,23 +441,23 @@ export class WorkspaceStore {
   }
 
   /** Collapsed search hits preview only the matching conversations. */
-  matchingSessions(workspacePath: string): Array<ConversationInfo> {
+  matchingConversations(workspacePath: string): Array<ConversationInfo> {
     if (!this.activeQuery) {
       return [];
     }
-    const rows = this.visibleSessions(workspacePath);
-    if (this.querySessionMatches.get(workspacePath)) {
+    const rows = this.visibleConversations(workspacePath);
+    if (this.queryConversationMatches.get(workspacePath)) {
       return rows;
     }
     const query = this.activeQuery.toLowerCase();
     return rows.filter((s) => s.name?.toLowerCase().includes(query) || s.firstMessage?.toLowerCase().includes(query));
   }
 
-  /** Workspace-tier matches are unrestricted. Session-tier matches use server ids. */
-  visibleSessions(workspacePath: string): Array<ConversationInfo> {
-    const sessions = this.sessions.get(workspacePath) ?? [];
-    const ids = this.activeQuery ? this.querySessionMatches.get(workspacePath) : undefined;
-    return ids ? sessions.filter((session) => ids.has(session.id)) : sessions;
+  /** Workspace-tier matches are unrestricted. Conversation-tier matches use server ids. */
+  visibleConversations(workspacePath: string): Array<ConversationInfo> {
+    const conversations = this.conversations.get(workspacePath) ?? [];
+    const ids = this.activeQuery ? this.queryConversationMatches.get(workspacePath) : undefined;
+    return ids ? conversations.filter((conversation) => ids.has(conversation.id)) : conversations;
   }
 
   /** Retain useful rows, but never adopt a response from the closed connection. */
@@ -588,7 +588,7 @@ export class WorkspaceStore {
     // An older server cannot verify the prefix after replacing its pin.
     const restart = !data.window && offset > 0 && context.orderToken !== undefined && data.orderToken !== context.orderToken;
     // Canonicalize before merging: window rows collapse onto the shared
-    // workspace objects so list rows and session pointers stay one object.
+    // workspace objects so list rows and conversation pointers stay one object.
     const rows = data.workspaces.map((row) => this.upsertWorkspace(row));
     // An explicit refresh or a fresh connection load is authoritative for the
     // unfiltered view: replace the cache so rows deleted while deltas were
@@ -624,13 +624,13 @@ export class WorkspaceStore {
     this.loadedForCurrentConnection = true;
     if (offset === 0) {
       this.queryMatchPaths.clear();
-      this.querySessionMatches.clear();
+      this.queryConversationMatches.clear();
     }
     if (context.query) {
       for (const row of rows) {
         this.queryMatchPaths.add(row.path);
         // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable per-workspace id set, replaced wholesale
-        this.querySessionMatches.set(row.path, row.matchedSessionIds ? new Set(row.matchedSessionIds) : undefined);
+        this.queryConversationMatches.set(row.path, row.matchedConversationIds ? new Set(row.matchedConversationIds) : undefined);
       }
     }
   }
@@ -667,7 +667,7 @@ export class WorkspaceStore {
 
   /** Collapse a wire workspace row onto the canonical object for its path:
    *  get-or-create, then field-merge so every view of the workspace (list rows,
-   *  session pointers) observes the update through the same object. */
+   *  conversation pointers) observes the update through the same object. */
   upsertWorkspace(row: WorkspaceInfo): WorkspaceInfo {
     const existing = this.workspaceByKey.get(row.path);
     if (existing) {
@@ -713,30 +713,30 @@ export class WorkspaceStore {
     for (const path of event.removedPaths) {
       this.queryMatchPaths.delete(path);
       this.workspaceByKey.delete(path);
-      this.querySessionMatches.delete(path);
+      this.queryConversationMatches.delete(path);
     }
   }
 
-  applySessionStateChange(event: SessionStateChangedEvent, _myClientId: string): void {
+  applyConversationStateChange(event: ConversationStateChangedEvent, _myClientId: string): void {
     const workspace = this.workspaceByKey.get(event.workspacePath) ?? this.workspaces.find((f) => f.path === event.workspacePath);
     if (workspace) {
-      workspace.activeSessionCount = event.workspaceActiveSessionCount;
+      workspace.activeConversationCount = event.workspaceActiveConversationCount;
     }
 
-    const workspaceSessions = this.sessions.get(event.workspacePath);
-    const idx = workspaceSessions?.findIndex((s) => s.id === event.sessionId) ?? -1;
-    if (workspaceSessions && idx >= 0) {
-      this.touchSession(event.workspacePath, event.sessionId);
-      const prevMax = this.maxSessionTimestamp(workspaceSessions);
-      this.setWorkspaceSessions(
+    const workspaceConversations = this.conversations.get(event.workspacePath);
+    const idx = workspaceConversations?.findIndex((s) => s.id === event.conversationId) ?? -1;
+    if (workspaceConversations && idx >= 0) {
+      this.touchConversation(event.workspacePath, event.conversationId);
+      const prevMax = this.maxConversationTimestamp(workspaceConversations);
+      this.setWorkspaceConversations(
         event.workspacePath,
-        workspaceSessions.map((s, i) =>
+        workspaceConversations.map((s, i) =>
           i === idx
             ? {
                 ...s,
                 liveStatus: event.liveStatus,
                 ...mergedCapabilities(s, event),
-                name: event.sessionName ?? s.name,
+                name: event.conversationName ?? s.name,
                 firstMessage: event.firstMessage ?? s.firstMessage,
                 messageCount: event.messageCount ?? s.messageCount,
               }
@@ -750,15 +750,15 @@ export class WorkspaceStore {
       return;
     }
 
-    this.touchSession(event.workspacePath, event.sessionId);
+    this.touchConversation(event.workspacePath, event.conversationId);
     const nowMs = Date.now();
     const now = new Date(nowMs).toISOString(); // eslint-disable-line svelte/prefer-svelte-reactivity -- one-shot ISO timestamp
-    const session: ConversationInfo = {
-      id: event.sessionId,
+    const conversation: ConversationInfo = {
+      id: event.conversationId,
       harnessId: event.harnessId,
       harnessLabel: event.harnessLabel,
       features: event.features !== undefined ? [...event.features] : undefined,
-      name: event.sessionName ?? '',
+      name: event.conversationName ?? '',
       firstMessage: event.firstMessage,
       messageCount: event.messageCount ?? 0,
       created: now,
@@ -766,90 +766,90 @@ export class WorkspaceStore {
       archived: false,
       liveStatus: event.liveStatus,
     };
-    if (workspaceSessions) {
-      const { sorted, maxModified } = sortSessionsByRecency([...workspaceSessions, session]);
-      this.setWorkspaceSessions(event.workspacePath, sorted, maxModified);
+    if (workspaceConversations) {
+      const { sorted, maxModified } = sortConversationsByRecency([...workspaceConversations, conversation]);
+      this.setWorkspaceConversations(event.workspacePath, sorted, maxModified);
     } else {
-      this.setWorkspaceSessions(event.workspacePath, [session], nowMs);
+      this.setWorkspaceConversations(event.workspacePath, [conversation], nowMs);
     }
   }
 
-  applySessionCapabilities(sessionId: string, update: ConversationCapabilities): void {
-    for (const [workspacePath, sessions] of this.sessions) {
-      if (!sessions.some((session) => session.id === sessionId)) {
+  applyConversationCapabilities(conversationId: string, update: ConversationCapabilities): void {
+    for (const [workspacePath, conversations] of this.conversations) {
+      if (!conversations.some((conversation) => conversation.id === conversationId)) {
         continue;
       }
-      this.touchSession(workspacePath, sessionId);
-      this.sessions.set(
+      this.touchConversation(workspacePath, conversationId);
+      this.conversations.set(
         workspacePath,
-        sessions.map((session) => (session.id === sessionId ? { ...session, ...mergedCapabilities(session, update) } : session)),
+        conversations.map((conversation) => (conversation.id === conversationId ? { ...conversation, ...mergedCapabilities(conversation, update) } : conversation)),
       );
     }
   }
 
-  applySessionDeleted(event: SessionDeletedEvent): void {
+  applyConversationDeleted(event: ConversationDeletedEvent): void {
     this.bumpStructuralEpoch(event.workspacePath);
-    const workspaceSessions = this.sessions.get(event.workspacePath);
-    if (workspaceSessions) {
-      const filtered = workspaceSessions.filter((s) => s.id !== event.sessionId);
-      this.setWorkspaceSessions(event.workspacePath, filtered, filtered.length === 0 ? 0 : undefined);
+    const workspaceConversations = this.conversations.get(event.workspacePath);
+    if (workspaceConversations) {
+      const filtered = workspaceConversations.filter((s) => s.id !== event.conversationId);
+      this.setWorkspaceConversations(event.workspacePath, filtered, filtered.length === 0 ? 0 : undefined);
     }
   }
 
-  applySessionRenamed(event: SessionRenamedEvent): void {
-    const workspaceSessions = this.sessions.get(event.workspacePath);
-    if (!workspaceSessions || !workspaceSessions.some((s) => s.id === event.sessionId)) {
+  applyConversationRenamed(event: ConversationRenamedEvent): void {
+    const workspaceConversations = this.conversations.get(event.workspacePath);
+    if (!workspaceConversations || !workspaceConversations.some((s) => s.id === event.conversationId)) {
       return;
     }
-    this.touchSession(event.workspacePath, event.sessionId);
-    const prevMax = this.maxSessionTimestamp(workspaceSessions);
-    this.setWorkspaceSessions(
+    this.touchConversation(event.workspacePath, event.conversationId);
+    const prevMax = this.maxConversationTimestamp(workspaceConversations);
+    this.setWorkspaceConversations(
       event.workspacePath,
-      workspaceSessions.map((s) => (s.id === event.sessionId ? { ...s, name: event.name } : s)),
+      workspaceConversations.map((s) => (s.id === event.conversationId ? { ...s, name: event.name } : s)),
       prevMax,
     );
   }
 
-  applySessionArchived(event: SessionArchivedEvent): void {
+  applyConversationArchived(event: ConversationArchivedEvent): void {
     this.bumpStructuralEpoch(event.workspacePath);
     // Unarchiving ends the reason for the archived filter — drop it so the
-    // revived session shows in the normal list. setShowArchived reloads every
-    // loaded session list against the new filter.
+    // revived conversation shows in the normal list. setShowArchived reloads every
+    // loaded conversation list against the new filter.
     if (!event.archived && this.showArchived) {
       this.setShowArchived(false);
     }
-    if (this.sessions.has(event.workspacePath)) {
+    if (this.conversations.has(event.workspacePath)) {
       // Any same-filter request already in flight predates the archive-filter
       // transition; its structural epoch is stale, so its result gets discarded
       // and a fresh request follows (single-flight reuse alone would serve the
       // pre-archive listing here).
-      void this.loadSessions(event.workspacePath);
+      void this.loadConversations(event.workspacePath);
     }
   }
 
-  /** Record an event-mutated session id so an in-flight listing merges it in. */
-  private touchSession(workspacePath: string, sessionId: string): void {
-    let touched = this.touchedSessions.get(workspacePath);
+  /** Record an event-mutated conversation id so an in-flight listing merges it in. */
+  private touchConversation(workspacePath: string, conversationId: string): void {
+    let touched = this.touchedConversations.get(workspacePath);
     if (!touched) {
       touched = new Set(); // eslint-disable-line svelte/prefer-svelte-reactivity -- staleness bookkeeping, not reactive UI state
-      this.touchedSessions.set(workspacePath, touched);
+      this.touchedConversations.set(workspacePath, touched);
     }
-    touched.add(sessionId);
+    touched.add(conversationId);
   }
 
   private bumpStructuralEpoch(workspacePath: string): void {
-    this.sessionStructuralEpoch.set(workspacePath, (this.sessionStructuralEpoch.get(workspacePath) ?? 0) + 1);
+    this.conversationStructuralEpoch.set(workspacePath, (this.conversationStructuralEpoch.get(workspacePath) ?? 0) + 1);
   }
 
   /** Apply a listing response, reconciling event updates seen while it was in
    *  flight: event-touched entries win over their listing rows (and survive
    *  their absence from the listing while still live). With nothing touched
    *  this is a plain replace + sort. */
-  private applySessionListing(workspacePath: string, listing: Array<ConversationInfo>): void {
-    const touched = this.touchedSessions.get(workspacePath);
+  private applyConversationListing(workspacePath: string, listing: Array<ConversationInfo>): void {
+    const touched = this.touchedConversations.get(workspacePath);
     let rows = listing;
     if (touched && touched.size > 0) {
-      const local = this.sessions.get(workspacePath) ?? [];
+      const local = this.conversations.get(workspacePath) ?? [];
       rows = listing.map((row) => {
         const localEntry = touched.has(row.id) ? local.find((s) => s.id === row.id) : undefined;
         // Open-set membership comes only from listings, not live slot events.
@@ -874,9 +874,9 @@ export class WorkspaceStore {
         }
       }
     }
-    const { sorted, maxModified } = sortSessionsByRecency(rows);
-    this.setWorkspaceSessions(workspacePath, sorted, maxModified);
-    this.touchedSessions.delete(workspacePath);
+    const { sorted, maxModified } = sortConversationsByRecency(rows);
+    this.setWorkspaceConversations(workspacePath, sorted, maxModified);
+    this.touchedConversations.delete(workspacePath);
   }
 
   setHideMissing(hide: boolean): void {
@@ -887,7 +887,7 @@ export class WorkspaceStore {
   setShowArchived(show: boolean): void {
     this.showArchived = show;
     setShowArchived(show);
-    void Promise.all([...this.sessions.keys()].map((path) => this.loadSessions(path)));
+    void Promise.all([...this.conversations.keys()].map((path) => this.loadConversations(path)));
     this.requestGeneration++;
     if (this.searchTimer !== null) {
       clearTimeout(this.searchTimer);
@@ -898,91 +898,92 @@ export class WorkspaceStore {
     }
   }
 
-  /** A profile change can race a listing without a session-state event. */
-  refreshSessions(workspacePath: string): Promise<void> {
+  /** A profile change can race a listing without a conversation-state event. */
+  refreshConversations(workspacePath: string): Promise<void> {
     this.bumpStructuralEpoch(workspacePath);
-    return this.loadSessions(workspacePath);
+    return this.loadConversations(workspacePath);
   }
 
-  async loadSessions(workspacePath: string): Promise<void> {
-    const existing = this.sessionLoadsInFlight.get(workspacePath);
+  async loadConversations(workspacePath: string): Promise<void> {
+    const existing = this.conversationLoadsInFlight.get(workspacePath);
     if (existing && existing.includeArchived === this.showArchived) {
       return existing.promise;
     }
 
     const includeArchived = this.showArchived;
-    const requestId = ++this.nextSessionRequestId;
-    const structuralEpoch = this.sessionStructuralEpoch.get(workspacePath) ?? 0;
+    const requestId = ++this.nextConversationRequestId;
+    const structuralEpoch = this.conversationStructuralEpoch.get(workspacePath) ?? 0;
     let stale = false;
 
     const promise = (async () => {
       try {
-        const response = await connection.send({ type: 'list_sessions', workspacePath, includeArchived });
-        if (this.sessionLoadsInFlight.get(workspacePath)?.requestId !== requestId) {
+        const response = await connection.send({ type: 'list_conversations', workspacePath, includeArchived });
+        if (this.conversationLoadsInFlight.get(workspacePath)?.requestId !== requestId) {
           return;
         }
         // A delete or archive-filter transition landed while we were waiting;
         // the listing is superseded by events. Discard and refetch — but only
         // after the in-flight entry is cleared below.
-        if ((this.sessionStructuralEpoch.get(workspacePath) ?? 0) !== structuralEpoch) {
+        if ((this.conversationStructuralEpoch.get(workspacePath) ?? 0) !== structuralEpoch) {
           stale = true;
           return;
         }
 
-        if (response.success && response.data && isSessionListData(response.data)) {
+        if (response.success && response.data && isConversationListData(response.data)) {
           const data = response.data;
-          this.applySessionListing(workspacePath, data.sessions);
+          this.applyConversationListing(workspacePath, data.conversations);
         }
       } catch (error) {
-        console.error('[WorkspaceStore] Failed to load sessions:', error);
+        console.error('[WorkspaceStore] Failed to load conversations:', error);
       } finally {
-        if (this.sessionLoadsInFlight.get(workspacePath)?.requestId === requestId) {
-          this.sessionLoadsInFlight.delete(workspacePath);
+        if (this.conversationLoadsInFlight.get(workspacePath)?.requestId === requestId) {
+          this.conversationLoadsInFlight.delete(workspacePath);
         }
         if (stale) {
-          void this.loadSessions(workspacePath);
+          void this.loadConversations(workspacePath);
         }
       }
     })();
 
-    this.sessionLoadsInFlight.set(workspacePath, { includeArchived, requestId, promise });
+    this.conversationLoadsInFlight.set(workspacePath, { includeArchived, requestId, promise });
     return promise;
   }
 }
 
 export const workspaceStore = new WorkspaceStore(() =>
-  sessionRegistry.activeSessions.map((session) => ({ workspacePath: session.workspacePath, modified: session.lastBotActivityTimestamp })),
+  conversationRegistry.activeConversations.map((conversation) => ({ workspacePath: conversation.workspacePath, modified: conversation.lastBotActivityTimestamp })),
 );
 
-// Sessions point at the workspace model's canonical objects — wire WorkspaceInfo
-// rows the registry receives (session_opened, session_replaced) collapse onto
-// the shared per-path objects, so workspace metadata updates reach session
+// Conversations point at the workspace model's canonical objects — wire WorkspaceInfo
+// rows the registry receives (conversation_opened, conversation_replaced) collapse onto
+// the shared per-path objects, so workspace metadata updates reach conversation
 // pointers. Bound here, not imported by the registry, to keep the module
 // graph acyclic (the workspace store already imports the registry).
-sessionRegistry.setWorkspaceObjectResolver((row) => workspaceStore.upsertWorkspace(row));
+conversationRegistry.setWorkspaceObjectResolver((row) => workspaceStore.upsertWorkspace(row));
 
-// Route server-side workspace/session events into the store for the lifetime of
+// Route server-side workspace/conversation events into the store for the lifetime of
 // the app. This lives here — not in WorkspaceList's onMount — so the cache stays
-// current while the user is inside a session and returning to the dashboard
+// current while the user is inside a conversation and returning to the dashboard
 // needs no refetch.
 connection.onEvent((event: PimoteEvent) => {
   if (event.type === 'workspaces_changed') {
     workspaceStore.applyWorkspacesChanged(event);
-  } else if (event.type === 'session_state_changed') {
-    workspaceStore.applySessionStateChange(event, connection.clientId);
+  } else if (event.type === 'conversation_state_changed') {
+    workspaceStore.applyConversationStateChange(event, connection.clientId);
   } else if ((event.type === 'full_resync' || event.type === 'connection_restored') && event.state) {
-    workspaceStore.applySessionCapabilities(event.sessionId, event.state);
+    workspaceStore.applyConversationCapabilities(event.conversationId, event.state);
   } else if (
-    event.type === 'session_opened' ||
-    ((event.type === 'session_settings_changed' || event.type === 'session_context_usage' || event.type === 'session_prompt_commands') && event.features !== undefined)
+    event.type === 'conversation_opened' ||
+    ((event.type === 'conversation_settings_changed' || event.type === 'conversation_context_usage' || event.type === 'conversation_prompt_commands') &&
+      event.features !== undefined)
   ) {
-    workspaceStore.applySessionCapabilities(event.sessionId, event);
-  } else if (event.type === 'session_deleted') {
-    workspaceStore.applySessionDeleted(event);
-  } else if (event.type === 'session_renamed') {
-    workspaceStore.applySessionRenamed(event);
-  } else if (event.type === 'session_archived') {
-    workspaceStore.applySessionArchived(event);
+    workspaceStore.applyConversationCapabilities(event.conversationId, event);
+  } else if (event.type === 'conversation_deleted') {
+    workspaceStore.applyConversationDeleted(event);
+  } else if (event.type === 'conversation_renamed') {
+    workspaceStore.applyConversationRenamed(event);
+  } else if (event.type === 'conversation_archived') {
+    workspaceStore.applyConversationArchived(event);
   }
 });
 

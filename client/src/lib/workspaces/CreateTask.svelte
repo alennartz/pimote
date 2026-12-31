@@ -155,8 +155,8 @@
                   <details>
                     <summary>{member.sharing.length} conversation{member.sharing.length === 1 ? '' : 's'}</summary>
                     <ul class="mt-[3px] mb-1 list-disc pl-4">
-                      {#each member.sharing as session, index (index)}
-                        <li>{session}</li>
+                      {#each member.sharing as conversation, index (index)}
+                        <li>{conversation}</li>
                       {/each}
                     </ul>
                   </details>

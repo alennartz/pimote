@@ -16,15 +16,15 @@ items that must be exercised each run even if only by a human.
 
 ## Journeys
 
-### 1. Connect and open a session
+### 1. Connect and open a conversation
 
-**What:** Connect to Pimote, expand a workspace, and start a session. On desktop the workspace tree remains beside the conversation; on mobile Home gives way to chat. Verify the open session appears in the work queue. Close it, then reopen the saved conversation from the workspace row. A session in a directory outside the scanned workspaces can still open without adding that directory to discovery or curation.
+**What:** Connect to Pimote, expand a workspace, and start a conversation. On desktop the workspace tree remains beside the conversation; on mobile Home gives way to chat. Verify the open conversation appears in the work queue. Close it, then reopen the saved conversation from the workspace row. A conversation in a directory outside the scanned workspaces can still open without adding that directory to discovery or curation.
 
-**Driver:** `tools/manual-test/project-management-smoke/` covers workspace navigation, new and saved sessions, and the unscanned-directory case. Use Journey 2 for prompting and streaming.
+**Driver:** `tools/manual-test/project-management-smoke/` covers workspace navigation, new and saved conversations, and the unscanned-directory case. Use Journey 2 for prompting and streaming.
 
 ### 2. Prompt → streamed assistant response
 
-**What:** User types a prompt in a session; the server routes to pi;
+**What:** User types a prompt in a conversation; the server routes to pi;
 assistant message streams back live (markdown renders progressively,
 with fenced code highlighting WHILE it streams; tool calls render with
 their args/results). Tool-call visualization is specialized: `edit`
@@ -32,7 +32,7 @@ calls render as live per-edit diffs, and `write` calls render via
 `CodeBlock` — syntax-highlighted code for code paths, live
 rendered markdown for `.md`/`.markdown` paths, each with a raw-source
 copy button and a show-more/collapse wrapper. `agent_end` leaves the
-session idle. Prompt _composition_ includes TUI-style `@`-file-path
+conversation idle. Prompt _composition_ includes TUI-style `@`-file-path
 autocomplete: typing `@` (anywhere in the line) opens an `fd`-backed
 file/dir suggestion menu; picking a file inserts `@path`, picking a
 directory inserts `@path/` and keeps the menu open to drill in; quoted
@@ -69,9 +69,9 @@ only way they can ask the user anything.
 **Driver:** manual-browser (against a test extension that invokes each
 dialog type).
 
-### 4. Shared session observers
+### 4. Shared conversation observers
 
-**What:** Two clients open the same session. Both receive the live
+**What:** Two clients open the same conversation. Both receive the live
 transcript and live bash output, and either client can send a prompt.
 Each sender's optimistic entry settles exactly once: its stamped echo
 replaces it, and a `queued` or `handled` outcome (a `/`-command, a
@@ -81,13 +81,13 @@ other attached. A client that returns after the slot was reaped and
 reopened by the other client (or after a server restart) gets a full
 resync, not an empty replay (DR-077). A dialog the other client answered
 while one was offline is gone after reconnect. Archiving closes all
-observers with `session_closed { reason: 'archived' }`; unarchiving
-leaves the session closed until an explicit open.
+observers with `conversation_closed { reason: 'archived' }`; unarchiving
+leaves the conversation closed until an explicit open.
 
 **Why:** Shared observers let several devices watch and control one live
-session without takeover races.
+conversation without takeover races.
 
-**Driver:** `tools/manual-test/session-observers-smoke/` (transcript/send
+**Driver:** `tools/manual-test/conversation-observers-smoke/` (transcript/send
 fan-out, dialog resolution, archive/restore, voice holder) plus
 manual-browser for the optimistic-entry and reaped-slot reconnect checks
 (two browsers or profiles with distinct client IDs; a duplicated tab must
@@ -98,7 +98,7 @@ take a fresh client ID).
 **What:** `/new`, `/reload`, and `/tree` are intercepted by the client or
 server. `/tree` opens the branch explorer, where users search messages, edit
 labels, and resume from a selected message. Transcript actions can also redo
-from a message. These actions dispatch `navigate_tree`; the session resyncs to
+from a message. These actions dispatch `navigate_tree`; the conversation resyncs to
 the selected branch while retaining abandoned continuations.
 
 **Why:** Tree navigation is the user's handle on pi's branch model.
@@ -110,9 +110,9 @@ generated summary.
 ### 6. Panel cards from extensions
 
 **What:** An extension pushes cards via `@pimote/sdk` detect. The PWA
-shows them under **Session actions → Outputs** on desktop and mobile.
-Verify an extension update repaints the cards and switching sessions
-changes which session’s cards are shown.
+shows them under **Conversation actions → Outputs** on desktop and mobile.
+Verify an extension update repaints the cards and switching conversations
+changes which conversation’s cards are shown.
 
 **Why:** Panels are how extensions surface structured state.
 
@@ -122,7 +122,7 @@ changes which session’s cards are shown.
 
 **What:** User opts in to notifications; server sends Web Push on
 interaction events (extension dialog prompts); the browser fires the
-notification; clicking it focuses the relevant session.
+notification; clicking it focuses the relevant conversation.
 
 **Why:** Off-screen notifications are the primary mechanism that makes
 pimote usable as a phone client.
@@ -131,9 +131,9 @@ pimote usable as a phone client.
 
 ### 8. Voice call — bind, in-call, hangup
 
-**What:** Start a direct call from the desktop composer or from **Session actions** on mobile. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the session open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
+**What:** Start a direct call from the desktop composer or from **Conversation actions** on mobile. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the conversation open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
 
-Also start a Voice Interpreter call from the desktop sidebar or mobile work queue. Its call bar stays available while switching sessions; hanging up leaves your queue and sessions in place.
+Also start a Voice Interpreter call from the desktop sidebar or mobile work queue. Its call bar stays available while switching conversations; hanging up leaves your queue and conversations in place.
 
 **Drivers:**
 
@@ -143,18 +143,18 @@ Also start a Voice Interpreter call from the desktop sidebar or mobile work queu
 ### 9. Android — phone Drive, Android Auto and Assistant calls
 
 1. While parked with Android Auto disconnected, open **Drive** and
-   verify it does not start a call. Choose a named open session, check
-   the workspace path, and tap the call button naming that session. Hang up.
-2. Choose **New session** and pick a workspace. If two workspaces have the
+   verify it does not start a call. Choose a named open conversation, check
+   the workspace path, and tap the call button naming that conversation. Hang up.
+2. Choose **New conversation** and pick a workspace. If two workspaces have the
    same name, distinguish them by their full paths. Verify the named
-   call opens a new session in the chosen workspace.
+   call opens a new conversation in the chosen workspace.
 3. Enable the **Pimote Drive** shortcut and open it from the launcher.
    Connect Android Auto while the picker is open; neither action should
    start a call. Check audio routing after explicitly choosing and calling.
 4. On a device with Assistant App Actions fulfillment, try a named
    workspace shortcut and the separate "call Pimote" shortcut. The latter
-   resumes the selected open session, or calls Manager. The app should
-   not request system Contacts access.
+   resumes the selected voice-enabled conversation. Check that Manager and
+   Team boards are not call targets. The app should not request Contacts access.
 
 **Driver:** physical Android device and head unit or Desktop Head Unit.
 See [Android Auto](../../mobile/android/README.md#android-auto).
@@ -185,19 +185,19 @@ exchange is environment-bounded (needs real subscription credentials);
 the terminal success + model re-pull are covered by the server + client
 unit suites.
 
-### 11. File offer → native download / session inbox
+### 11. File offer → native download / conversation inbox
 
-**What:** In a PWA session, an agent offers a file. The user sees one
+**What:** In a PWA conversation, an agent offers a file. The user sees one
 actionable toast for the exact offered item, can dismiss it into the viewed
-session's Downloads inbox, and clicks a native same-origin attachment link.
+conversation's Downloads inbox, and clicks a native same-origin attachment link.
 The browser receives the live file once; the source remains on the server,
 and a second redemption is unavailable. Pending sibling files are scoped to
-their owning session, survive reconnect/reopen, and restore silently without a
-duplicate toast. A background notification opens/adopts the owning session's
+their owning conversation, survive reconnect/reopen, and restore silently without a
+duplicate toast. A background notification opens/adopts the owning conversation's
 overview/inbox intent without following the one-shot URL.
 
 **Why:** This is the PWA's user-approved file-transfer path. The offer,
-one-shot capability, session-local fallback, and recovery semantics are
+one-shot capability, conversation-local fallback, and recovery semantics are
 load-bearing; a regression either loses the file or causes an unsolicited/
 stale action.
 
@@ -210,11 +210,11 @@ environment-bounded in headless Chromium.
 
 ## 12. Dashboard: workspaces, hubs, and manager
 
-**What:** Use the workspace tree on Home or alongside a desktop conversation. Search for a workspace and a saved session beyond the first window. Scroll to load more rows and verify workspace updates do not duplicate or lose rows. Expand a workspace to open its sessions. Favorite a workspace, then use **Archive workspace** and **Restore workspace**; workspace curation does not archive session records.
+**What:** Use the workspace tree on Home or alongside a desktop conversation. Search for a workspace and a saved conversation beyond the first window. Scroll to load more rows and verify workspace updates do not duplicate or lose rows. Expand a workspace to open its conversations. Favorite a workspace, then use **Archive workspace** and **Restore workspace**; workspace curation does not archive conversation records.
 
-Switch to **Agents** and create an Agent. Mention it in a coding session, then check that its reply appears there, not in its direct chat. Create a [Team](../../docs/shipped/agents.md) with that Agent and a second user. Check that a plain post wakes nobody. Mention the other user after they close the board: verify it returns to their queue as Waiting until they reply. Edit the roster and reopen the board to check membership and post history.
+Switch to **Agents** and create an Agent. Mention it in a coding conversation, then check that its reply appears there, not in its direct chat. Create a [Team](../../docs/shipped/agents.md) with that Agent and a second user. Check that a plain post wakes nobody. Mention the other user after they close the board: verify it returns to their queue as Waiting until they reply. Edit the roster and reopen the board to check membership and post history.
 
-Choose **+ → Create workspace** and exercise the repository and hub flows. Verify **Create in** offers scan roots and navigation folders. Verify hubs link their members without asking for a layout, then use **Manage members…** to add and remove repositories and Agent homes. A source entry that is not yet on disk can provision on open. For existing legacy worktree hubs, check that **Disband worktree hub…** rejects dirty checkouts, working or observed sessions, and unreachable detached commits; it must close idle, unobserved sessions before a successful disband and preserve the source branches. See [Hubs](../../docs/shipped/hubs.md).
+Choose **+ → Create workspace** and exercise the repository and hub flows. Verify **Create in** offers scan roots and navigation folders. Verify hubs link their members without asking for a layout, then use **Manage members…** to add and remove repositories and Agent homes. A source entry that is not yet on disk can provision on open. For existing legacy worktree hubs, check that **Disband worktree hub…** rejects dirty checkouts, working or observed conversations, and unreachable detached commits; it must close idle, unobserved conversations before a successful disband and preserve the source branches. See [Hubs](../../docs/shipped/hubs.md).
 
 Open **Ask Manager** on mobile or start from the Manager composer on desktop. Send a prompt, then search for “Manager” to reopen the conversation. Verify that the transcript survives a server restart and that a run survives a disconnected browser. Ask the Manager to find and create a workspace and confirm the workspace tree updates.
 
@@ -222,7 +222,7 @@ Open **Ask Manager** on mobile or start from the Manager composer on desktop. Se
 
 - `tools/manual-test/project-management-smoke/` covers workspace discovery, curation, creation, membership, guarded disband, and the browser Manager flow.
 - `tools/manual-test/manager-tools-smoke/` checks the tools with real workspace operations and no model.
-- `tools/manual-test/manager-lifecycle-smoke/` covers Manager seeding, root placement, direct chat identity and coding session replay after disconnect.
+- `tools/manual-test/manager-lifecycle-smoke/` covers Manager seeding, root placement, direct chat identity and coding conversation replay after disconnect.
 - `tools/manual-test/workspace-paging-smoke/` covers paging, search and reconnect at scale.
 
 ## 13. Global Settings and workspace instructions
@@ -231,25 +231,25 @@ Open **Settings** on desktop and mobile. Check server-resolved paths and labels 
 
 Exercise extension reload diagnostics with valid, broken, user-package, project-package and Pi-only entries. Verify workspace-row `AGENTS.md` editing still works. Under **User**, switch profiles using a name or an existing profile, save, and verify the connection reconnects with the chosen identity. Check **User → Appearance** on both layouts.
 
-## 14. One user, many devices: the shared open-session set
+## 14. One user, many devices: the shared open-conversation set
 
 **What:** Every connection presents a user (`pimote:user` device setting,
-`default` when unset) and rides one server-side open-session profile.
-Opening a session on one device makes it appear on the user's other
-devices (`user_sessions_changed`, no echo to the acting connection);
+`default` when unset) and rides one server-side open-conversation profile.
+Opening a conversation on one device makes it appear on the user's other
+devices (`user_conversations_changed`, no echo to the acting connection);
 closing (detach) on one device drops it from the others — including a
-device that was viewing it — while other users' links to the same session
+device that was viewing it — while other users' links to the same conversation
 stay put. A fresh profile adopts the device's pre-existing local set once
 (first connect); a stale second browser drops its extras instead of
-resurrecting closed sessions. Profiles survive server restarts; boot GC
-prunes entries whose session file left the disk. The Settings User pane
+resurrecting closed conversations. Profiles survive server restarts; boot GC
+prunes entries whose Pi session file left the disk. The Settings User pane
 (driven by the same journey): chips with counts, adopt, rename to a
 brand-new user starts that device's list empty, Save-and-reconnect on
 desktop footer and mobile header.
 
 **Why:** This replaced browser local storage as the source of truth for
-the open-session list; a regression either forks the user's devices onto
-different sets or resurrects closed sessions.
+the open-conversation list; a regression either forks the user's devices onto
+different sets or resurrects closed conversations.
 
 **Driver:** `tools/manual-test/user-profiles-smoke/` (two agent-browser
 sessions + user-aware WsProbes over a real sandboxed server; covers the
@@ -258,7 +258,7 @@ settings User pane).
 
 ### 15. Inspect and chat with a live subagent view
 
-**What:** Open **Subagent board → Subagents** (or **All subagents** when no subagent board is available) on desktop and mobile. Inspect the root-relative hierarchy, including agent status, context usage, cost, wait metadata and the initial **Assignment**. Use **Open** to attach a view to the existing child runtime and interact with it. Closing a child view does not stop the runtime. Switch among open descendants and return to the root. Verify teardown requires confirmation, and removing a child closes its view with a notice about the saved session.
+**What:** Open **Subagent board → Subagents** (or **All subagents** when no subagent board is available) on desktop and mobile. Inspect the root-relative hierarchy, including agent status, context usage, cost, wait metadata and the initial **Assignment**. Use **Open** to attach a view to the existing child runtime and interact with it. Closing a child view does not stop the runtime. Switch among open descendants and return to the root. Verify teardown requires confirmation, and removing a child closes its view with a notice about the saved conversation.
 
 **Why:** This is the topic's headline path. A broken hierarchy, borrowed
 transcript, or attachment lifecycle either hides active delegated work or
@@ -279,10 +279,10 @@ provider discovery, host, wire, and client surfaces.
   success styling. Sent headers show the destination and a reply-expectation
   icon. Inline actions appear below their text.
 
-### 16. Review session changes
+### 16. Review conversation changes
 
-**What:** From a Git branch label or a saved session action, open the net
-session diff. Select a file, inspect its patch, explore changes, pin a range,
+**What:** From a Git branch label or a saved conversation action, open the net
+conversation diff. Select a file, inspect its patch, explore changes, pin a range,
 and open its exact transcript anchor. Filter hub members without changing
 pinned endpoints. A child opens its recorded checkout history. Archived
 history remains read-only.
@@ -292,4 +292,4 @@ checkout, index, or active conversation branch.
 
 **Driver:** manual-browser with `tools/manual-test/ux-shots/` and
 `tools/manual-test/subagents/` fixtures. Use disposable Git repositories,
-configuration, and sessions.
+configuration, and conversations.

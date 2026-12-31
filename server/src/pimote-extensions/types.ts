@@ -49,7 +49,7 @@ export interface PimoteExtensionHostOptions {
   extensionDirectory: string;
   /** Pi's public package manager. Only user-scoped declarations are loaded. */
   packageManager?: PimotePackageManager;
-  additionalExtensionPaths?: PimoteExtensionContext['sessions']['additionalExtensionPaths'];
+  additionalExtensionPaths?: PimoteExtensionContext['conversations']['additionalExtensionPaths'];
 }
 
 /**
@@ -64,7 +64,7 @@ export interface PimoteExtensionHost {
   start(): Promise<PimoteExtensionRegistry>;
   reload(): Promise<PimoteExtensionRegistry>;
   getRegistry(): PimoteExtensionRegistry;
-  notifySessionArchived(transcriptPath: string): void;
+  notifyConversationArchived(transcriptPath: string): void;
   shutdown(): Promise<void>;
 }
 

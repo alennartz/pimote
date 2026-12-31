@@ -103,7 +103,7 @@ function frame() {
     controls.forEach((el) => (el.disabled = true));
     results.replaceChildren();
     try {
-      await check('Following: type in a two-message session', typeLine, false, true);
+      await check('Following: type in a two-message conversation', typeLine, false, true);
       await check(
         'Following: send and receive a reply',
         async () => {

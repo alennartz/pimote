@@ -21,37 +21,37 @@ afterEach(() => {
   document.body.replaceChildren();
 });
 
-it.each(['user', 'assistant'] as const)('links inline session references in %s messages', async (role) => {
+it.each(['user', 'assistant'] as const)('links inline conversation references in %s messages', async (role) => {
   const target = document.createElement('div');
   document.body.append(target);
-  const message: PimoteAgentMessage = { role, content: [{ type: 'text', text: 'Ask [#Auth migration](session:office~abc-123).' }] };
+  const message: PimoteAgentMessage = { role, content: [{ type: 'text', text: 'Ask [#Auth migration](conversation:office~abc-123).' }] };
   const component = mount(Message, { target, props: { message } });
   destroy = () => unmount(component);
   await tick();
-  expect(target.querySelector('a[href="/sessions/office~abc-123"]')?.textContent).toBe('#Auth migration');
+  expect(target.querySelector('a[href="/conversations/office~abc-123"]')?.textContent).toBe('#Auth migration');
   expect(target.textContent).not.toContain('office~abc-123');
 });
 
 describe('custom messages', () => {
-  it('links an incoming session message to its sender and copies the ID from the context menu', async () => {
+  it('links an incoming conversation message to its sender and copies the ID from the context menu', async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal('navigator', { clipboard: { writeText } });
     const target = document.createElement('div');
     document.body.append(target);
     const message: PimoteAgentMessage = {
       role: 'custom',
-      customType: 'pimote:session-message',
+      customType: 'pimote:conversation-message',
       content: [
-        { type: 'text', text: 'Message from agent session "Review" (sessionId: sender-123):\n\n' },
+        { type: 'text', text: 'Message from agent conversation "Review" (conversationId: sender-123):\n\n' },
         { type: 'text', text: 'The checks passed.' },
       ],
-      details: { sessionId: 'sender-123', sessionName: 'Review', workspacePath: '/repos/pimote' },
+      details: { conversationId: 'sender-123', conversationName: 'Review', workspacePath: '/repos/pimote' },
     };
     const component = mount(Message, { target, props: { message } });
     destroy = () => unmount(component);
     await tick();
 
-    const sender = target.querySelector('a[href="/sessions/sender-123"]');
+    const sender = target.querySelector('a[href="/conversations/sender-123"]');
     expect(sender?.textContent).toContain('Review');
     expect(sender?.textContent).toContain('pimote');
     expect(target.textContent).toContain('The checks passed.');
@@ -63,21 +63,21 @@ describe('custom messages', () => {
     await vi.waitFor(() => expect(writeText).toHaveBeenCalledWith('sender-123'));
   });
 
-  it('uses the session portion of a qualified ID as the fallback sender name but links to the whole ID', async () => {
+  it('uses the conversation portion of a qualified ID as the fallback sender name but links to the whole ID', async () => {
     const target = document.createElement('div');
     const message: PimoteAgentMessage = {
       role: 'custom',
-      customType: 'pimote:session-message',
+      customType: 'pimote:conversation-message',
       content: [
-        { type: 'text', text: 'Message from agent session' },
+        { type: 'text', text: 'Message from agent conversation' },
         { type: 'text', text: 'Hello' },
       ],
-      details: { sessionId: 'office-id~12345678-rest', workspacePath: '/project' },
+      details: { conversationId: 'office-id~12345678-rest', workspacePath: '/project' },
     };
     const component = mount(Message, { target, props: { message } });
     destroy = () => unmount(component);
     await tick();
-    expect(target.querySelector('a[href="/sessions/office-id~12345678-rest"]')?.textContent).toContain('Conversation 12345678');
+    expect(target.querySelector('a[href="/conversations/office-id~12345678-rest"]')?.textContent).toContain('Conversation 12345678');
   });
 
   it('lets the header hide and restore a short body', async () => {

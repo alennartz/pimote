@@ -11,30 +11,30 @@ function step(state: RuntimeState, event: Parameters<typeof reduce>[1]): { next:
   return reduce(state, event, { config });
 }
 
-/** Drive dormant → activating → active for sessionId. */
-function activate(sessionId: string): RuntimeState {
+/** Drive dormant → activating → active for conversationId. */
+function activate(conversationId: string): RuntimeState {
   let state = initialState();
-  state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', sessionId, speechmuxWsUrl: 'ws://x' } }).next;
+  state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', conversationId, speechmuxWsUrl: 'ws://x' } }).next;
   state = step(state, { type: 'ws:opened' }).next;
   expect(state.lifecycle.kind).toBe('active');
   return state;
 }
 
-describe('voice FSM — emit_deactivate_request carries sessionId (M1)', () => {
-  it('ws:disconnected from active emits deactivate with the live sessionId', () => {
+describe('voice FSM — emit_deactivate_request carries conversationId (M1)', () => {
+  it('ws:disconnected from active emits deactivate with the live conversationId', () => {
     const state = activate('sess-42');
     const { next, actions } = step(state, { type: 'ws:disconnected' });
     expect(next.lifecycle.kind).toBe('dormant');
     const deactivate = actions.find((a) => a.kind === 'emit_deactivate_request');
-    expect(deactivate).toEqual({ kind: 'emit_deactivate_request', sessionId: 'sess-42' });
+    expect(deactivate).toEqual({ kind: 'emit_deactivate_request', conversationId: 'sess-42' });
   });
 
-  it('ws:open_failed from activating emits deactivate with the sessionId', () => {
+  it('ws:open_failed from activating emits deactivate with the conversationId', () => {
     let state = initialState();
-    state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', sessionId: 'sess-7', speechmuxWsUrl: 'ws://x' } }).next;
+    state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', conversationId: 'sess-7', speechmuxWsUrl: 'ws://x' } }).next;
     expect(state.lifecycle.kind).toBe('activating');
     const { actions } = step(state, { type: 'ws:open_failed', error: new Error('boom') });
-    expect(actions.find((a) => a.kind === 'emit_deactivate_request')).toEqual({ kind: 'emit_deactivate_request', sessionId: 'sess-7' });
+    expect(actions.find((a) => a.kind === 'emit_deactivate_request')).toEqual({ kind: 'emit_deactivate_request', conversationId: 'sess-7' });
   });
 });
 
@@ -42,7 +42,7 @@ describe('voice FSM — activation starts a fresh voice run', () => {
   it('eb:activate emits the start sentinel without a delivery override', () => {
     const { actions } = step(initialState(), {
       type: 'eb:activate',
-      msg: { type: 'pimote:voice:activate', sessionId: 'sess-1', speechmuxWsUrl: 'ws://x' },
+      msg: { type: 'pimote:voice:activate', conversationId: 'sess-1', speechmuxWsUrl: 'ws://x' },
     });
     const sentinel = actions.find((a) => a.kind === 'start_voice_run');
     expect(sentinel).toEqual({ kind: 'start_voice_run', text: VOICE_CALL_STARTED_SENTINEL });
@@ -54,7 +54,7 @@ describe('voice FSM — interpreter model success owns applied state', () => {
     let state = initialState();
     const activation = step(state, {
       type: 'eb:activate',
-      msg: { type: 'pimote:voice:activate', sessionId: 'sess-1', speechmuxWsUrl: 'ws://x' },
+      msg: { type: 'pimote:voice:activate', conversationId: 'sess-1', speechmuxWsUrl: 'ws://x' },
     });
     state = activation.next;
     expect(activation.actions).toContainEqual({ kind: 'set_interpreter_model', modelSlug: 'p/m' });
@@ -68,7 +68,7 @@ describe('voice FSM — interpreter model success owns applied state', () => {
     state = step(state, { type: 'eb:deactivate' }).next;
     const rebound = step(state, {
       type: 'eb:activate',
-      msg: { type: 'pimote:voice:activate', sessionId: 'sess-2', speechmuxWsUrl: 'ws://y' },
+      msg: { type: 'pimote:voice:activate', conversationId: 'sess-2', speechmuxWsUrl: 'ws://y' },
     });
     expect(rebound.actions.some((action) => action.kind === 'set_interpreter_model')).toBe(false);
   });
@@ -78,7 +78,7 @@ describe('voice FSM — interpreter model success owns applied state', () => {
       initialState(),
       {
         type: 'eb:activate',
-        msg: { type: 'pimote:voice:activate', sessionId: 'sess-1', speechmuxWsUrl: 'ws://x' },
+        msg: { type: 'pimote:voice:activate', conversationId: 'sess-1', speechmuxWsUrl: 'ws://x' },
       },
       { config: { defaultInterpreterModel: '' } },
     );
@@ -91,7 +91,7 @@ describe('voice FSM — interpreter model success owns applied state', () => {
 describe('voice FSM — speech settlement', () => {
   it('buffers the greeting and its release in order until the connection opens', () => {
     let state = initialState();
-    state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', sessionId: 's', speechmuxWsUrl: 'ws://x' } }).next;
+    state = step(state, { type: 'eb:activate', msg: { type: 'pimote:voice:activate', conversationId: 's', speechmuxWsUrl: 'ws://x' } }).next;
     state = step(state, { type: 'sdk:toolcall_end', contentIndex: 0, toolCall: { id: 'spk1', name: 'speak', arguments: { text: 'Hello' } } }).next;
     const settled = step(state, { type: 'sdk:agent_settled' });
     expect(settled.actions).toEqual([]);
@@ -134,8 +134,8 @@ describe('voice FSM — walkback gated on lifecycle (H3)', () => {
   });
 });
 
-describe('voice FSM — session_closed is not a barge-in', () => {
-  it('session_closed while active does NOT abort the agent, record an interrupt, or arm walkback', () => {
+describe('voice FSM — conversation_closed is not a barge-in', () => {
+  it('conversation_closed while active does NOT abort the agent, record an interrupt, or arm walkback', () => {
     const state = activate('sess-1');
     const { next, actions } = step(state, { type: 'ws:incoming', frame: { type: 'abort', abort_id: 7, reason: 'session_closed' } });
     expect(actions).toEqual([{ kind: 'send_frame', frame: { type: 'abort_ack', abort_id: 7, ok: true } }]);

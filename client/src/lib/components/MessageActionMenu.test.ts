@@ -28,7 +28,7 @@ async function render(extra: RenderOptions = {}) {
   const onFork = extra.onFork ?? vi.fn();
   component = mount(MessageActionMenu, {
     target: document.body,
-    props: { entryId: 'chosen', sessionId: 'session', abandonedBranchCount: 0, store, onFork, ...extra },
+    props: { entryId: 'chosen', conversationId: 'conversation', abandonedBranchCount: 0, store, onFork, ...extra },
   });
   await tick();
   return { store, onFork };
@@ -111,7 +111,7 @@ describe('message navigation actions', () => {
     const { store } = await render({ abandonedBranchCount: 2 });
     menuButton('View existing branches (2)')!.click();
     await tick();
-    expect(store.openFocused).toHaveBeenCalledWith('session', 'chosen');
+    expect(store.openFocused).toHaveBeenCalledWith('conversation', 'chosen');
   });
 
   it('offers fork from this message only when a fork handler is provided', async () => {

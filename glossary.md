@@ -59,7 +59,7 @@ _Avoid_: manager working directory
 
 **Manager conversation**:
 The shared direct chat at the Manager root. Manager’s management tools belong to that chat, not to its guest appearances.
-_Avoid_: ephemeral Manager session
+_Avoid_: ephemeral Manager chat
 
 **Conversation**:
 A transcript shared by the participants and clients that open it. It can be a coding conversation, an Agent’s direct chat or a Team board.
@@ -67,7 +67,7 @@ _Avoid_: session (except for a specific backend)
 
 **Root conversation**:
 An independently accessible conversation, distinct from a child view opened through its parent. Each Agent has one shared root conversation, its direct chat, which can be closed but not archived.
-_Avoid_: root session
+_Avoid_: parent conversation (a child can also be a parent)
 
 **Backend session**:
 One harness-specific context backing a coding conversation, such as a Pi session file, a Claude session or an ACP session.
@@ -87,21 +87,17 @@ _Avoid_: harness switch, fork (which copies history), Done
 
 **Work queue**:
 A user’s prioritized list of outstanding work, independent of what produced it. Automatic advancement takes **Done** items first, then **Waiting**, then **Drafts**, oldest first within each group.
-_Avoid_: session rotation, inbox
+_Avoid_: rotation, inbox
 
 **Queue item**:
-A unit of work in one user’s queue, with its own state and identity separate from the source. A personal mention is resolved by that user’s response, whereas archiving a coding conversation completes its work for everyone.
-_Avoid_: conversation (the item can finish while the conversation continues)
-
-**Completed**:
-The terminal state of a **queue item**. The item leaves the queue. Its source determines when this happens and whether the underlying resource remains open.
-_Avoid_: Done
+A view of work a source currently supplies for one user. It disappears when the source stops supplying it; the queue keeps no completion record.
+_Avoid_: conversation (the conversation can outlast the item)
 
 **Queue focus**:
 The conversation a work queue subscription follows, independently of browser selection. Locks and parking belong to the user.
 
 **Done**:
-The coding agent’s assessment that its assignment is ready for review once the run settles. It neither completes the queue item nor authorizes checkout removal.
+The coding agent’s assessment that its assignment is ready for review once the run settles. The work stays in the queue for review; **Done** does not authorize checkout removal.
 _Avoid_: archived, accepted
 
 **Park**:
@@ -127,7 +123,7 @@ An ordered set of Git working-tree observations owned by one root conversation, 
 The saved entry ID for one user's progress in one conversation. Participation and **Mark caught up** advance it in append order. A private recap uses the starting anchor for that visit. If the anchor lies on an abandoned branch, the recap starts after the last shared entry.
 
 **Subagent**:
-A Pi conversation created and lifecycle-managed as another conversation's child by my-pi's subagents extension. It has its own transcript and live runtime but is not an independent root conversation.
+A child conversation backed by a Pi session and managed by my-pi’s subagents extension. It has its own transcript and live runtime but is not an independent root conversation.
 _Avoid_: Agent, guest, independent conversation
 
 **Subagent view**:
@@ -178,7 +174,7 @@ A trusted module loaded by the global Pimote extension host from its XDG directo
 _Avoid_: Pi extension, workspace-source module (when referring to the generic host)
 
 **Pi extension**:
-A module loaded by Pi for a session from Pi's extension locations. When running under Pimote, it reaches session-bound Pimote surfaces through the session bridge, such as the panels EventBus.
+A module Pi loads for one backend session. Under Pimote, it can access conversation-scoped features such as panels through Pi’s EventBus.
 _Avoid_: Pimote extension
 
 **Extension editor workspace**:
@@ -376,7 +372,7 @@ The workspace listing's server-side search over the whole set, fetched or not. A
 _Avoid_: filter, full-text search
 
 **Matched conversations**:
-The conversation IDs that a conversation-tier match hit, carried on the row as `matchedSessionIds`. They narrow the row's lazy conversation list. Workspace-tier matches carry none.
+The conversation IDs that a conversation-tier match hit, carried on the row as `matchedConversationIds`. They narrow the row's lazy conversation list. Workspace-tier matches carry none.
 _Avoid_: conversation hits
 
 **Workspaces-changed delta**:
@@ -397,7 +393,7 @@ _Avoid_: project instructions (ambiguous with a repository's `AGENTS.md`)
 
 **File-edit command**:
 A server-level WebSocket command for reading or atomically writing a file by path, independent of any conversation.
-_Avoid_: session file command
+_Avoid_: conversation file command
 
 **App**:
 A durable, process-global web application registered in Pimote (`apps.json`) and routed on its own origin by an external Caddy sidecar. Unlike a conversation-scoped static host (`/s/<slug>/`), an App outlives the creating conversation and appears in Apps.
@@ -437,7 +433,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **manager conversation** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A coding **conversation** can span multiple **backend sessions**. An **Agent** keeps its identity when it joins that conversation as a **guest**.
-- A **queue item** belongs to one user. Resolving a mention on a **Team board** leaves the board **Active** and accessible to its members.
+- Replying to a mention removes it from your **work queue** without affecting anyone else’s. Archiving a coding **conversation** removes it from everyone’s queue.
 - A **conversation** can have multiple **conversation observers**, but at most one **voice call holder**
 - Each **conversation observer** keeps its own **replay cursor** into the conversation's shared event buffer
 - A **conversation observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.
@@ -458,5 +454,5 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - "epoch" named both timestamp values ("ms since epoch") and the workspace listing's monotonic counter — resolved: the counter is the **wire epoch**; "epoch ms" stays reserved for timestamps.
 - **Chip order** is the profile's saved manual order, not the web work queue. Workspace-row indicators are qualified (repo chips, tag chips, warning chip).
 - "user" also names pi's conversation message role — resolved: the role stays in message-content contracts, the identity sense stays in connection/profile contracts; they never share a wire type.
-- Wire fields such as `sessionId` identify the Pimote **conversation**, not the harness’s **backend session** or a live **runtime**.
+- Wire fields such as `conversationId` identify the Pimote **conversation**, not the harness’s **backend session** or a live **runtime**.
 - **Handoff** starts a different conversation; **Done** requests review in the **work queue**.

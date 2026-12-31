@@ -7,9 +7,9 @@ import GitBranchInfo from './GitBranchInfo.svelte';
 
 let component: ReturnType<typeof mount> | undefined;
 
-async function render(childSessionId?: string, desktop = false): Promise<HTMLButtonElement> {
+async function render(childConversationId?: string, desktop = false): Promise<HTMLButtonElement> {
   connection.status = 'connected';
-  component = mount(GitBranchInfo, { target: document.body, props: { sessionId: 'session', childSessionId, label: 'main', desktop, workspace: 'pimote' } });
+  component = mount(GitBranchInfo, { target: document.body, props: { conversationId: 'conversation', childConversationId, label: 'main', desktop, workspace: 'pimote' } });
   await tick();
   return document.querySelector<HTMLButtonElement>('button[aria-label="Git branch info: main"]')!;
 }
@@ -58,7 +58,7 @@ it('shows a single checkout with net line changes, file stats and a scoped timel
   const trigger = await render('child', true);
   trigger.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('src/input.ts'));
-  expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'session', childSessionId: 'child', details: true });
+  expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', conversationId: 'conversation', childConversationId: 'child', details: true });
   for (const text of ['pimote', 'Since conversation start', '1 modified', '+7', '−3']) {
     expect(document.body.textContent).toContain(text);
   }
@@ -101,9 +101,9 @@ function historyEvents() {
     listeners.add(callback);
     return () => listeners.delete(callback);
   });
-  return (sessionId: string, historyId: string) => {
+  return (conversationId: string, historyId: string) => {
     for (const listener of listeners) {
-      listener({ type: 'change_history_changed', sessionId, historyId });
+      listener({ type: 'change_history_changed', conversationId, historyId });
     }
   };
 }
@@ -118,13 +118,13 @@ it('requests only the compact preview on open and reuses it until the history ch
   for (const text of ['Root checkout', 'Renamed 2', 'Some file contents are unknown.', 'member', 'Capture unavailable.']) {
     expect(document.body.textContent).toContain(text);
   }
-  expect(document.querySelector('a[href="/change-history/session/root"]')).not.toBeNull();
-  expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: 'session' }]]);
+  expect(document.querySelector('a[href="/change-history/conversation/root"]')).not.toBeNull();
+  expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', conversationId: 'conversation' }]]);
 
   trigger.click();
   await tick();
-  changed('other-session', 'root');
-  changed('session', 'unrelated');
+  changed('other-conversation', 'root');
+  changed('conversation', 'unrelated');
   trigger.click();
   await tick();
   expect(document.body.textContent).toContain('Modified 3');
@@ -132,7 +132,7 @@ it('requests only the compact preview on open and reuses it until the history ch
 
   trigger.click();
   await tick();
-  changed('session', 'root');
+  changed('conversation', 'root');
   expect(send).toHaveBeenCalledTimes(1);
   const refresh = Promise.withResolvers<PimoteResponse>();
   send.mockReturnValueOnce(refresh.promise);
@@ -151,15 +151,15 @@ it('refreshes a missing child preview when history becomes available, including 
   const trigger = await render('child');
   trigger.click();
   await vi.waitFor(() => expect(document.body.textContent).toContain('No recorded history is available for this checkout.'));
-  expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', sessionId: 'session', childSessionId: 'child' });
+  expect(send).toHaveBeenCalledWith({ type: 'get_change_history_preview', conversationId: 'conversation', childConversationId: 'child' });
   expect(document.querySelector('a')).toBeNull();
   trigger.click();
   await tick();
   trigger.click();
   await tick();
   expect(document.body.textContent).toContain('No recorded history is available for this checkout.');
-  changed('session', 'root');
-  changed('session', 'root');
+  changed('conversation', 'root');
+  changed('conversation', 'root');
   slow.resolve(response(null));
   await vi.waitFor(() => expect(document.body.textContent).toContain('Modified 5'));
 });

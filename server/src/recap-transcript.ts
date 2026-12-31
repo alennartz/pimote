@@ -2,7 +2,7 @@ import { contentText } from '@earendil-works/pi-ai';
 import type { ToolCall } from '@earendil-works/pi-ai';
 import type { SessionEntry } from '@earendil-works/pi-coding-agent';
 import { replyForModel } from '../../shared/dist/index.js';
-import { readChatPost, rewoundPostIds } from './session-chat-posts.js';
+import { readChatPost, rewoundPostIds } from './conversation-chat-posts.js';
 
 interface Row {
   entryId: string;

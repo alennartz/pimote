@@ -3,20 +3,20 @@
   import type { SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
+  import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
   import Message from './Message.svelte';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
 
   let {
     id,
     rootId,
-    session,
+    conversation,
     node,
     observed = $bindable(null),
   }: {
     id: string;
     rootId: string;
-    session?: PerSessionState;
+    conversation?: PerConversationState;
     node?: SubagentNodeSnapshot;
     observed?: SubagentStepEvent['step'];
   } = $props();
@@ -26,21 +26,21 @@
   let contentHeight = $state(0);
   const detailed = $derived(height >= 230 && width >= 230);
   const labeled = $derived(!detailed && height >= 54 && width >= 190);
-  const request = $derived((session && lastRequest(session)) ?? (node?.task ? textMessage(node.task) : undefined));
+  const request = $derived((conversation && lastRequest(conversation)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(replyPreview(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : '')));
-  const childId = $derived(node?.sessionId);
+  const childId = $derived(node?.conversationId);
   const showSummary = $derived(node?.state === 'idle' || node?.state === 'errored' || (node?.state === 'waiting' && node.waitingFor.length > 0));
 
   // The tile is keyed by root, path and incarnation. A rebind changes only the runtime id.
   $effect(() => {
     observed = null;
-    if (!detailed || !childId || session || showSummary || !connection.ready) return;
-    const { sessionId, target } = untrack(() => ({ sessionId: rootId, target: node }));
+    if (!detailed || !childId || conversation || showSummary || !connection.ready) return;
+    const { conversationId, target } = untrack(() => ({ conversationId: rootId, target: node }));
     if (!target) return;
     const watchId = crypto.randomUUID();
-    const command = { type: 'subagent_watch_step' as const, sessionId, path: target.path, incarnation: target.incarnation, expectedSessionId: childId, watchId };
+    const command = { type: 'subagent_watch_step' as const, conversationId, path: target.path, incarnation: target.incarnation, expectedConversationId: childId, watchId };
     const off = connection.onEvent((event) => {
-      if (event.type === 'subagent_step' && event.sessionId === command.sessionId && event.watchId === watchId) observed = event.step;
+      if (event.type === 'subagent_step' && event.conversationId === command.conversationId && event.watchId === watchId) observed = event.step;
     });
     void connection.send({ ...command, enabled: true }).catch(() => {});
     return () => {
@@ -49,13 +49,13 @@
     };
   });
 
-  const step = $derived(showSummary ? undefined : session ? currentStep(session) : observed ? childStep(observed) : undefined);
+  const step = $derived(showSummary ? undefined : conversation ? currentStep(conversation) : observed ? childStep(observed) : undefined);
   const summary = $derived(describeStep(step, node));
-  const executions = $derived(session?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
+  const executions = $derived(conversation?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
   const rows = $derived.by((): FeedRow[] => {
     if (!detailed || showSummary) return [];
     const limit = Math.max(1, Math.ceil(tailHeight / 64));
-    if (session && !session.isCompacting) return transcriptTail(session, limit);
+    if (conversation && !conversation.isCompacting) return transcriptTail(conversation, limit);
     const preceding = limit > 1 ? (observed?.preceding?.slice(1 - limit) ?? []) : [];
     const previous = preceding.map((block, i) => ({ key: `previous:${i}:${block.toolCallId ?? block.type}`, message: { role: 'assistant', content: [block] } }));
     if (step && step.block.type !== 'thinking') previous.push({ key: step.key, message: { role: 'assistant', content: [step.block] } });
@@ -81,7 +81,7 @@
             messageKey={row.key}
             assistantRowUsage={row.usage}
             toolExecutions={executions}
-            subagentRootSessionId={rootId}
+            subagentRootConversationId={rootId}
             agentPath={node?.path}
             readOnly
             hideSpeaker

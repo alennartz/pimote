@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { loadManagerExtension } from './attachment.js';
 
 // The manager extension attachment rule:
-// `loadManagerExtension(session) = canonical(session.cwd) === canonical(config.managerRoot)`.
+// `loadManagerExtension(conversation) = canonical(conversation.cwd) === canonical(config.managerRoot)`.
 // Canonical identity is the real path; equality, not containment.
 
 async function makeRoot(): Promise<{ root: string; cleanup: () => Promise<void> }> {

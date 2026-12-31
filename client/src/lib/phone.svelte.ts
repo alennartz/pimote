@@ -41,8 +41,8 @@ function isSnapshot(value: unknown): value is Snapshot {
     (call.phase === 'idle' || call.phase === 'binding' || call.phase === 'connecting' || call.phase === 'connected' || call.phase === 'ending') &&
     'id' in call &&
     (call.phase === 'idle' ? call.id === null : typeof call.id === 'string') &&
-    'sessionId' in call &&
-    (call.sessionId === null || typeof call.sessionId === 'string') &&
+    'conversationId' in call &&
+    (call.conversationId === null || typeof call.conversationId === 'string') &&
     'startedAt' in call &&
     (call.startedAt === null || typeof call.startedAt === 'number') &&
     'micMuted' in call &&
@@ -115,7 +115,7 @@ export class Phone {
 
   // Posting to a detached MessagePort succeeds silently. Require Android to
   // acknowledge dispatch; never retry a call through the browser.
-  private request(port: MessagePort, action: string, data: { id?: string; muted?: boolean; route?: string; sessionId?: string | null; enabled?: boolean }) {
+  private request(port: MessagePort, action: string, data: { id?: string; muted?: boolean; route?: string; conversationId?: string | null; enabled?: boolean }) {
     this.clearRequest();
     const request = crypto.randomUUID();
     const timer = setTimeout(() => {
@@ -169,15 +169,15 @@ export class Phone {
     };
   }
 
-  syncNotifications(state: NotificationStateEvent | null, viewedSessionId: string | null) {
+  syncNotifications(state: NotificationStateEvent | null, viewedConversationId: string | null) {
     const settings = this.snapshot?.settings;
     if (!settings || !this.port) {
       return;
     }
     const sameProfile = settings.notifications && settings.user === userIdentity.connectionName && state?.user === settings.user;
     const data = sameProfile
-      ? { user: state.user, version: state.version, ids: state.pending.map((item) => item.notificationId), viewedSessionId }
-      : { user: settings.user, viewedSessionId: null };
+      ? { user: state.user, version: state.version, ids: state.pending.map((item) => item.notificationId), viewedConversationId }
+      : { user: settings.user, viewedConversationId: null };
     // One-way state, never displace an outstanding call or settings request.
     this.port.postMessage(JSON.stringify({ channel: this.channel, action: 'notifications', data }));
   }
@@ -190,7 +190,7 @@ export class Phone {
     return true;
   }
 
-  open(action: PhoneSettingsAction | 'call.start', data: { sessionId?: string | null; enabled?: boolean } = {}) {
+  open(action: PhoneSettingsAction | 'call.start', data: { conversationId?: string | null; enabled?: boolean } = {}) {
     if (!this.connected || !this.port || (action === 'call.start' && this.settings?.user !== userIdentity.connectionName)) {
       return false;
     }

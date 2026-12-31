@@ -11,7 +11,7 @@ if (!apiKeyFile || !process.argv.includes('--confirm-paid')) {
 
 const root = await mkdtemp(join(tmpdir(), 'pimote-claude-smoke-'));
 const cwd = join(root, 'workspace');
-const sessions = [];
+const harnesses = [];
 const marker = randomBytes(8).toString('hex');
 const model = process.env.PIMOTE_CLAUDE_MODEL || 'haiku';
 
@@ -62,8 +62,8 @@ async function check(harness, externalId) {
 
 try {
   await mkdir(cwd);
-  await createClaudeExtension({ apiKeyFile, home: join(root, 'state'), model, maxBudgetUsd: 0.25 })({ sessions: { registerHarness: (harness) => sessions.push(harness) } });
-  const [harness] = sessions;
+  await createClaudeExtension({ apiKeyFile, home: join(root, 'state'), model, maxBudgetUsd: 0.25 })({ conversations: { registerHarness: (harness) => harnesses.push(harness) } });
+  const [harness] = harnesses;
   const id = await check(harness);
   await check(harness, id);
 } finally {

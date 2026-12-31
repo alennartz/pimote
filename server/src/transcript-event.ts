@@ -1,5 +1,5 @@
-import type { PimoteEvent, PimoteSessionEvent, PimoteMessageContent } from '../../shared/dist/index.js';
-import type { SessionSurface } from './session-surface.js';
+import type { PimoteEvent, PimoteConversationEvent, PimoteMessageContent } from '../../shared/dist/index.js';
+import type { ConversationSurface } from './conversation-surface.js';
 import { lightMessage } from './transcript-light.js';
 
 function previewCall(block: Partial<Extract<PimoteMessageContent, { type: 'tool_call' }>>) {
@@ -9,9 +9,9 @@ function previewCall(block: Partial<Extract<PimoteMessageContent, { type: 'tool_
 }
 
 /** Project before replay byte accounting, without changing the shared event buffer. */
-export function transcriptEvent(event: PimoteSessionEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteSessionEvent;
-export function transcriptEvent(event: PimoteEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteEvent;
-export function transcriptEvent(event: PimoteEvent, history: Pick<SessionSurface['history'], 'reference'>): PimoteEvent {
+export function transcriptEvent(event: PimoteConversationEvent, history: Pick<ConversationSurface['history'], 'reference'>): PimoteConversationEvent;
+export function transcriptEvent(event: PimoteEvent, history: Pick<ConversationSurface['history'], 'reference'>): PimoteEvent;
+export function transcriptEvent(event: PimoteEvent, history: Pick<ConversationSurface['history'], 'reference'>): PimoteEvent {
   switch (event.type) {
     case 'agent_end':
       return { ...event, messageEntryIds: undefined };

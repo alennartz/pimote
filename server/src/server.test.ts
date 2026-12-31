@@ -129,7 +129,7 @@ describe('createServer — workspaces_changed broadcast wiring', () => {
       archived: false,
       tags: [],
       missing: false,
-      activeSessionCount: 0,
+      activeConversationCount: 0,
       externalProcessCount: 0,
     };
     const registryListeners: Array<(change: { changedPaths: Array<string>; removedPaths: Array<string> }) => void> = [];
@@ -154,7 +154,7 @@ describe('createServer — workspaces_changed broadcast wiring', () => {
 
     server = await createServer(
       { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
-      { getAllSessions: () => [] } as any,
+      { getAllConversations: () => [] } as any,
       {} as any,
       {} as any,
       {} as any,
@@ -192,24 +192,24 @@ describe('createServer — workspaces_changed broadcast wiring', () => {
   });
 });
 
-describe('createServer — session metadata invalidation', () => {
+describe('createServer — conversation metadata invalidation', () => {
   let server: PimoteServer;
 
   afterEach(async () => {
     await server?.close();
   });
 
-  it.each(['onStatusChange', 'onSessionClosed'] as const)('%s invalidates targeted metadata without a workspace delta', async (callback) => {
-    const invalidateSessionMetadata = vi.fn();
+  it.each(['onStatusChange', 'onConversationClosed'] as const)('%s invalidates targeted metadata without a workspace delta', async (callback) => {
+    const invalidateConversationMetadata = vi.fn();
     const buildDelta = vi.fn();
-    const workspaceListing = { invalidateSessionMetadata, buildDelta } as unknown as WorkspaceListingService;
-    const sessionManager = {
-      getSession: () => undefined,
-      getAllSessions: () => [],
+    const workspaceListing = { invalidateConversationMetadata, buildDelta } as unknown as WorkspaceListingService;
+    const conversationManager = {
+      getConversation: () => undefined,
+      getAllConversations: () => [],
     } as any;
     server = await createServer(
       { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
-      sessionManager,
+      conversationManager,
       {} as any,
       {} as any,
       {} as any,
@@ -224,9 +224,9 @@ describe('createServer — session metadata invalidation', () => {
     await server.start(0);
     const seen: Array<PimoteEvent> = [];
     server.clientRegistry.set('c1', { sendToClient: (event: PimoteEvent) => seen.push(event) } as any);
-    sessionManager[callback]('s', '/w/a');
-    expect(invalidateSessionMetadata).toHaveBeenCalledWith(['/w/a']);
-    expect(seen.map((event) => event.type)).toEqual(['session_state_changed']);
+    conversationManager[callback]('s', '/w/a');
+    expect(invalidateConversationMetadata).toHaveBeenCalledWith(['/w/a']);
+    expect(seen.map((event) => event.type)).toEqual(['conversation_state_changed']);
     expect(buildDelta).not.toHaveBeenCalled();
   });
 });
@@ -320,7 +320,7 @@ describe('createServer — app name branding', () => {
       };
       const bytes = Buffer.from([0, 128, 255]);
       const first = await upload(bytes);
-      url.searchParams.set('sessionId', randomUUID());
+      url.searchParams.set('conversationId', randomUUID());
       const second = await upload(Buffer.alloc(0));
       expect(second).not.toBe(first);
       expect(await readFile(first)).toEqual(bytes);
@@ -335,7 +335,7 @@ describe('createServer — app name branding', () => {
       expect((await fetch(url, { ...upload, headers: { ...headers, origin: 'https://other.test' } })).status).toBe(403);
       expect((await fetch(url, { ...upload, headers: {} })).status).toBe(415);
       expect((await fetch(`${base}/api/attachments?name=..`, upload)).status).toBe(400);
-      expect((await fetch(`${url}&sessionId=${randomUUID()}~session`, upload)).status).toBe(503);
+      expect((await fetch(`${url}&conversationId=${randomUUID()}~conversation`, upload)).status).toBe(503);
       const oversized = request(url, { method: 'POST', headers: { ...headers, 'content-length': 100 * 1024 * 1024 + 1 } });
       oversized.flushHeaders();
       const [response] = await once(oversized, 'response');
@@ -692,7 +692,7 @@ describe('createServer — control document frame policy', () => {
     staticHostRegistry.register({
       slug: 'demo',
       folderPath: join(clientRoot, 'bundle'),
-      sessionId: 'session',
+      conversationId: 'conversation',
       cardMetadata: { title: 'Demo' },
     });
 

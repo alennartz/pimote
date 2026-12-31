@@ -18,7 +18,7 @@ describe('FileStaticHostStore', () => {
     await rm(dir, { recursive: true, force: true });
   });
 
-  it('read returns undefined when no file exists for the session', async () => {
+  it('read returns undefined when no file exists for the conversation', async () => {
     expect(await store.read('absent')).toBeUndefined();
   });
 
@@ -35,7 +35,7 @@ describe('FileStaticHostStore', () => {
     expect(back).toEqual(file);
   });
 
-  it('write overwrites existing state for the same session', async () => {
+  it('write overwrites existing state for the same conversation', async () => {
     await store.write('sess', { version: 1, entries: [{ slug: 'old', folderPath: '/o', cardMetadata: { title: 'Old' } }] });
     await store.write('sess', { version: 1, entries: [{ slug: 'new', folderPath: '/n', cardMetadata: { title: 'New' } }] });
     const back = await store.read('sess');
@@ -65,7 +65,7 @@ describe('FileStaticHostStore', () => {
     await expect(store.read('corrupt')).resolves.toBeUndefined();
   });
 
-  it('stores files under one-file-per-session naming', async () => {
+  it('stores files under one-file-per-conversation naming', async () => {
     await store.write('alpha', { version: 1, entries: [] });
     await store.write('beta', { version: 1, entries: [] });
     const raw = await readFile(join(dir, 'alpha.json'), 'utf8');

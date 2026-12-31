@@ -45,7 +45,7 @@ async function main() {
   // 1. orchestrator boot
   console.log('\n[mock] 1. orchestrator lifecycle');
   const bus = makeBus();
-  const slot = { sessionState: { id: 's-1' } };
+  const slot = { conversationState: { id: 's-1' } };
 
   const displaceCalls = [];
 
@@ -58,7 +58,7 @@ async function main() {
       port: 3000,
       voice: { speechmuxLlmWsUrl: 'ws://mock/llm', speechmuxSignalUrl: 'wss://mock/signal' },
     },
-    sessionManager: {},
+    conversationManager: {},
     busResolver: {
       getSlot: (id) => (id === 's-1' ? slot : null),
       getEventBus: (id) => (id === 's-1' ? bus : null),
@@ -69,7 +69,7 @@ async function main() {
   // 2. bindCall
   console.log('\n[mock] 2. bindCall -> activate emitted');
   const data = await orchestrator.bindCall({
-    sessionId: 's-1',
+    conversationId: 's-1',
     clientId: 'c-1',
     force: false,
   });
@@ -94,9 +94,15 @@ async function main() {
 
   const activation = step({ type: 'eb:activate', msg: bus.emitted[0].payload });
   assert(state.lifecycle.kind === 'activating', 'call is activating');
-  assert(activation.some((a) => a.kind === 'open_ws'), 'opens speechmux');
-  assert(!activation.some((a) => a.kind === 'set_interpreter_model'), 'a direct call keeps the session model');
-  assert(activation.some((a) => a.kind === 'start_voice_run' && a.text === '<voice_call_started/>'), 'starts a fresh greeting run');
+  assert(
+    activation.some((a) => a.kind === 'open_ws'),
+    'opens speechmux',
+  );
+  assert(!activation.some((a) => a.kind === 'set_interpreter_model'), 'a direct call keeps the conversation model');
+  assert(
+    activation.some((a) => a.kind === 'start_voice_run' && a.text === '<voice_call_started/>'),
+    'starts a fresh greeting run',
+  );
   step({ type: 'ws:opened' });
   assert(state.lifecycle.kind === 'active', 'call is active after speechmux opens');
 
@@ -106,77 +112,83 @@ async function main() {
   assert(interrupt.length === 1 && interrupt[0].customType === VOICE_INTERRUPT_CUSTOM_TYPE, 'rollback only records the interruption');
   assert(state.walkback.heardText === 'hi th', 'rollback keeps the heard prefix');
   const input = step({ type: 'ws:incoming', frame: { type: 'user', text: 'hello pimote' } });
-  assert(input.some((a) => a.kind === 'send_user_message' && a.text === 'hello pimote'), 'user frame submits speech');
+  assert(
+    input.some((a) => a.kind === 'send_user_message' && a.text === 'hello pimote'),
+    'user frame submits speech',
+  );
   step({ type: 'sdk:message_start', message: { role: 'assistant' } });
   assert(speech('stale').length === 0, 'old response stays silent');
   step({ type: 'sdk:voice_input_delivered' });
   step({ type: 'sdk:message_start', message: { role: 'assistant' } });
-  assert(speech('reply').some((a) => a.frame?.type === 'token'), 'speech resumes after delivery');
+  assert(
+    speech('reply').some((a) => a.frame?.type === 'token'),
+    'speech resumes after delivery',
+  );
 
   // 3b. UI-bridge gating predicate
   console.log('\n[mock] 3b. UI-bridge gating predicate');
   // Mirrors the predicate ws-handler.ts passes to createExtensionUIBridge:
-  //   isVoiceModeActive: () => voiceOrchestrator.isCallActive(sessionId)
+  //   isVoiceModeActive: () => voiceOrchestrator.isCallActive(conversationId)
   // Gating lives in extension-ui-bridge.ts (unit-tested there); this smoke
   // verifies the predicate's booleans reflect orchestrator state correctly
   // across the call lifecycle.
   const isVoiceModeActive = () => orchestrator.isCallActive('s-1');
   assert(isVoiceModeActive() === true, 'predicate true while call is active');
   const isOtherVoiceModeActive = () => orchestrator.isCallActive('s-other');
-  assert(isOtherVoiceModeActive() === false, 'predicate false for sessions without a call');
+  assert(isOtherVoiceModeActive() === false, 'predicate false for conversations without a call');
 
   // 4. endCall
   console.log('\n[mock] 4. endCall -> deactivate emitted');
-  await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
+  await orchestrator.endCall({ conversationId: 's-1', reason: 'user_hangup' });
   assert(orchestrator.isCallActive('s-1') === false, 'isCallActive false after endCall');
   assert(bus.emitted.filter((e) => e.type === 'pimote:voice:deactivate').length === 1, 'single deactivate emitted');
   assert(isVoiceModeActive() === false, 'predicate flips false after call ends — UI bridge re-enabled');
 
   // Idempotency: repeated endCall is a no-op.
-  await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
+  await orchestrator.endCall({ conversationId: 's-1', reason: 'user_hangup' });
   assert(bus.emitted.filter((e) => e.type === 'pimote:voice:deactivate').length === 1, 'repeated endCall is idempotent (no extra deactivate)');
-  // endCall on unbound session is a no-op and does not throw.
-  await orchestrator.endCall({ sessionId: 's-none', reason: 'user_hangup' });
+  // endCall on unbound conversation is a no-op and does not throw.
+  await orchestrator.endCall({ conversationId: 's-none', reason: 'user_hangup' });
 
   // 5. bindCall error paths
   console.log('\n[mock] 5. bindCall error paths');
   let caught;
   try {
     await orchestrator.bindCall({
-      sessionId: 's-unknown',
+      conversationId: 's-unknown',
       clientId: 'c-x',
       force: false,
     });
   } catch (error) {
     caught = error;
   }
-  assert(caught instanceof CallBindError, 'unknown session throws CallBindError');
-  assert(caught?.code === 'call_bind_failed_session_not_found', 'unknown session code = call_bind_failed_session_not_found');
+  assert(caught instanceof CallBindError, 'unknown conversation throws CallBindError');
+  assert(caught?.code === 'call_bind_failed_conversation_not_found', 'unknown conversation code = call_bind_failed_conversation_not_found');
 
   // Prime a new call to test call_bind_failed_owned.
   await orchestrator.bindCall({
-    sessionId: 's-1',
+    conversationId: 's-1',
     clientId: 'c-A',
     force: false,
   });
   caught = undefined;
   try {
     await orchestrator.bindCall({
-      sessionId: 's-1',
+      conversationId: 's-1',
       clientId: 'c-B',
       force: false,
     });
   } catch (error) {
     caught = error;
   }
-  assert(caught instanceof CallBindError, 'owned session without force throws');
-  assert(caught?.code === 'call_bind_failed_owned', 'owned session without force code = call_bind_failed_owned');
+  assert(caught instanceof CallBindError, 'owned conversation without force throws');
+  assert(caught?.code === 'call_bind_failed_owned', 'owned conversation without force code = call_bind_failed_owned');
 
   // 6. Displacement path (force: true)
   console.log('\n[mock] 6. displacement with force:true');
   const busCountBefore = bus.emitted.length;
   await orchestrator.bindCall({
-    sessionId: 's-1',
+    conversationId: 's-1',
     clientId: 'c-B',
     force: true,
   });
@@ -188,18 +200,21 @@ async function main() {
     'displacement emits deactivate for the old owner',
   );
   assert(
-    newEvents.some((e) => e.type === 'pimote:voice:activate' && e.payload.sessionId === 's-1'),
+    newEvents.some((e) => e.type === 'pimote:voice:activate' && e.payload.conversationId === 's-1'),
     'displacement emits activate for the new owner',
   );
   assert(orchestrator.isCallActive('s-1') === true, 'displacement leaves exactly one active call');
 
   // Clean up: end the displacing call.
-  await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
+  await orchestrator.endCall({ conversationId: 's-1', reason: 'user_hangup' });
   assert(orchestrator.isCallActive('s-1') === false, 'post-displacement call ends cleanly');
 
   const deact = step({ type: 'eb:deactivate', msg: bus.emitted.at(-1).payload });
   assert(state.lifecycle.kind === 'dormant', 'call is dormant after deactivation');
-  assert(deact.some((a) => a.kind === 'close_ws'), 'closes speechmux on deactivation');
+  assert(
+    deact.some((a) => a.kind === 'close_ws'),
+    'closes speechmux on deactivation',
+  );
 
   await orchestrator.stop();
 

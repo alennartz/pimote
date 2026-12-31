@@ -1,6 +1,6 @@
 <script lang="ts">
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { getRestoreModeLabel } from '#lib/restore-status.js';
   import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
 
@@ -9,7 +9,7 @@
     className: string;
   }
 
-  const navigationIndicator = createDelayedIndicator(() => sessionRegistry.viewedConversation?.isNavigatingTree ?? false);
+  const navigationIndicator = createDelayedIndicator(() => conversationRegistry.viewedConversation?.isNavigatingTree ?? false);
 
   $effect(() => {
     navigationIndicator.update();
@@ -18,9 +18,9 @@
 
   let chips = $derived.by(() => {
     const next: StatusChip[] = [];
-    const session = sessionRegistry.viewedConversation;
+    const conversation = conversationRegistry.viewedConversation;
 
-    if (session?.isCompacting) {
+    if (conversation?.isCompacting) {
       next.push({
         label: 'Compacting…',
         className: 'border-warning/20 bg-warning/10 text-foreground',
@@ -29,13 +29,13 @@
 
     if (navigationIndicator.visible) {
       next.push({
-        label: session?.treeNavigationSummarizing ? 'Summarizing…' : 'Navigating…',
+        label: conversation?.treeNavigationSummarizing ? 'Summarizing…' : 'Navigating…',
         className: 'border-status-active/20 bg-status-active/10 text-foreground',
       });
     }
 
-    if (connection.phase === 'syncing' && session?.isRestoring) {
-      const restoreLabel = getRestoreModeLabel(session.restoreMode);
+    if (connection.phase === 'syncing' && conversation?.isRestoring) {
+      const restoreLabel = getRestoreModeLabel(conversation.restoreMode);
       if (restoreLabel) {
         next.push({
           label: restoreLabel,

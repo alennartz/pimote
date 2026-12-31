@@ -8,7 +8,7 @@ import { CallToolResultSchema } from '@modelcontextprotocol/sdk/types.js';
 import { expect, it, onTestFinished } from 'vitest';
 import type { PimoteEvent } from '../../shared/dist/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
-import { createDeliverySessions } from './pimote-delivery-session.js';
+import { createDeliveryConversations } from './pimote-delivery-conversation.js';
 import { registerDeliveryTools } from './pimote-mcp-delivery.js';
 import { FileStaticHostStore, InMemoryStaticHostRegistry } from './static-host/index.js';
 import type { JsonValue } from './tool-result.js';
@@ -55,30 +55,30 @@ it('keeps downloads and reports live across failed and successful harness replac
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-mcp-replace-'));
   onTestFinished(() => rm(cwd, { recursive: true, force: true }));
   await writeFile(join(cwd, 'index.html'), '<h1>Report</h1>');
-  const { manager } = await bootstrapFileDownloads({ storeDir: join(cwd, 'downloads'), validSessionIds: null });
+  const { manager } = await bootstrapFileDownloads({ storeDir: join(cwd, 'downloads'), validConversationIds: null });
   const registry = new InMemoryStaticHostRegistry();
-  const acquire = createDeliverySessions({ downloads: manager, registry, store: new FileStaticHostStore(join(cwd, 'reports')) });
-  const sessionId = 'delivery';
-  const scope = { sessionId, cwd, signal: new AbortController().signal, acceptsToolCalls: () => true, send: () => {} };
+  const acquire = createDeliveryConversations({ downloads: manager, registry, store: new FileStaticHostStore(join(cwd, 'reports')) });
+  const conversationId = 'delivery';
+  const scope = { conversationId, cwd, signal: new AbortController().signal, acceptsToolCalls: () => true, send: () => {} };
   const original = await acquire(scope);
   await original.actions.host({ folder: cwd, slug: 'report', title: 'Report' });
   const offer = await original.actions.offer({ path: 'index.html' });
 
   const pending = await acquire({ ...scope, acceptsToolCalls: () => false });
-  await expect(pending.actions.cancel({ id: offer.id })).rejects.toThrow('active session turn');
+  await expect(pending.actions.cancel({ id: offer.id })).rejects.toThrow('active conversation turn');
   await pending.dispose();
-  expect(registry.listForSession(sessionId)).toHaveLength(1);
-  expect(manager.snapshot(sessionId)).toHaveLength(1);
+  expect(registry.listForConversation(conversationId)).toHaveLength(1);
+  expect(manager.snapshot(conversationId)).toHaveLength(1);
 
   const updates: Array<PimoteEvent> = [];
   const replacement = await acquire({ ...scope, send: (event) => updates.push(event) });
   await original.dispose();
-  expect(registry.listForSession(sessionId)).toHaveLength(1);
-  expect(manager.snapshot(sessionId)).toHaveLength(1);
+  expect(registry.listForConversation(conversationId)).toHaveLength(1);
+  expect(manager.snapshot(conversationId)).toHaveLength(1);
   await replacement.actions.cancel({ id: offer.id });
   expect(updates).toContainEqual(expect.objectContaining({ type: 'download_update', downloads: [] }));
   await replacement.dispose();
-  expect(registry.listForSession(sessionId)).toHaveLength(0);
+  expect(registry.listForConversation(conversationId)).toHaveLength(0);
 });
 
 it('advertises the four delivery tools', async () => {
@@ -119,10 +119,10 @@ it('returns existing bundle metadata and the removal outcome', async () => {
 });
 
 for (const [name, args] of [
-  ['pimote_send_file', { path: 'data.csv', sessionId: 'other' }],
-  ['pimote_cancel_file_send', { id: 'offer-1', sessionId: 'other' }],
-  ['pimote_static_host', { slug: 'summary', folder: '/reports/summary', title: 'Summary', sessionId: 'other' }],
-  ['pimote_static_host_remove', { slug: 'summary', sessionId: 'other' }],
+  ['pimote_send_file', { path: 'data.csv', conversationId: 'other' }],
+  ['pimote_cancel_file_send', { id: 'offer-1', conversationId: 'other' }],
+  ['pimote_static_host', { slug: 'summary', folder: '/reports/summary', title: 'Summary', conversationId: 'other' }],
+  ['pimote_static_host_remove', { slug: 'summary', conversationId: 'other' }],
   ['pimote_static_host', { slug: 'summary', folder: '/reports/summary', title: 'Summary', color: 'blue' }],
   ['pimote_static_host', { slug: 'summary', folder: '/reports/summary' }],
 ] as const) {

@@ -170,7 +170,7 @@
   }
 
   /** Clear the connection's restore seed so a fresh profile cannot adopt
-   * the open-session list from the previous one. */
+   * the open-conversation list from the previous one. */
   function switchProfile(name: string): void {
     autoDraft = null;
     parkDraft = null;
@@ -178,7 +178,7 @@
     persistedUser = name;
     userName = name;
     chipsStale = true;
-    connection.clearSubscribedSessions();
+    connection.clearSubscribedConversations();
     connection.disconnect();
     connection.connect();
   }
@@ -228,8 +228,8 @@
                 onclick={() => (userName = profile.name)}
               >
                 <span class="truncate">{profile.name}</span><span class="text-muted-foreground shrink-0">
-                  {profile.sessionCount}
-                  {profile.sessionCount === 1 ? 'conversation' : 'conversations'}
+                  {profile.conversationCount}
+                  {profile.conversationCount === 1 ? 'conversation' : 'conversations'}
                 </span>
               </button>
             {/each}

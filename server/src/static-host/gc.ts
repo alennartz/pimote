@@ -1,7 +1,7 @@
 /**
- * Boot-time garbage collection of the per-session static-host persistence dir.
+ * Boot-time garbage collection of the per-conversation static-host persistence dir.
  *
- * The common session JSON store owns the filesystem sweep; this feature keeps
+ * The common conversation JSON store owns the filesystem sweep; this feature keeps
  * the historical `gcStaticHostStore` name as its public adapter contract.
  */
-export { gcSessionJsonStore as gcStaticHostStore } from '../session-json-store.js';
+export { gcConversationJsonStore as gcStaticHostStore } from '../conversation-json-store.js';

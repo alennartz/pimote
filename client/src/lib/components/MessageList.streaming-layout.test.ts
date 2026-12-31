@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: new Proxy(
@@ -22,8 +22,8 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
@@ -63,18 +63,18 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
       }
     },
   );
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
-  const session = sessionRegistry.viewed!;
-  session.messages = Array.from({ length: 100 }, (_, index) => ({
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
+  const conversation = conversationRegistry.viewed!;
+  conversation.messages = Array.from({ length: 100 }, (_, index) => ({
     role: index >= 50 && index % 10 === 0 ? ('user' as const) : ('assistant' as const),
     entryId: `entry-${index}`,
     content: [{ type: 'text' as const, text: `message ${index}` }],
   }));
-  session.messageKeys = session.messages.map((_, index) => `m${index}`);
-  session.isStreaming = true;
-  session.streamingKey = 'stream';
-  session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'answer' }] };
+  conversation.messageKeys = conversation.messages.map((_, index) => `m${index}`);
+  conversation.isStreaming = true;
+  conversation.streamingKey = 'stream';
+  conversation.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'answer' }] };
   const target = document.createElement('div');
   document.body.append(target);
   component = mount(MessageList, { target });
@@ -111,7 +111,7 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
 
   measurements = 0;
   for (let delta = 0; delta < 20; delta++) {
-    session.streamingMessage.content[0].text += '.';
+    conversation.streamingMessage.content[0].text += '.';
     flushSync();
     for (const observer of observers) {
       if (observer.targets.has(rows.at(-1)!)) {
@@ -123,11 +123,11 @@ it('bounds streaming transcript geometry work to one refresh per display frame',
   }
   paint();
   // Sticky navigation only needs user-row geometry, even after many layout notifications.
-  const userRows = session.messages.filter((message) => message.role === 'user').length;
+  const userRows = conversation.messages.filter((message) => message.role === 'user').length;
   expect(measurements).toBeLessThanOrEqual(userRows);
   // The preview names the last user row above the fold, among the rows the
   // transcript mounts. The mounted set is the tail window, so read the expected
-  // label from the rows rather than from the session length.
+  // label from the rows rather than from the conversation length.
   const mountedPositions = new Map(rows.map((row, position) => [Number(row.dataset.messageKey?.slice(1)), position]));
   const stickyLabelFor = (fold: number) =>
     [...mountedPositions.keys()]

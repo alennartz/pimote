@@ -5,14 +5,14 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js';
 import type { PimoteEvent, TaskWorkspace } from '../../shared/dist/index.js';
 import type { AppService } from './apps/service.js';
-import type { DeliveryScope, DeliveryServices } from './pimote-delivery-session.js';
-import { createDeliverySessions } from './pimote-delivery-session.js';
+import type { DeliveryScope, DeliveryServices } from './pimote-delivery-conversation.js';
+import { createDeliveryConversations } from './pimote-delivery-conversation.js';
 import { registerMcpTool } from './pimote-mcp-tools.js';
 import { askManagerTool } from './manager/ask-manager.js';
 import type { GoalAssessment } from './rotation-facts.js';
-import type { SessionHostContext } from './session-host-context.js';
-import { sessionMessageTool } from './session-message.js';
-import { parseSessionDoneParams, sessionDoneToolDefinition, validateLandedCheckouts } from './task-runtime.js';
+import type { ConversationHostContext } from './conversation-host-context.js';
+import { conversationMessageTool } from './conversation-message.js';
+import { parseConversationDoneParams, conversationDoneToolDefinition, validateLandedCheckouts } from './task-runtime.js';
 import { jsonToolResult } from './tool-result.js';
 import { registerAppTools } from './pimote-mcp-apps.js';
 import { registerDeliveryTools } from './pimote-mcp-delivery.js';
@@ -29,8 +29,8 @@ interface PimoteMcpOptions {
   serverId?: string;
   managerRoot?: string;
   delivery?: DeliveryServices;
-  sendMessage?: (scope: DeliveryScope, target: string, message: string) => Promise<{ sessionId: string; outcome: string }>;
-  askManager?: (scope: DeliveryScope, message: string) => Promise<{ sessionId: string; url: string }>;
+  sendMessage?: (scope: DeliveryScope, target: string, message: string) => Promise<{ conversationId: string; outcome: string }>;
+  askManager?: (scope: DeliveryScope, message: string) => Promise<{ conversationId: string; url: string }>;
   declareDone?: (scope: DeliveryScope, landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void;
   getTask?: (cwd: string) => TaskWorkspace | undefined;
   getAppService?: () => AppService | undefined;
@@ -38,10 +38,10 @@ interface PimoteMcpOptions {
 
 export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>, options: PimoteMcpOptions = {}) {
   const version = await getVersion();
-  const acquireDelivery = options.delivery && createDeliverySessions(options.delivery);
-  const grants = new Map<string, { scope: DeliveryScope; delivery?: DeliveryActions; completion?: SessionHostContext['completion'] }>();
+  const acquireDelivery = options.delivery && createDeliveryConversations(options.delivery);
+  const grants = new Map<string, { scope: DeliveryScope; delivery?: DeliveryActions; completion?: ConversationHostContext['completion'] }>();
   return {
-    async register(scope: DeliveryScope, context?: SessionHostContext): Promise<PimoteMcpBinding> {
+    async register(scope: DeliveryScope, context?: ConversationHostContext): Promise<PimoteMcpBinding> {
       const { signal } = scope;
       signal.throwIfAborted();
       const address = listener.address();
@@ -81,13 +81,13 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
       const tools = new McpServer({ name: 'pimote', version }, { capabilities: { tools: {} } });
       const { sendMessage, askManager } = options;
       if (sendMessage) {
-        registerMcpTool(tools, sessionMessageTool, async ({ sessionId, message }, { signal }) => {
+        registerMcpTool(tools, conversationMessageTool, async ({ conversationId, message }, { signal }) => {
           signal.throwIfAborted();
           grant.scope.signal.throwIfAborted();
           if (!grant.scope.acceptsToolCalls()) {
-            throw new Error('Session does not accept tool calls');
+            throw new Error('Conversation does not accept tool calls');
           }
-          const result = await sendMessage(grant.scope, sessionId.trim(), message);
+          const result = await sendMessage(grant.scope, conversationId.trim(), message);
           return { content: jsonToolResult(result).content, structuredContent: result };
         });
       }
@@ -96,7 +96,7 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
           signal.throwIfAborted();
           grant.scope.signal.throwIfAborted();
           if (!grant.scope.acceptsToolCalls()) {
-            throw new Error('Session does not accept tool calls');
+            throw new Error('Conversation does not accept tool calls');
           }
           const result = await askManager(grant.scope, message);
           return { content: jsonToolResult(result).content, structuredContent: result };
@@ -106,15 +106,15 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         // tools/list and tools/call are separate requests, but both must describe the goal the harness received.
         const { completion } = grant;
         const assessedGoalVersion = completion?.assessedGoalVersion;
-        const doneDef = sessionDoneToolDefinition(assessedGoalVersion, completion);
+        const doneDef = conversationDoneToolDefinition(assessedGoalVersion, completion);
         registerMcpTool(tools, doneDef, async (params, { signal }) => {
           signal.throwIfAborted();
           grant.scope.signal.throwIfAborted();
           if (!grant.scope.acceptsToolCalls()) {
-            throw new Error('Session does not accept tool calls');
+            throw new Error('Conversation does not accept tool calls');
           }
           try {
-            const { landed, assessment } = parseSessionDoneParams(params, assessedGoalVersion);
+            const { landed, assessment } = parseConversationDoneParams(params, assessedGoalVersion);
             if (params.landed?.length) {
               validateLandedCheckouts(options.getTask?.(grant.scope.cwd), landed);
             }
@@ -130,8 +130,8 @@ export async function createPimoteMcpEndpoint(listener: Pick<Server, 'address'>,
         registerDeliveryTools(tools, grant.delivery);
       }
       if (options.getAppService) {
-        const { sessionId, cwd, signal, acceptsToolCalls } = grant.scope;
-        registerAppTools(tools, { serverId: options.serverId, getService: options.getAppService, sessionId, workspacePath: cwd, signal, acceptsToolCalls });
+        const { conversationId, cwd, signal, acceptsToolCalls } = grant.scope;
+        registerAppTools(tools, { serverId: options.serverId, getService: options.getAppService, conversationId, workspacePath: cwd, signal, acceptsToolCalls });
       }
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true });
       try {

@@ -4,7 +4,7 @@
   import { connection } from '#lib/stores/connection.svelte.js';
   import { projectDetachedTurns } from './turn-projection.js';
 
-  let { sessionId, historyId, pointId, onReturn }: { sessionId: string; historyId: string; pointId: number; onReturn: () => void } = $props();
+  let { conversationId, historyId, pointId, onReturn }: { conversationId: string; historyId: string; pointId: number; onReturn: () => void } = $props();
 
   type AvailableTranscript = Extract<GetChangeTranscriptResponseData, { kind: 'available' }>;
   let transcript = $state<AvailableTranscript | null>(null);
@@ -14,7 +14,7 @@
     if (typeof data !== 'object' || data === null || !('kind' in data) || data.kind !== 'available') return null;
     const value = data as AvailableTranscript;
     if (
-      typeof value.sessionId !== 'string' ||
+      typeof value.conversationId !== 'string' ||
       typeof value.entryId !== 'string' ||
       (value.branch !== 'current' && value.branch !== 'abandoned') ||
       !Array.isArray(value.messages) ||
@@ -26,7 +26,7 @@
   }
 
   $effect(() => {
-    const rootId = sessionId;
+    const rootId = conversationId;
     const selectedHistory = historyId;
     const selectedPoint = pointId;
     if (connection.status !== 'connected') {
@@ -38,7 +38,7 @@
     status = 'loading';
     transcript = null;
     void connection
-      .send({ type: 'get_change_transcript', sessionId: rootId, historyId: selectedHistory, pointId: selectedPoint })
+      .send({ type: 'get_change_transcript', conversationId: rootId, historyId: selectedHistory, pointId: selectedPoint })
       .then((response) => {
         if (cancelled) return;
         const value = response.success ? availableTranscript(response.data) : null;
@@ -57,7 +57,7 @@
     if (!transcript) return null;
     const messages = [...transcript.messages];
     const messageKeys = messages.map((_, index) => `history-entry-${index}`);
-    return { sessionId: transcript.sessionId, messages, messageKeys, toolExecutions: {}, ...projectDetachedTurns(messages, messageKeys) };
+    return { conversationId: transcript.conversationId, messages, messageKeys, toolExecutions: {}, ...projectDetachedTurns(messages, messageKeys) };
   });
 </script>
 
@@ -69,7 +69,7 @@
       <p>
         {transcript.branch === 'abandoned'
           ? 'Abandoned conversation branch · Active conversation unchanged'
-          : transcript.sessionId !== sessionId
+          : transcript.conversationId !== conversationId
             ? 'Child conversation · Read-only'
             : 'Current conversation · Read-only'}
       </p>

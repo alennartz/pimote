@@ -44,7 +44,7 @@ it('isolates a hub member, records and clears landed revisions, and restores onl
   const tasks = await TaskWorkspaces.load(join(root, 'state'), {
     discover: async () => [primary, api].map((path) => ({ path, nature: 'code' as const })),
     closeIdle: async () => [],
-    sessions: async () => [],
+    conversations: async () => [],
     transcript: async () => [],
     sharing: () => [],
   });

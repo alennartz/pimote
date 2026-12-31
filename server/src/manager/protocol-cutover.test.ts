@@ -3,20 +3,20 @@ import { isPimoteCommandEnvelope, isPimoteServerMessageEnvelope } from '../../..
 import type { AbortCommand, MessageStartEvent, PromptCommand } from '../../../shared/dist/index.js';
 
 describe('manager protocol cutover', () => {
-  it('rejects the retired manager prompt while accepting a session prompt', () => {
-    const prompt = { type: 'prompt', id: 'request-1', sessionId: 'session-1', message: 'Hello' } satisfies PromptCommand;
+  it('rejects the retired manager prompt while accepting a conversation prompt', () => {
+    const prompt = { type: 'prompt', id: 'request-1', conversationId: 'conversation-1', message: 'Hello' } satisfies PromptCommand;
     expect(isPimoteCommandEnvelope({ type: 'manager_prompt', id: 'request-1', text: 'Hello' })).toBe(false);
     expect(isPimoteCommandEnvelope(prompt)).toBe(true);
   });
 
-  it('rejects the retired manager abort while accepting a session abort', () => {
-    const abort = { type: 'abort', id: 'request-1', sessionId: 'session-1' } satisfies AbortCommand;
+  it('rejects the retired manager abort while accepting a conversation abort', () => {
+    const abort = { type: 'abort', id: 'request-1', conversationId: 'conversation-1' } satisfies AbortCommand;
     expect(isPimoteCommandEnvelope({ type: 'manager_abort', id: 'request-1' })).toBe(false);
     expect(isPimoteCommandEnvelope(abort)).toBe(true);
   });
 
-  it('rejects the retired manager event while accepting a session event', () => {
-    const event = { type: 'message_start', sessionId: 'session-1', cursor: 1, role: 'assistant' } satisfies MessageStartEvent;
+  it('rejects the retired manager event while accepting a conversation event', () => {
+    const event = { type: 'message_start', conversationId: 'conversation-1', cursor: 1, role: 'assistant' } satisfies MessageStartEvent;
     expect(isPimoteServerMessageEnvelope({ type: 'manager_event', event })).toBe(false);
     expect(isPimoteServerMessageEnvelope(event)).toBe(true);
   });

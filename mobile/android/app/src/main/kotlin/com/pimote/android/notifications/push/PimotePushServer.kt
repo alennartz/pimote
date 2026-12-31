@@ -14,7 +14,7 @@ import org.json.JSONObject
 
 internal class PushFailure(val description: String) : Exception()
 
-/** Registration and recovery use a short-lived connection, never a session directory or call socket. */
+/** Registration and recovery use a short-lived connection, never a conversation directory or call socket. */
 internal class PimotePushServer(
     config: Settings.Config,
     http: OkHttpClient,

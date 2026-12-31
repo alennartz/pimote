@@ -26,7 +26,9 @@ function isAnchor(value: unknown): boolean {
   if (value.kind === 'none' || value.kind === 'unavailable') {
     return true;
   }
-  return value.kind === 'available' && typeof value.sessionId === 'string' && typeof value.entryId === 'string' && (value.branch === 'current' || value.branch === 'abandoned');
+  return (
+    value.kind === 'available' && typeof value.conversationId === 'string' && typeof value.entryId === 'string' && (value.branch === 'current' || value.branch === 'abandoned')
+  );
 }
 
 function isDelta(value: unknown): boolean {

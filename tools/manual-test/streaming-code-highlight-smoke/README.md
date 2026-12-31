@@ -8,7 +8,7 @@ rendering path.
 
 Fabricates one pi session on disk containing four **completed** `write` tool
 calls (code + markdown, short + long), boots `bin/pimote.js` in a sandbox, opens
-the session in the PWA via `agent-browser`, and asserts the **finalized** render
+the conversation in the PWA via `agent-browser`, and asserts the **finalized** render
 contracts:
 
 1. **Mode routing by extension** — `.ts` → code mode

@@ -2,18 +2,18 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { Component } from 'svelte';
-import type { ConversationMeta, SessionMetaUpdatedEvent } from '@pimote/shared';
+import type { ConversationMeta, ConversationMetaUpdatedEvent } from '@pimote/shared';
 import MobileUsageChip from './MobileUsageChip.svelte';
 import ComposerUsage from './ComposerUsage.svelte';
 import StatusBar from './StatusBar.svelte';
 import { rotation } from '#lib/stores/rotation.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 let component: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
-  sessionRegistry.addSession('root', '/workspace', 'workspace');
-  sessionRegistry.switchTo('root');
+  conversationRegistry.addConversation('root', '/workspace', 'workspace');
+  conversationRegistry.switchTo('root');
 });
 
 afterEach(async () => {
@@ -22,9 +22,9 @@ afterEach(async () => {
   }
   component = undefined;
   document.body.replaceChildren();
-  sessionRegistry.clearSubagentRoot('root');
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.clearSubagentRoot('root');
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
 });
 
 async function renderUsage(surface: Component = MobileUsageChip): Promise<HTMLElement> {
@@ -36,15 +36,15 @@ async function renderUsage(surface: Component = MobileUsageChip): Promise<HTMLEl
 }
 
 function openChild(): void {
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_view_snapshot',
-    sessionId: 'root',
-    childSessionId: 'child-session',
+    conversationId: 'root',
+    childConversationId: 'child-conversation',
     path: ['worker'],
     incarnation: 'inc-1',
     viewCursor: 1,
     state: {
-      sessionId: 'child-session',
+      conversationId: 'child-conversation',
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -56,19 +56,19 @@ function openChild(): void {
     },
     messages: [],
   });
-  sessionRegistry.selectSubagentView('root', ['worker']);
+  conversationRegistry.selectSubagentView('root', ['worker']);
 }
 
 function addChildUsage(): void {
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_snapshot',
-    sessionId: 'root',
+    conversationId: 'root',
     sequence: 1,
     ready: true,
     nodes: [
       {
         path: ['worker'],
-        sessionId: 'child-session',
+        conversationId: 'child-conversation',
         incarnation: 'inc-1',
         state: 'running',
         contextFill: 27,
@@ -90,19 +90,19 @@ function addChildUsage(): void {
   });
 }
 
-function metaUpdate(sessionId: string, cursor: number, meta: ConversationMeta): SessionMetaUpdatedEvent {
-  return { type: 'session_meta_updated', sessionId, cursor, timestamp: '2026-08-20T12:00:00Z', meta };
+function metaUpdate(conversationId: string, cursor: number, meta: ConversationMeta): ConversationMetaUpdatedEvent {
+  return { type: 'conversation_meta_updated', conversationId, cursor, timestamp: '2026-08-20T12:00:00Z', meta };
 }
 
 function updateChildMeta(viewCursor: number, meta: ConversationMeta): void {
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_view_event',
-    sessionId: 'root',
-    childSessionId: 'child-session',
+    conversationId: 'root',
+    childConversationId: 'child-conversation',
     path: ['worker'],
     incarnation: 'inc-1',
     viewCursor,
-    event: metaUpdate('child-session', viewCursor, meta),
+    event: metaUpdate('child-conversation', viewCursor, meta),
   });
 }
 
@@ -117,10 +117,10 @@ async function openChip(target: HTMLElement): Promise<void> {
 }
 
 it.each([MobileUsageChip, ComposerUsage])('shows advertised context usage without a cost affordance', async (surface) => {
-  const session = sessionRegistry.viewed!;
-  session.harnessId = 'context-test-harness';
-  session.features = ['contextUsage'];
-  sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 42, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
+  const conversation = conversationRegistry.viewed!;
+  conversation.harnessId = 'context-test-harness';
+  conversation.features = ['contextUsage'];
+  conversationRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 42, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
 
   const target = await renderUsage(surface);
   if (surface === MobileUsageChip) {
@@ -133,16 +133,16 @@ it.each([MobileUsageChip, ComposerUsage])('shows advertised context usage withou
 });
 
 it.each([MobileUsageChip, StatusBar])('uses the existing usage disclosure for reported tokens without prices', async (surface) => {
-  sessionRegistry.addSession('root', '/workspace', 'workspace', { harnessId: 'token-test-harness', features: ['contextUsage'] });
+  conversationRegistry.addConversation('root', '/workspace', 'workspace', { harnessId: 'token-test-harness', features: ['contextUsage'] });
   const tokenUsage = { input: 60, output: 15, cacheRead: 20, reasoning: 5, total: 75 };
   const contextUsage = { percent: 42, contextWindow: 200_000 };
-  sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage, tokenUsage }));
+  conversationRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage, tokenUsage }));
   const target = await renderUsage(surface);
   expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
 
-  sessionRegistry.handleEvent({
-    type: 'session_settings_changed',
-    sessionId: 'root',
+  conversationRegistry.handleEvent({
+    type: 'conversation_settings_changed',
+    conversationId: 'root',
     features: ['contextUsage', 'usage'],
     model: null,
     thinkingLevel: 'off',
@@ -175,18 +175,18 @@ it.each([MobileUsageChip, StatusBar])('uses the existing usage disclosure for re
   await tick();
   expect(trigger?.getAttribute('aria-expanded')).toBe('false');
 
-  sessionRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage }));
+  conversationRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage }));
   await tick();
   expect(target.querySelector('button[aria-label*="breakdown"]')).toBeNull();
 });
 
 describe('mobile usage chip', () => {
-  it('shows session context and cost in one button that opens the breakdown', async () => {
+  it('shows conversation context and cost in one button that opens the breakdown', async () => {
     const usageBreakdown = {
       tokens: { input: 100, output: 20, cacheRead: 50, cacheWrite: 0, total: 170 },
       cost: { input: 1, output: 0.2, cacheRead: 0.03, cacheWrite: 0 },
     };
-    sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: { percent: 42.3, contextWindow: 200_000 }, lifetimeCostUsd: 1.23, usageBreakdown }));
+    conversationRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: { percent: 42.3, contextWindow: 200_000 }, lifetimeCostUsd: 1.23, usageBreakdown }));
     const target = await renderUsage();
     const button = target.querySelector<HTMLButtonElement>('button')!;
     expect(button.textContent).toContain('42%');
@@ -207,15 +207,15 @@ describe('mobile usage chip', () => {
     dialog = document.querySelector<HTMLElement>('[role="dialog"]');
     expect(dialog?.textContent).toContain('Conversation cost');
 
-    sessionRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage: { percent: 73, contextWindow: 200_000 }, lifetimeCostUsd: 2.5, usageBreakdown }));
+    conversationRegistry.handleEvent(metaUpdate('root', 2, { gitBranch: null, contextUsage: { percent: 73, contextWindow: 200_000 }, lifetimeCostUsd: 2.5, usageBreakdown }));
     await tick();
     expect(button.textContent).toContain('73%');
     expect(button.textContent).toContain('$2.50');
     expect(dialog?.textContent).toContain('$2.50');
   });
 
-  it('uses topology for an attached child until live session metadata arrives', async () => {
-    sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 99, contextWindow: 200_000 }, lifetimeCostUsd: 12 });
+  it('uses topology for an attached child until live conversation metadata arrives', async () => {
+    conversationRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 99, contextWindow: 200_000 }, lifetimeCostUsd: 12 });
     const target = await renderUsage();
     await openChip(target);
     expect(document.querySelector('[role="dialog"]')).not.toBeNull();
@@ -258,10 +258,10 @@ describe('mobile usage chip', () => {
     expect(dialog?.textContent).toContain('Detailed usage breakdown unavailable.');
   });
 
-  it('uses child session data when node usage is unavailable, without borrowing root context', async () => {
-    sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 88, contextWindow: 200_000 }, lifetimeCostUsd: 9 });
+  it('uses child conversation data when node usage is unavailable, without borrowing root context', async () => {
+    conversationRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 88, contextWindow: 200_000 }, lifetimeCostUsd: 9 });
     openChild();
-    sessionRegistry.updateMeta('child-session', { gitBranch: null, contextUsage: null, lifetimeCostUsd: 0.03 });
+    conversationRegistry.updateMeta('child-conversation', { gitBranch: null, contextUsage: null, lifetimeCostUsd: 0.03 });
     const target = await renderUsage();
     const button = target.querySelector<HTMLButtonElement>('button')!;
     expect(button.textContent).toContain('3.00¢');
@@ -275,7 +275,7 @@ describe('mobile usage chip', () => {
   });
 
   it('shows zero cost and opens the available usage details', async () => {
-    sessionRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 0, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
+    conversationRegistry.updateMeta('root', { gitBranch: null, contextUsage: { percent: 0, contextWindow: 200_000 }, lifetimeCostUsd: 0 });
     const target = await renderUsage();
     const button = target.querySelector<HTMLButtonElement>('button')!;
     expect(button.textContent).toContain('0%');
@@ -290,7 +290,7 @@ describe('desktop status bar usage', () => {
   it('updates the total cost color when Live cost preferences change', async () => {
     const original = rotation.snapshot;
     try {
-      sessionRegistry.viewed!.lifetimeCostUsd = 12.84;
+      conversationRegistry.viewed!.lifetimeCostUsd = 12.84;
       const target = await renderUsage(StatusBar);
       expect(target.querySelector('[title="Total conversation cost"]')?.getAttribute('data-band')).toBe('high');
       rotation.snapshot = { ...original, costBands: [10, 20, 50, 100] };
@@ -303,7 +303,7 @@ describe('desktop status bar usage', () => {
 
   it('shows live root and child totals and preserves a reported zero', async () => {
     const target = await renderUsage(StatusBar);
-    sessionRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: null, lifetimeCostUsd: 2 }));
+    conversationRegistry.handleEvent(metaUpdate('root', 1, { gitBranch: null, contextUsage: null, lifetimeCostUsd: 2 }));
     await tick();
     expect(target.querySelector('button[aria-label^="Conversation: $2.00"]')).not.toBeNull();
 

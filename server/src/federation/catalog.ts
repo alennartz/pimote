@@ -27,8 +27,8 @@ function isCatalogResult<K extends CatalogRead['type']>(value: unknown, type: K)
     return (
       'workspaces' in value &&
       matches(value.workspaces) &&
-      'sessions' in value &&
-      matches(value.sessions) &&
+      'conversations' in value &&
+      matches(value.conversations) &&
       (!('tasks' in value) || matches(value.tasks)) &&
       (!('archivedTasks' in value) || matches(value.archivedTasks))
     );

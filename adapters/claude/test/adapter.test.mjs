@@ -7,7 +7,7 @@ import extension, { createClaudeExtension } from '../dist/index.js';
 
 function register(factory) {
   const registrations = [];
-  factory({ sessions: { registerHarness: (harness) => registrations.push(harness) } });
+  factory({ conversations: { registerHarness: (harness) => registrations.push(harness) } });
   return registrations;
 }
 

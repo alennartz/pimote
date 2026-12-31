@@ -15,12 +15,12 @@ import type { Event } from '../events.js';
 import type { LifecycleState, RuntimeState } from '../state.js';
 import type { OutgoingFrame } from '../../speechmux-client.js';
 
-function callIdentity({ sessionId, car }: { sessionId: string; car?: boolean }) {
-  return car === true ? { sessionId, car } : { sessionId };
+function callIdentity({ conversationId, car }: { conversationId: string; car?: boolean }) {
+  return car === true ? { conversationId, car } : { conversationId };
 }
 
 export interface LifecycleConfig {
-  /** Interpreter model ref. Empty disables the override; the session keeps pi's default model. */
+  /** Interpreter model ref. Empty disables the override; the conversation keeps pi's default model. */
   defaultInterpreterModel: string;
 }
 
@@ -90,7 +90,7 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       // Inject an explicit end-of-call sentinel into the conversation so
       // the agent has an in-history signal that voice mode is over —
       // mirrors the `<voice_call_started/>` sentinel on activate. Without
-      // it, a session resumed in text mode after a call sees a wall of
+      // it, a conversation resumed in text mode after a call sees a wall of
       // prior `speak()` calls and tends to mimic one more before the
       // tool-side guard rejects it.
       //
@@ -143,12 +143,12 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
       // Drop any buffered frames; the shell will rebuild from scratch
-      // on the next activate. Carry the sessionId on the action from the
+      // on the next activate. Carry the conversationId on the action from the
       // pre-transition state — after this we're dormant.
       return {
         next: { kind: 'dormant' },
         interpreterAppliedNow: false,
-        actions: [{ kind: 'emit_deactivate_request', sessionId: prev.sessionId }],
+        actions: [{ kind: 'emit_deactivate_request', conversationId: prev.conversationId }],
       };
     }
 
@@ -156,11 +156,11 @@ export function reduceLifecycle(prev: LifecycleState, event: Event, ctx: { inter
       if (prev.kind === 'dormant') {
         return { next: prev, interpreterAppliedNow: false, actions: [] };
       }
-      // prev is activating|active here — both carry sessionId.
+      // prev is activating|active here — both carry conversationId.
       return {
         next: { kind: 'dormant' },
         interpreterAppliedNow: false,
-        actions: [{ kind: 'emit_deactivate_request', sessionId: prev.sessionId }],
+        actions: [{ kind: 'emit_deactivate_request', conversationId: prev.conversationId }],
       };
     }
 

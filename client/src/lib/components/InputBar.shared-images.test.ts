@@ -3,7 +3,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import InputBar from './InputBar.svelte';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { dismissShare, queueSharedImages } from '#lib/stores/share-target.svelte.js';
 
 const mounted: Array<ReturnType<typeof mount>> = [];
@@ -27,42 +27,42 @@ afterEach(async () => {
   document.body.replaceChildren();
   vi.restoreAllMocks();
   dismissShare();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
 });
 
-it('keeps an older share off the current composer until a workspace session is chosen', async () => {
-  sessionRegistry.addSession('current', '/work/current', 'current');
-  sessionRegistry.addSession('chosen', '/work/chosen', 'chosen');
-  sessionRegistry.switchTo('current');
+it('keeps an older share off the current composer until a workspace conversation is chosen', async () => {
+  conversationRegistry.addConversation('current', '/work/current', 'current');
+  conversationRegistry.addConversation('chosen', '/work/chosen', 'chosen');
+  conversationRegistry.switchTo('current');
   connection.ready = true;
   const target = render();
   queueSharedImages([image]);
   await tick();
   expect(images(target)).toEqual([]);
 
-  sessionRegistry.switchTo('chosen');
-  sessionRegistry.stageWorkspaceShare('chosen');
+  conversationRegistry.switchTo('chosen');
+  conversationRegistry.stageWorkspaceShare('chosen');
   await tick();
   expect(images(target)).toEqual([image]);
 
-  sessionRegistry.switchTo('current');
+  conversationRegistry.switchTo('current');
   await tick();
   expect(images(target)).toEqual([]);
   await unmount(mounted.pop()!);
-  sessionRegistry.switchTo('chosen');
+  conversationRegistry.switchTo('chosen');
   const reopened = render();
   await tick();
   expect(images(reopened)).toEqual([image]);
 });
 
 it('does not restore a removed image when the chosen composer remounts', async () => {
-  sessionRegistry.addSession('chosen', '/work/chosen', 'chosen');
-  sessionRegistry.switchTo('chosen');
+  conversationRegistry.addConversation('chosen', '/work/chosen', 'chosen');
+  conversationRegistry.switchTo('chosen');
   connection.ready = true;
   queueSharedImages([image]);
-  sessionRegistry.stageWorkspaceShare('chosen');
+  conversationRegistry.stageWorkspaceShare('chosen');
   const target = render();
   await tick();
   target.querySelector<HTMLButtonElement>('button[title="Remove image"]')!.click();

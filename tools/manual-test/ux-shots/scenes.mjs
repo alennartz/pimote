@@ -18,10 +18,10 @@ usage {"input":1850,"output":64,"cost":{"input":0.002,"output":0.001}}`,
 
   streaming: async ({ turn, browser }) => {
     await turn(
-      'Suggest a layout for the session list.',
-      `text ["Group sessions by workspace. Keep the active session at the top.\\n\\n", 300000, "Use the remaining space for recent sessions."]`,
+      'Suggest a layout for the conversation list.',
+      `text ["Group conversations by workspace. Keep the active conversation at the top.\\n\\n", 300000, "Use the remaining space for recent conversations."]`,
     );
-    await browser('wait', '--text', 'Group sessions by workspace.');
+    await browser('wait', '--text', 'Group conversations by workspace.');
     await browser('wait', 'button[title="Steer"]');
   },
 

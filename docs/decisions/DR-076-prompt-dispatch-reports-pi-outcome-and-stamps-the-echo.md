@@ -6,9 +6,9 @@ Accepted
 
 ## Context
 
-The composer shows a sent prompt at once as an optimistic entry and replaces it when pi echoes the user message. Under shared observers (DR-067), several clients send into one session, so a client must tell its own echo from another client's. Commit `7929c82` matched echoes by exact text against a FIFO of pending entries, and inserted every other confirmed message ahead of the oldest pending entry to keep server order.
+The composer shows a sent prompt at once as an optimistic entry and replaces it when pi echoes the user message. Under shared observers (DR-067), several clients send into one conversation, so a client must tell its own echo from another client's. Commit `7929c82` matched echoes by exact text against a FIFO of pending entries, and inserted every other confirmed message ahead of the oldest pending entry to keep server order.
 
-Text matching failed silently, and a failed match was permanent. Extension commands (`/quota`) never echo. Skill and template expansion and input handlers (`autoflow-autostart`) echo different text. `prompt()` could throw after the server had already answered success. Each case stranded an entry at the front of the FIFO, and every later message was inserted above it. On a phone this looked like each new turn vanishing on `message_end`, for as long as the session lived. `steer` and `follow_up` had the same flaw: they answered success before pi accepted the message, so a rejected steer left a pending pill that nothing cleared.
+Text matching failed silently, and a failed match was permanent. Extension commands (`/quota`) never echo. Skill and template expansion and input handlers (`autoflow-autostart`) echo different text. `prompt()` could throw after the server had already answered success. Each case stranded an entry at the front of the FIFO, and every later message was inserted above it. On a phone this looked like each new turn vanishing on `message_end`, for as long as the conversation lived. `steer` and `follow_up` had the same flaw: they answered success before pi accepted the message, so a rejected steer left a pending pill that nothing cleared.
 
 ## Decision
 
@@ -29,7 +29,7 @@ Rejected alternatives:
 
 - An optimistic entry now ends in one of two ways: its stamped echo replaces it, or the outcome removes it. No path leaves it stranded.
 - **Slower response:** a prompt's response arrives after pi's input handlers run. That is still fast in practice, but slower than the old immediate reply.
-- **Idle steer starts a run:** a `steer` or `follow_up` that reaches an idle session now starts a run. Before, it waited in the queue for the next prompt.
+- **Idle steer starts a run:** a `steer` or `follow_up` that reaches an idle conversation now starts a run. Before, it waited in the queue for the next prompt.
 - **One stamp per buffer:** this relies on pi starting at most one run at a time, so a concurrent prompt is `queued`, not `started`. If pi ever starts runs concurrently, the stamp needs a queue.
 - **Unstamped echoes:** a queued prompt's echo arrives unstamped and appends like a foreign message. Its pending pill comes from pi's `queue_update` snapshot.
 - **Wire additions:** `PromptCommand.clientMessageId`, `PromptOutcome`, `PromptResponseData`, and `clientMessageId` on `message_start` and `message_end`. Android sends no prompts and ignores unknown fields.

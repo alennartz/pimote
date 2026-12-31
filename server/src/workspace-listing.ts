@@ -3,11 +3,11 @@
  * model where everything about _which workspaces, in what order, which slice_
  * lives behind a small interface. Dependencies: the workspace registry's row
  * listing (merged scan + curation, TTL-cached at the repo-index boundary) and
- * `SessionSummaryIndex` for session-derived metadata (recency + search text).
+ * `ConversationSummaryIndex` for conversation-derived metadata (recency + search text).
  *
- * Internals (not part of this surface): a server-wide session-derived metadata
- * cache (workspace → lastActivity, workspace → searchable session text;
- * stale-while-revalidate on a TTL, invalidated by session events), order
+ * Internals (not part of this surface): a server-wide conversation-derived metadata
+ * cache (workspace → lastActivity, workspace → searchable conversation text;
+ * stale-while-revalidate on a TTL, invalidated by conversation events), order
  * snapshots (pins) keyed by token, and the monotonic epoch. Discovery caching
  * stays at the repo-index adapter boundary — this module caches derived
  * metadata and orderings, never scan results.
@@ -22,27 +22,27 @@ import type {
   RotationPhase,
   LauncherSearchScope,
   SearchLauncherCommand,
-  LauncherSessionHit,
+  LauncherConversationHit,
   SearchLauncherResponseData,
   ListWorkspacesResponseData,
 } from '../../shared/dist/index.js';
 import { randomUUID } from 'node:crypto';
-import { agentSessionId } from './agents/id.js';
-import type { SessionSummary, SessionSummaryIndex } from './session-summaries.js';
-import { launcherActivityWeight, launcherRanking, launcherResponse, launcherSessionWeight, launcherTaskRank } from './workspace-launcher.js';
+import { agentConversationId } from './agents/id.js';
+import type { ConversationSummary, ConversationSummaryIndex } from './conversation-summaries.js';
+import { launcherActivityWeight, launcherRanking, launcherResponse, launcherConversationWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
 import { rankTaskIndex } from './task-index.js';
-import type { TaskSessionSummary } from './task-index.js';
-import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, sessionRank, taskRank, workspacePage, workspaceRank } from './workspace-search.js';
+import type { TaskConversationSummary } from './task-index.js';
+import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, conversationRank, taskRank, workspacePage, workspaceRank } from './workspace-search.js';
 import type { CatalogRead, OrderKey, Ranked } from './workspace-search.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
-import { enrichActiveSessionCounts } from './workspace-registry.js';
+import { enrichActiveConversationCounts } from './workspace-registry.js';
 import { AGENT_CONVERSATION_FEATURES } from '../../shared/dist/index.js';
-import { NATIVE_SESSION_FEATURES } from './session-features.js';
+import { NATIVE_CONVERSATION_FEATURES } from './conversation-features.js';
 
-/** Everything the listing needs from the live in-memory sessions. */
-export interface LiveSessionRef {
+/** Everything the listing needs from the live in-memory conversations. */
+export interface LiveConversationRef {
   workspacePath: string | null;
 }
 
@@ -52,11 +52,11 @@ export interface WorkspaceListingDeps {
   /** The workspace registry's row listing (merged scan + curation): identity
    *  facts and any warm git status — never blocked on git probes. */
   listRows(): Promise<Array<WorkspaceInfo>>;
-  /** Additional workspaces and their sessions searchable only in the global launcher. */
+  /** Additional workspaces and their conversations searchable only in the global launcher. */
   launcherOnlyRows?: ReadonlyArray<WorkspaceInfo>;
   listTasks?(): ReadonlyArray<TaskWorkspace>;
-  openSessions?: UserProfiles['openSessions'];
-  sessionPhase?(id: string): RotationPhase | undefined;
+  openConversations?: UserProfiles['openConversations'];
+  conversationPhase?(id: string): RotationPhase | undefined;
   agentModified?(id: string): number | undefined;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
@@ -64,17 +64,17 @@ export interface WorkspaceListingDeps {
   /** Optional non-blocking git status refresh trigger for launcher hits:
    *  serves cached status immediately and refreshes stale checkouts asynchronously. */
   requestStatusRefresh?(rows: ReadonlyArray<WorkspaceInfo>): Promise<void>;
-  /** Session-derived metadata source: the batched summary pass over known
+  /** Conversation-derived metadata source: the batched summary pass over known
    *  workspace paths, reusing the per-file summary cache. */
-  sessionSummaries: Pick<SessionSummaryIndex, 'listMany'>;
-  /** Archived flags for session file paths (the session metadata store).
-   *  Gates the search session tier only — archived sessions keep counting
+  conversationSummaries: Pick<ConversationSummaryIndex, 'listMany'>;
+  /** Archived flags for session file paths (the conversation metadata store).
+   *  Gates the search conversation tier only — archived conversations keep counting
    *  toward `lastActivity`, so ordering never changes under the gate. */
   archivedLookup(paths: Array<string>): Map<string, boolean>;
-  /** Live in-memory sessions, folded into lastActivity at pin/query time and
-   *  used for session-count enrichment on delta rows. */
-  listLiveSessions(): ReadonlyArray<LiveSessionRef>;
-  listExternalSessions?(): ReadonlyArray<ConversationInfo>;
+  /** Live in-memory conversations, folded into lastActivity at pin/query time and
+   *  used for conversation-count enrichment on delta rows. */
+  listLiveConversations(): ReadonlyArray<LiveConversationRef>;
+  listExternalConversations?(): ReadonlyArray<ConversationInfo>;
 }
 
 /** A pinned order; referenced by window queries. */
@@ -96,7 +96,7 @@ export interface WorkspaceQueryRequest {
   /** Window size; default 100, clamped to [1, 200]. */
   limit?: number;
   prefixToken?: string;
-  /** Two-tier search (workspace text, then non-archived sessions unless
+  /** Two-tier search (workspace text, then non-archived conversations unless
    *  `includeArchived`), case-insensitive substring. */
   query?: string;
   /** Default false. */
@@ -116,11 +116,11 @@ export interface WorkspaceQueryResult {
   window?: ListWorkspacesResponseData['window'];
 }
 
-export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'sessionId'> & { viewer?: string };
+export type SearchLauncherRequest = Omit<SearchLauncherCommand, 'type' | 'id' | 'conversationId'> & { viewer?: string };
 
 export type SearchLauncherResult = SearchLauncherResponseData;
 
-export type { LauncherSessionHit };
+export type { LauncherConversationHit };
 
 export type CatalogPage =
   | ({ type: 'list_workspaces' } & Omit<WorkspaceQueryResult, 'rows'> & { rows: Array<Ranked<WorkspaceInfo>> })
@@ -137,7 +137,7 @@ export interface WorkspaceListingService {
    * failures retain the last good snapshot and never fail pin/query. Completion
    * affects fresh pins only; registry failures propagate.
    * Pin the current order — an ordered snapshot of canonical workspace paths from
-   *  the rows and session-derived metadata at this moment:
+   *  the rows and conversation-derived metadata at this moment:
    *  `favorite desc → lastActivity desc → name asc → path asc` (path is the
    *  deterministic tiebreak stable pagination needs). The pin holds _order
    *  only_ — row data is re-resolved from the registry at query time, so
@@ -156,52 +156,52 @@ export interface WorkspaceListingService {
    *  into the pin (appended at the tail, the position `buildDelta` gives
    *  additions) — never loaded rows only, with two OR'd, case-insensitive
    *  substring tiers:
-   *  name and tag matches outrank session matches, which outrank incidental
+   *  name and tag matches outrank conversation matches, which outrank incidental
    *  path matches. Equal ranks keep the pinned order. Name and tag matches
-   *  return the row without `matchedSessionIds`;
-   *  the session tier matches session `name`/`firstMessage` — archived sessions
+   *  return the row without `matchedConversationIds`;
+   *  the conversation tier matches conversation `name`/`firstMessage` — archived conversations
    *  only under `includeArchived`, the workspace tier's gate — and returns
-   *  `matchedSessionIds` with just the matched session ids. `lastActivity`
-   *  stays ungated: archived sessions still rank workspaces. Filter then slice:
+   *  `matchedConversationIds` with just the matched conversation ids. `lastActivity`
+   *  stays ungated: archived conversations still rank workspaces. Filter then slice:
    *  `total` is the post-filter count over the whole set; the window is
    *  `[offset, offset+limit)` of the filtered order. `includeArchived` defaults
-   *  to false. `lastActivity` folds in live in-memory sessions at query time,
+   *  to false. `lastActivity` folds in live in-memory conversations at query time,
    *  so actively-running workspaces rank as most-recent regardless of file-flush
    *  cadence. */
   query(req: WorkspaceQueryRequest): Promise<WorkspaceQueryResult>;
 
   taskIndex(req: TaskIndexRequest): Promise<TaskIndex>;
 
-  /** Search cached workspaces and session summaries for the global launcher
+  /** Search cached workspaces and conversation summaries for the global launcher
    *  without touching connection pins, order tokens, or epochs. */
   searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult>;
 
   /** Build the `workspaces_changed` delta for a mutation: each mutation site
    *  reports the paths it touched (no diffing machinery — mutations know their
    *  targets); changed rows are re-resolved from the registry (full `WorkspaceInfo`
-   *  + session-count enrichment). Resolvable paths become changed rows and
+   *  + conversation-count enrichment). Resolvable paths become changed rows and
    *  absent paths become removals. Every returned event bumps the epoch. */
   buildDelta(changedPaths: Array<string>, removedPaths: Array<string>): Promise<WorkspacesChangedEvent>;
 
-  /** Invalidate the session-derived metadata cache for the given workspace paths
-   *  (all of them when omitted) — called from the session event sites (rename,
+  /** Invalidate the conversation-derived metadata cache for the given workspace paths
+   *  (all of them when omitted) — called from the conversation event sites (rename,
    *  delete, archive toggle, state change); TTL refresh is internal. */
-  invalidateSessionMetadata(workspacePaths?: Array<string>): void;
+  invalidateConversationMetadata(workspacePaths?: Array<string>): void;
 }
 
-interface SessionSearchEntry {
-  readonly summary: TaskSessionSummary;
+interface ConversationSearchEntry {
+  readonly summary: TaskConversationSummary;
   readonly nameLower: string;
   readonly firstMessageLower: string;
   readonly text: string;
   readonly archived: boolean;
 }
 
-export interface SessionMetadata {
+export interface ConversationMetadata {
   readonly lastActivity: number;
   readonly launcherActivity: { readonly weight: number; readonly measuredAt: number };
-  readonly unarchivedSessions: ReadonlyArray<SessionSearchEntry>;
-  readonly sessions: ReadonlyArray<SessionSearchEntry>;
+  readonly unarchivedConversations: ReadonlyArray<ConversationSearchEntry>;
+  readonly conversations: ReadonlyArray<ConversationSearchEntry>;
 }
 
 interface OrderSnapshot {
@@ -230,38 +230,42 @@ interface ConnectionPin {
 const METADATA_TTL_MS = 30_000;
 const ORPHAN_PIN_TTL_MS = 30 * 60_000;
 
-class SessionProjection implements SessionMetadata {
+class ConversationProjection implements ConversationMetadata {
   lastActivity: number;
   readonly launcherActivity: { weight: number; measuredAt: number };
-  readonly sessions: Array<SessionSearchEntry>;
-  readonly unarchivedSessions: Array<SessionSearchEntry>;
+  readonly conversations: Array<ConversationSearchEntry>;
+  readonly unarchivedConversations: Array<ConversationSearchEntry>;
 
-  constructor(measuredAt: number, cached?: SessionMetadata) {
+  constructor(measuredAt: number, cached?: ConversationMetadata) {
     this.lastActivity = cached?.lastActivity ?? 0;
     this.launcherActivity = { weight: launcherActivityWeight(cached, measuredAt), measuredAt };
-    this.sessions = cached ? [...cached.sessions] : [];
-    this.unarchivedSessions = cached ? [...cached.unarchivedSessions] : [];
+    this.conversations = cached ? [...cached.conversations] : [];
+    this.unarchivedConversations = cached ? [...cached.unarchivedConversations] : [];
   }
 
-  add(summary: TaskSessionSummary, archived: boolean): void {
+  add(summary: TaskConversationSummary, archived: boolean): void {
     const modified = summary.modified.getTime();
     this.lastActivity = Math.max(this.lastActivity, modified);
-    this.launcherActivity.weight += launcherSessionWeight(modified, archived, this.launcherActivity.measuredAt);
+    this.launcherActivity.weight += launcherConversationWeight(modified, archived, this.launcherActivity.measuredAt);
     const nameLower = (summary.name ?? '').toLowerCase();
     const firstMessageLower = summary.firstMessage.toLowerCase();
     const entry = { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
-    this.sessions.push(entry);
+    this.conversations.push(entry);
     if (!archived) {
-      this.unarchivedSessions.push(entry);
+      this.unarchivedConversations.push(entry);
     }
   }
 }
 
-function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, archived: ReadonlyMap<string, boolean>, measuredAt: number): ReadonlyMap<string, SessionMetadata> {
-  const projected = new Map<string, SessionMetadata>();
-  for (const [path, sessions] of summaries) {
-    const group = new SessionProjection(measuredAt);
-    for (const summary of sessions) {
+function projectMetadata(
+  summaries: ReadonlyMap<string, Array<ConversationSummary>>,
+  archived: ReadonlyMap<string, boolean>,
+  measuredAt: number,
+): ReadonlyMap<string, ConversationMetadata> {
+  const projected = new Map<string, ConversationMetadata>();
+  for (const [path, conversations] of summaries) {
+    const group = new ConversationProjection(measuredAt);
+    for (const summary of conversations) {
       group.add(summary, archived.get(summary.path) === true);
     }
     projected.set(path, group);
@@ -269,26 +273,26 @@ function projectMetadata(summaries: ReadonlyMap<string, Array<SessionSummary>>, 
   return projected;
 }
 
-function mergeExternalMetadata(base: ReadonlyMap<string, SessionMetadata>, external: ReadonlyArray<ConversationInfo>): ReadonlyMap<string, SessionMetadata> {
+function mergeExternalMetadata(base: ReadonlyMap<string, ConversationMetadata>, external: ReadonlyArray<ConversationInfo>): ReadonlyMap<string, ConversationMetadata> {
   if (external.length === 0) {
     return base;
   }
-  // Only copy buckets with external sessions; the cached Pi projection stays reusable.
+  // Only copy buckets with external conversations; the cached Pi projection stays reusable.
   const measuredAt = Date.now();
-  const groups = new Map<string, SessionProjection>();
-  for (const session of external) {
-    if (!session.cwd) {
+  const groups = new Map<string, ConversationProjection>();
+  for (const conversation of external) {
+    if (!conversation.cwd) {
       continue;
     }
-    let group = groups.get(session.cwd);
+    let group = groups.get(conversation.cwd);
     if (!group) {
-      group = new SessionProjection(measuredAt, base.get(session.cwd));
-      groups.set(session.cwd, group);
+      group = new ConversationProjection(measuredAt, base.get(conversation.cwd));
+      groups.set(conversation.cwd, group);
     }
-    const { id, name, messageCount, harnessId, harnessLabel, features } = session;
+    const { id, name, messageCount, harnessId, harnessLabel, features } = conversation;
     group.add(
-      { id, name, messageCount, harnessId, harnessLabel, features, firstMessage: session.firstMessage ?? '', modified: new Date(Date.parse(session.modified) || 0) },
-      session.archived === true,
+      { id, name, messageCount, harnessId, harnessLabel, features, firstMessage: conversation.firstMessage ?? '', modified: new Date(Date.parse(conversation.modified) || 0) },
+      conversation.archived === true,
     );
   }
   return new Map([...base, ...groups]);
@@ -298,8 +302,8 @@ function workspaceKey(row: WorkspaceInfo | LauncherTaskHit, rank: number, activi
   return { rank, favorite: Number('favorite' in row && row.favorite), activity, name: row.name, id: row.path };
 }
 
-function activityLookup(metadata: ReadonlyMap<string, SessionMetadata>, live: ReadonlyArray<LiveSessionRef>) {
-  const active = new Set(live.map((session) => session.workspacePath));
+function activityLookup(metadata: ReadonlyMap<string, ConversationMetadata>, live: ReadonlyArray<LiveConversationRef>) {
+  const active = new Set(live.map((conversation) => conversation.workspacePath));
   return (path: string) => (active.has(path) ? Number.MAX_SAFE_INTEGER : (metadata.get(path)?.lastActivity ?? 0));
 }
 
@@ -316,10 +320,10 @@ function appendToOrder(order: ReadonlyMap<string, OrderKey>, rows: ReadonlyArray
   return next;
 }
 
-function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, query: string, includeArchived: boolean) {
-  const { matchedSessionIds: _annotation, ...copy } = row;
+function matchRow(row: WorkspaceInfo, metadata: ConversationMetadata | undefined, query: string, includeArchived: boolean) {
+  const { matchedConversationIds: _annotation, ...copy } = row;
   // Served rows carry the ordering fact so the client re-sort mirrors the
-  // pinned order before lazy session lists land; absent when no activity.
+  // pinned order before lazy conversation lists land; absent when no activity.
   const annotated: WorkspaceInfo = metadata?.lastActivity ? { ...copy, lastActivity: metadata.lastActivity } : copy;
   const rank = workspaceRank(row, query);
   if (row.nature === 'agent') {
@@ -328,11 +332,14 @@ function matchRow(row: WorkspaceInfo, metadata: SessionMetadata | undefined, que
   if (!query || rank > pathRank) {
     return { row: annotated, rank };
   }
-  // The session tier honors the same archive gate as the workspace tier;
+  // The conversation tier honors the same archive gate as the workspace tier;
   // lastActivity above stays ungated so ordering never shifts with it.
-  const ids = metadata?.sessions.filter((session) => (includeArchived || !session.archived) && session.text.includes(query)).map((session) => session.summary.id) ?? [];
+  const ids =
+    metadata?.conversations
+      .filter((conversation) => (includeArchived || !conversation.archived) && conversation.text.includes(query))
+      .map((conversation) => conversation.summary.id) ?? [];
   if (ids.length) {
-    return { row: { ...annotated, matchedSessionIds: ids }, rank: sessionRank };
+    return { row: { ...annotated, matchedConversationIds: ids }, rank: conversationRank };
   }
   return rank ? { row: annotated, rank } : undefined;
 }
@@ -353,7 +360,7 @@ function rankLauncherMatches<T extends WorkspaceInfo | TaskWorkspace>(rows: Arra
 }
 
 export class WorkspaceListing implements WorkspaceListingService {
-  private metadata: ReadonlyMap<string, SessionMetadata> = new Map();
+  private metadata: ReadonlyMap<string, ConversationMetadata> = new Map();
   private lastRefreshAttempt = Number.NEGATIVE_INFINITY;
   private lastRefreshVersion = -1;
   private refreshPending?: Promise<void>;
@@ -442,7 +449,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       currentRows = selected.rows;
       snapshot = this.pins.get(pin.token);
     }
-    const metadata = this.sessionMetadata();
+    const metadata = this.conversationMetadata();
     if (!currentRows) {
       currentRows = await this.deps.listRows();
       this.scheduleRefresh(currentRows);
@@ -490,7 +497,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     const rows = await this.deps.listRows();
     const byPath = new Map(rows.map((row) => [row.path, row]));
     const touched = [...new Set([...changedPaths, ...removedPaths])];
-    const metadata = this.sessionMetadata();
+    const metadata = this.conversationMetadata();
     const changed = touched.flatMap((path) => {
       const row = byPath.get(path);
       if (!row) {
@@ -522,7 +529,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     return { type: 'workspaces_changed', changed, removedPaths: removed, epoch: this.epoch };
   }
 
-  invalidateSessionMetadata(workspacePaths?: Array<string>): void {
+  invalidateConversationMetadata(workspacePaths?: Array<string>): void {
     this.invalidationVersion += 1;
     if (workspacePaths === undefined) {
       this.refreshAll = true;
@@ -546,10 +553,10 @@ export class WorkspaceListing implements WorkspaceListingService {
 
   private async createPin(connectionId: string | undefined, connection: ConnectionPin | undefined, generation: number): Promise<PinWithRows> {
     const epoch = this.epoch;
-    const metadata = this.sessionMetadata();
+    const metadata = this.conversationMetadata();
     const rows = await this.deps.listRows();
     this.scheduleRefresh(rows);
-    const activity = activityLookup(metadata, this.deps.listLiveSessions());
+    const activity = activityLookup(metadata, this.deps.listLiveConversations());
     const keys = rows.map((row) => workspaceKey(row, 1, activity(row.path)));
     const snapshot: OrderSnapshot = {
       token: randomUUID(),
@@ -588,8 +595,8 @@ export class WorkspaceListing implements WorkspaceListingService {
     return this.pinWithRows(req.connectionId);
   }
 
-  private enrichCounts(rows: Array<WorkspaceInfo>, live = this.deps.listLiveSessions(), open = this.deps.openSessions?.()): void {
-    enrichActiveSessionCounts(rows, live);
+  private enrichCounts(rows: Array<WorkspaceInfo>, live = this.deps.listLiveConversations(), open = this.deps.openConversations?.()): void {
+    enrichActiveConversationCounts(rows, live);
     if (open) {
       for (const row of rows) {
         Object.assign(row, open.summary(row.path));
@@ -608,19 +615,19 @@ export class WorkspaceListing implements WorkspaceListingService {
     if (this.metadata.size === 0 || req.query?.trim()) {
       await this.refreshPending;
     }
-    return rankTaskIndex(req, window, rows, this.deps.listTasks?.() ?? [], this.sessionMetadata(), this.deps.openSessions?.());
+    return rankTaskIndex(req, window, rows, this.deps.listTasks?.() ?? [], this.conversationMetadata(), this.deps.openConversations?.());
   }
 
   async searchLauncher(req: SearchLauncherRequest): Promise<SearchLauncherResult> {
     return launcherResponse(await this.rankedLauncher(req));
   }
 
-  private launcherSessions(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined, includeArchived: boolean): ReadonlyArray<SessionSearchEntry> {
+  private launcherConversations(row: WorkspaceInfo | TaskWorkspace, metadata: ConversationMetadata | undefined, includeArchived: boolean): ReadonlyArray<ConversationSearchEntry> {
     if ('primary' in row || row.nature !== 'agent') {
-      return (includeArchived ? metadata?.sessions : metadata?.unarchivedSessions) ?? [];
+      return (includeArchived ? metadata?.conversations : metadata?.unarchivedConversations) ?? [];
     }
     const name = workspaceDisplayName(row);
-    const id = agentSessionId(row.path);
+    const id = agentConversationId(row.path);
     return [
       {
         summary: { id, name, firstMessage: '', modified: new Date(this.deps.agentModified?.(id) ?? 0), messageCount: 0, features: AGENT_CONVERSATION_FEATURES },
@@ -633,7 +640,7 @@ export class WorkspaceListing implements WorkspaceListingService {
   }
 
   private async rankedLauncher(req: SearchLauncherRequest, visible?: WorkspaceFilter): Promise<RankedLauncher> {
-    const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'sessions' ? req.scope : 'all';
+    const scope: LauncherSearchScope = req.scope === 'workspaces' || req.scope === 'conversations' ? req.scope : 'all';
     const { limit, workspaceLimit } = launcherLimits(req);
     const query = (req.query ?? '').trim().toLowerCase();
     const includeArchived = req.includeArchived === true;
@@ -643,9 +650,9 @@ export class WorkspaceListing implements WorkspaceListingService {
     if (this.metadata.size === 0 && (!query || (scope !== 'workspaces' && !req.taskCapableOnly))) {
       await this.refreshPending;
     }
-    const metadata = this.sessionMetadata();
-    const live = this.deps.listLiveSessions();
-    const open = this.deps.openSessions?.();
+    const metadata = this.conversationMetadata();
+    const live = this.deps.listLiveConversations();
+    const open = this.deps.openConversations?.();
     const rowsByPath = new Map(this.deps.launcherOnlyRows?.map((row) => [row.path, row]));
     for (const row of currentRows) {
       rowsByPath.set(row.path, row);
@@ -665,7 +672,7 @@ export class WorkspaceListing implements WorkspaceListingService {
     let workspaces: RankedLauncher['workspaces'] = [];
     let tasks: RankedLauncher['tasks'] = [];
     let archivedTasks: RankedLauncher['archivedTasks'];
-    if (scope !== 'sessions') {
+    if (scope !== 'conversations') {
       const activity = activityLookup(metadata, live);
       const order = (row: WorkspaceInfo | TaskWorkspace, rank: number) => {
         if (!query) {
@@ -673,7 +680,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         }
         return workspaceKey(row, 'primary' in row ? launcherTaskRank(row, query, rank) : rank, activity(row.path));
       };
-      const counts = (path: string) => (query ? {} : { unarchivedSessionCount: metadata.get(path)?.unarchivedSessions.length ?? 0 });
+      const counts = (path: string) => (query ? {} : { unarchivedConversationCount: metadata.get(path)?.unarchivedConversations.length ?? 0 });
       if (scope === 'all' && includeArchived && !req.taskCapableOnly) {
         const retired = eligibleTasks.filter((task) => task.state === 'archived');
         archivedTasks = rankLauncherMatches(retired, scoreTask, limit, order).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
@@ -691,9 +698,9 @@ export class WorkspaceListing implements WorkspaceListingService {
         },
       }));
       workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), workspaceLimit, order).map(({ row, key }) => {
-        const { matchedSessionIds: _annotation, ...copy } = row;
+        const { matchedConversationIds: _annotation, ...copy } = row;
         const lastActivity = metadata.get(row.path)?.lastActivity;
-        const count = !query && row.nature === 'agent' ? { unarchivedSessionCount: 1 } : counts(row.path);
+        const count = !query && row.nature === 'agent' ? { unarchivedConversationCount: 1 } : counts(row.path);
         return { key, row: { ...copy, ...count, ...(lastActivity && { lastActivity }) } };
       });
       if (workspaces.length > 0) {
@@ -709,60 +716,60 @@ export class WorkspaceListing implements WorkspaceListingService {
       }
     }
 
-    let sessions: RankedLauncher['sessions'] = [];
+    let conversations: RankedLauncher['conversations'] = [];
     if (scope !== 'workspaces' && !req.taskCapableOnly) {
-      const candidates: Array<Ranked<LauncherSessionHit>> = [];
+      const candidates: Array<Ranked<LauncherConversationHit>> = [];
       for (const row of [...eligibleRows, ...eligibleTasks]) {
         const workspaceMeta = metadata.get(row.path);
         const workspaceName = workspaceDisplayName(row);
         const ownerMatched = 'primary' in row ? scoreTask(row) > 0 : workspaceName.toLowerCase().includes(query);
-        for (const session of this.launcherSessions(row, workspaceMeta, includeArchived)) {
-          const rank = query ? nameRank(session.nameLower, query) || Number(session.firstMessageLower.includes(query)) : 0;
+        for (const conversation of this.launcherConversations(row, workspaceMeta, includeArchived)) {
+          const rank = query ? nameRank(conversation.nameLower, query) || Number(conversation.firstMessageLower.includes(query)) : 0;
           if (query && !rank && !ownerMatched) {
             continue;
           }
-          const { id, name, firstMessage, modified, features, harnessId, harnessLabel } = session.summary;
-          const hit: LauncherSessionHit = {
-            sessionId: id,
+          const { id, name, firstMessage, modified, features, harnessId, harnessLabel } = conversation.summary;
+          const hit: LauncherConversationHit = {
+            conversationId: id,
             ...('primary' in row && { taskId: row.id, primary: row.primary, taskArchived: row.state === 'archived' }),
             workspacePath: row.path,
             workspaceName,
             firstMessage,
             modified: modified.getTime(),
-            archived: session.archived,
-            features: features ?? NATIVE_SESSION_FEATURES,
+            archived: conversation.archived,
+            features: features ?? NATIVE_CONVERSATION_FEATURES,
             ...(harnessId && { harnessId, harnessLabel }),
             ...(name !== undefined && { name }),
           };
           if (query) {
             candidates.push({ key: { rank, favorite: 0, activity: hit.modified, name: '', id }, row: hit });
           } else {
-            const candidate = ranking.session(hit);
-            if (candidate.row.phase !== 'current' || scope === 'sessions') {
+            const candidate = ranking.conversation(hit);
+            if (candidate.row.phase !== 'current' || scope === 'conversations') {
               candidates.push(candidate);
             }
           }
         }
       }
-      sessions = candidates.sort(compareMatches).slice(0, limit);
-      for (const { row: hit } of sessions) {
+      conversations = candidates.sort(compareMatches).slice(0, limit);
+      for (const { row: hit } of conversations) {
         const workspace = rowsByPath.get(hit.workspacePath);
         if (workspace && !hit.taskId) {
           const { nature, shortcutCount, hub } = workspace;
           hit.workspace = { nature, shortcutCount, hub, ...(workspace.agent && { agent: workspace.agent }) };
         }
-        const users = open?.users(hit.workspacePath, hit.sessionId);
+        const users = open?.users(hit.workspacePath, hit.conversationId);
         if (users?.length) {
-          hit.open = { phase: this.deps.sessionPhase?.(hit.sessionId) ?? 'draft', otherUsers: users.filter((user) => user !== req.viewer) };
+          hit.open = { phase: this.deps.conversationPhase?.(hit.conversationId) ?? 'draft', otherUsers: users.filter((user) => user !== req.viewer) };
         }
       }
     }
 
-    return { workspaces, tasks, sessions, ...(archivedTasks && { archivedTasks }) };
+    return { workspaces, tasks, conversations, ...(archivedTasks && { archivedTasks }) };
   }
 
-  private sessionMetadata(): ReadonlyMap<string, SessionMetadata> {
-    return mergeExternalMetadata(this.metadata, this.deps.listExternalSessions?.() ?? []);
+  private conversationMetadata(): ReadonlyMap<string, ConversationMetadata> {
+    return mergeExternalMetadata(this.metadata, this.deps.listExternalConversations?.() ?? []);
   }
 
   private sweepOrphans(): void {
@@ -805,8 +812,8 @@ export class WorkspaceListing implements WorkspaceListingService {
       const paths = full
         ? [...new Set([...(rows ?? (await this.deps.listRows())), ...(this.deps.launcherOnlyRows ?? []), ...(this.deps.listTasks?.() ?? [])].map((row) => row.path))]
         : [...invalidatedPaths];
-      const summaries = await this.deps.sessionSummaries.listMany(paths);
-      const sessionPaths = [...summaries.values()].flatMap((list) => list.map((session) => session.path));
+      const summaries = await this.deps.conversationSummaries.listMany(paths);
+      const sessionPaths = [...summaries.values()].flatMap((list) => list.map((conversation) => conversation.path));
       const archived = this.deps.archivedLookup(sessionPaths);
       const projected = projectMetadata(summaries, archived, Date.now());
       if (full) {

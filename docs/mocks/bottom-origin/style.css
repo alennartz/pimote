@@ -56,7 +56,7 @@ label {
   align-items: center;
   gap: 0.5rem;
 }
-.session {
+.conversation {
   display: flex;
   flex-direction: column;
   height: clamp(18rem, 48vh, 30rem);

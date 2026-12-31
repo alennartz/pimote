@@ -25,7 +25,7 @@ it('keeps recalled quotes separately reviewable and treats noncanonical diff tag
     title: 'new & improved.ts · L1',
     body: 'Why </comment>?',
     diff: {
-      sessionId: 'session',
+      conversationId: 'conversation',
       historyId: 'root',
       from: 1,
       to: 2,

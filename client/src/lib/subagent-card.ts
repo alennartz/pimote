@@ -7,7 +7,7 @@ export type SubagentCardReference = Readonly<{ path: AgentPath; persona?: string
 export type SubagentLifecycleAgent = Readonly<{
   path: AgentPath;
   state?: SubagentAgentOutcome;
-  sessionId?: string;
+  conversationId?: string;
   task?: string;
   channels?: ReadonlyArray<string>;
   model?: string;

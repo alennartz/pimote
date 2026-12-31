@@ -14,7 +14,7 @@ import com.pimote.android.car.DriveHistory
 import com.pimote.android.net.PhoneAccess
 import com.pimote.android.notifications.NotificationTray
 import com.pimote.android.notifications.push.NativePush
-import com.pimote.android.session.NativeAccount
+import com.pimote.android.conversation.NativeAccount
 import com.pimote.android.settings.Settings
 import com.pimote.android.settings.SettingsImpl
 import com.pimote.android.shortcuts.AndroidShortcutManagerFacade
@@ -89,8 +89,8 @@ class AppContainer(private val appContext: Context) {
             serverId = config.id,
             allowTakeover = allowTakeover,
             canStartNewCall = { account.repository.directory.value.canStartNewCall },
-            onSessionOpened = { id, path, workspace -> account.repository.recordLocalSessionOpened(id, workspace, path) },
-            onSessionGone = account.repository::removeSession,
+            onConversationOpened = { id, path, workspace -> account.repository.recordLocalConversationOpened(id, workspace, path) },
+            onConversationGone = account.repository::removeConversation,
             onDriveActive = { driveHistory.remember(config.id, it) },
         )
         return PinnedController(controller) {

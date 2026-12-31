@@ -12,7 +12,7 @@ Supersedes DR-028 (Server-side idempotent cost recompute over the session branch
 
 ## Decision
 
-Use `AgentSession.getSessionStats().cost` as the authoritative `lifetimeCostUsd` value. Read the statistic whenever Pimote builds session metadata, and do not recompute or replace pi's scalar total.
+Use `AgentSession.getSessionStats().cost` as the authoritative `lifetimeCostUsd` value. Read the statistic whenever Pimote builds conversation metadata, and do not recompute or replace pi's scalar total.
 
 Build the tooltip's category breakdown separately from persisted `SessionEntry` values. Aggregate only the input, output, cache-read, and cache-write dollar fields from pi's usage-bearing assistant, tool-result, compaction, branch-summary, and usage entries. Copy pi's token totals from `SessionStats.tokens`; the category reducer does not calculate a scalar total or add subset token fields.
 

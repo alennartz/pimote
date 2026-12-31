@@ -17,7 +17,7 @@
   import { queuePhases, toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
   let { view, panel = $bindable(), onBar = false, queueBottomInset = 8 }: { view: View; panel: Panel | null; onBar?: boolean; queueBottomInset?: number } = $props();
-  let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
+  let invitation = $state<{ conversationId: string; users: string[] } | null>(null);
   let followUp = $state.raw<Entry | null>(null);
   let deleting = $state.raw<Entry | null>(null);
   let deleteError = $state('');
@@ -53,10 +53,10 @@
     next?.focus();
   }
 
-  async function deleteSession(entry: Entry) {
+  async function deleteConversation(entry: Entry) {
     busy = true;
     try {
-      const result = await connection.send({ type: 'delete_session', sessionId: entry.id, workspacePath: entry.session.workspacePath });
+      const result = await connection.send({ type: 'delete_conversation', conversationId: entry.id, workspacePath: entry.conversation.workspacePath });
       if (!result.success) throw new Error(result.error || 'Could not delete conversation.');
       deleting = null;
     } catch (error) {
@@ -74,7 +74,7 @@
       sheet.style.height = `${Math.max(0, bar?.getBoundingClientRect().top ?? innerHeight)}px`;
     };
     const observer = new ResizeObserver(measure);
-    for (const el of [bar, bar?.closest('main'), document.querySelector('#session-composer')]) if (el) observer.observe(el);
+    for (const el of [bar, bar?.closest('main'), document.querySelector('#conversation-composer')]) if (el) observer.observe(el);
     measure();
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
@@ -131,7 +131,7 @@
           {entry}
           {dismiss}
           invite={(users) => {
-            invitation = { sessionId: entry.id, users };
+            invitation = { conversationId: entry.id, users };
             dismiss();
           }}
           followUp={() => {
@@ -255,7 +255,7 @@
       {#if deleteError}<p class="text-destructive" role="alert">{deleteError}</p>{/if}
       <Dialog.Footer>
         <Button variant="outline" disabled={busy} onclick={() => (deleting = null)}>Cancel</Button>
-        <Button variant="destructive" disabled={busy} onclick={() => void deleteSession(entry)}>Delete</Button>
+        <Button variant="destructive" disabled={busy} onclick={() => void deleteConversation(entry)}>Delete</Button>
       </Dialog.Footer>
     </Dialog.Content>
   </Dialog.Root>

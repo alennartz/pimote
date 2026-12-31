@@ -12,7 +12,7 @@ let target: HTMLDivElement;
 
 beforeEach(async () => {
   const wire = transport();
-  review = new ReviewModel(wire.port, { sessionId: 'session', historyId: 'root' });
+  review = new ReviewModel(wire.port, { conversationId: 'conversation', historyId: 'root' });
   await review.setConnectionState(true);
   target = document.createElement('div');
   document.body.append(target);
@@ -35,7 +35,7 @@ async function useTransport(wire: ReturnType<typeof transport>): Promise<void> {
   }
   review.dispose();
   target.replaceChildren();
-  review = new ReviewModel(wire.port, { sessionId: 'session', historyId: 'root' });
+  review = new ReviewModel(wire.port, { conversationId: 'conversation', historyId: 'root' });
   await review.setConnectionState(true);
   component = mount(ChangeHistoryReview, { target, props: { review } });
   await tick();
@@ -47,7 +47,7 @@ function button(name: string): HTMLButtonElement {
   return result!;
 }
 
-describe('session change review', () => {
+describe('conversation change review', () => {
   it('opens the recorded summary and shows a selected file patch', async () => {
     expect(target.textContent).toContain('Conversation changes');
     expect(target.textContent).toContain('Changed files');
@@ -66,7 +66,7 @@ describe('session change review', () => {
     expect(target.textContent).not.toContain('Historical diff');
   });
 
-  it('opens the session reply from its pending quote count and lets the user stop replacing a quote', async () => {
+  it('opens the conversation reply from its pending quote count and lets the user stop replacing a quote', async () => {
     await unmount(component!);
     const feedback = {
       count: 2,
@@ -147,7 +147,7 @@ describe('session change review', () => {
       await unmount(component!);
       review.dispose();
       target.replaceChildren();
-      review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
+      review = new ReviewModel(transport().port, { conversationId: 'conversation', historyId: 'root' });
       component = mount(ChangeHistoryReview, { target, props: { review } });
       await tick();
       expect(target.textContent).toContain('Loading conversation changes');

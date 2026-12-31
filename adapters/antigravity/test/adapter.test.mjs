@@ -10,7 +10,7 @@ const executable = fileURLToPath(new URL('../../acp/test/fixture.mjs', import.me
 
 async function register(config) {
   const harnesses = [];
-  await createAntigravityExtension(config)({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  await createAntigravityExtension(config)({ conversations: { registerHarness: (harness) => harnesses.push(harness) } });
   assert.equal(harnesses.length, 1);
   return harnesses[0];
 }
@@ -35,7 +35,7 @@ void test('the package entry registers only when the operator configures an exec
   environment(t, 'PIMOTE_ANTIGRAVITY_BIN', undefined);
   environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
   const harnesses = [];
-  const context = { sessions: { registerHarness: (harness) => harnesses.push(harness.id) } };
+  const context = { conversations: { registerHarness: (harness) => harnesses.push(harness.id) } };
   await antigravity(context);
   assert.deepEqual(harnesses, []);
   process.env.PIMOTE_ANTIGRAVITY_BIN = executable;
@@ -49,7 +49,7 @@ void test('always passes --dangerously-skip-permissions and runs without permiss
   environment(t, 'PIMOTE_ANTIGRAVITY_BIN', executable);
   environment(t, 'PIMOTE_ANTIGRAVITY_AUTH', undefined);
   const harnesses = [];
-  await antigravity({ sessions: { registerHarness: (harness) => harnesses.push(harness) } });
+  await antigravity({ conversations: { registerHarness: (harness) => harnesses.push(harness) } });
   assert.equal(harnesses[0].supportsDefaultModel, true);
   let text = '';
   const session = await harnesses[0].open({
@@ -128,7 +128,10 @@ void test('forwards browser env, Antigravity systemPrompt append, eager MCP serv
     assert.equal(await session.prompt('write'), 'completed');
     assert.equal(await session.prompt('next'), 'completed');
     assert.notEqual(session.acceptsForkCursor, true);
-    assert.equal(events.some((event) => event.type === 'fork_cursor'), false);
+    assert.equal(
+      events.some((event) => event.type === 'fork_cursor'),
+      false,
+    );
     await assert.rejects(session.forkConversation('step-done'), /does not support cursor-based forking/);
     assert.notEqual(await session.forkConversation(), session.externalId);
     const recorded = JSON.parse(await readFile(join(cwd, 'session-new.json'), 'utf8'));

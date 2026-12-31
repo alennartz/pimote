@@ -120,7 +120,7 @@ describe('Native config runtime', () => {
     expect(events).toEqual(['First:start', 'First:end', 'First:next', 'Second:start', 'Second:end', 'Second:next']);
   });
 
-  it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', async () => {
+  it('reloads immediate and per-conversation fields while preserving startup-only port and managerRoot', async () => {
     const original: PimoteConfig = {
       ...initial,
       appName: 'OldName',
@@ -266,7 +266,7 @@ describe('Native config runtime', () => {
     expect(closed).toBe(true);
   });
 
-  it('supplies new consumer policies without changing captured session, voice, or buffer policies', async () => {
+  it('supplies new consumer policies without changing captured conversation, voice, or buffer policies', async () => {
     const config = runtime();
     const voicePolicy = () => {
       const value = config.snapshot();

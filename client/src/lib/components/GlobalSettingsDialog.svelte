@@ -71,7 +71,7 @@
         key: 'user',
         label: 'User',
         subtitle: 'Profile, appearance and conversations',
-        keywords: 'theme color editor session conversation queue live overview auto-advance delay park duration cost' + (mobile ? '' : ' transcript width'),
+        keywords: 'theme color editor conversation queue live overview auto-advance delay park duration cost' + (mobile ? '' : ' transcript width'),
         icon: UserRound,
         theme: themeStore?.activeTheme,
         dirty: userDirty || themeStore?.isPreviewing,

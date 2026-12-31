@@ -16,8 +16,8 @@ import { generateCompactionCheckpoint } from './conversation-distill.js';
 import { ConversationOrchestrator } from './conversation-orchestrator.js';
 import type { HarnessSwitchedEvent } from './conversation-orchestrator.js';
 import { ConversationStore } from './conversation-store.js';
-import { ExternalSessions } from './external-sessions.js';
-import type { ExternalSlot } from './external-sessions.js';
+import { ExternalConversations } from './external-conversations.js';
+import type { ExternalSlot } from './external-conversations.js';
 import { HarnessModelCatalog } from './harness-model-catalog.js';
 import { extractHarnessSwitchDetails } from './message-mapper.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
@@ -29,9 +29,9 @@ import { InMemoryStaticHostRegistry } from './static-host/index.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 import { UserProfiles } from './user-profiles.js';
 import type { PushNotificationService } from './push-notification.js';
-import { FileSessionMetadataStore } from './session-metadata.js';
-import { resolveSessionAcrossWorkspaces, SessionRecords } from './session-records.js';
-import { SessionSummaryIndex } from './session-summaries.js';
+import { FileConversationMetadataStore } from './conversation-metadata.js';
+import { resolveConversationAcrossWorkspaces, ConversationRecords } from './conversation-records.js';
+import { ConversationSummaryIndex } from './conversation-summaries.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
 
 vi.mock('./git-branch.js', () => ({ getGitBranch: vi.fn(async () => null) }));
@@ -52,7 +52,7 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => {
   };
 });
 
-import { PimoteSessionManager } from './session-manager.js';
+import { PimoteConversationManager } from './conversation-manager.js';
 
 interface RecordedLlmCall {
   systemPrompt?: string;
@@ -216,12 +216,12 @@ interface TestFixture {
   workspaceB: string;
   stateDir: string;
   config: PimoteConfig;
-  sessionManager: PimoteSessionManager;
-  externalSessions: ExternalSessions;
+  conversationManager: PimoteConversationManager;
+  externalConversations: ExternalConversations;
   conversationStore: ConversationStore;
   modelCatalog: HarnessModelCatalog;
-  sessionRecords: SessionRecords;
-  metadataStore: FileSessionMetadataStore;
+  conversationRecords: ConversationRecords;
+  metadataStore: FileConversationMetadataStore;
   facts: RotationFacts;
   orchestrator: ConversationOrchestrator;
   harnessA: FakeHarnessControl;
@@ -230,8 +230,8 @@ interface TestFixture {
   llmCalls: Array<RecordedLlmCall>;
   setLlmResponder: (fn: (context: Context, model: Model<Api>) => Promise<string> | string) => void;
   switchedEvents: Array<HarnessSwitchedEvent>;
-  broadcastEvents: Array<{ sessionId: string; event: PimoteEvent }>;
-  linkedUsers: Array<{ username: string; sessionId: string; workspacePath: string }>;
+  broadcastEvents: Array<{ conversationId: string; event: PimoteEvent }>;
+  linkedUsers: Array<{ username: string; conversationId: string; workspacePath: string }>;
   dispose: () => Promise<void>;
 }
 
@@ -256,7 +256,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
   };
 
   const facts = new RotationFacts(join(stateDir, 'rotation.json'), () => {});
-  const sessionManager = await PimoteSessionManager.create(config, createPushStub(), { configSupplier: () => config, rotationFacts: facts });
+  const conversationManager = await PimoteConversationManager.create(config, createPushStub(), { configSupplier: () => config, rotationFacts: facts });
   const faux = fauxProvider({
     provider: 'faux',
     models: [
@@ -264,7 +264,7 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
       { id: 'beta', name: 'Beta', reasoning: true, contextWindow: 128_000, maxTokens: 8192 },
     ],
   });
-  sessionManager.getModelRuntime().registerNativeProvider(faux.provider);
+  conversationManager.getModelRuntime().registerNativeProvider(faux.provider);
 
   const llmCalls: Array<RecordedLlmCall> = [];
   let responder: (context: Context, model: Model<Api>) => Promise<string> | string = (context) => {
@@ -338,21 +338,21 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
 
   const modelCatalog = new HarnessModelCatalog({
     stateDirectory: stateDir,
-    modelRuntime: sessionManager.getModelRuntime(),
+    modelRuntime: conversationManager.getModelRuntime(),
   });
   const conversationStore = new ConversationStore(conversationsDir);
-  const sessionRecords = new SessionRecords(new SessionSummaryIndex(undefined, undefined, conversationStore));
-  const metadataStore = new FileSessionMetadataStore(join(stateDir, 'session-metadata.json'));
+  const conversationRecords = new ConversationRecords(new ConversationSummaryIndex(undefined, undefined, conversationStore));
+  const metadataStore = new FileConversationMetadataStore(join(stateDir, 'conversation-metadata.json'));
   const switchedEvents: Array<HarnessSwitchedEvent> = [];
-  const broadcastEvents: Array<{ sessionId: string; event: PimoteEvent }> = [];
-  const linkedUsers: Array<{ username: string; sessionId: string; workspacePath: string }> = [];
+  const broadcastEvents: Array<{ conversationId: string; event: PimoteEvent }> = [];
+  const linkedUsers: Array<{ username: string; conversationId: string; workspacePath: string }> = [];
 
   interface OrchestratorRef {
     current: ConversationOrchestrator | undefined;
   }
   const orchestratorRef: OrchestratorRef = { current: undefined };
 
-  const externalSessions = await ExternalSessions.load({
+  const externalConversations = await ExternalConversations.load({
     directory: externalDir,
     harnesses: () => allHarnesses,
     registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
@@ -360,26 +360,26 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     distillCompaction: ({ messages, customInstructions, signal }) =>
       generateCompactionCheckpoint({
         messages,
-        modelRuntime: sessionManager.getModelRuntime(),
+        modelRuntime: conversationManager.getModelRuntime(),
         recapModel: config.recapModel,
         customPrompt: customInstructions,
         signal,
       }),
-    hasConversationTree: (sessionId) => orchestratorRef.current?.hasTreeSync(sessionId) ?? false,
+    hasConversationTree: (conversationId) => orchestratorRef.current?.hasTreeSync(conversationId) ?? false,
   });
 
   const orchestrator = new ConversationOrchestrator({
-    sessionManager,
-    externalSessions,
+    conversationManager,
+    externalConversations,
     conversationStore,
-    sessionRecords,
+    conversationRecords,
     getExternalHarnesses: () => allHarnesses,
     getConfig: () => config,
     modelCatalog,
-    findPiSessionRecord: async (sessionId, workspacePath) => {
+    findPiConversationRecord: async (conversationId, workspacePath) => {
       const rootsToSearch = workspacePath ? [workspacePath] : [workspaceA, workspaceB];
       for (const cwd of rootsToSearch) {
-        const filePath = await sessionRecords.resolveSessionPath(cwd, sessionId);
+        const filePath = await conversationRecords.resolveConversationPath(cwd, conversationId);
         if (filePath) {
           return { workspacePath: cwd, sessionFilePath: filePath };
         }
@@ -389,11 +389,11 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     onHarnessSwitched: async (event) => {
       switchedEvents.push(event);
     },
-    linkSessionForUser: async (username, sessionId, workspacePath) => {
-      linkedUsers.push({ username, sessionId, workspacePath });
+    linkConversationForUser: async (username, conversationId, workspacePath) => {
+      linkedUsers.push({ username, conversationId, workspacePath });
     },
-    broadcastSessionEvent: (sessionId, event) => {
-      broadcastEvents.push({ sessionId, event });
+    broadcastConversationEvent: (conversationId, event) => {
+      broadcastEvents.push({ conversationId, event });
     },
   });
   orchestratorRef.current = orchestrator;
@@ -405,11 +405,11 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     workspaceB,
     stateDir,
     config,
-    sessionManager,
-    externalSessions,
+    conversationManager,
+    externalConversations,
     conversationStore,
     modelCatalog,
-    sessionRecords,
+    conversationRecords,
     metadataStore,
     facts,
     orchestrator,
@@ -424,8 +424,8 @@ async function createFixture(configOverrides: Partial<PimoteConfig> = {}): Promi
     broadcastEvents,
     linkedUsers,
     dispose: async () => {
-      await externalSessions.shutdown();
-      await sessionManager.dispose();
+      await externalConversations.shutdown();
+      await conversationManager.dispose();
       await facts.flush();
       vi.unstubAllEnvs();
       await rm(root, { recursive: true, force: true });
@@ -449,8 +449,8 @@ afterEach(async () => {
 describe('1. Unified /compact on external harnesses', () => {
   it('runs native compact() in-place without changing externalId or setting freshSessionOnly', async () => {
     fixture = await createFixture();
-    const slot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-native');
-    const originalExternalId = fixture.externalSessions.getRecord(slot.id)?.externalId;
+    const slot = await fixture.externalConversations.create(fixture.workspaceA, 'ext-native');
+    const originalExternalId = fixture.externalConversations.getRecord(slot.id)?.externalId;
     expect(originalExternalId).toBeTruthy();
 
     await sendExternalTurn(slot, 'Audit the authentication flow');
@@ -466,7 +466,7 @@ describe('1. Unified /compact on external harnesses', () => {
     expect(fixture.harnessNativeCompact.compactCalls).toEqual([{ externalId: originalExternalId, customInstructions: 'Focus on token refresh' }]);
     expect(fixture.harnessNativeCompact.openCalls).toHaveLength(1);
     expect(fixture.llmCalls).toHaveLength(0);
-    expect(fixture.externalSessions.getRecord(slot.id)?.externalId).toBe(originalExternalId);
+    expect(fixture.externalConversations.getRecord(slot.id)?.externalId).toBe(originalExternalId);
 
     const lastMessage = slot.messages().at(-1);
     expect(lastMessage).toMatchObject({
@@ -485,9 +485,9 @@ describe('1. Unified /compact on external harnesses', () => {
   it('runs Pimote distillation compaction and opens a fresh backend session with the selected model when native compact() is absent', async () => {
     fixture = await createFixture();
     fixture.setLlmResponder(() => 'Checkpoint: auth middleware refactored, next step is tests.');
-    const slot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const slot = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     await slot.selectModel(slot.harnessLabel, 'a-pro');
-    const originalExternalId = fixture.externalSessions.getRecord(slot.id)?.externalId;
+    const originalExternalId = fixture.externalConversations.getRecord(slot.id)?.externalId;
 
     await sendExternalTurn(slot, 'Refactor the auth middleware');
     const observedEvents: Array<PimoteEvent> = [];
@@ -510,7 +510,7 @@ describe('1. Unified /compact on external harnesses', () => {
       modelId: 'a-pro',
     });
 
-    const newExternalId = fixture.externalSessions.getRecord(slot.id)?.externalId;
+    const newExternalId = fixture.externalConversations.getRecord(slot.id)?.externalId;
     expect(newExternalId).toBeTruthy();
     expect(newExternalId).not.toBe(originalExternalId);
 
@@ -535,10 +535,10 @@ describe('2. Harness switching (switchHarness)', () => {
     fixture = await createFixture();
 
     // External A -> External B empty draft
-    const extSlot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const extSlot = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     const extResult = await fixture.orchestrator.switchHarness(extSlot.id, { harnessId: 'ext-b', modelId: 'b-deep' });
     expect(extResult).toMatchObject({
-      sessionId: extSlot.id,
+      conversationId: extSlot.id,
       harnessId: 'ext-b',
       harnessLabel: 'External B',
       model: { id: 'b-deep', name: 'B Deep' },
@@ -548,29 +548,29 @@ describe('2. Harness switching (switchHarness)', () => {
       cwd: fixture.workspaceA,
       modelId: 'b-deep',
     });
-    expect(fixture.externalSessions.getLive(extSlot.id)?.harnessId).toBe('ext-b');
-    expect(fixture.externalSessions.getLive(extSlot.id)?.messages()).toEqual([]);
+    expect(fixture.externalConversations.getLive(extSlot.id)?.harnessId).toBe('ext-b');
+    expect(fixture.externalConversations.getLive(extSlot.id)?.messages()).toEqual([]);
     expect(fixture.switchedEvents.at(-1)).toMatchObject({
-      sessionId: extSlot.id,
+      conversationId: extSlot.id,
       fromHarnessId: 'ext-a',
       toHarnessId: 'ext-b',
       compacted: false,
     });
 
     // Pi -> External A empty draft
-    const piId = await fixture.sessionManager.openSession(fixture.workspaceA);
+    const piId = await fixture.conversationManager.openConversation(fixture.workspaceA);
     const piResult = await fixture.orchestrator.switchHarness(piId, { harnessId: 'ext-a', modelId: 'a-pro' });
     expect(piResult).toMatchObject({
-      sessionId: piId,
+      conversationId: piId,
       harnessId: 'ext-a',
       harnessLabel: 'External A',
       model: { id: 'a-pro', name: 'A Pro' },
     });
     expect(fixture.llmCalls).toHaveLength(0);
-    expect(fixture.sessionManager.getSession(piId)).toBeUndefined();
-    expect(fixture.externalSessions.getLive(piId)?.harnessId).toBe('ext-a');
+    expect(fixture.conversationManager.getConversation(piId)).toBeUndefined();
+    expect(fixture.externalConversations.getLive(piId)?.harnessId).toBe('ext-a');
     expect(fixture.switchedEvents.at(-1)).toMatchObject({
-      sessionId: piId,
+      conversationId: piId,
       fromHarnessId: 'pi',
       toHarnessId: 'ext-a',
       compacted: false,
@@ -581,7 +581,7 @@ describe('2. Harness switching (switchHarness)', () => {
     fixture = await createFixture();
     fixture.setLlmResponder(() => 'Cross-harness checkpoint summary v1');
 
-    const slot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const slot = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     await sendExternalTurn(slot, 'Design the rate limiter');
     const priorMessages = [...slot.messages()];
 
@@ -591,7 +591,7 @@ describe('2. Harness switching (switchHarness)', () => {
     });
 
     expect(switched).toMatchObject({
-      sessionId: slot.id,
+      conversationId: slot.id,
       harnessId: 'ext-b',
       harnessLabel: 'External B',
       model: { id: 'b-deep', name: 'B Deep' },
@@ -606,7 +606,7 @@ describe('2. Harness switching (switchHarness)', () => {
       modelId: 'b-deep',
     });
 
-    const liveB = fixture.externalSessions.getLive(slot.id)!;
+    const liveB = fixture.externalConversations.getLive(slot.id)!;
     expect(liveB.harnessId).toBe('ext-b');
     const messagesAfterSwitch = liveB.messages();
     expect(messagesAfterSwitch.slice(0, priorMessages.length)).toEqual(priorMessages);
@@ -632,7 +632,7 @@ describe('2. Harness switching (switchHarness)', () => {
       summary: 'Cross-harness checkpoint summary v1',
     });
     expect(fixture.switchedEvents.at(-1)).toMatchObject({
-      sessionId: slot.id,
+      conversationId: slot.id,
       fromHarnessId: 'ext-a',
       toHarnessId: 'ext-b',
       compacted: true,
@@ -665,7 +665,7 @@ describe('2. Harness switching (switchHarness)', () => {
     });
   });
 
-  it('promotes Pi -> External keeping session ID and original Pi .jsonl as Session 1, and seeds External -> Pi via appendCompaction with harnessSwitch', async () => {
+  it('promotes Pi -> External keeping the conversation ID and original Pi .jsonl as session 1, and seeds External -> Pi via appendCompaction with harnessSwitch', async () => {
     fixture = await createFixture();
     fixture.setLlmResponder((context) => {
       const text = context.messages.map((msg) => contentText(msg.content)).join('\n');
@@ -676,40 +676,40 @@ describe('2. Harness switching (switchHarness)', () => {
     });
 
     // 1. Start a real Pi session and run a real turn
-    const sessionId = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, {
+    const conversationId = await fixture.conversationManager.openConversation(fixture.workspaceA, undefined, {
       provider: 'faux',
       modelId: 'alpha',
     });
-    const piSlot = fixture.sessionManager.getSession(sessionId)!;
+    const piSlot = fixture.conversationManager.getConversation(conversationId)!;
     const originalPiFile = piSlot.session.sessionFile!;
     expect(originalPiFile).toBeTruthy();
 
     await piSlot.session.prompt('Start migrating the billing queue');
     await piSlot.session.agent.waitForIdle();
-    expect(await fixture.sessionRecords.resolveSessionPath(fixture.workspaceA, sessionId)).toBe(originalPiFile);
+    expect(await fixture.conversationRecords.resolveConversationPath(fixture.workspaceA, conversationId)).toBe(originalPiFile);
 
     const designer = { kind: 'agent' as const, id: 'design', name: 'Designer', handle: 'designer' };
-    await piSlot.sessionSurface!.appendContext('Use a darker border.', designer, 'review', false);
-    fixture.sessionManager.guestBusy = (id) => id === sessionId;
-    await expect(fixture.orchestrator.switchHarness(sessionId, { harnessId: 'ext-a' })).rejects.toThrow(/idle/);
-    fixture.sessionManager.guestBusy = undefined;
+    await piSlot.conversationSurface!.appendContext('Use a darker border.', designer, 'review', false);
+    fixture.conversationManager.guestBusy = (id) => id === conversationId;
+    await expect(fixture.orchestrator.switchHarness(conversationId, { harnessId: 'ext-a' })).rejects.toThrow(/idle/);
+    fixture.conversationManager.guestBusy = undefined;
 
     // 2. Switch Pi -> External A
-    const toExternal = await fixture.orchestrator.switchHarness(sessionId, {
+    const toExternal = await fixture.orchestrator.switchHarness(conversationId, {
       harnessId: 'ext-a',
       modelId: 'a-default',
     });
     expect(toExternal).toMatchObject({
-      sessionId,
+      conversationId,
       harnessId: 'ext-a',
       harnessLabel: 'External A',
     });
-    expect(fixture.sessionManager.getSession(sessionId)).toBeUndefined();
+    expect(fixture.conversationManager.getConversation(conversationId)).toBeUndefined();
     expect(existsSync(originalPiFile)).toBe(true);
 
-    expect(await resolveSessionAcrossWorkspaces(fixture.sessionRecords, [fixture.workspaceA], fixture.config.managerRoot, sessionId)).toBeUndefined();
-    const afterPiToExt = await fixture.conversationStore.read(sessionId);
-    expect(afterPiToExt?.id).toBe(sessionId);
+    expect(await resolveConversationAcrossWorkspaces(fixture.conversationRecords, [fixture.workspaceA], fixture.config.managerRoot, conversationId)).toBeUndefined();
+    const afterPiToExt = await fixture.conversationStore.read(conversationId);
+    expect(afterPiToExt?.id).toBe(conversationId);
     expect(afterPiToExt?.sessions[0]).toMatchObject({
       id: 'session-1',
       harnessId: 'pi',
@@ -722,28 +722,28 @@ describe('2. Harness switching (switchHarness)', () => {
     expect(afterPiToExt?.activeSessionId).toBe('session-2');
 
     // Run a turn in External A
-    const extSlot = fixture.externalSessions.getLive(sessionId)!;
+    const extSlot = fixture.externalConversations.getLive(conversationId)!;
     expect(extSlot.messages().filter((row) => row.submissionId === 'review')).toMatchObject([{ author: designer, content: [{ text: 'Use a darker border.' }] }]);
     await sendExternalTurn(extSlot, 'Continue in external');
 
     // 3. Switch External A -> Pi
-    const toPi = await fixture.orchestrator.switchHarness(sessionId, {
+    const toPi = await fixture.orchestrator.switchHarness(conversationId, {
       harnessId: 'pi',
       provider: 'faux',
       modelId: 'beta',
     });
     expect(toPi).toMatchObject({
-      sessionId,
+      conversationId,
       harnessId: 'pi',
       harnessLabel: 'Pi',
       model: { provider: 'faux', id: 'beta', name: 'Beta' },
     });
-    expect(fixture.externalSessions.getLive(sessionId)).toBeUndefined();
-    expect(fixture.externalSessions.getRecord(sessionId)).toBeUndefined();
+    expect(fixture.externalConversations.getLive(conversationId)).toBeUndefined();
+    expect(fixture.externalConversations.getRecord(conversationId)).toBeUndefined();
 
-    const newPiSlot = fixture.sessionManager.getSession(sessionId)!;
+    const newPiSlot = fixture.conversationManager.getConversation(conversationId)!;
     expect(newPiSlot).toBeTruthy();
-    expect(newPiSlot.session.sessionId).toBe(sessionId);
+    expect(newPiSlot.session.sessionId).toBe(conversationId);
     expect(newPiSlot.session.sessionFile).not.toBe(originalPiFile);
 
     const piEntries = newPiSlot.session.sessionManager.getEntries();
@@ -758,7 +758,7 @@ describe('2. Harness switching (switchHarness)', () => {
     });
 
     // Verify getTree right after External -> Pi does NOT duplicate prior display messages!
-    const treeImmediately = await fixture.orchestrator.getTree(sessionId);
+    const treeImmediately = await fixture.orchestrator.getTree(conversationId);
     const nodesImmediately = collectTreeNodes(treeImmediately!.tree);
     const switchNode = nodesImmediately.find((node) => node.id === compactionEntry!.id);
     expect(switchNode).toBeDefined();
@@ -769,11 +769,13 @@ describe('2. Harness switching (switchHarness)', () => {
     // Continue chatting on Pi and verify new turns append cleanly beneath the harness_switch node
     await newPiSlot.session.prompt('Finish billing migration on Pi');
     await newPiSlot.session.agent.waitForIdle();
-    const treeAfterPiTurn = await fixture.orchestrator.getTree(sessionId);
-    const cold = new SessionRecords(new SessionSummaryIndex(undefined, undefined, new ConversationStore(join(fixture.stateDir, 'conversations'))));
-    for (const records of [fixture.sessionRecords, cold]) {
-      expect((await records.listSessionRecords(fixture.workspaceA)).map((row) => row.path)).toEqual([newPiSlot.session.sessionFile]);
-      expect((await resolveSessionAcrossWorkspaces(records, [fixture.workspaceA], fixture.config.managerRoot, sessionId))?.sessionFilePath).toBe(newPiSlot.session.sessionFile);
+    const treeAfterPiTurn = await fixture.orchestrator.getTree(conversationId);
+    const cold = new ConversationRecords(new ConversationSummaryIndex(undefined, undefined, new ConversationStore(join(fixture.stateDir, 'conversations'))));
+    for (const records of [fixture.conversationRecords, cold]) {
+      expect((await records.listConversationRecords(fixture.workspaceA)).map((row) => row.path)).toEqual([newPiSlot.session.sessionFile]);
+      expect((await resolveConversationAcrossWorkspaces(records, [fixture.workspaceA], fixture.config.managerRoot, conversationId))?.sessionFilePath).toBe(
+        newPiSlot.session.sessionFile,
+      );
     }
     const nodesAfterPiTurn = collectTreeNodes(treeAfterPiTurn!.tree);
     const switchNodeAfterTurn = nodesAfterPiTurn.find((node) => node.id === compactionEntry!.id);
@@ -792,38 +794,38 @@ describe('2. Harness switching (switchHarness)', () => {
 
   it('resumes each side of a fallback compaction at its own backend, including an unsent checkpoint', async () => {
     fixture = await createFixture();
-    const { workspaceA, externalSessions, orchestrator, harnessB } = fixture;
-    const source = await externalSessions.create(workspaceA, 'ext-a');
+    const { workspaceA, externalConversations, orchestrator, harnessB } = fixture;
+    const source = await externalConversations.create(workspaceA, 'ext-a');
     await sendExternalTurn(source, 'origin');
     await orchestrator.switchHarness(source.id, { harnessId: 'ext-b' });
-    const before = externalSessions.getLive(source.id)!;
+    const before = externalConversations.getLive(source.id)!;
     await sendExternalTurn(before, 'first branch');
     const tip = before.messages().at(-1)!.entryId!;
-    const originalId = externalSessions.getRecord(source.id)!.externalId;
+    const originalId = externalConversations.getRecord(source.id)!.externalId;
     fixture.setLlmResponder(() => 'remember the checkout');
     await before.compact();
     const checkpoint = before.messages().at(-1)!.entryId!;
-    const replacementId = externalSessions.getRecord(source.id)!.externalId;
+    const replacementId = externalConversations.getRecord(source.id)!.externalId;
     expect(replacementId).not.toBe(originalId);
     await orchestrator.navigateTree(source.id, tip);
-    expect(externalSessions.getRecord(source.id)?.externalId).toBe(originalId);
+    expect(externalConversations.getRecord(source.id)?.externalId).toBe(originalId);
     await orchestrator.navigateTree(source.id, checkpoint);
-    await sendExternalTurn(externalSessions.getLive(source.id)!, 'continue');
+    await sendExternalTurn(externalConversations.getLive(source.id)!, 'continue');
     expect(harnessB.prompts.at(-1)).toEqual({ externalId: replacementId, text: expect.stringContaining('remember the checkout') });
   });
 
   it('retains the external runtime and backend when the switch cannot be persisted', async () => {
     fixture = await createFixture();
-    const { workspaceA, externalSessions, orchestrator, conversationStore, harnessA } = fixture;
-    const slot = await externalSessions.create(workspaceA, 'ext-a');
+    const { workspaceA, externalConversations, orchestrator, conversationStore, harnessA } = fixture;
+    const slot = await externalConversations.create(workspaceA, 'ext-a');
     await sendExternalTurn(slot, 'first');
-    const original = externalSessions.getRecord(slot.id)?.externalId;
+    const original = externalConversations.getRecord(slot.id)?.externalId;
     for (const harnessId of ['ext-b', 'pi']) {
       vi.spyOn(conversationStore, 'write').mockRejectedValueOnce(new Error('no space'));
       await expect(orchestrator.switchHarness(slot.id, { harnessId })).rejects.toThrow('no space');
-      expect(externalSessions.getLive(slot.id)).toBe(slot);
-      expect(fixture.sessionManager.getSession(slot.id)).toBeUndefined();
-      expect(await fixture.sessionRecords.listSessionRecords(workspaceA)).toEqual([]);
+      expect(externalConversations.getLive(slot.id)).toBe(slot);
+      expect(fixture.conversationManager.getConversation(slot.id)).toBeUndefined();
+      expect(await fixture.conversationRecords.listConversationRecords(workspaceA)).toEqual([]);
       await sendExternalTurn(slot, 'continue');
       expect(harnessA.prompts.at(-1)).toMatchObject({ externalId: original, text: 'continue' });
     }
@@ -831,9 +833,9 @@ describe('2. Harness switching (switchHarness)', () => {
 
   it('keeps draft prompts on the selected harness and deletes the whole conversation after a round trip', async () => {
     fixture = await createFixture();
-    const { workspaceA, config, stateDir, sessionManager, sessionRecords, metadataStore, conversationStore, harnessA } = fixture;
-    const id = await sessionManager.openSession(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
-    const original = sessionManager.getSession(id)!.session;
+    const { workspaceA, config, stateDir, conversationManager, conversationRecords, metadataStore, conversationStore, harnessA } = fixture;
+    const id = await conversationManager.openConversation(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const original = conversationManager.getConversation(id)!.session;
     const opening = Promise.withResolvers<void>();
     const release = Promise.withResolvers<void>();
     const open = harnessA.harness.open;
@@ -844,21 +846,21 @@ describe('2. Harness switching (switchHarness)', () => {
     };
     const deleted = vi.fn(async () => {});
     harnessA.harness.deleteConversation = deleted;
-    const workspace = { path: workspaceA, name: 'Test', nature: 'code', tags: [], missing: false, activeSessionCount: 0 };
+    const workspace = { path: workspaceA, name: 'Test', nature: 'code', tags: [], missing: false, activeConversationCount: 0 };
     const server = await createServer(
       config,
-      sessionManager,
-      sessionRecords,
+      conversationManager,
+      conversationRecords,
       createPushStub(),
       metadataStore,
       undefined,
       new InMemoryStaticHostRegistry(),
-      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validSessionIds: null })).manager,
+      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validConversationIds: null })).manager,
       undefined,
       undefined,
       { onChange() {}, listLazy: async () => [workspace], requestStatusRefresh: async () => {} } as unknown as WorkspaceRegistry,
       undefined,
-      { conversationStore, getExternalHarnesses: () => [harnessA.harness], externalSessionsDirectory: join(stateDir, 'http-external') },
+      { conversationStore, getExternalHarnesses: () => [harnessA.harness], externalConversationsDirectory: join(stateDir, 'http-external') },
     );
     const port = await server.start(0, '127.0.0.1');
     const client = new WebSocket(`ws://127.0.0.1:${port}/ws`);
@@ -889,13 +891,13 @@ describe('2. Harness switching (switchHarness)', () => {
       const requestId = crypto.randomUUID();
       const response = Promise.withResolvers<{ success: boolean; error?: string }>();
       responses.set(requestId, response.resolve);
-      socket.send(JSON.stringify({ type, sessionId: id, id: requestId, ...params }));
+      socket.send(JSON.stringify({ type, conversationId: id, id: requestId, ...params }));
       return response.promise;
     };
     try {
       await Promise.all([once(client, 'open'), once(observer, 'open')]);
-      expect(await send('open_session')).toMatchObject({ success: true });
-      expect(await send('open_session', {}, observer)).toMatchObject({ success: true });
+      expect(await send('open_conversation')).toMatchObject({ success: true });
+      expect(await send('open_conversation', {}, observer)).toMatchObject({ success: true });
       const switching = send('switch_harness', { harnessId: 'ext-a' });
       await opening.promise;
       expect(await send('prompt', { message: 'not for Pi' }, observer)).toMatchObject({ success: false, error: expect.stringMatching(/switching/) });
@@ -908,16 +910,16 @@ describe('2. Harness switching (switchHarness)', () => {
       expect(snapshots.at(-1)).toBe('ext-a');
       expect(await send('switch_harness', { harnessId: 'pi', modelId: 'alpha', provider: 'faux' })).toMatchObject({ success: true });
       await expect.poll(() => snapshots.at(-1)).toBe('pi');
-      const pi = sessionManager.getSession(id)!.session;
+      const pi = conversationManager.getConversation(id)!.session;
       await pi.prompt('continue on Pi');
       await pi.agent.waitForIdle();
       expect(await send('switch_harness', { harnessId: 'ext-a' })).toMatchObject({ success: true });
-      expect(await send('delete_session', { workspacePath: workspaceA })).toMatchObject({ success: true });
+      expect(await send('delete_conversation', { workspacePath: workspaceA })).toMatchObject({ success: true });
       expect(deleted).toHaveBeenCalledTimes(2);
       expect(existsSync(pi.sessionFile!)).toBe(false);
       expect(await conversationStore.read(id)).toBeUndefined();
-      expect(await sessionRecords.listSessionRecords(workspaceA)).toEqual([]);
-      expect(await send('open_session')).toMatchObject({ success: false, error: 'session_not_found' });
+      expect(await conversationRecords.listConversationRecords(workspaceA)).toEqual([]);
+      expect(await send('open_conversation')).toMatchObject({ success: false, error: 'conversation_not_found' });
     } finally {
       release.resolve();
       observer.terminate();
@@ -932,14 +934,14 @@ describe('2. Harness switching (switchHarness)', () => {
     // External streaming guardrail
     const extGate = Promise.withResolvers<void>();
     fixture.harnessA.nextPromptGate = extGate.promise;
-    const extSlot = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const extSlot = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     const extSettled = waitForEvent(extSlot, 'agent_settled');
     await extSlot.prompt({ text: 'Long running external turn' });
     expect(extSlot.isStreaming).toBe(true);
 
     await expect(fixture.orchestrator.switchHarness(extSlot.id, { harnessId: 'ext-b' })).rejects.toThrow(/idle/i);
     expect(fixture.llmCalls).toHaveLength(0);
-    expect(fixture.externalSessions.getLive(extSlot.id)?.harnessId).toBe('ext-a');
+    expect(fixture.externalConversations.getLive(extSlot.id)?.harnessId).toBe('ext-a');
 
     extGate.resolve();
     await extSettled;
@@ -953,14 +955,14 @@ describe('2. Harness switching (switchHarness)', () => {
       await piGate.promise;
       return 'Pi finished';
     });
-    const piId = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
-    const piSlot = fixture.sessionManager.getSession(piId)!;
+    const piId = await fixture.conversationManager.openConversation(fixture.workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const piSlot = fixture.conversationManager.getConversation(piId)!;
     const promptPromise = piSlot.session.prompt('Long running Pi turn');
     await piEntered.promise;
     expect(piSlot.session.isStreaming).toBe(true);
 
     await expect(fixture.orchestrator.switchHarness(piId, { harnessId: 'ext-a' })).rejects.toThrow(/idle/i);
-    expect(fixture.sessionManager.getSession(piId)).toBe(piSlot);
+    expect(fixture.conversationManager.getConversation(piId)).toBe(piSlot);
 
     piGate.resolve();
     await promptPromise;
@@ -975,8 +977,8 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
     fixture = await createFixture();
     fixture.setLlmResponder(() => 'Checkpoint A -> B');
 
-    const slotA = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
-    const originalExternalAId = fixture.externalSessions.getRecord(slotA.id)!.externalId;
+    const slotA = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
+    const originalExternalAId = fixture.externalConversations.getRecord(slotA.id)!.externalId;
 
     await sendExternalTurn(slotA, 'Turn 1 on A');
     const firstAssistant = slotA.messages().find((msg) => msg.role === 'assistant')!;
@@ -984,7 +986,7 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
     const secondAssistant = [...slotA.messages()].reverse().find((msg) => msg.role === 'assistant')!;
 
     await fixture.orchestrator.switchHarness(slotA.id, { harnessId: 'ext-b', modelId: 'b-fast' });
-    const slotB = fixture.externalSessions.getLive(slotA.id)!;
+    const slotB = fixture.externalConversations.getLive(slotA.id)!;
     await sendExternalTurn(slotB, 'Turn 3 on B');
 
     // 1. getTree includes all entries and the harness_switch node
@@ -1006,8 +1008,8 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
       cwd: fixture.workspaceA,
       externalId: originalExternalAId,
     });
-    expect(fixture.externalSessions.getRecord(slotA.id)?.externalId).toBe(originalExternalAId);
-    expect(fixture.externalSessions.getLive(slotA.id)?.harnessId).toBe('ext-a');
+    expect(fixture.externalConversations.getRecord(slotA.id)?.externalId).toBe(originalExternalAId);
+    expect(fixture.externalConversations.getLive(slotA.id)?.harnessId).toBe('ext-a');
     expect((await fixture.conversationStore.read(slotA.id))?.leafId).toBe(secondAssistant.entryId);
 
     // 3. Navigate back to interior entry of External A with a forkCursor -> forks cleanly via forkConversation(cursor)
@@ -1016,14 +1018,14 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
     expect(fixture.llmCalls).toHaveLength(llmCallsBeforeTipNav);
     expect(fixture.harnessA.forkCalls).toEqual([{ externalId: originalExternalAId, cursor: `${originalExternalAId}-cursor-1` }]);
 
-    const forkedExternalId = fixture.externalSessions.getRecord(slotA.id)?.externalId;
+    const forkedExternalId = fixture.externalConversations.getRecord(slotA.id)?.externalId;
     expect(forkedExternalId).toBe(`${'ext-a'}-fork-1-${originalExternalAId}-cursor-1`);
     expect(fixture.harnessA.openCalls.at(-1)).toMatchObject({
       cwd: fixture.workspaceA,
       externalId: forkedExternalId,
     });
 
-    const activeSlot = fixture.externalSessions.getLive(slotA.id)!;
+    const activeSlot = fixture.externalConversations.getLive(slotA.id)!;
     expect(activeSlot.messages().map((m) => m.entryId)).toEqual([slotA.messages()[0]?.entryId, firstAssistant.entryId]);
     const storedAfterFork = await fixture.conversationStore.read(slotA.id);
     expect(storedAfterFork?.leafId).toBe(firstAssistant.entryId);
@@ -1032,75 +1034,75 @@ describe('3. Cross-session tree navigation (getTree / navigateTree)', () => {
     // 4. Navigate back to External B tip, then jump DIRECTLY from External B -> External A interior (cold fork path)
     const extBTipId = slotB.messages().at(-1)!.entryId!;
     await expect(fixture.orchestrator.navigateTree(slotA.id, extBTipId)).resolves.toEqual({ cancelled: false });
-    expect(fixture.externalSessions.getLive(slotA.id)?.harnessId).toBe('ext-b');
+    expect(fixture.externalConversations.getLive(slotA.id)?.harnessId).toBe('ext-b');
 
     await expect(fixture.orchestrator.navigateTree(slotA.id, firstAssistant.entryId!)).resolves.toEqual({ cancelled: false });
     expect(fixture.harnessA.forkCalls).toHaveLength(2);
     expect(fixture.harnessA.forkCalls[1]).toEqual({ externalId: originalExternalAId, cursor: `${originalExternalAId}-cursor-1` });
-    expect(fixture.externalSessions.getLive(slotA.id)?.harnessId).toBe('ext-a');
-    expect(fixture.externalSessions.getRecord(slotA.id)?.externalId).toBe(`ext-a-fork-2-${originalExternalAId}-cursor-1`);
+    expect(fixture.externalConversations.getLive(slotA.id)?.harnessId).toBe('ext-a');
+    expect(fixture.externalConversations.getRecord(slotA.id)?.externalId).toBe(`ext-a-fork-2-${originalExternalAId}-cursor-1`);
   });
 
-  it('navigates from an External session back to a promoted Pi Session 1 on disk', async () => {
+  it('navigates from an external session back to the original Pi session on disk', async () => {
     fixture = await createFixture();
     fixture.setLlmResponder((context) => {
       const text = context.messages.map((msg) => contentText(msg.content)).join('\n');
       return text.includes('<conversation>') ? 'Checkpoint Pi -> Ext' : 'Pi original reply';
     });
 
-    const sessionId = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
-    const piSlot = fixture.sessionManager.getSession(sessionId)!;
+    const conversationId = await fixture.conversationManager.openConversation(fixture.workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const piSlot = fixture.conversationManager.getConversation(conversationId)!;
     const originalPiFile = piSlot.session.sessionFile!;
     await piSlot.session.prompt('Initial Pi work');
     await piSlot.session.agent.waitForIdle();
     const piMessageEntry = [...piSlot.session.sessionManager.getBranch()].reverse().find((entry) => entry.type === 'message')!;
     const piLeafId = piMessageEntry.id;
 
-    await fixture.orchestrator.switchHarness(sessionId, { harnessId: 'ext-a' });
-    const extSlot = fixture.externalSessions.getLive(sessionId)!;
+    await fixture.orchestrator.switchHarness(conversationId, { harnessId: 'ext-a' });
+    const extSlot = fixture.externalConversations.getLive(conversationId)!;
     await sendExternalTurn(extSlot, 'External branch work');
 
-    const nav = await fixture.orchestrator.navigateTree(sessionId, piLeafId);
+    const nav = await fixture.orchestrator.navigateTree(conversationId, piLeafId);
     expect(nav).toEqual({ cancelled: false });
-    expect(fixture.externalSessions.getLive(sessionId)).toBeUndefined();
-    expect(fixture.externalSessions.getRecord(sessionId)).toBeUndefined();
+    expect(fixture.externalConversations.getLive(conversationId)).toBeUndefined();
+    expect(fixture.externalConversations.getRecord(conversationId)).toBeUndefined();
 
-    const reopenedPi = fixture.sessionManager.getSession(sessionId)!;
+    const reopenedPi = fixture.conversationManager.getConversation(conversationId)!;
     expect(reopenedPi).toBeDefined();
     expect(reopenedPi.session.sessionFile).toBe(originalPiFile);
     expect(reopenedPi.session.sessionManager.getLeafId()).toBe(piLeafId);
-    expect((await fixture.conversationStore.read(sessionId))?.activeSessionId).toBe('session-1');
+    expect((await fixture.conversationStore.read(conversationId))?.activeSessionId).toBe('session-1');
   });
 });
 
 describe('4. Handoff (handoff)', () => {
   it('acknowledges immediately, starts one Pi turn and archives the source while the phone is disconnected', async () => {
     fixture = await createFixture();
-    const { stateDir, sessionManager, sessionRecords, metadataStore, workspaceA, facts, config, conversationStore } = fixture;
-    const id = await sessionManager.openSession(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
-    const source = sessionManager.getSession(id)!.session;
+    const { stateDir, conversationManager, conversationRecords, metadataStore, workspaceA, facts, config, conversationStore } = fixture;
+    const id = await conversationManager.openConversation(workspaceA, undefined, { provider: 'faux', modelId: 'alpha' });
+    const source = conversationManager.getConversation(id)!.session;
     await source.prompt('Investigate the flaky CI step');
     await source.agent.waitForIdle();
     const profiles = new UserProfiles(join(stateDir, 'profiles.json'));
     await profiles.load();
-    await profiles.link('default', { workspacePath: workspaceA, sessionId: id });
+    await profiles.link('default', { workspacePath: workspaceA, conversationId: id });
     const tasks = await TaskWorkspaces.load(join(stateDir, 'tasks'), {
       discover: async () => [],
       closeIdle: async () => [],
       sharing: () => [],
-      sessions: async () => [],
+      conversations: async () => [],
       transcript: async () => [],
     });
     const cleanup = new RotationCleanup({
       tasks,
       facts,
-      manager: sessionManager,
+      manager: conversationManager,
       metadata: metadataStore,
-      records: sessionRecords,
+      records: conversationRecords,
       closed: () => {},
       recover: async () => {},
-      archived: async (sessionId) => {
-        await profiles.unlinkAll(sessionId, 'archive');
+      archived: async (conversationId) => {
+        await profiles.unlinkAll(conversationId, 'archive');
       },
     });
     const errors: Array<string> = [];
@@ -1118,13 +1120,13 @@ describe('4. Handoff (handoff)', () => {
     });
     const server = await createServer(
       config,
-      sessionManager,
-      sessionRecords,
+      conversationManager,
+      conversationRecords,
       createPushStub(),
       metadataStore,
       undefined,
       new InMemoryStaticHostRegistry(),
-      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validSessionIds: null })).manager,
+      (await bootstrapFileDownloads({ storeDir: join(stateDir, 'downloads'), validConversationIds: null })).manager,
       undefined,
       undefined,
       undefined,
@@ -1146,38 +1148,38 @@ describe('4. Handoff (handoff)', () => {
     });
     try {
       await once(phone, 'open');
-      const command = { type: 'handoff', sessionId: id, prompt: 'Send a bug fix brief.', harnessId: 'pi', provider: 'faux', modelId: 'beta' };
+      const command = { type: 'handoff', conversationId: id, prompt: 'Send a bug fix brief.', harnessId: 'pi', provider: 'faux', modelId: 'beta' };
       phone.send(JSON.stringify({ ...command, id: 'agent-home', workspacePath: config.managerRoot }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'agent-home', success: false });
       phone.send(JSON.stringify({ ...command, id: 'first' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'first', success: true });
-      expect(rotation.workRows('default')).toMatchObject([{ sessionId: id, phase: 'working' }]);
+      expect(rotation.workRows('default')).toMatchObject([{ conversationId: id, phase: 'working' }]);
       phone.send(JSON.stringify({ ...command, id: 'duplicate' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'duplicate', success: false });
       phone.terminate();
       await once(phone, 'close');
 
       brief.resolve('Fix the flaky CI step by isolating the test database.');
-      await expect.poll(() => errors[0] ?? !profiles.hasOpenSession('default', id)).toBe(true);
+      await expect.poll(() => errors[0] ?? !profiles.hasOpenConversation('default', id)).toBe(true);
       expect(metadataStore.isArchived(source.sessionFile!)).toBe(true);
       const rows = rotation.workRows('default');
       expect(rows).toMatchObject([{ phase: 'working', workspacePath: workspaceA }]);
-      const target = sessionManager.getSession(rows[0].sessionId)!.session;
+      const target = conversationManager.getConversation(rows[0].conversationId)!.session;
       expect(target.model?.id).toBe('beta');
       expect(target.messages.filter((m) => m.role === 'user').map((m) => contentText(m.content))).toEqual([await brief.promise]);
       reply.resolve('Fixed.');
-      await expect.poll(() => rotation.workRows('default')).toMatchObject([{ sessionId: target.sessionId, phase: 'waiting' }]);
+      await expect.poll(() => rotation.workRows('default')).toMatchObject([{ conversationId: target.sessionId, phase: 'waiting' }]);
 
       const reconnect = new WebSocket(phone.url);
-      const sessions = Promise.withResolvers<Array<{ sessionId: string }>>();
+      const conversations = Promise.withResolvers<Array<{ conversationId: string }>>();
       reconnect.on('message', (raw) => {
         const frame = JSON.parse(raw.toString());
-        if (frame.type === 'user_sessions_changed') {
-          sessions.resolve(frame.sessions);
+        if (frame.type === 'user_conversations_changed') {
+          conversations.resolve(frame.conversations);
         }
       });
       try {
-        expect(await sessions.promise).toEqual([expect.objectContaining({ sessionId: expect.stringContaining(target.sessionId) })]);
+        expect(await conversations.promise).toEqual([expect.objectContaining({ conversationId: expect.stringContaining(target.sessionId) })]);
       } finally {
         reconnect.terminate();
       }
@@ -1195,7 +1197,7 @@ describe('4. Handoff (handoff)', () => {
     const brief = 'Brief: Only open API questions remain: pagination and rate limits.';
     fixture.setLlmResponder(() => brief);
 
-    const source = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const source = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     await sendExternalTurn(source, 'Should pagination use cursors or offsets?');
     const prompt = 'List only the open API questions in 2 bullets.';
     await fixture.orchestrator.sendHandoff(source.id, { prompt, harnessId: 'ext-b', modelId: 'b-deep', workspacePath: fixture.workspaceB }, 'alice', () => {});
@@ -1209,17 +1211,17 @@ describe('4. Handoff (handoff)', () => {
     expect(distillationCall.systemPrompt).not.toContain('<modified-files>');
 
     expect(fixture.harnessB.openCalls.at(-1)).toMatchObject({ cwd: fixture.workspaceB, modelId: 'b-deep' });
-    expect(fixture.linkedUsers).toEqual([{ username: 'alice', sessionId: expect.any(String), workspacePath: fixture.workspaceB }]);
-    const id = fixture.linkedUsers[0].sessionId;
+    expect(fixture.linkedUsers).toEqual([{ username: 'alice', conversationId: expect.any(String), workspacePath: fixture.workspaceB }]);
+    const id = fixture.linkedUsers[0].conversationId;
     expect(id).not.toBe(source.id);
-    expect(fixture.externalSessions.getRecord(id)?.messages[0]).toMatchObject({ role: 'user', username: 'alice', content: [{ type: 'text', text: brief }] });
+    expect(fixture.externalConversations.getRecord(id)?.messages[0]).toMatchObject({ role: 'user', username: 'alice', content: [{ type: 'text', text: brief }] });
     await expect.poll(() => fixture.harnessB.prompts.map((p) => p.text)).toEqual([brief]);
   });
 
   it('does not publish an empty session if the model fails to produce a brief', async () => {
     fixture = await createFixture();
     fixture.setLlmResponder(() => ' ');
-    const source = await fixture.externalSessions.create(fixture.workspaceA, 'ext-a');
+    const source = await fixture.externalConversations.create(fixture.workspaceA, 'ext-a');
     await sendExternalTurn(source, 'Investigate flaky CI step');
     await expect(fixture.orchestrator.sendHandoff(source.id, { prompt: 'Write a fix brief.', harnessId: 'ext-b' }, 'alice', () => {})).rejects.toThrow(/empty handoff brief/);
     expect(fixture.linkedUsers).toEqual([]);
@@ -1257,16 +1259,16 @@ describe('5. Hoisted defaultModel & HarnessModelCatalog', () => {
     expect(() => fixture!.orchestrator.resolveDefaultCreationTarget()).toThrow(/missing-harness.*settings/);
   });
 
-  it('starts Pi on the configured model and effort without changing existing sessions', async () => {
+  it('starts Pi on the configured model and effort without changing existing conversations', async () => {
     fixture = await createFixture({ defaultModel: { harnessId: 'pi', provider: 'faux', modelId: 'beta', thinkingLevel: 'high' } });
     const target = fixture.orchestrator.resolveDefaultCreationTarget();
-    const id = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, target);
-    const session = fixture.sessionManager.getSession(id)!.session;
+    const id = await fixture.conversationManager.openConversation(fixture.workspaceA, undefined, target);
+    const session = fixture.conversationManager.getConversation(id)!.session;
     expect(session.model?.id).toBe('beta');
     expect(session.thinkingLevel).toBe('high');
     fixture.config.defaultModel!.thinkingLevel = 'low';
-    const next = await fixture.sessionManager.openSession(fixture.workspaceA, undefined, fixture.orchestrator.resolveDefaultCreationTarget());
-    expect(fixture.sessionManager.getSession(next)!.session.thinkingLevel).toBe('low');
+    const next = await fixture.conversationManager.openConversation(fixture.workspaceA, undefined, fixture.orchestrator.resolveDefaultCreationTarget());
+    expect(fixture.conversationManager.getConversation(next)!.session.thinkingLevel).toBe('low');
     expect(session.thinkingLevel).toBe('high');
   });
 
@@ -1284,7 +1286,7 @@ describe('5. Hoisted defaultModel & HarnessModelCatalog', () => {
     // Reload from disk in a brand-new HarnessModelCatalog instance
     const reloaded = new HarnessModelCatalog({
       stateDirectory: fixture.stateDir,
-      modelRuntime: fixture.sessionManager.getModelRuntime(),
+      modelRuntime: fixture.conversationManager.getModelRuntime(),
     });
     await reloaded.load();
 

@@ -84,7 +84,7 @@ const STATUS_TEXT_ROLES: ReadonlyArray<{ role: UiColorToken; label: string }> = 
   { role: 'status-reconnecting', label: 'reconnecting' },
 ];
 
-const SELECTED_SESSION_ICON_ROLES: ReadonlyArray<{ role: UiColorToken; label: string }> = [
+const SELECTED_CONVERSATION_ICON_ROLES: ReadonlyArray<{ role: UiColorToken; label: string }> = [
   { role: 'status-streaming-on-primary', label: 'streaming' },
   { role: 'status-reconnecting-on-primary', label: 'needs-attention' },
 ];
@@ -98,8 +98,8 @@ const MUTUALLY_EXCLUSIVE_STATE_COLOR_GROUPS: ReadonlyArray<{
   states: ReadonlyArray<{ id: string; label: string; role: UiColorToken }>;
 }> = [
   {
-    rule: 'ui.session-chip.unselected',
-    context: 'unselected session chip',
+    rule: 'ui.conversation-chip.unselected',
+    context: 'unselected conversation chip',
     surface: 'secondary-surface',
     states: [
       { id: 'idle', label: 'idle', role: 'secondary-foreground' },
@@ -108,8 +108,8 @@ const MUTUALLY_EXCLUSIVE_STATE_COLOR_GROUPS: ReadonlyArray<{
     ],
   },
   {
-    rule: 'ui.session-chip.selected',
-    context: 'selected session chip',
+    rule: 'ui.conversation-chip.selected',
+    context: 'selected conversation chip',
     surface: 'primary',
     luminanceStateId: 'attention',
     minimumLuminanceContrast: 1.5,
@@ -453,10 +453,10 @@ function auditTheme(theme: ResolvedTheme): Array<ThemeAuditFinding> {
     const tintedSurface = mixOklch(ui.background, ui[role], STATUS_TINT_AMOUNT);
     auditPair(findings, theme, `ui.status.${label}`, `foreground on ${label} status tint`, ui.foreground, tintedSurface, 4.5, ui.background);
   }
-  for (const { role, label } of SELECTED_SESSION_ICON_ROLES) {
+  for (const { role, label } of SELECTED_CONVERSATION_ICON_ROLES) {
     const ratio = contrastRatio(ui[role], ui.primary, ui.background);
     const severity: ThemeAuditSeverity = ratio < CHIP_ICON_ERROR_THRESHOLD ? 'error' : 'warning';
-    auditPair(findings, theme, `ui.session-chip.${label}`, `${label} icon on selected session chip`, ui[role], ui.primary, 3, ui.background, severity);
+    auditPair(findings, theme, `ui.conversation-chip.${label}`, `${label} icon on selected conversation chip`, ui[role], ui.primary, 3, ui.background, severity);
   }
 
   auditPair(

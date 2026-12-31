@@ -27,7 +27,7 @@ describe('task workspace lifecycle', () => {
     TaskWorkspaces.load(join(root, 'state'), {
       discover: async () => [...[primary, other, join(root, 'hub')].map((path) => ({ path, nature: 'code' as const })), { path: join(root, 'ada'), nature: 'agent' }],
       closeIdle: async () => (occupied ? ['busy'] : []),
-      sessions: async (path) => [{ id: 'history', name: basename(path), updatedAt: 1, archived: false }],
+      conversations: async (path) => [{ id: 'history', name: basename(path), updatedAt: 1, archived: false }],
       transcript: async () => [{ role: 'user' as const, text: 'original conversation' }],
       sharing: () => [],
     });
@@ -56,7 +56,7 @@ describe('task workspace lifecycle', () => {
     expect(git(child.path, 'branch', '--show-current')).toBe('');
     expect(await readFile(join(primary, 'file'), 'utf8')).toBe('private');
     expect((await service.request({ op: 'list', primary: other })).tasks).toEqual([]);
-    expect((await service.request({ op: 'list', primary, id: a.id })).tasks).toMatchObject([{ id: a.id, sessions: [{ id: 'history' }] }]);
+    expect((await service.request({ op: 'list', primary, id: a.id })).tasks).toMatchObject([{ id: a.id, conversations: [{ id: 'history' }] }]);
     expect((await service.request({ op: 'list', primary: other, id: a.id })).tasks).toEqual([]);
     await expect(service.request({ op: 'create', primary: other, name: 'Cross', basedOn: a.id, overrides: [] })).rejects.toThrow();
     await expect(create('outside', join(root, 'unknown'))).rejects.toThrow();
@@ -89,7 +89,7 @@ describe('task workspace lifecycle', () => {
     const child = await service.request({ op: 'create', primary, name: 'Polish', basedOn: task.id, overrides: [] });
     expect(child.task).not.toHaveProperty('goal');
   });
-  it('allows goal edits with active sessions but rejects stale editors', async () => {
+  it('allows goal edits with active conversations but rejects stale editors', async () => {
     const { id, path } = await create('Search');
     occupied = true;
     const added = await service.request({ op: 'set_goal', id, goal: 'Search' });
@@ -99,7 +99,7 @@ describe('task workspace lifecycle', () => {
     await service.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: edited.task!.goalUpdatedAt });
     expect(service.getByPath(path)?.goal).toBeUndefined();
   });
-  it('rejects unsafe cleanup independently and restores the same session location after restart', async () => {
+  it('rejects unsafe cleanup independently and restores the same conversation location after restart', async () => {
     const good = await create('Done'),
       dirty = await create('Still working');
     for (const t of [good, dirty]) {
@@ -119,11 +119,11 @@ describe('task workspace lifecycle', () => {
     service = await start();
     expect(service.paths()).toContain(good.path);
     expect(() => service.beginOpen(good.path)).toThrow();
-    const history = await service.request({ op: 'transcript', id: good.id, sessionId: 'history' });
+    const history = await service.request({ op: 'transcript', id: good.id, conversationId: 'history' });
     expect(history.transcript?.[0].text).toBe('original conversation');
     expect((await service.request({ op: 'restore', id: good.id, replacements: {} })).task?.path).toBe(good.path);
     await service.verify(good.path);
-    expect((await service.request({ op: 'list', primary })).tasks?.find((t) => t.id === good.id)?.sessions[0].id).toBe('history');
+    expect((await service.request({ op: 'list', primary })).tasks?.find((t) => t.id === good.id)?.conversations[0].id).toBe('history');
   });
   it('does not expose managed paths through symlinks or file URLs', async () => {
     const t = await create('Alias');

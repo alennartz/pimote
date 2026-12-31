@@ -4,11 +4,11 @@ import { realpath } from 'node:fs/promises';
 import type { Static } from '@earendil-works/pi-schema';
 import { sep } from 'node:path';
 import { arr, bool, int, nullable, obj, oneOf, opt, str } from '@earendil-works/pi-schema';
-import { NATIVE_HARNESS_ID } from '../session-features.js';
+import { NATIVE_HARNESS_ID } from '../conversation-features.js';
 import { toolObject } from '../tool-parameters.js';
-import { startQueueSession } from '../federation/queue-workspaces.js';
-import { localSessionId, originOf, qualifyId } from '../federation/identity.js';
-import { enrichActiveSessionCounts, isValidWorkspaceName } from '../workspace-registry.js';
+import { startQueueConversation } from '../federation/queue-workspaces.js';
+import { localConversationId, originOf, qualifyId } from '../federation/identity.js';
+import { enrichActiveConversationCounts, isValidWorkspaceName } from '../workspace-registry.js';
 import { errorToolResult, jsonToolResult } from '../tool-result.js';
 import type { JsonToolResult } from '../tool-result.js';
 import { omitBlank } from './arguments.js';
@@ -55,8 +55,8 @@ function isCollision(error: unknown): boolean {
   return error instanceof Error && error.message.includes('already exists');
 }
 
-/** Live status of one open session, mirrored from ManagedSessionSummary. */
-const SESSION_STATUS = oneOf(['working', 'idle']);
+/** Live status of one open conversation, mirrored from ManagedConversationSummary. */
+const CONVERSATION_STATUS = oneOf(['working', 'idle']);
 
 /** Output schemas: the machine-readable contract for each tool's
  *  structuredContent. */
@@ -117,10 +117,10 @@ const WorkspaceInfoSchema = obj({
   userTags: opt(arr(str())),
   taskCount: opt(int()),
   archivedTaskCount: opt(int()),
-  matchedSessionIds: opt(arr(str())),
-  openSessionCount: opt(int()),
+  matchedConversationIds: opt(arr(str())),
+  openConversationCount: opt(int()),
   openUsers: opt(arr(str())),
-  activeSessionCount: int(),
+  activeConversationCount: int(),
   externalProcessCount: int(),
 });
 
@@ -135,14 +135,14 @@ function applyWorkspaceDefaults(workspace: WorkspaceInfo): WorkspaceInfo {
     archived: workspace.archived ?? false,
     tags: workspace.tags ?? [],
     missing: workspace.missing ?? false,
-    activeSessionCount: workspace.activeSessionCount ?? 0,
+    activeConversationCount: workspace.activeConversationCount ?? 0,
     externalProcessCount: workspace.externalProcessCount ?? 0,
   };
 }
 
-/** One session row of `pimote_find_sessions`: a disk record with live state
- *  patched on when the session is open. */
-const SessionRowSchema = obj({
+/** One conversation row of `pimote_find_conversations`: a disk record with live state
+ *  patched on when the conversation is open. */
+const ConversationRowSchema = obj({
   id: str(),
   harnessId: opt(str({ description: 'Harness identifier for a Conversation on an external harness.' })),
   harnessLabel: opt(str({ description: 'Display name of the external harness.' })),
@@ -154,13 +154,13 @@ const SessionRowSchema = obj({
   modified: str(),
   workspacePath: str(),
   open: bool(),
-  status: opt(SESSION_STATUS),
+  status: opt(CONVERSATION_STATUS),
   needsAttention: opt(bool({ description: 'Present when open: the Conversation settled and was not subsequently viewed. Not a pending-decision indicator.' })),
   archived: bool(),
   messageCount: int(),
 });
 
-type SessionRow = Static<typeof SessionRowSchema>;
+type ConversationRow = Static<typeof ConversationRowSchema>;
 
 /** Spill pointer on a list-tool payload: all matching rows
  *  live in a JSONL file the agent searches with jq/grep (see spill.ts). */
@@ -171,15 +171,15 @@ const SpillInfoSchema = obj({
   hint: str({ description: 'How to search the spill file with jq/grep.' }),
 });
 
-const SessionArchiveOutcomeSchema = obj({
-  sessionId: str(),
+const ConversationArchiveOutcomeSchema = obj({
+  conversationId: str(),
   outcome: oneOf(['archived', 'pending', 'open_slot_evicted', 'not_found', 'error']),
   archiveId: opt(str()),
   error: opt(str()),
 });
 
-const SessionResumeOutcomeSchema = obj({
-  sessionId: str(),
+const ConversationResumeOutcomeSchema = obj({
+  conversationId: str(),
   workspacePath: opt(str()),
   outcome: oneOf(['resumed', 'already_open', 'not_found']),
 });
@@ -222,8 +222,8 @@ async function resolveParentInRoot(parentPath: string, roots: ReadonlyArray<stri
   return { parentPath: canonicalParent };
 }
 
-/** Workspace-text match: Agent display name, name, path, tags. Session content
- *  never matches here — `pimote_find_sessions` owns it (revising the DR-074
+/** Workspace-text match: Agent display name, name, path, tags. Conversation content
+ *  never matches here — `pimote_find_conversations` owns it (revising the DR-074
  *  two-tier fold). */
 function filterByQuery(rows: Array<WorkspaceInfo>, query: string): Array<WorkspaceInfo> {
   return rows.filter((row) => [row.agent?.name ?? row.name, row.name, row.path, ...row.tags].some((text) => text.toLowerCase().includes(query)));
@@ -233,7 +233,7 @@ async function listWorkspaceRows(context: ManagerToolContext, signal?: AbortSign
   return (await context.workspaces.listLazy?.(signal)) ?? context.workspaces.list(signal);
 }
 
-const FindSessionsParametersSchema = toolObject({
+const FindConversationsParametersSchema = toolObject({
   query: opt(str({ description: 'Case-insensitive substring of Conversation name or first message, default no text filter, with blank equivalent to omission.' })),
   workspacePath: opt(str({ description: 'Exact primary or task workspace path, default all known workspaces including archived tasks.' })),
   open: opt(bool({ description: 'true keeps only Conversations held by live slots, false applies no open-state filter, default false.' })),
@@ -242,24 +242,24 @@ const FindSessionsParametersSchema = toolObject({
 
 export const interpreterToolNames = [
   'pimote_find_workspaces',
-  'pimote_find_sessions',
-  'pimote_start_session',
-  'pimote_resume_session',
-  'pimote_archive_sessions',
+  'pimote_find_conversations',
+  'pimote_start_conversation',
+  'pimote_resume_conversation',
+  'pimote_archive_conversations',
   'pimote_search_tasks',
   'pimote_find_tasks',
   'pimote_task_transcript',
   'pimote_task_choices',
   'pimote_create_task',
-  'pimote_peek_session',
-  'pimote_switch_session',
-  'pimote_read_session',
+  'pimote_peek_conversation',
+  'pimote_switch_conversation',
+  'pimote_read_conversation',
   'pimote_answer_question',
   'pimote_get_rotation',
-  'pimote_close_sessions',
-  'pimote_park_sessions',
-  'pimote_unpark_sessions',
-  'pimote_set_session_lock',
+  'pimote_close_conversations',
+  'pimote_park_conversations',
+  'pimote_unpark_conversations',
+  'pimote_set_conversation_lock',
   'pimote_schedule_follow_up',
   'pimote_inspect_completion',
   'pimote_accept_completion',
@@ -285,7 +285,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
       label: 'Find workspaces',
       exposure: 'direct',
       promptSnippet: 'Locate workspaces and hub members by their identity or curation.',
-      promptGuidelines: ['When the target is known, narrow pimote_find_workspaces or pimote_find_sessions instead of requesting broad listings.'],
+      promptGuidelines: ['When the target is known, narrow pimote_find_workspaces or pimote_find_conversations instead of requesting broad listings.'],
       description:
         'Returns workspaces with known identities, curation, git facts, hub membership, and live Conversation counts. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
@@ -315,7 +315,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           }
           return errorToolResult(`failed to list workspaces: ${errorMessage(error)}`);
         }
-        enrichActiveSessionCounts(workspaces, context.sessions.getAllSessions());
+        enrichActiveConversationCounts(workspaces, context.conversations.getAllConversations());
         let rows = (context.taskWorkspaces?.decorate(workspaces) ?? workspaces).map(applyWorkspaceDefaults);
         if (params.nature !== undefined) {
           rows = rows.filter((row) => row.nature === params.nature);
@@ -331,25 +331,25 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           rows = filterByQuery(rows, query);
         }
         void Promise.resolve(context.workspaces.requestStatusRefresh?.(rows)).catch(() => {});
-        const results = rows.map((row) => (row.matchedSessionIds ? { ...row, matchedSessionIds: row.matchedSessionIds.map((id) => qualifyId(serverId, id)) } : row));
+        const results = rows.map((row) => (row.matchedConversationIds ? { ...row, matchedConversationIds: row.matchedConversationIds.map((id) => qualifyId(serverId, id)) } : row));
         return rowResult('pimote_find_workspaces', 'workspaces', results, signal);
       },
     });
 
     pi.registerTool({
-      name: 'pimote_find_sessions',
+      name: 'pimote_find_conversations',
       label: 'Find Conversations',
       exposure: 'direct',
       promptSnippet: 'Search saved Conversations and check their runtime activity.',
-      promptGuidelines: ['For first messages or Conversation activity, use pimote_find_sessions instead of pimote_find_workspaces.'],
+      promptGuidelines: ['For first messages or Conversation activity, use pimote_find_conversations instead of pimote_find_workspaces.'],
       description:
         'Returns Conversations from known workspaces, combining saved history and live state, sorted newest first. Includes the harness catalog when an external choice is available. ' +
         'Large results include a prefix and a spill path to all JSONL rows or a warning if saving failed; scripts receive all rows.',
-      parameters: FindSessionsParametersSchema,
+      parameters: FindConversationsParametersSchema,
       prepareArguments: omitBlank('workspacePath', 'query'),
       annotations: { readOnlyHint: true },
       outputSchema: obj({
-        sessions: arr(SessionRowSchema),
+        conversations: arr(ConversationRowSchema),
         harnesses: opt(arr(obj({ id: str(), label: str(), default: opt(bool()) }))),
         spill: opt(SpillInfoSchema),
         warning: opt(str({ description: 'Model-facing warning when overflow could not be saved.' })),
@@ -366,7 +366,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           if (error instanceof Error && error.name === 'AbortError') {
             throw error;
           }
-          return errorToolResult(`failed to list sessions: ${errorMessage(error)}`);
+          return errorToolResult(`failed to list conversations: ${errorMessage(error)}`);
         }
         const known = new Set([...workspaces.map((workspace) => workspace.path), ...(context.taskWorkspaces?.paths() ?? [])]);
         let workspacePaths: Array<string>;
@@ -379,11 +379,11 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
           workspacePaths = [...known];
         }
 
-        const openById = new Map(context.sessions.getAllSessions().map((session) => [session.sessionId, session]));
+        const openById = new Map(context.conversations.getAllConversations().map((conversation) => [conversation.conversationId, conversation]));
 
-        const rows: Array<SessionRow> = [];
+        const rows: Array<ConversationRow> = [];
         const recordsByWorkspace = await Promise.all(
-          workspacePaths.map(async (workspacePath) => ({ workspacePath, records: await context.sessions.listDiskSessions(workspacePath, signal) })),
+          workspacePaths.map(async (workspacePath) => ({ workspacePath, records: await context.conversations.listDiskConversations(workspacePath, signal) })),
         );
         // The per-workspace port races its shared fills (DR-072); this boundary
         // check guarantees the tool rejects on abort even when a port
@@ -394,8 +394,8 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             if (!params.includeArchived && record.archived) {
               continue;
             }
-            const openSession = openById.get(record.id);
-            if (params.open === true && openSession === undefined) {
+            const openConversation = openById.get(record.id);
+            if (params.open === true && openConversation === undefined) {
               continue;
             }
             if (query !== undefined) {
@@ -404,7 +404,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
                 continue;
               }
             }
-            const row: SessionRow = {
+            const row: ConversationRow = {
               id: qualifyId(serverId, record.id),
               harnessId: record.harnessId,
               harnessLabel: record.harnessLabel,
@@ -412,13 +412,13 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
               firstMessage: excerpt(record.firstMessage),
               modified: record.modified,
               workspacePath,
-              open: openSession !== undefined,
+              open: openConversation !== undefined,
               archived: record.archived,
               messageCount: record.messageCount,
             };
-            if (openSession) {
-              row.status = openSession.status;
-              row.needsAttention = openSession.needsAttention;
+            if (openConversation) {
+              row.status = openConversation.status;
+              row.needsAttention = openConversation.needsAttention;
             }
             rows.push(row);
           }
@@ -426,22 +426,22 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
 
         // Newest first; ISO 8601 timestamps compare chronologically as strings.
         rows.sort((a, b) => (a.modified < b.modified ? 1 : a.modified > b.modified ? -1 : 0));
-        const catalog = context.sessions.listHarnesses?.();
+        const catalog = context.conversations.listHarnesses?.();
         const harnesses = catalog?.some(({ id }) => id !== NATIVE_HARNESS_ID) ? catalog.map(({ id, label, default: isDefault }) => ({ id, label, default: isDefault })) : undefined;
-        return rowResult('pimote_find_sessions', 'sessions', rows, signal, { harnesses });
+        return rowResult('pimote_find_conversations', 'conversations', rows, signal, { harnesses });
       },
     });
 
     pi.registerTool({
-      name: 'pimote_start_session',
+      name: 'pimote_start_conversation',
       label: 'Start Conversation',
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
       promptSnippet: 'Start a Conversation or reach an Agent in its pinned chat.',
-      promptGuidelines: ['If the user names a harness, use pimote_find_sessions to check available choices before pimote_start_session.'],
+      promptGuidelines: ['If the user names a harness, use pimote_find_conversations to check available choices before pimote_start_conversation.'],
       description:
-        'Opens the pinned chat for an Agent or creates a Conversation in a workspace or active task, returning sessionId, workspacePath, and firstMessageSent. ' +
+        'Opens the pinned chat for an Agent or creates a Conversation in a workspace or active task, returning conversationId, workspacePath, and firstMessageSent. ' +
         'firstMessageSent confirms a nonblank message dispatch was requested, not that the background run completed.',
       parameters: toolObject({
         workspacePath: str({
@@ -455,7 +455,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         harnessId: opt(str({ description: 'Registered harness identifier. Omit or leave blank to use the Pimote default model and effort.' })),
       }),
       outputSchema: obj({
-        sessionId: str(),
+        conversationId: str(),
         workspacePath: str(),
         firstMessageSent: bool(),
       }),
@@ -464,8 +464,8 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         const firstMessage = params.firstMessage?.trim() || undefined;
         const harnessId = params.harnessId?.trim() || undefined;
         if (boundUsername !== undefined && originOf(params.workspacePath)) {
-          const sessionId = await startQueueSession(context.queue?.peers, params.workspacePath, firstMessage, harnessId);
-          return jsonToolResult({ sessionId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
+          const conversationId = await startQueueConversation(context.queue?.peers, params.workspacePath, firstMessage, harnessId);
+          return jsonToolResult({ conversationId, workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
         }
         if (boundUsername === undefined || params.workspacePath !== context.config.managerRoot) {
           const workspaces = await listWorkspaceRows(context, signal);
@@ -475,44 +475,44 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             return errorToolResult(`unknown workspace: ${params.workspacePath} — use pimote_find_workspaces to see known workspaces`);
           }
         }
-        const sessionId = harnessId
-          ? await context.sessions.openSession(params.workspacePath, firstMessage, harnessId)
-          : await context.sessions.openSession(params.workspacePath, firstMessage);
-        return jsonToolResult({ sessionId: qualifyId(serverId, sessionId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
+        const conversationId = harnessId
+          ? await context.conversations.openConversation(params.workspacePath, firstMessage, harnessId)
+          : await context.conversations.openConversation(params.workspacePath, firstMessage);
+        return jsonToolResult({ conversationId: qualifyId(serverId, conversationId), workspacePath: params.workspacePath, firstMessageSent: firstMessage !== undefined });
       },
     });
 
     pi.registerTool({
-      name: 'pimote_resume_session',
+      name: 'pimote_resume_conversation',
       label: 'Resume Conversation',
       exposure: 'direct',
       executionMode: 'sequential',
       annotations: { destructiveHint: false },
       promptSnippet: 'Reopen a saved Conversation while preserving its history and identity.',
-      promptGuidelines: ['For an existing Conversation, use pimote_resume_session instead of pimote_start_session.'],
+      promptGuidelines: ['For an existing Conversation, use pimote_resume_conversation instead of pimote_start_conversation.'],
       description:
         'Reopens the original saved Conversation and clears its archive flag when needed. ' +
-        'Returns sessionId, workspacePath when found, and outcome: resumed, already_open, or not_found, without creating a replacement.',
+        'Returns conversationId, workspacePath when found, and outcome: resumed, already_open, or not_found, without creating a replacement.',
       parameters: toolObject({
-        sessionId: str({ minLength: 1, description: 'Existing Conversation identifier to resume.' }),
+        conversationId: str({ minLength: 1, description: 'Existing Conversation identifier to resume.' }),
       }),
-      outputSchema: SessionResumeOutcomeSchema,
+      outputSchema: ConversationResumeOutcomeSchema,
       execute: async (_callId, params, signal): Promise<JsonToolResult> => {
         signal?.throwIfAborted();
-        let sessionId: string;
+        let conversationId: string;
         try {
-          sessionId = localSessionId(serverId, params.sessionId);
+          conversationId = localConversationId(serverId, params.conversationId);
         } catch (error) {
           return errorToolResult(errorMessage(error));
         }
-        const result = await context.sessions.resumeSession(sessionId);
-        return jsonToolResult({ ...result, sessionId: qualifyId(serverId, result.sessionId) });
+        const result = await context.conversations.resumeConversation(conversationId);
+        return jsonToolResult({ ...result, conversationId: qualifyId(serverId, result.conversationId) });
       },
     });
 
-    const archiveFields = { sessionIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more Conversation identifiers to archive.' }) };
+    const archiveFields = { conversationIds: arr(str({ minLength: 1 }), { minItems: 1, description: 'One or more Conversation identifiers to archive.' }) };
     pi.registerTool({
-      name: 'pimote_archive_sessions',
+      name: 'pimote_archive_conversations',
       label: 'Archive Conversations',
       exposure: 'direct',
       executionMode: 'sequential',
@@ -522,7 +522,7 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
         (boundUsername === undefined
           ? 'Archives idle Conversations for everyone without retiring task checkouts. With username, only Conversations in that user’s queue qualify and other connected participants get the shared countdown; without it, connected participants block archiving. '
           : 'Archives idle Conversations from the caller’s queue for everyone without retiring task checkouts. Other connected participants get the shared countdown. ') +
-        'Returns results with sessionId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
+        'Returns results with conversationId and outcome (archived, pending with archiveId, open_slot_evicted, not_found, or error with a reason).',
       parameters:
         boundUsername === undefined
           ? toolObject({
@@ -531,35 +531,35 @@ function orchestrationExtension(context: ManagerToolContext, boundUsername?: str
             })
           : toolObject(archiveFields),
       outputSchema: obj({
-        results: arr(SessionArchiveOutcomeSchema),
+        results: arr(ConversationArchiveOutcomeSchema),
       }),
       execute: async (_callId, params, signal) => {
         signal?.throwIfAborted();
-        if (params.sessionIds.length === 0) {
-          return errorToolResult('sessionIds is required — pass one or more session identifiers to archive');
+        if (params.conversationIds.length === 0) {
+          return errorToolResult('conversationIds is required — pass one or more conversation identifiers to archive');
         }
         if (boundUsername !== undefined || ('username' in params && params.username !== undefined)) {
           const { queue } = context;
           if (!queue) {
-            return errorToolResult('Session rotation is unavailable.');
+            return errorToolResult('Conversation rotation is unavailable.');
           }
           return archiveFromQueue(queue, serverId, params, signal, boundUsername);
         }
         let ids: Array<string>;
         try {
-          ids = params.sessionIds.map((id) => localSessionId(serverId, id));
+          ids = params.conversationIds.map((id) => localConversationId(serverId, id));
         } catch (error) {
           return errorToolResult(errorMessage(error));
         }
-        const outcomes = await context.sessions.archiveSessions(ids);
-        const results = outcomes.map((row) => ({ ...row, sessionId: qualifyId(serverId, row.sessionId) }));
-        const response = await rowResult('pimote_archive_sessions', 'results', results);
+        const outcomes = await context.conversations.archiveConversations(ids);
+        const results = outcomes.map((row) => ({ ...row, conversationId: qualifyId(serverId, row.conversationId) }));
+        const response = await rowResult('pimote_archive_conversations', 'results', results);
         return results.some((row) => row.outcome === 'error') ? { ...response, isError: true } : response;
       },
     });
 
     if (context.taskWorkspaces) {
-      registerManagerTaskTools(pi, context.taskWorkspaces, context.sessions, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
+      registerManagerTaskTools(pi, context.taskWorkspaces, context.conversations, context.taskIndex, serverId, boundUsername === undefined ? undefined : context.queue);
     }
     registerRotationTools(pi, context, boundUsername);
     registerCompletionTools(pi, context, boundUsername);

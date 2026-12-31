@@ -1,10 +1,10 @@
 import type { ExternalPromptContext } from '@pimote/sdk/pimote';
 import type { PimoteAgentMessage } from '../../shared/dist/index.js';
-import type { ExternalSessionRecord, ExternalStagedPost } from './external-session-storage.js';
+import type { ExternalConversationRecord, ExternalStagedPost } from './external-conversation-storage.js';
 import { resolveImageInputs } from './image-registry.js';
-import { MAX_CHAT_CONTENT_BYTES, MAX_CHAT_STAGED_BYTES, MAX_CHAT_STAGED_POSTS } from './session-prompt-admission.js';
+import { MAX_CHAT_CONTENT_BYTES, MAX_CHAT_STAGED_BYTES, MAX_CHAT_STAGED_POSTS } from './conversation-prompt-admission.js';
 
-export function hasStagedWork(record: ExternalSessionRecord | undefined): boolean {
+export function hasStagedWork(record: ExternalConversationRecord | undefined): boolean {
   return !!record?.kickoff || !!record?.stagedContext?.some((entry) => !entry.directed);
 }
 
@@ -17,7 +17,7 @@ export function addStagedPost(previous: ReadonlyArray<ExternalStagedPost>, post:
   return [...previous, post];
 }
 
-export async function readStagedContext(record: ExternalSessionRecord, exclude?: string): Promise<Array<ExternalPromptContext> | undefined> {
+export async function readStagedContext(record: ExternalConversationRecord, exclude?: string): Promise<Array<ExternalPromptContext> | undefined> {
   if (!record.stagedContext?.length) {
     return undefined;
   }

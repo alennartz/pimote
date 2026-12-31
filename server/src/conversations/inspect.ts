@@ -5,13 +5,13 @@ import type { ToolCall, ToolResultMessage } from '@earendil-works/pi-ai';
 import { defineExtension, defineTool } from '@earendil-works/pi-durable';
 import type { Extension, ToolExecutionApi } from '@earendil-works/pi-durable';
 import { int, obj, opt, str } from '@earendil-works/pi-schema';
-import { isTeamSessionId } from '../../../shared/dist/index.js';
+import { isTeamConversationId } from '../../../shared/dist/index.js';
 import type { PimoteAgentMessage } from '../../../shared/dist/index.js';
 import type { Conversations } from './router.js';
 import { guestConversationId } from '../agents/guest.js';
-import { agentSessionId } from '../agents/id.js';
-import { recentConversation } from '../session-chat-posts.js';
-import type { PimoteSessionManager } from '../session-manager.js';
+import { agentConversationId } from '../agents/id.js';
+import { recentConversation } from '../conversation-chat-posts.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
 import type { ConversationDirectoryStore } from './directory.js';
 
 const recent = obj({ limit: opt(int({ minimum: 1, maximum: 30, description: 'Number of recent items, default 10.' })) });
@@ -73,14 +73,14 @@ function externalActivity(messages: ReadonlyArray<PimoteAgentMessage>) {
   return [...calls.values()];
 }
 
-export function guestInspection(folder: string, get: () => PimoteSessionManager, teams: () => ConversationDirectoryStore, conversations?: () => Conversations): Extension {
-  const guestId = agentSessionId(folder);
+export function guestInspection(folder: string, get: () => PimoteConversationManager, teams: () => ConversationDirectoryStore, conversations?: () => Conversations): Extension {
+  const guestId = agentConversationId(folder);
 
   async function current(api: ToolExecutionApi, context: Context) {
     context.abortSignal?.throwIfAborted();
     const id = await guestConversationId(api, context);
     const directory = teams();
-    if (isTeamSessionId(id)) {
+    if (isTeamConversationId(id)) {
       if (!directory.team(id)?.members.some((member) => member.kind === 'agent' && member.id === guestId)) {
         throw new Error('Not a member of this Team');
       }
@@ -92,14 +92,14 @@ export function guestInspection(folder: string, get: () => PimoteSessionManager,
     if (!directory.members(id).includes(guestId)) {
       throw new Error('Not a participant in this conversation');
     }
-    const external = conversations?.().externalSessions?.getLive(id);
+    const external = conversations?.().externalConversations?.getLive(id);
     if (external) {
       return {
         read: (limit: number) => external.recentConversation().slice(-limit),
         activity: () => externalActivity(external.messages()),
       };
     }
-    const slot = get().getSession(id);
+    const slot = get().getConversation(id);
     if (!slot) {
       throw new Error('Conversation unavailable');
     }

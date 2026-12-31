@@ -25,9 +25,9 @@ import okio.ByteString.Companion.encodeUtf8
 internal fun watchIntent(config: Settings.Config, key: AlertKey): Intent {
     val origin = config.pimoteOrigin.toHttpUrl().toString().trimEnd('/')
     val account = "$origin\n${config.user}".encodeUtf8().sha256().hex()
-    val uri = Uri.Builder().scheme(HANDOFF_SCHEME).authority("session")
+    val uri = Uri.Builder().scheme(HANDOFF_SCHEME).authority("conversation")
         .appendQueryParameter("account", account)
-        .appendQueryParameter("sessionId", key.session)
+        .appendQueryParameter("conversationId", key.conversation)
         .appendQueryParameter("kind", key.reason)
         .appendQueryParameter("notificationId", key.id.toString())
         .build()

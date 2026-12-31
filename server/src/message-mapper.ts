@@ -190,7 +190,7 @@ export type SdkSessionEntry = SessionEntry;
  * Decides whether a persisted custom entry (pi.appendEntry) is surfaced to
  * clients. Pimote mirrors the TUI's visibility rule: an entry renders only
  * when its extension registered an entry renderer for its customType —
- * entries without one (e.g. session-resume's idle markers) are state, not
+ * entries without one (e.g. conversation-resume's idle markers) are state, not
  * transcript content, and stay invisible in both UIs.
  */
 export type CustomEntryVisibility = (customType: string) => boolean;
@@ -246,7 +246,7 @@ export function mapCustomEntry(entry: Extract<SessionEntry, { type: 'custom' }>)
 }
 
 /**
- * Map a message array, omitting the session's leading system message (the full
+ * Map a message array, omitting the conversation's leading system message (the full
  * base prompt — pure noise in a chat UI). Later system messages are pi 0.87+
  * prompt-section deltas and map to compact wire entries.
  */

@@ -5,16 +5,16 @@
   import PanelsTopLeft from '@lucide/svelte/icons/panels-top-left';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
   import BrowserPreview from '#lib/browser/BrowserPreview.svelte';
-  import { sessionRegistry, subagentPathKey } from '#lib/stores/session-registry.svelte.js';
-  import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
+  import { conversationRegistry, subagentPathKey } from '#lib/stores/conversation-registry.svelte.js';
+  import { conversationBrowsers } from '#lib/stores/conversation-browsers.svelte.js';
 
   let { preview = false }: { preview?: boolean } = $props();
   const mobile = $derived(isMobileViewport());
   const label = $derived(mobile ? 'Open live browser' : 'Open live browser in a new tab');
-  const directory = $derived(sessionBrowsers.current);
-  const child = $derived(sessionRegistry.viewedSubagentAttachment);
+  const directory = $derived(conversationBrowsers.current);
+  const child = $derived(conversationRegistry.viewedSubagentAttachment);
   const name = $derived.by(() => {
-    if (!directory || directory.sessionId !== sessionRegistry.viewedSessionId) return;
+    if (!directory || directory.conversationId !== conversationRegistry.viewedConversationId) return;
     if (child) return directory.children?.[subagentPathKey(child.path)];
     return directory.names.includes('root') ? 'root' : directory.names[0];
   });
@@ -23,7 +23,7 @@
 
 {#if directory && name}
   <a
-    href={resolve(`/browser/[sessionId]#name=${encodeURIComponent(name)}${mobile ? '' : '&from=' + rotation.feedbackTab}`, { sessionId: directory.sessionId })}
+    href={resolve(`/browser/[conversationId]#name=${encodeURIComponent(name)}${mobile ? '' : '&from=' + rotation.feedbackTab}`, { conversationId: directory.conversationId })}
     target={mobile ? undefined : '_blank'}
     rel={mobile ? undefined : 'noopener noreferrer'}
     title={preview ? undefined : label}

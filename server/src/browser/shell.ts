@@ -6,7 +6,7 @@ export const AGENT_BROWSER_SECTION = `Pimote sets the AGENT_BROWSER_SESSION envi
 The root and its subagents share a browser namespace. Use agent-browser session list to see open browsers. To share a browser deliberately, pass its name with --session.
 The user can watch and interact with your browser and send annotated feedback. After addressing feedback, verify the change in the same browser. Prefer hot reload and refresh only when safe to preserve user state.`;
 
-/** Keep the SDK shell and session environment. An extension-provided shell may
+/** Keep the SDK shell and conversation environment. An extension-provided shell may
  * execute on another machine, so never replace it with local Bash. */
 export async function browserShell(
   services: AgentSessionServices,

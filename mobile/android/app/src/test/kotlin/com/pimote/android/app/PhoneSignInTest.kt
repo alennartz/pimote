@@ -68,7 +68,7 @@ class PhoneSignInTest {
         unmockkObject(app.container.access)
     }
 
-    @Test fun `an alert authorizes its own server once and still opens the session after rotation and cancellation`() {
+    @Test fun `an alert authorizes its own server once and still opens the conversation after rotation and cancellation`() {
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val home = runBlocking {
             settings.save(Settings.Config("https://personal-alerts.example")).also { settings.select(it.id) }
@@ -79,7 +79,7 @@ class PhoneSignInTest {
             server.copy(notifications = true)
         }
         app.container.tray.receive(work, JSONObject().put("user", work.user).put("notificationId", 1)
-            .put("reason", "idle").put("sessionId", "A+&?").put("sessionName", "Task")
+            .put("reason", "idle").put("conversationId", "A+&?").put("conversationName", "Task")
             .put("workspaceName", "Project").put("workspacePath", "/my repo"))
         val notification = app.getSystemService(NotificationManager::class.java)!!.activeNotifications.single().notification
         val launch = shadowOf(notification.contentIntent).savedIntent
@@ -95,7 +95,7 @@ class PhoneSignInTest {
             main.idle()
             val url = shadowOf(app).nextStartedActivityForResult.intent.data!!
             assertEquals("office-alerts.example", url.host)
-            assertEquals("A+&?", url.getQueryParameter("sessionId"))
+            assertEquals("A+&?", url.getQueryParameter("conversationId"))
             assertEquals("/my repo", url.getQueryParameter("workspacePath"))
             assertEquals(home.id, settings.current.value?.id)
             activity.pause().resume()

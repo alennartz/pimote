@@ -8,7 +8,7 @@ import { createAgentSession, DefaultResourceLoader, SessionManager, SettingsMana
 import type { Model } from '@earendil-works/pi-ai';
 import { describe, expect, it } from 'vitest';
 
-const customPreamble = 'Custom identity for this session.';
+const customPreamble = 'Custom identity for this conversation.';
 const explicitPrompt = 'Explicit system identity.';
 const voiceSection = 'Voice input is enabled.';
 const model: Model<'preamble-regression'> = {

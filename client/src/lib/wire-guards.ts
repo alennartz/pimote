@@ -1,5 +1,5 @@
 import { isPimoteTokenTotals } from '@pimote/shared';
-import type { CommandInfo, FileGetResponseData, WorkspaceInfo, ConversationInfo, ConversationMeta, PimoteUsageBreakdown, SessionChatSnapshot } from '@pimote/shared';
+import type { CommandInfo, FileGetResponseData, WorkspaceInfo, ConversationInfo, ConversationMeta, PimoteUsageBreakdown, ConversationChatSnapshot } from '@pimote/shared';
 
 export function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -9,7 +9,7 @@ function isStringArray(value: unknown): value is Array<string> {
   return Array.isArray(value) && value.every((item) => typeof item === 'string');
 }
 
-export function isSessionChatSnapshot(value: unknown): value is SessionChatSnapshot {
+export function isConversationChatSnapshot(value: unknown): value is ConversationChatSnapshot {
   if (!isObject(value) || !('participants' in value) || !isStringArray(value.participants) || !('pending' in value) || !Array.isArray(value.pending)) {
     return false;
   }
@@ -132,11 +132,11 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     value.tags.every((tag) => typeof tag === 'string') &&
     'missing' in value &&
     typeof value.missing === 'boolean' &&
-    'activeSessionCount' in value &&
-    typeof value.activeSessionCount === 'number' &&
-    (!('openSessionCount' in value) ||
-      value.openSessionCount === undefined ||
-      (typeof value.openSessionCount === 'number' && Number.isSafeInteger(value.openSessionCount) && value.openSessionCount >= 0)) &&
+    'activeConversationCount' in value &&
+    typeof value.activeConversationCount === 'number' &&
+    (!('openConversationCount' in value) ||
+      value.openConversationCount === undefined ||
+      (typeof value.openConversationCount === 'number' && Number.isSafeInteger(value.openConversationCount) && value.openConversationCount >= 0)) &&
     (!('openUsers' in value) || value.openUsers === undefined || isStringArray(value.openUsers)) &&
     'externalProcessCount' in value &&
     typeof value.externalProcessCount === 'number' &&
@@ -147,13 +147,13 @@ export function isWorkspaceInfo(value: unknown): value is WorkspaceInfo {
     (!('repo' in value) || value.repo === undefined || isRepoInfo(value.repo)) &&
     (!('userTags' in value) || value.userTags === undefined || (Array.isArray(value.userTags) && value.userTags.every((tag) => typeof tag === 'string'))) &&
     (!('lastActivity' in value) || value.lastActivity === undefined || typeof value.lastActivity === 'number') &&
-    (!('matchedSessionIds' in value) ||
-      value.matchedSessionIds === undefined ||
-      (Array.isArray(value.matchedSessionIds) && value.matchedSessionIds.every((id) => typeof id === 'string')))
+    (!('matchedConversationIds' in value) ||
+      value.matchedConversationIds === undefined ||
+      (Array.isArray(value.matchedConversationIds) && value.matchedConversationIds.every((id) => typeof id === 'string')))
   );
 }
 
-export function isSessionInfo(value: unknown): value is ConversationInfo {
+export function isConversationInfo(value: unknown): value is ConversationInfo {
   return (
     isObject(value) &&
     'id' in value &&
@@ -200,7 +200,7 @@ function isUsageBreakdown(value: unknown): value is PimoteUsageBreakdown {
   );
 }
 
-export function isSessionMeta(value: unknown): value is ConversationMeta {
+export function isConversationMeta(value: unknown): value is ConversationMeta {
   if (!isObject(value) || !('contextUsage' in value) || !('gitBranch' in value)) {
     return false;
   }

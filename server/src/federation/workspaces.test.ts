@@ -20,7 +20,7 @@ function row(name: string, fields: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
     missing: false,
     tags: [],
     shortcutCount: 0,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...fields,
   };
@@ -32,17 +32,17 @@ function task(primary: string, fields: Partial<TaskWorkspace> = {}): TaskWorkspa
 
 function listing(
   rows: Array<WorkspaceInfo>,
-  { tasks = [], sessions = [], live = [] }: { tasks?: Array<TaskWorkspace>; sessions?: Array<[string, string, number]>; live?: Array<string> } = {},
+  { tasks = [], conversations = [], live = [] }: { tasks?: Array<TaskWorkspace>; conversations?: Array<[string, string, number]>; live?: Array<string> } = {},
 ) {
   return new WorkspaceListing({
     listRows: async () => rows,
     listTasks: () => tasks,
-    listLiveSessions: () => live.map((workspacePath) => ({ workspacePath })),
+    listLiveConversations: () => live.map((workspacePath) => ({ workspacePath })),
     enrichRows: async () => {},
-    sessionSummaries: {
+    conversationSummaries: {
       listMany: async () =>
         new Map(
-          sessions.map(([cwd, name, time]) => [cwd, [{ cwd, name, id: 's', path: '/s', created: new Date(1), modified: new Date(time), firstMessage: '', messageCount: 1 }]]),
+          conversations.map(([cwd, name, time]) => [cwd, [{ cwd, name, id: 's', path: '/s', created: new Date(1), modified: new Date(time), firstMessage: '', messageCount: 1 }]]),
         ),
     },
     archivedLookup: () => new Map(),
@@ -135,14 +135,14 @@ it('uses the original pin for previously unseen rows and keeps additions at the 
   expect(await service.command({ type: 'list_workspaces', repin: true, limit: 1 })).toMatchObject({ data: { workspaces: [{ name: 'new' }] } });
 });
 
-it('ranks by native primary name and session metadata, projects hub checkouts and routes launcher hits to the same origin', async () => {
+it('ranks by native primary name and conversation metadata, projects hub checkouts and routes launcher hits to the same origin', async () => {
   const member = { name: 'lib', path: '/work/lib', worktreePath: '/work/project/lib', nature: 'code', representation: 'worktree' } as const;
   const remote = row('project', { path: '/work/alias', members: [member] });
   const { service } = browser(
     listing([row('my-project', { favorite: true }), row('db')], { tasks: [task('/work/my-project', { name: 'project build' })] }),
     listing([remote], {
       tasks: [task(remote.path), task(remote.path, { state: 'archived', path: '/tasks/old', id: 'old' })],
-      sessions: [
+      conversations: [
         [remote.path, 'db', 1],
         ['/tasks/t', 'project', 2],
       ],
@@ -151,22 +151,22 @@ it('ranks by native primary name and session metadata, projects hub checkouts an
   expect(await service.command({ type: 'search_launcher', query: 'project', limit: 1, includeArchived: true })).toMatchObject({
     data: {
       workspaces: [{ path: path(remote.path), members: [{ path: path('/work/lib'), worktreePath: path('/work/project/lib') }] }],
-      sessions: [{ sessionId: id('s'), workspacePath: path('/tasks/t'), taskId: id('t'), primary: path(remote.path) }],
+      conversations: [{ conversationId: id('s'), workspacePath: path('/tasks/t'), taskId: id('t'), primary: path(remote.path) }],
       tasks: [{ id: id('t'), primary: path(remote.path), path: path('/tasks/t') }],
       archivedTasks: [{ id: id('old'), primary: path(remote.path) }],
     },
   });
-  expect(await service.command({ type: 'list_workspaces', query: 'db' })).toMatchObject({ data: { workspaces: [{ name: 'db' }, { matchedSessionIds: [id('s')] }] } });
+  expect(await service.command({ type: 'list_workspaces', query: 'db' })).toMatchObject({ data: { workspaces: [{ name: 'db' }, { matchedConversationIds: [id('s')] }] } });
   expect(await service.command({ type: 'list_workspaces', query: path(remote.path) })).toMatchObject({ data: { workspaces: [{ path: path(remote.path) }] } });
 });
 
-it('includes every primary and task across origins on an empty search without expanding session results', async () => {
+it('includes every primary and task across origins on an empty search without expanding conversation results', async () => {
   const rows = Array.from({ length: 30 }, (_, i) => row('app-' + i));
   const tasks = rows.map(({ path }, i) => task(path, { id: String(i), path: '/tasks/' + i }));
-  const { service } = browser(listing([row('local')]), listing(rows, { tasks, sessions: rows.map(({ path }, i) => [path, 'session-' + i, i]) }));
+  const { service } = browser(listing([row('local')]), listing(rows, { tasks, conversations: rows.map(({ path }, i) => [path, 'conversation-' + i, i]) }));
   const result = await service.command({ type: 'search_launcher', query: '' });
   const destinations = ['/work/local', ...[...rows, ...tasks].map((row) => path(row.path))];
-  expect(result?.data).toMatchObject({ workspaceOrder: expect.arrayContaining(destinations), sessions: { length: 10 } });
+  expect(result?.data).toMatchObject({ workspaceOrder: expect.arrayContaining(destinations), conversations: { length: 10 } });
 });
 
 it('keeps launch context on the originating server and combines task and primary paths after qualification', async () => {
@@ -177,7 +177,7 @@ it('keeps launch context on the originating server and combines task and primary
   const result = await service.command({
     type: 'search_launcher',
     query: '',
-    context: [{ workspacePath: path(checkout.path), sessionId: id('s'), phase: 'current', since: 0 }],
+    context: [{ workspacePath: path(checkout.path), conversationId: id('s'), phase: 'current', since: 0 }],
     limit: 1,
   });
   expect(result).toMatchObject({ data: { workspaceOrder: [path(checkout.path), path(primary.path)] } });
@@ -222,7 +222,7 @@ it('refuses cross-server hubs and tasks, and sends same-server mutations with na
 });
 
 it('merges task counts and primary choices independently of task pagination and selection', async () => {
-  const source = (activity: number) => listing([row('a')], { tasks: [task('/work/a')], sessions: [['/tasks/t', 'test', activity]] });
+  const source = (activity: number) => listing([row('a')], { tasks: [task('/work/a')], conversations: [['/tasks/t', 'test', activity]] });
   const { service } = browser(source(1), source(2));
   const request = { op: 'index', tab: 'active', limit: 1, query: 'test' } as const;
   const first = await service.command({ type: 'task_workspace', request });
@@ -231,7 +231,7 @@ it('merges task counts and primary choices independently of task pagination and 
       index: {
         total: 2,
         counts: { active: 2 },
-        rows: [{ id: id('t'), primary: path('/work/a'), matchedSessionIds: [id('s')], matchedSessions: [{ id: id('s') }], checkouts: [{ source: path('/work/a') }] }],
+        rows: [{ id: id('t'), primary: path('/work/a'), matchedConversationIds: [id('s')], matchedConversations: [{ id: id('s') }], checkouts: [{ source: path('/work/a') }] }],
       },
     },
   });

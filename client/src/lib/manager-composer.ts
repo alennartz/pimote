@@ -1,49 +1,49 @@
 /** Minimal facts about the conversation currently on screen. */
-export interface SessionView {
-  sessionId: string;
+export interface ConversationView {
+  conversationId: string;
 }
 
-export type ManagerComposerAction = { action: 'continue'; sessionId: string } | { action: 'open-new' };
+export type ManagerComposerAction = { action: 'continue'; conversationId: string } | { action: 'open-new' };
 
-/** Continue the viewed Manager session, including when retrying a failed send.
- * From the dashboard or a code session, open the pinned Manager conversation. */
-export function managerComposerAction(viewed: SessionView | undefined, viewedIsManager: boolean): ManagerComposerAction {
+/** Continue the viewed Manager conversation, including when retrying a failed send.
+ * From the dashboard or a code conversation, open the pinned Manager conversation. */
+export function managerComposerAction(viewed: ConversationView | undefined, viewedIsManager: boolean): ManagerComposerAction {
   if (viewed !== undefined && viewedIsManager) {
-    return { action: 'continue', sessionId: viewed.sessionId };
+    return { action: 'continue', conversationId: viewed.conversationId };
   }
   return { action: 'open-new' };
 }
 
 /** The server cannot resolve client-side placeholder IDs (`pending-*`). */
-export function isPlaceholderSessionId(sessionId: string): boolean {
-  return sessionId.startsWith('pending-');
+export function isPlaceholderConversationId(conversationId: string): boolean {
+  return conversationId.startsWith('pending-');
 }
 
-/** Outcome of the ordinary `open_session` command at the manager root. */
-export interface OpenedManagerSession {
+/** Outcome of the ordinary `open_conversation` command at the manager root. */
+export interface OpenedManagerConversation {
   success: boolean;
-  sessionId?: string;
+  conversationId?: string;
 }
 
-/** Ordinary session seams the shared submit operation drives. One operation
+/** Ordinary conversation seams the shared submit operation drives. One operation
  *  serves every manager-area entry control; callers supply the ports. */
 export interface ManagerSubmitPorts {
-  /** Ordinary `open_session` at `managerRoot`; resolves the server-confirmed outcome. */
-  openManagerSession(managerRoot: string): Promise<OpenedManagerSession>;
+  /** Ordinary `open_conversation` at `managerRoot`; resolves the server-confirmed outcome. */
+  openManagerConversation(managerRoot: string): Promise<OpenedManagerConversation>;
   /** True when the server accepts the message. */
-  sendMessage(sessionId: string, message: string): Promise<boolean>;
-  /** Bring the session on screen through the existing session registry. */
-  switchToSession(sessionId: string): void;
+  sendMessage(conversationId: string, message: string): Promise<boolean>;
+  /** Bring the conversation on screen through the existing conversation registry. */
+  switchToConversation(conversationId: string): void;
 }
 
 /** One submit at a time across all manager-area entry controls. */
 let submitInFlight = false;
 
 /** Send to Manager, opening the pinned conversation if needed.
- * If the send fails, select the confirmed session so a retry can reuse it.
+ * If the send fails, select the confirmed conversation so a retry can reuse it.
  * Return true only when the server accepts the message. */
 export async function submitManagerMessage(
-  input: { viewed: SessionView | undefined; viewedIsManager: boolean; managerRoot: string; text: string; hasImages?: boolean },
+  input: { viewed: ConversationView | undefined; viewedIsManager: boolean; managerRoot: string; text: string; hasImages?: boolean },
   ports: ManagerSubmitPorts,
 ): Promise<boolean> {
   const message = input.text.trim();
@@ -57,20 +57,20 @@ export async function submitManagerMessage(
   try {
     const action = managerComposerAction(input.viewed, input.viewedIsManager);
     if (action.action === 'continue') {
-      if (isPlaceholderSessionId(action.sessionId)) {
+      if (isPlaceholderConversationId(action.conversationId)) {
         return false;
       }
-      return await ports.sendMessage(action.sessionId, message);
+      return await ports.sendMessage(action.conversationId, message);
     }
 
-    const opened = await ports.openManagerSession(input.managerRoot);
-    if (!opened.success || !opened.sessionId || isPlaceholderSessionId(opened.sessionId)) {
+    const opened = await ports.openManagerConversation(input.managerRoot);
+    if (!opened.success || !opened.conversationId || isPlaceholderConversationId(opened.conversationId)) {
       return false;
     }
-    const sent = await ports.sendMessage(opened.sessionId, message);
+    const sent = await ports.sendMessage(opened.conversationId, message);
     // Opening already selected this visit. Reselecting it would invalidate auto-advance.
     if (!sent) {
-      ports.switchToSession(opened.sessionId);
+      ports.switchToConversation(opened.conversationId);
     }
     return sent;
   } finally {

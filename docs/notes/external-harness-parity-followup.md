@@ -4,15 +4,15 @@ See the [previous handoff update](external-harness-update.md) for the earlier An
 
 ## Done
 
-- **New** in the session chips keeps the source open and starts a conversation in the same folder. Both the chips and the folder use the Pimote default model and effort.
-- External sessions use the existing follow-up queue, staged context, shared countdown, **Hold**, and **Run now** controls. Harness slash commands run separately and leave staged context waiting.
-- Git history, thinking summaries, session titles, and reported token usage use the existing session views. Pimote keeps manual titles and restores confirmed model and thinking choices on reopen.
-- The manager can find, start, archive, and resume external sessions. If an open runtime exits, the next command can reopen the same conversation without resending an earlier prompt.
-- Android call pickers, Contacts, and Assistant shortcuts exclude sessions that do not advertise voice. Those sessions stay in the profile.
+- **New** in the conversation chips keeps the source open and starts a conversation in the same folder. Both the chips and the folder use the Pimote default model and effort.
+- External conversations use the existing follow-up queue, staged context, shared countdown, **Hold**, and **Run now** controls. Harness slash commands run separately and leave staged context waiting.
+- Git history, thinking summaries, conversation titles, and reported token usage use the existing conversation views. Pimote keeps manual titles and restores confirmed model and thinking choices on reopen.
+- The manager can find, start, archive, and resume external conversations. If an open runtime exits, the next command can reopen the same conversation without resending an earlier prompt.
+- Android call pickers, Contacts, and Assistant shortcuts exclude conversations that do not advertise voice. Those conversations stay in the profile.
 
 ## Verified
 
-The session chip tests cover Pi and an external harness with both choices advertised. They check that **New** opens the correct harness without prompting or closing the source. All 226 targeted client tests passed. The chip change is in `c7ff79d3`.
+The conversation chip tests cover Pi and an external harness with both choices advertised. They check that **New** opens the correct harness without prompting or closing the source. All 226 targeted client tests passed. The chip change is in `c7ff79d3`.
 
 Real Antigravity runs verified the shared countdown in two browsers, staged context across restart, Git patch review, reopen after a runtime exit, manager archive and resume, and picker restoration. The Android debug unit suite passed 211 tests. No deployment or device installation took place.
 

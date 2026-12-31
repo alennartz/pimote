@@ -15,14 +15,14 @@ function publishUpdate(pi: ExtensionAPI, update: DownloadUpdateEvent): void {
   pi.events.emit('pimote:downloads', update);
 }
 
-/** Build the pi extension adapter for session-scoped file downloads. */
+/** Build the pi extension adapter for conversation-scoped file downloads. */
 export function createFileDownloadExtension(options: CreateFileDownloadExtensionOptions): ExtensionFactory {
   const { manager } = options;
 
   function toolContext(ctx: ExtensionContext): FileDownloadToolContext {
     return {
       manager,
-      sessionId: ctx.sessionManager.getSessionId(),
+      conversationId: ctx.sessionManager.getSessionId(),
       workspaceRoot: ctx.cwd,
     };
   }
@@ -48,16 +48,16 @@ export function createFileDownloadExtension(options: CreateFileDownloadExtension
     });
 
     pi.on('session_start', async (_event: unknown, ctx: ExtensionContext) => {
-      const sessionId = ctx.sessionManager.getSessionId();
-      await manager.activate(sessionId, (update) => publishUpdate(pi, update));
+      const conversationId = ctx.sessionManager.getSessionId();
+      await manager.activate(conversationId, (update) => publishUpdate(pi, update));
     });
 
     pi.on('session_shutdown', (_event: unknown, ctx: ExtensionContext) => {
-      const sessionId = ctx.sessionManager.getSessionId();
+      const conversationId = ctx.sessionManager.getSessionId();
       if (options.retainOnShutdown) {
-        manager.detach(sessionId);
+        manager.detach(conversationId);
       } else {
-        manager.deactivate(sessionId);
+        manager.deactivate(conversationId);
       }
     });
   };

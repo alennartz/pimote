@@ -14,7 +14,7 @@
     if (busy || !message.trim()) return;
     busy = true;
     error = '';
-    if (await rotation.act({ op: 'follow_up', sessionId: entry.id, message: message.trim() })) {
+    if (await rotation.act({ op: 'follow_up', conversationId: entry.id, message: message.trim() })) {
       dismiss();
     } else {
       busy = false;
@@ -38,7 +38,7 @@
   >
     <Dialog.Header>
       <Dialog.Title>Schedule follow-up</Dialog.Title>
-      <Dialog.Description class="break-words">A new conversation in {entry.session.workspaceName} will start when “{entry.name}” is archived.</Dialog.Description>
+      <Dialog.Description class="break-words">A new conversation in {entry.conversation.workspaceName} will start when “{entry.name}” is archived.</Dialog.Description>
     </Dialog.Header>
     <textarea
       bind:this={input}

@@ -2,12 +2,12 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { createHash } from 'node:crypto';
 import type { RotationAction, RotationRow, TaskWorkspace } from '../../shared/dist/index.js';
 import type { RotationFacts, WorkFact } from './rotation-facts.js';
-import { abortForArchive, readableTranscriptPath } from './session-archive.js';
-import { runSlotLifecycle } from './session-manager.js';
-import type { createExternalSessionManagement } from './external-session-management.js';
-import type { ManagedSlot, PimoteSessionManager } from './session-manager.js';
-import type { FileSessionMetadataStore } from './session-metadata.js';
-import type { SessionRecords } from './session-records.js';
+import { abortForArchive, readableTranscriptPath } from './conversation-archive.js';
+import { runSlotLifecycle } from './conversation-manager.js';
+import type { createExternalConversationManagement } from './external-conversation-management.js';
+import type { ManagedSlot, PimoteConversationManager } from './conversation-manager.js';
+import type { FileConversationMetadataStore } from './conversation-metadata.js';
+import type { ConversationRecords } from './conversation-records.js';
 import type { RetireTask, TaskWorkspaces } from './task-workspaces.js';
 
 type Archive = Extract<RotationAction, { op: 'archive' }>;
@@ -15,13 +15,13 @@ type Archive = Extract<RotationAction, { op: 'archive' }>;
 interface Dependencies {
   tasks: TaskWorkspaces;
   external?: Pick<
-    ReturnType<typeof createExternalSessionManagement>,
-    'getSummary' | 'listDiskSessions' | 'requiresAbort' | 'archiveForRotation' | 'rollbackArchiveForRotation' | 'notifyArchived'
+    ReturnType<typeof createExternalConversationManagement>,
+    'getSummary' | 'listDiskConversations' | 'requiresAbort' | 'archiveForRotation' | 'rollbackArchiveForRotation' | 'notifyArchived'
   >;
-  records: Pick<SessionRecords, 'listSessionRecords' | 'resolveSessionPath'>;
-  metadata: Pick<FileSessionMetadataStore, 'isArchived' | 'setArchivedMany'>;
+  records: Pick<ConversationRecords, 'listConversationRecords' | 'resolveConversationPath'>;
+  metadata: Pick<FileConversationMetadataStore, 'isArchived' | 'setArchivedMany'>;
   facts: Pick<RotationFacts, 'get' | 'landed'>;
-  manager: Pick<PimoteSessionManager, 'getSession' | 'getAllSessions' | 'withSessionOperation' | 'canArchive' | 'closeSession'>;
+  manager: Pick<PimoteConversationManager, 'getConversation' | 'getAllConversations' | 'withConversationOperation' | 'canArchive' | 'closeConversation'>;
   closed: (id: string, slot: ManagedSlot) => void;
   recover: (id: string, slot: ManagedSlot) => Promise<void>;
   archived: (id: string, workspacePath: string, transcriptPath?: string) => Promise<void>;
@@ -40,7 +40,7 @@ function isPi(member: Member): member is Member & { file: string } {
 
 const stale = () => new Error('The conversation or task has changed. Review the archive options again.');
 
-/** An archived session may be the one that finished the goal. Later sessions
+/** An archived conversation may be the one that finished the goal. Later conversations
  * can revise that assessment explicitly, or leave it alone. */
 function goalComplete(members: Array<Member>, updatedAt = 0) {
   let latest: WorkFact | undefined;
@@ -48,7 +48,7 @@ function goalComplete(members: Array<Member>, updatedAt = 0) {
     if (fact?.phase !== 'done' || fact.taskGoalComplete === undefined) {
       continue;
     }
-    // Before live edits, sessions had to close before the goal could change.
+    // Before live edits, conversations had to close before the goal could change.
     const current = fact.assessedGoalVersion === undefined ? fact.since > updatedAt : fact.assessedGoalVersion === updatedAt;
     if (current && (!latest || fact.since > latest.since)) {
       latest = fact;
@@ -72,7 +72,7 @@ function describeTask(task: TaskWorkspace, members: Array<Member>): NonNullable<
   };
 }
 
-/** A session-only agreement may have archived the declaration that supplied
+/** A conversation-only agreement may have archived the declaration that supplied
  * a squash commit. Keep the newest evidence per checkout; Git verifies it. */
 function landedCommits(members: Array<Member>, facts: Dependencies['facts']) {
   const done = members.filter((member) => member.fact?.phase === 'done').sort((a, b) => (a.fact?.since ?? 0) - (b.fact?.since ?? 0));
@@ -100,20 +100,20 @@ export class RotationCleanup {
     const piSelected = selected.filter(isPi);
     const externalSelected = selected.filter((member) => !isPi(member));
     const external = this.deps.external;
-    if (action.scope === 'session' && externalSelected.length > 0) {
+    if (action.scope === 'conversation' && externalSelected.length > 0) {
       if (!external) {
         throw stale();
       }
       const run = async () => {
         await this.decision(workspacePath, action);
-        await external.archiveForRotation(action.sessionId, workspacePath, action.abort, () => {
+        await external.archiveForRotation(action.conversationId, workspacePath, action.abort, () => {
           this.requireArchivable(selected, action);
           admit?.();
         });
       };
-      await (task ? this.deps.tasks.withSessionArchive(task, run) : run());
+      await (task ? this.deps.tasks.withConversationArchive(task, run) : run());
       // Unlinking can start a scheduled follow-up in this checkout.
-      return external.notifyArchived(action.sessionId, workspacePath);
+      return external.notifyArchived(action.conversationId, workspacePath);
     }
     if (externalSelected.length > 0 && !external) {
       throw stale();
@@ -123,10 +123,10 @@ export class RotationCleanup {
     const { tasks, facts, metadata, closed, archived, recover } = this.deps;
     const stopped = new Map<string, ManagedSlot>();
     const run = (retire?: RetireTask) =>
-      this.withSessions(members.filter(isPi), ids, stopped, async (close) => {
+      this.withConversations(members.filter(isPi), ids, stopped, async (close) => {
         let recorded = false;
         const archivedExternal: Array<string> = [];
-        const archiveSessions = async () => {
+        const archiveConversations = async () => {
           // Re-read the disk membership and all work revisions under admission,
           // after potentially slow Git and external activity checks.
           const confirmed = await this.decision(workspacePath, action);
@@ -147,10 +147,10 @@ export class RotationCleanup {
           }
           this.requireArchivable(selected, action);
           if (action.abort) {
-            await abortForArchive(this.deps.manager.getSession(action.sessionId));
+            await abortForArchive(this.deps.manager.getConversation(action.conversationId));
           }
           await close();
-          if (piSelected.some(({ id }) => this.deps.manager.getSession(id))) {
+          if (piSelected.some(({ id }) => this.deps.manager.getConversation(id))) {
             throw stale();
           }
           if (external) {
@@ -162,13 +162,13 @@ export class RotationCleanup {
         };
         try {
           if (action.scope === 'task') {
-            if (!task || !retire || this.deps.manager.getAllSessions().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.sessionState.id))) {
+            if (!task || !retire || this.deps.manager.getAllConversations().some((slot) => slot.workspacePath === workspacePath && !ids.has(slot.conversationState.id))) {
               throw stale();
             }
             await retire(
               ids,
               landedCommits(members, facts),
-              archiveSessions,
+              archiveConversations,
               async () => {
                 const current = await this.taskMembers(task, ids);
                 if (describeTask(task, current).token !== action.token) {
@@ -178,7 +178,7 @@ export class RotationCleanup {
               action,
             );
           } else {
-            await archiveSessions();
+            await archiveConversations();
           }
         } catch (error) {
           if (recorded && files.length) {
@@ -198,9 +198,9 @@ export class RotationCleanup {
         ]);
       });
     try {
-      await (task ? tasks.withSessionArchive(task, run) : run());
+      await (task ? tasks.withConversationArchive(task, run) : run());
     } catch (error) {
-      // Reattach only after the task reservation and per-session locks have
+      // Reattach only after the task reservation and per-conversation locks have
       // unwound. A post-commit notification failure must not reopen an archive.
       const failures: Array<unknown> = [];
       for (const { id, file } of piSelected) {
@@ -214,7 +214,7 @@ export class RotationCleanup {
         }
       }
       if (failures.length) {
-        throw new AggregateError([error, ...failures], 'Archive failed and a session could not be reconnected.', { cause: error });
+        throw new AggregateError([error, ...failures], 'Archive failed and a conversation could not be reconnected.', { cause: error });
       }
       throw error;
     }
@@ -223,9 +223,9 @@ export class RotationCleanup {
   private async decision(path: string, action: Archive) {
     const { tasks } = this.deps;
     const task = tasks.getByPath(path);
-    const members = task ? await this.taskMembers(task) : [await this.primaryMember(path, action.sessionId)];
+    const members = task ? await this.taskMembers(task) : [await this.primaryMember(path, action.conversationId)];
     const remaining = members.filter((member) => !member.archived);
-    const current = remaining.find(({ id }) => id === action.sessionId);
+    const current = remaining.find(({ id }) => id === action.conversationId);
     const summary = task && describeTask(task, members);
     if (!current || (current.fact?.revision ?? '') !== action.revision || summary?.token !== action.token) {
       throw stale();
@@ -241,16 +241,16 @@ export class RotationCleanup {
   private requireArchivable(selected: Array<Member>, action: Archive) {
     const { manager, facts } = this.deps;
     for (const member of selected) {
-      const slot = manager.getSession(member.id);
+      const slot = manager.getConversation(member.id);
       if (facts.get(member.id)?.revision !== member.fact?.revision) {
         throw stale();
       }
       const requiresAbort = !isPi(member) && this.deps.external?.requiresAbort(member.id);
-      if (action.abort && (action.scope !== 'session' || (!slot && !requiresAbort))) {
+      if (action.abort && (action.scope !== 'conversation' || (!slot && !requiresAbort))) {
         throw stale();
       }
       if (!action.abort && (member.fact?.phase === 'working' || requiresAbort || (slot && !manager.canArchive(slot)))) {
-        throw new Error('Session is still active. Try again once it is idle.');
+        throw new Error('Conversation is still active. Try again once it is idle.');
       }
     }
   }
@@ -264,7 +264,7 @@ export class RotationCleanup {
       }
       return { id, archived: !!external.archived, fact: this.deps.facts.get(id) };
     }
-    const file = manager.getSession(id)?.session.sessionFile ?? (await records.resolveSessionPath(path, id));
+    const file = manager.getConversation(id)?.session.sessionFile ?? (await records.resolveConversationPath(path, id));
     if (!file) {
       throw stale();
     }
@@ -276,20 +276,20 @@ export class RotationCleanup {
       throw stale();
     }
     const { records, manager } = this.deps;
-    const rows = await records.listSessionRecords(task.path, { failOnError: true, fresh: !!committing });
+    const rows = await records.listConversationRecords(task.path, { failOnError: true, fresh: !!committing });
     const files = new Map(rows.map(({ id, path }) => [id, path]));
     if (files.size !== rows.length) {
       throw stale();
     }
-    // Even untouched task sessions have a durable header. A live slot absent
+    // Even untouched task conversations have a durable header. A live slot absent
     // from the listing means membership could not be proved, not an empty task.
-    for (const slot of manager.getAllSessions()) {
-      if (slot.workspacePath === task.path && !files.has(slot.sessionState.id)) {
+    for (const slot of manager.getAllConversations()) {
+      if (slot.workspacePath === task.path && !files.has(slot.conversationState.id)) {
         throw stale();
       }
     }
     const members = Array.from(files, ([id, file]) => this.member(task.path, id, file, committing?.has(id)));
-    for (const { id, archived } of this.deps.external?.listDiskSessions(task.path) ?? []) {
+    for (const { id, archived } of this.deps.external?.listDiskConversations(task.path) ?? []) {
       if (files.has(id)) {
         throw stale();
       }
@@ -304,7 +304,7 @@ export class RotationCleanup {
 
   private member(path: string, id: string, file: string, committing = false): Member {
     const { metadata, manager, facts } = this.deps;
-    const slot = manager.getSession(id);
+    const slot = manager.getConversation(id);
     // Compare with the agreed set, excluding only this transaction's flags.
     if (committing && !metadata.isArchived(file)) {
       throw stale();
@@ -318,7 +318,7 @@ export class RotationCleanup {
 
   /** Lock in stable id order, including archived siblings that could be
    * unarchived. Admit every live close before the first metadata write. */
-  private withSessions(
+  private withConversations(
     members: Array<Member & { file: string }>,
     selected: ReadonlySet<string>,
     stopped: Map<string, ManagedSlot>,
@@ -335,8 +335,8 @@ export class RotationCleanup {
         });
       }
       const { id, file, archived } = members[index];
-      return manager.withSessionOperation(id, async () => {
-        const slot = manager.getSession(id);
+      return manager.withConversationOperation(id, async () => {
+        const slot = manager.getConversation(id);
         if (this.deps.metadata.isArchived(file) !== archived || (slot && (archived || slot.session.sessionFile !== file))) {
           throw stale();
         }
@@ -348,9 +348,9 @@ export class RotationCleanup {
           closes.push(
             AsyncLocalStorage.bind(async () => {
               try {
-                await manager.closeSession(id);
+                await manager.closeConversation(id);
               } finally {
-                if (manager.getSession(id) !== slot) {
+                if (manager.getConversation(id) !== slot) {
                   stopped.set(id, slot);
                 }
               }

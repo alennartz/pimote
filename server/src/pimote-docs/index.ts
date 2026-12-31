@@ -20,11 +20,11 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'packages/sdk/docs/panels.md',
-    purpose: 'Session panel cards: handle lifetime, colors, links, validation and repaint on claim.',
+    purpose: 'Conversation panel cards: handle lifetime, colors, links, validation and repaint on claim.',
   },
   {
     path: 'packages/sdk/docs/activity.md',
-    purpose: 'Idle session cleanup and the reap-guard veto.',
+    purpose: 'Idle conversation cleanup and the reap-guard veto.',
   },
   {
     path: 'packages/sdk/docs/workspaces.md',
@@ -51,7 +51,7 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Agents, Team membership, mentions, workspace affinity and guest context.',
   },
   {
-    path: 'docs/shipped/sessions.md',
+    path: 'docs/shipped/conversations.md',
     purpose: 'Conversation lifecycle, work queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
   },
   {
@@ -113,7 +113,7 @@ Before composing a reply that would benefit from any of these features, read ${j
 
 /**
  * The pi `ExtensionFactory` that injects the documentation section into every
- * session. Same pattern as my-pi's `my-pi-docs`: a `before_agent_start` hook
+ * conversation. Same pattern as my-pi's `my-pi-docs`: a `before_agent_start` hook
  * sets one named section, and the path resolves from the running install.
  */
 export function createPimoteDocsExtension(): ExtensionFactory {

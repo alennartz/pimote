@@ -1,11 +1,11 @@
 import type { AssistantRowUsage, PimoteAgentMessage, PimoteMessageContent } from '@pimote/shared';
 import { summarizeAssistantRowUsage } from '@pimote/shared';
-import { projectToolExecutions } from '#lib/stores/session-registry.svelte.js';
-import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
+import { projectToolExecutions } from '#lib/stores/conversation-registry.svelte.js';
+import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
 
 type Turn = { message: PimoteAgentMessage; results: Array<PimoteAgentMessage> };
 type DetachedTurnProjection = {
-  toolExecutionsByMessageKey: Readonly<Record<string, PerSessionState['toolExecutions']>>;
+  toolExecutionsByMessageKey: Readonly<Record<string, PerConversationState['toolExecutions']>>;
   assistantRowUsageByMessageKey: Readonly<Record<string, AssistantRowUsage | null>>;
 };
 
@@ -45,7 +45,7 @@ export function projectDetachedTurns(messages: ReadonlyArray<PimoteAgentMessage>
       }
     }
   }
-  const toolExecutionsByMessageKey: Record<string, PerSessionState['toolExecutions']> = {};
+  const toolExecutionsByMessageKey: Record<string, PerConversationState['toolExecutions']> = {};
   const assistantRowUsageByMessageKey: Record<string, AssistantRowUsage | null> = {};
   for (const [key, turn] of turns) {
     const turnMessages = [turn.message, ...turn.results];

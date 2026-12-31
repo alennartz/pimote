@@ -1,16 +1,16 @@
 import type { PimoteUsageBreakdown, SubagentNodeSnapshot } from '@pimote/shared';
-import { hasSessionFeature } from './session-harness.js';
-import type { PerSessionState } from './stores/session-registry.svelte.js';
+import { hasConversationFeature } from './conversation-harness.js';
+import type { PerConversationState } from './stores/conversation-registry.svelte.js';
 
-export function conversationUsage(session: PerSessionState | null, child: SubagentNodeSnapshot | null) {
-  const showUsage = hasSessionFeature(session, 'usage');
-  const showContext = hasSessionFeature(session, 'contextUsage');
-  const context = showContext ? session?.contextUsage : null;
+export function conversationUsage(conversation: PerConversationState | null, child: SubagentNodeSnapshot | null) {
+  const showUsage = hasConversationFeature(conversation, 'usage');
+  const showContext = hasConversationFeature(conversation, 'contextUsage');
+  const context = showContext ? conversation?.contextUsage : null;
   const percent = showContext ? (context?.percent ?? child?.contextFill) : undefined;
-  const fallback = session?.lifetimeCostUsd === null && !session.tokenUsage && !session.usageBreakdown ? child?.usage : undefined;
-  const totalCostUsd = showUsage ? (session?.lifetimeCostUsd ?? fallback?.cost) : undefined;
-  const breakdown = showUsage ? (session?.usageBreakdown ?? (fallback && usageBreakdownForNode(fallback))) : undefined;
-  const tokenBreakdown = showUsage ? (session?.tokenUsage ?? breakdown?.tokens ?? (fallback && usageTokensForNode(fallback))) : undefined;
+  const fallback = conversation?.lifetimeCostUsd === null && !conversation.tokenUsage && !conversation.usageBreakdown ? child?.usage : undefined;
+  const totalCostUsd = showUsage ? (conversation?.lifetimeCostUsd ?? fallback?.cost) : undefined;
+  const breakdown = showUsage ? (conversation?.usageBreakdown ?? (fallback && usageBreakdownForNode(fallback))) : undefined;
+  const tokenBreakdown = showUsage ? (conversation?.tokenUsage ?? breakdown?.tokens ?? (fallback && usageTokensForNode(fallback))) : undefined;
   const tokenTotal = totalCostUsd === undefined && !breakdown ? tokenBreakdown?.total : undefined;
   return { showUsage, showContext, context, percent, totalCostUsd, breakdown, tokenBreakdown, tokenTotal };
 }

@@ -11,7 +11,7 @@
 //   cancel()        → login_cancel
 // Incoming `login_step` events are routed via handleStep(); the terminal
 // `done` step moves to state 'done', and on success the store re-pulls
-// get_available_models for the viewed session so the model picker refreshes.
+// get_available_models for the viewed conversation so the model picker refreshes.
 
 import type { LoginStep, LoginProviderInfo, LoginListResponseData, LoginBeginResponseData, LogoutResponseData, PimoteCommand, PimoteResponse } from '@pimote/shared';
 
@@ -42,8 +42,8 @@ export interface LoginStoreState {
 export interface LoginStoreSeams {
   /** Sends a command over the pimote WS. Returns the server response. */
   sendCommand: (cmd: PimoteCommand) => Promise<PimoteResponse>;
-  /** The session currently viewed by the operator — target for the model re-pull. */
-  getViewedSessionId: () => string | null;
+  /** The conversation currently viewed by the operator — target for the model re-pull. */
+  getViewedConversationId: () => string | null;
 }
 
 function isObject(value: unknown): value is object {
@@ -137,7 +137,7 @@ export class LoginStore {
 
   /**
    * Log out from `providerId`. On success, re-pull the provider list (to refresh
-   * the logged-in badges) and the viewed session's available models (so the
+   * the logged-in badges) and the viewed conversation's available models (so the
    * provider's models drop out of the picker). Returns whether logout succeeded.
    */
   async logout(providerId: string): Promise<boolean> {
@@ -154,12 +154,12 @@ export class LoginStore {
       id: crypto.randomUUID(),
     });
     this.state.providers = isProviderList(list.data) ? list.data.providers : this.state.providers;
-    const sessionId = this.seams.getViewedSessionId();
-    if (sessionId) {
+    const conversationId = this.seams.getViewedConversationId();
+    if (conversationId) {
       void this.seams.sendCommand({
         type: 'get_available_models',
         id: crypto.randomUUID(),
-        sessionId,
+        conversationId,
       });
     }
     return true;
@@ -196,12 +196,12 @@ export class LoginStore {
       this.state.succeeded = step.success;
       this.state.error = step.error ?? null;
       if (step.success) {
-        const sessionId = this.seams.getViewedSessionId();
-        if (sessionId) {
+        const conversationId = this.seams.getViewedConversationId();
+        if (conversationId) {
           void this.seams.sendCommand({
             type: 'get_available_models',
             id: crypto.randomUUID(),
-            sessionId,
+            conversationId,
           });
         }
       }

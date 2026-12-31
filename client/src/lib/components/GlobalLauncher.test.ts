@@ -7,7 +7,7 @@ import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
 import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
 import { appsStore } from '#lib/stores/apps-store.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
-import type { WorkspaceInfo, LauncherSessionHit } from '@pimote/shared';
+import type { WorkspaceInfo, LauncherConversationHit } from '@pimote/shared';
 import type { GlobalLauncherActions, LauncherCommand, LauncherSearchTransport } from '#lib/launcher/contracts.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 
@@ -31,14 +31,14 @@ function makeWorkspace(path: string, name: string): WorkspaceInfo {
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
   };
 }
 
-function makeSession(sessionId: string, name: string, workspacePath = '/w/pimote'): LauncherSessionHit {
+function makeConversation(conversationId: string, name: string, workspacePath = '/w/pimote'): LauncherConversationHit {
   return {
-    sessionId,
+    conversationId,
     workspacePath,
     workspaceName: 'pimote',
     name,
@@ -70,13 +70,13 @@ function renderLauncher(
   const target = document.createElement('div');
   document.body.append(target);
   const actions: GlobalLauncherActions = opts.actions ?? {
-    startSessionInWorkspace: vi.fn(),
-    openSession: vi.fn(),
+    startConversationInWorkspace: vi.fn(),
+    openConversation: vi.fn(),
   };
   const transport: LauncherSearchTransport = opts.transport ?? {
     search: vi.fn(async () => ({
       workspaces: [makeWorkspace('/w/pimote', 'pimote')],
-      sessions: [makeSession('sess-1', 'Fix retry backoff')],
+      conversations: [makeConversation('conv-1', 'Fix retry backoff')],
     })),
   };
   const commands: Array<LauncherCommand> = opts.commands ?? [{ id: 'settings', label: 'Open Settings', keywords: ['config'], group: 'app', run: vi.fn() }];
@@ -109,7 +109,7 @@ async function settle(): Promise<void> {
 }
 
 describe('GlobalLauncher contract', () => {
-  it.each([true, false])('autofocuses New session search only on desktop (mobile: %s)', async (mobile) => {
+  it.each([true, false])('autofocuses New conversation search only on desktop (mobile: %s)', async (mobile) => {
     const viewport = vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
     try {
       renderLauncher();
@@ -136,7 +136,7 @@ describe('GlobalLauncher contract', () => {
       transport: {
         search: async () => ({
           workspaces: view === 'global' ? [makeWorkspace(managerRoot, 'Manager')] : [],
-          sessions: [makeSession('office~session', 'Release notes', managerRoot)],
+          conversations: [makeConversation('office~conversation', 'Release notes', managerRoot)],
         }),
       },
     });
@@ -150,7 +150,7 @@ describe('GlobalLauncher contract', () => {
     }
     remote[0].click();
     await settle();
-    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith(managerRoot);
+    expect(actions.startConversationInWorkspace).toHaveBeenCalledWith(managerRoot);
     expect(connection.managerRoot).toBe('/assistant');
   });
 
@@ -198,9 +198,9 @@ describe('GlobalLauncher contract', () => {
     expect(document.body.textContent).toContain('> commands');
   });
 
-  it('selects the first session on @ and moves directly to the second with Down, keeping focus in search', async () => {
-    const sessions = [makeSession('a', 'First review'), makeSession('b', 'Second review')];
-    const { actions } = renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+  it('selects the first conversation on @ and moves directly to the second with Down, keeping focus in search', async () => {
+    const conversations = [makeConversation('a', 'First review'), makeConversation('b', 'Second review')];
+    const { actions } = renderLauncher({ transport: { search: async () => ({ workspaces: [], conversations }) } });
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
     const input = findLauncherInput()!;
@@ -214,7 +214,7 @@ describe('GlobalLauncher contract', () => {
     expect(selected()?.textContent).toContain('Second review');
     expect(document.activeElement).toBe(input);
     input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
-    expect(actions.openSession).toHaveBeenCalledWith(sessions[1]);
+    expect(actions.openConversation).toHaveBeenCalledWith(conversations[1]);
   });
 
   it('closes on Escape and marks the event defaultPrevented so underlying listeners do not fire', async () => {
@@ -247,7 +247,7 @@ describe('GlobalLauncher contract', () => {
     }
   });
 
-  it('starts a workspace session directly with multiple harnesses available', async () => {
+  it('starts a workspace conversation directly with multiple harnesses available', async () => {
     const pi = { id: 'pi', label: 'Pi', default: true };
     const other = { id: 'external', label: 'External' };
     vi.spyOn(serverCapabilities, 'harnesses', 'get').mockReturnValue([pi, other]);
@@ -256,16 +256,16 @@ describe('GlobalLauncher contract', () => {
     await settle();
     document.querySelector<HTMLElement>('[role="listbox"] [role="option"]')!.click();
     await settle();
-    expect(actions.startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote');
+    expect(actions.startConversationInWorkspace).toHaveBeenCalledWith('/w/pimote');
     expect(findLauncherInput()).toBeNull();
   });
 
-  it('shows each session result with its harness label', async () => {
-    const sessions: Array<LauncherSessionHit> = [
-      makeSession('pi-run', 'Native conversation'),
-      { ...makeSession('external-run', 'External conversation'), harnessId: 'registered-tool', harnessLabel: 'Registered Tool' },
+  it('shows each conversation result with its harness label', async () => {
+    const conversations: Array<LauncherConversationHit> = [
+      makeConversation('pi-run', 'Native conversation'),
+      { ...makeConversation('external-run', 'External conversation'), harnessId: 'registered-tool', harnessLabel: 'Registered Tool' },
     ];
-    renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+    renderLauncher({ transport: { search: async () => ({ workspaces: [], conversations }) } });
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
@@ -307,7 +307,7 @@ describe('GlobalLauncher contract', () => {
       { ...makeWorkspace('/w/ada', 'ada'), nature: 'agent' },
       { ...makeWorkspace('/agents/kay', 'kay'), nature: 'agent', agent: { name: 'Kay' } },
     ] satisfies Array<WorkspaceInfo>;
-    renderLauncher({ transport: { search: async () => ({ workspaces, sessions: [] }) } });
+    renderLauncher({ transport: { search: async () => ({ workspaces, conversations: [] }) } });
 
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
@@ -328,14 +328,14 @@ describe('GlobalLauncher contract', () => {
     expect(options.some((option) => option.textContent?.includes('/w/ada') || option.textContent?.includes('/agents/kay'))).toBe(false);
   });
 
-  it('shows workspace icons, open state and other users even when a session search has no workspace results', async () => {
-    const sessions: Array<LauncherSessionHit> = [
-      { ...makeSession('agent', 'Agent conversation'), workspace: { nature: 'agent', shortcutCount: 0 } },
-      { ...makeSession('a', 'Review'), workspace: { nature: 'code', shortcutCount: 0 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
-      { ...makeSession('b', 'Build'), taskId: 't', open: { phase: 'working', otherUsers: [] } },
-      { ...makeSession('c', 'History'), workspace: { nature: 'code', shortcutCount: 0, hub: { representation: 'worktree' } } },
+  it('shows workspace icons, open state and other users even when a conversation search has no workspace results', async () => {
+    const conversations: Array<LauncherConversationHit> = [
+      { ...makeConversation('agent', 'Agent conversation'), workspace: { nature: 'agent', shortcutCount: 0 } },
+      { ...makeConversation('a', 'Review'), workspace: { nature: 'code', shortcutCount: 0 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
+      { ...makeConversation('b', 'Build'), taskId: 't', open: { phase: 'working', otherUsers: [] } },
+      { ...makeConversation('c', 'History'), workspace: { nature: 'code', shortcutCount: 0, hub: { representation: 'worktree' } } },
     ];
-    renderLauncher({ transport: { search: async () => ({ workspaces: [], sessions }) } });
+    renderLauncher({ transport: { search: async () => ({ workspaces: [], conversations }) } });
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
     const input = findLauncherInput()!;
@@ -352,19 +352,19 @@ describe('GlobalLauncher contract', () => {
     expect(history.querySelector('[data-workspace-icon="hub"]')?.classList.contains('text-muted-foreground')).toBe(true);
   });
 
-  it('activates workspaces, sessions, and commands through the injected actions and resets query on reopen', async () => {
+  it('activates workspaces, conversations, and commands through the injected actions and resets query on reopen', async () => {
     const runCommand = vi.fn();
-    const startSessionInWorkspace = vi.fn();
-    const openSession = vi.fn();
-    const session = makeSession('sess-1', 'Fix retry backoff');
+    const startConversationInWorkspace = vi.fn();
+    const openConversation = vi.fn();
+    const conversation = makeConversation('conv-1', 'Fix retry backoff');
 
     renderLauncher({
-      actions: { startSessionInWorkspace, openSession },
+      actions: { startConversationInWorkspace, openConversation },
       commands: [{ id: 'settings', label: 'Open Settings', group: 'app', run: runCommand }],
       transport: {
         search: vi.fn(async () => ({
           workspaces: [makeWorkspace('/w/pimote', 'pimote')],
-          sessions: [session],
+          conversations: [conversation],
         })),
       },
     });
@@ -376,7 +376,7 @@ describe('GlobalLauncher contract', () => {
     expect(workspaceItem).toBeDefined();
     workspaceItem!.click();
     await settle();
-    expect(startSessionInWorkspace).toHaveBeenCalledWith('/w/pimote');
+    expect(startConversationInWorkspace).toHaveBeenCalledWith('/w/pimote');
     await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
 
     // 2. Reopen, narrow with '>' to commands, activate command.
@@ -395,14 +395,14 @@ describe('GlobalLauncher contract', () => {
     expect(runCommand).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
 
-    // 3. Reopen and activate session hit; query must start empty again.
+    // 3. Reopen and activate conversation hit; query must start empty again.
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
     expect(findLauncherInput()!.value).toBe('');
-    const sessionItem = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes('Fix retry backoff'));
-    expect(sessionItem).toBeDefined();
-    sessionItem!.click();
+    const conversationItem = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find((el) => el.textContent?.includes('Fix retry backoff'));
+    expect(conversationItem).toBeDefined();
+    conversationItem!.click();
     await settle();
-    expect(openSession).toHaveBeenCalledWith(session);
+    expect(openConversation).toHaveBeenCalledWith(conversation);
   });
 });

@@ -4,7 +4,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import UnifiedModelPicker, { type UnifiedModelSelection } from './UnifiedModelPicker.svelte';
-  import type { SessionHarnessDescriptor } from '@pimote/shared';
+  import type { ConversationHarnessDescriptor } from '@pimote/shared';
 
   export interface HandoffDialogPayload {
     prompt: string;
@@ -33,7 +33,7 @@
     initialModelId?: string;
     currentWorkspacePath: string;
     workspaces?: ReadonlyArray<{ path: string; name: string }>;
-    harnesses?: ReadonlyArray<SessionHarnessDescriptor>;
+    harnesses?: ReadonlyArray<ConversationHarnessDescriptor>;
     onCancel: () => void;
     onConfirm: (payload: HandoffDialogPayload) => void | Promise<void>;
   } = $props();

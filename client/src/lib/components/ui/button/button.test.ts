@@ -13,7 +13,7 @@ afterEach(async () => {
   document.body.replaceChildren();
 });
 
-it.each(['/sessions/session-id', '../resource?q=1#part', 'https://example.com/report?q=1#part', '//example.com/report', 'mailto:user@example.com'])(
+it.each(['/conversations/conversation-id', '../resource?q=1#part', 'https://example.com/report?q=1#part', '//example.com/report', 'mailto:user@example.com'])(
   'preserves the button link destination %s',
   async (href) => {
     const target = document.createElement('div');

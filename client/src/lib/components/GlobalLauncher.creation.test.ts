@@ -4,7 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse, WorkspaceInfo } from '@pimote/shared';
 import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
@@ -22,19 +22,19 @@ const primary: WorkspaceInfo = {
   missing: false,
   archived: false,
   shortcutCount: 0,
-  activeSessionCount: 0,
+  activeConversationCount: 0,
   externalProcessCount: 0,
 };
 const task = { id: 'base', name: 'Offline drafts', primary: primary.path, path: '/tasks/base' };
 const checkout = { name: primary.name, mode: 'worktree', source: primary.path };
 const workspace = { ...task, checkouts: [checkout], createdAt: 1, state: 'active' };
-const session = { sessionId: 'existing', name: 'Investigate cache', workspacePath: task.path, workspaceName: task.name, modified: 1, archived: false, firstMessage: '' };
+const conversation = { conversationId: 'existing', name: 'Investigate cache', workspacePath: task.path, workspaceName: task.name, modified: 1, archived: false, firstMessage: '' };
 
 vi.mock('#lib/stores/rotation.svelte.js', () => ({
   rotation: {
     readyRows: [],
     get snapshot() {
-      return { rows: [{ sessionId: session.sessionId, workspacePath: task.path, task, phase: 'waiting', since: 1 }], tasks: [task], archives: [] };
+      return { rows: [{ conversationId: conversation.conversationId, workspacePath: task.path, task, phase: 'waiting', since: 1 }], tasks: [task], archives: [] };
     },
   },
 }));
@@ -43,9 +43,9 @@ let component: ReturnType<typeof mount>;
 
 afterEach(async () => {
   await unmount(component);
-  for (const id of Object.keys(sessionRegistry.sessions)) {
-    sessionRegistry.removeSession(id);
-    connection.removeSubscribedSession(id);
+  for (const id of Object.keys(conversationRegistry.conversations)) {
+    conversationRegistry.removeConversation(id);
+    connection.removeSubscribedConversation(id);
   }
   connection.status = 'disconnected';
   homeNavigation.target = undefined;
@@ -60,34 +60,34 @@ async function launch(
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     const ack = { id: 'ack', success: true };
     if (command.type === 'search_launcher') {
-      const sessions = options.archived && !command.includeArchived ? [] : [{ ...session, archived: !!options.archived }];
+      const conversations = options.archived && !command.includeArchived ? [] : [{ ...conversation, archived: !!options.archived }];
       const archivedTasks = command.includeArchived ? [{ id: 'retired', name: 'Cache cleanup', primary: primary.path }] : [];
       return {
         ...ack,
         data: {
           workspaceOrder: options.workspaceOrder,
           workspaces: options.workspaces ?? [primary],
-          tasks: [{ ...task, ready: options.ready, unarchivedSessionCount: 2 }],
-          sessions,
+          tasks: [{ ...task, ready: options.ready, unarchivedConversationCount: 2 }],
+          conversations,
           archivedTasks,
         },
       };
     }
-    if (command.type === 'open_session') {
+    if (command.type === 'open_conversation') {
       if (options.opening) {
         return options.opening;
       }
       if (options.error) {
         return { ...ack, success: false, error: options.error };
       }
-      return { ...ack, data: { sessionId: command.sessionId ?? 'started', workspacePath: command.workspacePath } };
+      return { ...ack, data: { conversationId: command.conversationId ?? 'started', workspacePath: command.workspacePath } };
     }
     if (command.type === 'task_workspace') {
       if (command.request.op === 'reopen') {
         return { ...ack, data: { task: workspace } };
       }
       if (command.request.op === 'list') {
-        return { ...ack, data: { tasks: [{ ...workspace, sessions: [] }] } };
+        return { ...ack, data: { tasks: [{ ...workspace, conversations: [] }] } };
       }
       if (command.request.op === 'choices') {
         const choice = { name: primary.name, source: primary.path, defaultBranch: 'main', inherited: 'main', agent: false, branches: ['main', 'feature'], sharing: [] };
@@ -133,10 +133,10 @@ function selected() {
   return document.querySelector('[role="option"][aria-selected="true"]')?.textContent;
 }
 
-describe('creating a session from the launcher', () => {
+describe('creating a conversation from the launcher', () => {
   it('preselects the suggested task, steps into its primary and resumes the same order after clearing a search', async () => {
-    sessionRegistry.addSession(session.sessionId, task.path, task.name);
-    sessionRegistry.switchTo(session.sessionId);
+    conversationRegistry.addConversation(conversation.conversationId, task.path, task.name);
+    conversationRegistry.switchTo(conversation.conversationId);
     const send = await launch({ workspaceOrder: [task.path, primary.path] });
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', context: [expect.objectContaining({ workspacePath: task.path, phase: 'current' })] }));
     expect(selected()).toContain(task.name);
@@ -151,22 +151,22 @@ describe('creating a session from the launcher', () => {
     await query('');
     expect(selected()).toContain(task.name);
     await key('Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path }));
   });
 
-  it('lists every workspace before sessions on opening and jumps to sessions with @', async () => {
+  it('lists every workspace before conversations on opening and jumps to conversations with @', async () => {
     const extra = Array.from({ length: 8 }, (_, i) => ({ ...primary, name: 'extra-' + i, path: '/extra/' + i }));
     await launch({ workspaces: [primary, ...extra] });
     const options = [...document.querySelectorAll('[role="option"]')];
     const destinations = [option(primary.path), ...extra.map((row) => option(row.path)), option(task.name)];
-    expect(options.slice(0, destinations.length + 1)).toEqual([...destinations, option(session.name)]);
+    expect(options.slice(0, destinations.length + 1)).toEqual([...destinations, option(conversation.name)]);
     expect(option(task.name)?.textContent).not.toContain('2 conversations');
     button('@ conversations')!.click();
-    await vi.waitFor(() => expect(selected()).toContain(session.name));
+    await vi.waitFor(() => expect(selected()).toContain(conversation.name));
     expect(option(primary.path)).toBeUndefined();
     button('# workspaces')!.click();
     await vi.waitFor(() => expect(option(extra.at(-1)!.path)).toBeDefined());
-    expect(option(session.name)).toBeUndefined();
+    expect(option(conversation.name)).toBeUndefined();
   });
 
   it('starts directly in the primary, even when it supports isolated tasks', async () => {
@@ -175,7 +175,7 @@ describe('creating a session from the launcher', () => {
     expect(document.activeElement).toBe(document.querySelector('[role="combobox"]'));
     expect(selected()).toContain(primary.path);
     await key('Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: primary.path }));
   });
 
   it('keeps an incidental parent directory match after the named primary and its task', async () => {
@@ -188,7 +188,7 @@ describe('creating a session from the launcher', () => {
     await key('ArrowDown');
     expect(selected()).toContain(api.path);
     await key('ArrowDown');
-    expect(selected()).toContain(session.name);
+    expect(selected()).toContain(conversation.name);
   });
 
   it('steps through task actions and back to the exact workspace in the same search', async () => {
@@ -210,18 +210,18 @@ describe('creating a session from the launcher', () => {
     expect(selected()).toContain(task.name);
     expect((document.activeElement as HTMLInputElement).value).toBe('# pimote');
     await key('Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path }));
   });
 
-  it('shows task sessions without a toggle and resumes the session after the task result', async () => {
+  it('shows task conversations without a toggle and resumes the conversation after the task result', async () => {
     const send = await launch();
     await query('pimote');
     await key('ArrowDown');
     expect(selected()).toContain(task.name);
     await key('ArrowDown');
-    expect(selected()).toContain(session.name);
+    expect(selected()).toContain(conversation.name);
     await key('Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: session.sessionId }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: conversation.conversationId }));
   });
 
   it('opens task setup by keyboard and restores the action and query when backing out', async () => {
@@ -238,16 +238,16 @@ describe('creating a session from the launcher', () => {
     expect(selected()).toContain(primary.path);
   });
 
-  it('undoes readiness in the selected task without opening a session', async () => {
+  it('undoes readiness in the selected task without opening a conversation', async () => {
     const send = await launch({ ready: true });
     button('Actions for Offline drafts')!.click();
     await tick();
     button('Undo ready')!.click();
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'task_workspace', request: { op: 'reopen', id: task.id } }));
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
-  it('restricts explicit primary, new session, and eligible new task pickers to their advertised destinations', async () => {
+  it('restricts explicit primary, new conversation, and eligible new task pickers to their advertised destinations', async () => {
     const emptyRepo: WorkspaceInfo = { ...primary, name: 'Empty repo', path: '/repos/empty', taskCount: undefined };
     const retired = { ...primary, path: '/repos/retired', name: 'Retired', archived: true };
     const send = await launch({ workspaces: [primary, emptyRepo, retired] });
@@ -255,7 +255,7 @@ describe('creating a session from the launcher', () => {
     option('New conversation in primary')!.click();
     await vi.waitFor(() => expect(option('Empty repo')).toBeDefined());
     expect(option(task.name)).toBeUndefined();
-    expect(option(session.name)).toBeUndefined();
+    expect(option(conversation.name)).toBeUndefined();
     await key('Escape');
     expect((document.activeElement as HTMLInputElement).value).toBe('> primary');
     await key('Escape');
@@ -263,7 +263,7 @@ describe('creating a session from the launcher', () => {
     openRotationLauncher();
     await vi.waitFor(() => expect(option(task.name)).toBeDefined());
     expect(option('Empty repo')).toBeDefined();
-    expect(option(session.name)).toBeUndefined();
+    expect(option(conversation.name)).toBeUndefined();
     expect(option('Open Settings')).toBeUndefined();
     launchWorkspace({ view: 'task' });
     await tick();
@@ -274,13 +274,13 @@ describe('creating a session from the launcher', () => {
     expect(option(task.name)).toBeUndefined();
     option(primary.path)!.click();
     await vi.waitFor(() => expect(button('Start from: Default branches')).toBeDefined());
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
   it('keeps isolated work available from New… without a hardware keyboard', async () => {
     await launch();
     openRotationLauncher();
-    await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
+    await vi.waitFor(() => expect(option(conversation.name)).toBeUndefined());
     await vi.waitFor(() => expect(button('Actions for Offline drafts')).toBeDefined());
     button('Actions for Offline drafts')!.click();
     await tick();
@@ -289,18 +289,18 @@ describe('creating a session from the launcher', () => {
   });
 
   it('attempts source-listed missing workspaces and treats deliberate cancellation as dismissal', async () => {
-    const send = await launch({ workspaces: [{ ...primary, missing: true }], error: 'session_open_cancelled' });
+    const send = await launch({ workspaces: [{ ...primary, missing: true }], error: 'conversation_open_cancelled' });
     option(primary.path)!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: primary.path }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: primary.path }));
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
-    expect(document.body.textContent).not.toContain('session_open_cancelled');
+    expect(document.body.textContent).not.toContain('conversation_open_cancelled');
   });
 
   it.each(['primary', 'new task'])('hands focus to the composer while opening a %s from the rotation launcher', async (target) => {
     const opening = Promise.withResolvers<PimoteResponse>();
     await launch({ opening: opening.promise });
     openRotationLauncher();
-    await vi.waitFor(() => expect(option(session.name)).toBeUndefined());
+    await vi.waitFor(() => expect(option(conversation.name)).toBeUndefined());
     const bar = mount(InputBar, { target: document.body });
     try {
       if (target === 'primary') {
@@ -318,14 +318,14 @@ describe('creating a session from the launcher', () => {
       }
       await vi.waitFor(() => {
         expect(document.querySelector('[role="dialog"]')).toBeNull();
-        expect(sessionRegistry.viewedSessionId).toMatch(/^pending-/);
-        expect(document.activeElement?.id).toBe('session-composer');
+        expect(conversationRegistry.viewedConversationId).toMatch(/^pending-/);
+        expect(document.activeElement?.id).toBe('conversation-composer');
       });
-      opening.resolve({ id: 'ack', success: true, data: { sessionId: 'started' } });
-      await vi.waitFor(() => expect(sessionRegistry.viewedSessionId).toBe('started'));
-      expect(document.activeElement?.id).toBe('session-composer');
+      opening.resolve({ id: 'ack', success: true, data: { conversationId: 'started' } });
+      await vi.waitFor(() => expect(conversationRegistry.viewedConversationId).toBe('started'));
+      expect(document.activeElement?.id).toBe('conversation-composer');
     } finally {
-      opening.resolve({ id: 'ack', success: true, data: { sessionId: 'started' } });
+      opening.resolve({ id: 'ack', success: true, data: { conversationId: 'started' } });
       await tick();
       await unmount(bar);
     }
@@ -337,7 +337,7 @@ describe('creating a session from the launcher', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Could not prepare workspace'));
     expect(selected()).toContain(task.name);
     await key('Enter');
-    expect(send.mock.calls.filter(([request]) => request.type === 'open_session' && request.workspacePath === task.path)).toHaveLength(2);
+    expect(send.mock.calls.filter(([request]) => request.type === 'open_conversation' && request.workspacePath === task.path)).toHaveLength(2);
   });
 
   it('reveals archived tasks on Home without attempting to open a retired checkout', async () => {
@@ -347,20 +347,20 @@ describe('creating a session from the launcher', () => {
     await vi.waitFor(() => expect(option('Cache cleanup')).toBeDefined());
     option('Cache cleanup')!.click();
     expect(homeNavigation.target).toEqual({ kind: 'task', primary: primary.path, id: 'retired' });
-    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
-  it('unarchives before explicitly resuming archived sessions', async () => {
+  it('unarchives before explicitly resuming archived conversations', async () => {
     const send = await launch({ archived: true });
     button('Include archived')!.click();
     await tick();
     await vi.waitFor(() => expect(option('Unarchive & resume')).toBeDefined());
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', includeArchived: true }));
-    option(session.name)!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: session.sessionId }));
+    option(conversation.name)!.click();
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: conversation.conversationId }));
     const operations = send.mock.calls.map(([request]) => request.type);
-    expect(operations).toContain('archive_session');
-    expect(operations.indexOf('archive_session')).toBeLessThan(operations.indexOf('open_session'));
+    expect(operations).toContain('archive_conversation');
+    expect(operations.indexOf('archive_conversation')).toBeLessThan(operations.indexOf('open_conversation'));
   });
 
   it.each([undefined, 'external'])('uses the Pimote default for a stacked checkout regardless of the current harness (%s)', async (harnessId) => {
@@ -368,8 +368,8 @@ describe('creating a session from the launcher', () => {
       { id: 'default', label: 'Default', default: true },
       { id: 'external', label: 'External' },
     ]);
-    sessionRegistry.addSession(session.sessionId, task.path, task.name, { harnessId });
-    sessionRegistry.switchTo(session.sessionId);
+    conversationRegistry.addConversation(conversation.conversationId, task.path, task.name, { harnessId });
+    conversationRegistry.switchTo(conversation.conversationId);
     const send = await launch();
     expect(option('New conversation in Offline drafts')).toBeDefined();
     expect(option('New task in Pimote')).toBeDefined();
@@ -384,7 +384,7 @@ describe('creating a session from the launcher', () => {
     name.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
     button('Create & start conversation')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/tasks/created' }));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/tasks/created' }));
     expect(send).toHaveBeenCalledWith({
       type: 'task_workspace',
       request: { op: 'create', primary: primary.path, basedOn: task.id, name: 'Export presets', overrides: [] },

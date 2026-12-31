@@ -25,7 +25,7 @@ The pinned SDK (0.3.358) supplies its native CLI through an **optional npm depen
 
 1. Leave `PIMOTE_CLAUDE_API_KEY_FILE` **unset**. Run Pimote as the same OS user whose Claude Code setup you want to use. Match `HOME`, `CLAUDE_CONFIG_DIR` (default `$HOME/.claude`) and `PATH` in the service environment. A system service may not inherit your shell’s environment or have access to the same credential store.
 2. Check [Claude Code authentication](https://code.claude.com/docs/en/authentication) outside Pimote, as that user. If the CLI is installed, `claude auth status --text` can help diagnose a missing or expired login. Use Anthropic’s own flow for sign-in or renewal. Pimote doesn’t import login tokens, manage a Claude login or use Pi’s `/login`. Never paste credentials into chat, Pimote Settings or a repository.
-3. Review the [trust requirements](#trust-and-permissions), restart Pimote and choose **New session** → **Claude Agent** in a trusted workspace. The picker confirms registration, not access. If a turn fails, check the service account’s configuration and model access, not the browser user’s login.
+3. Review the [trust requirements](#trust-and-permissions), restart Pimote and choose **New conversation** → **Claude Agent** in a trusted workspace. The picker confirms registration, not access. If a turn fails, check the service account’s configuration and model access, not the browser user’s login.
 
 The CLI inherits selected OS and Claude Code variables, not the full service environment. Helpers that depend on shell-specific variables may need configuration in the account’s Claude Code user settings. An existing `ANTHROPIC_API_KEY` can take precedence over a saved sign-in in a noninteractive session. Check [authentication precedence](https://code.claude.com/docs/en/authentication#authentication-precedence) if usage isn’t billed as expected.
 
@@ -40,7 +40,7 @@ The CLI inherits selected OS and Claude Code variables, not the full service env
    PIMOTE_CLAUDE_API_KEY_FILE=/var/lib/pimote/secrets/anthropic-api-key
    ```
 
-3. Restart Pimote. The adapter reads the file when opening a session. An invalid file fails rather than falling back to the account’s Claude Code login. Unset the variable and restart to return to the default.
+3. Restart Pimote. The adapter reads the file when opening a conversation. An invalid file fails rather than falling back to the account’s Claude Code login. Unset the variable and restart to return to the default.
 
 ### Service options and state
 
@@ -54,10 +54,10 @@ Pimote records conversation reservations under `${XDG_STATE_HOME:-$HOME/.local/s
 All sessions run in `bypassPermissions` mode without tool approval prompts, using the service account’s local permissions. Isolation belongs to the host environment.
 
 - **Default:** the SDK loads [Claude Code configuration](https://code.claude.com/docs/en/agent-sdk/claude-code-features) from user, project and local sources, including `CLAUDE.md`, rules, skills, enabled plugins, hooks and configured MCP servers.
-- **Isolated key-file mode:** the adapter uses a private `HOME` / `CLAUDE_CONFIG_DIR` with the configured Console API key, skips user, project and local settings, and supplies only Pimote’s session-scoped HTTP MCP configuration.
+- **Isolated key-file mode:** the adapter uses a private `HOME` / `CLAUDE_CONFIG_DIR` with the configured Console API key, skips user, project and local settings, and supplies only Pimote’s conversation-scoped HTTP MCP configuration.
 - In either mode the adapter appends the workspace’s top-level `AGENTS.md` if it is a regular text file of at most 32 KiB (no symlinks or additional hard links).
 
-See [Using Claude Agent in Pimote](../../docs/shipped/claude.md) for session controls and limits.
+See [Using Claude Agent in Pimote](../../docs/shipped/claude.md) for conversation controls and limits.
 
 ## Test without a model account
 

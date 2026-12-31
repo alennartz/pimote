@@ -21,7 +21,7 @@ export function createAntigravityExtension({ executable, authMethod }: Antigravi
   }
   const args = ['acp', '--process-per-session', '--dangerously-skip-permissions'];
   return (context) => {
-    context.sessions.registerHarness({
+    context.conversations.registerHarness({
       id: 'antigravity',
       label: 'Antigravity',
       icon: 'antigravity',

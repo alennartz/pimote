@@ -35,7 +35,7 @@ function isAppInfo(value: unknown): value is AppInfo {
     typeof value.updatedAt === 'string' &&
     (!('description' in value) || value.description === undefined || typeof value.description === 'string') &&
     (!('icon' in value) || value.icon === undefined || typeof value.icon === 'string') &&
-    (!('createdBySessionId' in value) || value.createdBySessionId === undefined || typeof value.createdBySessionId === 'string') &&
+    (!('createdByConversationId' in value) || value.createdByConversationId === undefined || typeof value.createdByConversationId === 'string') &&
     (!('workspacePath' in value) || value.workspacePath === undefined || typeof value.workspacePath === 'string')
   );
 }

@@ -10,7 +10,7 @@ sessions.
 
 ## Before starting
 
-- Run this tour in a persisted Pimote session with the my-pi subagents
+- Run this tour in a persisted Pimote conversation with the my-pi subagents
   extension enabled. If the required tools are unavailable, stop and explain
   what is missing.
 - Choose a fresh, unique prefix for this run, such as `demo-` plus a random

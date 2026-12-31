@@ -36,10 +36,10 @@ function createMockSender(
   return sender;
 }
 
-function profiles(hasOpenSession: (user: string, sessionId: string) => boolean) {
+function profiles(hasOpenConversation: (user: string, conversationId: string) => boolean) {
   let id = 0;
   return {
-    hasOpenSession,
+    hasOpenConversation,
     recordNotification: () => ++id,
     retainDownloads() {},
     resolveInteraction() {},
@@ -48,7 +48,7 @@ function profiles(hasOpenSession: (user: string, sessionId: string) => boolean) 
       type: 'notification_state' as const,
       user,
       version: id,
-      pending: Array.from({ length: id }, (_, i) => ({ notificationId: i + 1, sessionId: 'session', reason: 'idle' as const })),
+      pending: Array.from({ length: id }, (_, i) => ({ notificationId: i + 1, conversationId: 'conversation', reason: 'idle' as const })),
     }),
   };
 }
@@ -157,10 +157,10 @@ describe('PushNotificationService', () => {
     it('bounds delayed delivery and display by the kind of alert and explicit question deadline', async () => {
       const { service, sender } = createService({ initial: [makeSubscription('device')] });
       await service.initialize();
-      const session = { sessionId: 's', workspaceName: 'project', workspacePath: '/project' };
-      const question = { ...session, reason: 'interaction' as const, interaction: { method: 'input', title: 'Which branch?' } };
-      await service.notify({ ...session, reason: 'idle' });
-      await service.notify({ ...session, reason: 'download' });
+      const conversation = { conversationId: 's', workspaceName: 'project', workspacePath: '/project' };
+      const question = { ...conversation, reason: 'interaction' as const, interaction: { method: 'input', title: 'Which branch?' } };
+      await service.notify({ ...conversation, reason: 'idle' });
+      await service.notify({ ...conversation, reason: 'download' });
       await service.notify(question);
       const deadline = Date.now() + 45_000;
       await service.notify({ ...question, expiresAt: deadline });
@@ -177,11 +177,11 @@ describe('PushNotificationService', () => {
     it('omits oversized state entirely, including on a native sync request', async () => {
       const sender = createMockSender();
       const profile = profiles(() => true);
-      const pending = Array.from({ length: 500 }, (_, i) => ({ notificationId: Date.now() + i, sessionId: 's', reason: 'idle' as const }));
+      const pending = Array.from({ length: 500 }, (_, i) => ({ notificationId: Date.now() + i, conversationId: 's', reason: 'idle' as const }));
       profile.notificationState = (user) => ({ type: 'notification_state', user, version: pending[499].notificationId, pending });
       const service = new PushNotificationService(sender, createMockStore(), profile);
       await service.addSubscription('alice', { ...makeSubscription('phone'), nativeSync: true });
-      await service.notify({ workspaceName: 'project', workspacePath: '/project', sessionId: 's', reason: 'idle', firstMessage: '🐈'.repeat(1200) });
+      await service.notify({ workspaceName: 'project', workspacePath: '/project', conversationId: 's', reason: 'idle', firstMessage: '🐈'.repeat(1200) });
       vi.useFakeTimers();
       try {
         service.scheduleSync('alice');
@@ -191,7 +191,7 @@ describe('PushNotificationService', () => {
       }
       const [alert, sync] = sender.calls;
       expect(Buffer.byteLength(alert.payload)).toBeLessThan(4000);
-      expect(JSON.parse(alert.payload)).toMatchObject({ sessionId: 's', reason: 'idle' });
+      expect(JSON.parse(alert.payload)).toMatchObject({ conversationId: 's', reason: 'idle' });
       expect(JSON.parse(alert.payload)).not.toHaveProperty('state');
       expect(JSON.parse(sync.payload)).toEqual({ user: 'alice', type: 'notification_sync' });
     });
@@ -203,7 +203,7 @@ describe('PushNotificationService', () => {
       const service = new PushNotificationService(
         sender,
         store,
-        profiles((user, sessionId) => user === sessionId),
+        profiles((user, conversationId) => user === conversationId),
         'b75edf47-cadd-4fc6-a599-56a06d4c1d6c',
       );
       await service.initialize();
@@ -212,11 +212,11 @@ describe('PushNotificationService', () => {
       await service.removeSubscription('alice', device.endpoint);
 
       const notification = { workspacePath: '/project', workspaceName: 'project', reason: 'idle' } as const;
-      await service.notify({ ...notification, sessionId: 'alice' });
+      await service.notify({ ...notification, conversationId: 'alice' });
       expect(sender.calls).toHaveLength(0);
-      await service.notify({ ...notification, sessionId: 'bob' });
+      await service.notify({ ...notification, conversationId: 'bob' });
       expect(sender.calls.map(({ subscription }) => subscription.endpoint)).toEqual([device.endpoint]);
-      expect(JSON.parse(sender.calls[0].payload)).toMatchObject({ sessionId: 'b75edf47-cadd-4fc6-a599-56a06d4c1d6c~bob' });
+      expect(JSON.parse(sender.calls[0].payload)).toMatchObject({ conversationId: 'b75edf47-cadd-4fc6-a599-56a06d4c1d6c~bob' });
     });
 
     it('notify() sends push to all subscriptions of a linked user', async () => {
@@ -229,7 +229,7 @@ describe('PushNotificationService', () => {
         workspacePath: '/home/user/project',
         workspaceName: 'my-project',
         firstMessage: 'Hello world',
-        sessionId: 'session-123',
+        conversationId: 'conversation-123',
         reason: 'idle',
       };
 
@@ -248,7 +248,7 @@ describe('PushNotificationService', () => {
         workspacePath: '/home/user/project',
         workspaceName: 'my-project',
         firstMessage: undefined,
-        sessionId: 'session-456',
+        conversationId: 'conversation-456',
         reason: 'idle',
       };
 
@@ -276,7 +276,7 @@ describe('PushNotificationService', () => {
         workspacePath: '/home/user/project',
         workspaceName: 'test',
         firstMessage: 'hi',
-        sessionId: 'session-789',
+        conversationId: 'conversation-789',
         reason: 'idle',
       };
 
@@ -313,7 +313,7 @@ describe('PushNotificationService', () => {
         workspacePath: '/home/user/project',
         workspaceName: 'test',
         firstMessage: 'hello',
-        sessionId: 'session-err',
+        conversationId: 'conversation-err',
         reason: 'idle',
       };
 
@@ -324,7 +324,7 @@ describe('PushNotificationService', () => {
       expect(sender.calls).toHaveLength(2);
     });
 
-    it('payload JSON includes workspaceName, firstMessage, sessionId, and reason', async () => {
+    it('payload JSON includes workspaceName, firstMessage, conversationId, and reason', async () => {
       const sub = makeSubscription('https://push.example.com/1');
       const { service, sender } = createService({ initial: [sub] });
       await service.initialize();
@@ -333,7 +333,7 @@ describe('PushNotificationService', () => {
         workspacePath: '/home/user/project',
         workspaceName: 'pimote',
         firstMessage: 'Fix the bug',
-        sessionId: 'session-abc',
+        conversationId: 'conversation-abc',
         reason: 'idle',
       };
 
@@ -343,22 +343,22 @@ describe('PushNotificationService', () => {
       const sentPayload = JSON.parse(sender.calls[0].payload);
       expect(sentPayload.workspaceName).toBe('pimote');
       expect(sentPayload.firstMessage).toBe('Fix the bug');
-      expect(sentPayload.sessionId).toBe('session-abc');
+      expect(sentPayload.conversationId).toBe('conversation-abc');
       expect(sentPayload.reason).toBe('idle');
     });
 
-    it('notify() skips delivery when suppression predicate returns true for sessionId', async () => {
+    it('notify() skips delivery when suppression predicate returns true for conversationId', async () => {
       const sub = makeSubscription('https://push.example.com/1');
       const { service, sender } = createService({ initial: [sub] });
       await service.initialize();
 
-      const suppressed = new Set(['session-call-active']);
-      service.setSuppressionPredicate((sessionId) => suppressed.has(sessionId));
+      const suppressed = new Set(['conversation-call-active']);
+      service.setSuppressionPredicate((conversationId) => suppressed.has(conversationId));
 
       const suppressedPayload: PushNotificationPayload = {
         workspacePath: '/home/user/project',
         workspaceName: 'pimote',
-        sessionId: 'session-call-active',
+        conversationId: 'conversation-call-active',
         reason: 'idle',
       };
       await service.notify(suppressedPayload);
@@ -367,31 +367,31 @@ describe('PushNotificationService', () => {
       const allowedPayload: PushNotificationPayload = {
         workspacePath: '/home/user/project',
         workspaceName: 'pimote',
-        sessionId: 'session-other',
+        conversationId: 'conversation-other',
         reason: 'idle',
       };
       await service.notify(allowedPayload);
       expect(sender.calls).toHaveLength(1);
 
       // Clearing the predicate (e.g. simulating call hangup wiring removal)
-      // re-enables delivery for the previously-suppressed session.
+      // re-enables delivery for the previously-suppressed conversation.
       service.setSuppressionPredicate(undefined);
       await service.notify(suppressedPayload);
       expect(sender.calls).toHaveLength(2);
     });
 
-    it('notify() resumes delivery once the predicate stops suppressing the session', async () => {
+    it('notify() resumes delivery once the predicate stops suppressing the conversation', async () => {
       const sub = makeSubscription('https://push.example.com/1');
       const { service, sender } = createService({ initial: [sub] });
       await service.initialize();
 
       let callActive = true;
-      service.setSuppressionPredicate((sessionId) => sessionId === 'session-x' && callActive);
+      service.setSuppressionPredicate((conversationId) => conversationId === 'conversation-x' && callActive);
 
       const payload: PushNotificationPayload = {
         workspacePath: '/home/user/project',
         workspaceName: 'pimote',
-        sessionId: 'session-x',
+        conversationId: 'conversation-x',
         reason: 'idle',
       };
 
@@ -411,7 +411,7 @@ describe('PushNotificationService', () => {
       await service.notify({
         workspaceName: 'project',
         workspacePath: '/home/user/project',
-        sessionId: 'session-download',
+        conversationId: 'conversation-download',
         reason: 'download',
         download: { downloadId: 'opaque-1', filename: 'report.pdf', sizeBytes: 42 },
       });
@@ -420,7 +420,7 @@ describe('PushNotificationService', () => {
       const sentPayload = JSON.parse(sender.calls[0].payload);
       expect(sentPayload).toMatchObject({
         reason: 'download',
-        sessionId: 'session-download',
+        conversationId: 'conversation-download',
         download: { downloadId: 'opaque-1', filename: 'report.pdf', sizeBytes: 42 },
       });
       expect(JSON.stringify(sentPayload)).not.toContain('href');
@@ -434,8 +434,8 @@ describe('PushNotificationService', () => {
       const payload: PushNotificationPayload = {
         workspaceName: 'pimote',
         workspacePath: '/home/user/project',
-        sessionId: 'session-int',
-        sessionName: 'My Session',
+        conversationId: 'conversation-int',
+        conversationName: 'My Conversation',
         reason: 'interaction',
         interaction: {
           method: 'select',
@@ -449,7 +449,7 @@ describe('PushNotificationService', () => {
       expect(sender.calls).toHaveLength(1);
       const sentPayload = JSON.parse(sender.calls[0].payload);
       expect(sentPayload.reason).toBe('interaction');
-      expect(sentPayload.sessionName).toBe('My Session');
+      expect(sentPayload.conversationName).toBe('My Conversation');
       expect(sentPayload.interaction).toEqual({
         method: 'select',
         title: 'Pick one',

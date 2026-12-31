@@ -1,4 +1,4 @@
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 export type HomeTarget =
   | { kind: 'task'; primary: string; id: string }
@@ -18,5 +18,5 @@ export function showWorkspaces(target: HomeTarget): void {
 
 export function showManager(): void {
   homeNavigation.focusManager = true;
-  sessionRegistry.goHome();
+  conversationRegistry.goHome();
 }

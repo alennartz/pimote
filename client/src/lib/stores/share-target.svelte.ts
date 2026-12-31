@@ -1,6 +1,6 @@
 import type { ConversationState } from '@pimote/shared';
 import type { DraftFiles } from '#lib/draft-files.svelte.js';
-import { hasSessionFeature } from '#lib/session-harness.js';
+import { hasConversationFeature } from '#lib/conversation-harness.js';
 
 export const shareTarget = $state({ loading: false, count: 0, error: '' });
 const pendingFiles: Array<File> = [];
@@ -24,11 +24,11 @@ export function dismissShare() {
   shareTarget.error = '';
 }
 
-export function stageShareInDraft(session: (Pick<ConversationState, 'features'> & { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> }) | null) {
-  if (!session || !shareTarget.count) {
+export function stageShareInDraft(conversation: (Pick<ConversationState, 'features'> & { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> }) | null) {
+  if (!conversation || !shareTarget.count) {
     return false;
   }
-  const acceptsImages = hasSessionFeature(session, 'imageInput');
+  const acceptsImages = hasConversationFeature(conversation, 'imageInput');
   const files: Array<File> = [];
   for (const file of pendingFiles.splice(0)) {
     if (!acceptsImages && file.type.startsWith('image/')) {
@@ -38,7 +38,7 @@ export function stageShareInDraft(session: (Pick<ConversationState, 'features'> 
     }
   }
   if (files.length) {
-    session.draftFiles.add(files);
+    conversation.draftFiles.add(files);
   }
   if (!acceptsImages && (pendingFiles.length || pendingImages.length)) {
     shareTarget.count -= files.length;
@@ -46,7 +46,7 @@ export function stageShareInDraft(session: (Pick<ConversationState, 'features'> 
     return files.length > 0;
   }
   if (pendingImages.length) {
-    session.chatDraftImages = [...(session.chatDraftImages ?? []), ...pendingImages];
+    conversation.chatDraftImages = [...(conversation.chatDraftImages ?? []), ...pendingImages];
   }
   dismissShare();
   return true;

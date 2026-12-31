@@ -29,9 +29,9 @@ export function browserCapability(refresh = false): Promise<Capability> {
   return cached.result;
 }
 
-export function browserNamespace(sessionId: string): string {
+export function browserNamespace(conversationId: string): string {
   // Leave room for worktree-based session names in the Unix socket path.
-  return `pi-${createHash('sha256').update(sessionId).digest('hex').slice(0, 16)}`;
+  return `pi-${createHash('sha256').update(conversationId).digest('hex').slice(0, 16)}`;
 }
 
 /** Keep ordinary handles readable. Reserve __ for disambiguating nested,

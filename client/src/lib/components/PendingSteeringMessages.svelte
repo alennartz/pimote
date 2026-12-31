@@ -2,42 +2,42 @@
   import { SvelteSet } from 'svelte/reactivity';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
   import type { ChatPendingMessage } from '@pimote/shared';
-  import { hasSessionFeature } from '#lib/session-harness.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import AgentChip from './AgentChip.svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import Undo2 from '@lucide/svelte/icons/undo-2';
 
   let loading = $state(false);
-  const session = $derived(sessionRegistry.viewedConversation);
-  const showUsernames = $derived(hasSessionFeature(session, 'sharedChat') && (session?.chat?.participants.length ?? 0) > 1);
-  const pending = $derived(session?.pendingSteeringMessages ?? []);
-  const steering = $derived(session?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
-  const followUps = $derived(session?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);
+  const conversation = $derived(conversationRegistry.viewedConversation);
+  const showUsernames = $derived(hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1);
+  const pending = $derived(conversation?.pendingSteeringMessages ?? []);
+  const steering = $derived(conversation?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
+  const followUps = $derived(conversation?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);
   const recalling = new SvelteSet<string>();
-  let failure = $state<{ sessionId: string; message: string }>();
+  let failure = $state<{ conversationId: string; message: string }>();
 
   async function recall(message: ChatPendingMessage) {
-    const sessionId = session?.sessionId;
-    if (!sessionId || recalling.has(message.submissionId)) return;
+    const conversationId = conversation?.conversationId;
+    if (!conversationId || recalling.has(message.submissionId)) return;
     failure = undefined;
     recalling.add(message.submissionId);
     try {
-      await sessionRegistry.recallChatMessage(sessionId, message);
+      await conversationRegistry.recallChatMessage(conversationId, message);
     } catch (error) {
-      failure = { sessionId, message: error instanceof Error ? error.message : 'Could not recall message' };
+      failure = { conversationId, message: error instanceof Error ? error.message : 'Could not recall message' };
     } finally {
       recalling.delete(message.submissionId);
     }
   }
 
   async function dequeue() {
-    const sessionId = session?.sessionId;
-    if (!sessionId || loading) return;
+    const conversationId = conversation?.conversationId;
+    if (!conversationId || loading) return;
     loading = true;
     try {
-      await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'dequeue_steering' });
+      await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'dequeue_steering' });
     } catch (error) {
       console.error('Failed to dequeue steering messages:', error);
     } finally {
@@ -73,17 +73,17 @@
   {/if}
 {/snippet}
 
-{#if session?.chat}
-  {#if steering.length || followUps.length || (failure && failure.sessionId === session.sessionId)}
+{#if conversation?.chat}
+  {#if steering.length || followUps.length || (failure && failure.conversationId === conversation.conversationId)}
     <section aria-label="Pending messages" class="bg-background max-h-36 shrink-0 overflow-y-auto">
       <div class="mx-auto grid grid-cols-1 gap-2 max-md:max-w-3xl max-md:px-4 max-md:py-2 md:pb-3">
         {@render pendingGroup('Steers', steering)}
         {@render pendingGroup('Follow-ups', followUps)}
-        {#if failure && failure.sessionId === session.sessionId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
+        {#if failure && failure.conversationId === conversation.conversationId}<p class="text-destructive text-xs" role="alert">{failure.message}</p>{/if}
       </div>
     </section>
   {/if}
-{:else if session?.durable && pending.length}
+{:else if conversation?.durable && pending.length}
   <section aria-label="Pending messages" class="text-muted-foreground max-h-36 shrink-0 overflow-y-auto px-4 py-2 text-xs">
     {#each pending as message, index (index)}
       <p class="truncate" title={replyPreview(message)}>Queued · {replyPreview(message)}</p>

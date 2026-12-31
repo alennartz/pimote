@@ -16,28 +16,28 @@ export function createManagerDiscoveryExtension(root: SessionManager): Extension
   };
 }
 
-/** A session's facts, as the attachment rule sees it. */
-export interface ManagerAttachmentSession {
-  /** The session's working directory. */
+/** A conversation's facts, as the attachment rule sees it. */
+export interface ManagerAttachmentConversation {
+  /** The conversation's working directory. */
   cwd: string;
 }
 
 /**
  * Manager extension attachment rule:
- * `loadManagerExtension(session) = canonical(session.cwd) === canonical(config.managerRoot)`.
+ * `loadManagerExtension(conversation) = canonical(conversation.cwd) === canonical(config.managerRoot)`.
  *
- * Evaluated once at session assembly, alongside the existing extension
+ * Evaluated once at conversation assembly, alongside the existing extension
  * factories. Canonical identity (glossary: canonical path) is the real path,
  * so a symlinked manager root and its target attach identically. Equality,
- * not containment: a session below the manager root is an ordinary workspace
- * session and never loads the manager extension. No config flag; no runtime
- * toggling. No workspace-list session can satisfy the rule: the manager-root
+ * not containment: a conversation below the manager root is an ordinary workspace
+ * conversation and never loads the manager extension. No config flag; no runtime
+ * toggling. No workspace-list conversation can satisfy the rule: the manager-root
  * entry is excluded from the assembled workspace listing and tree (`RepoIndex`
  * `excludeEntryPaths`), so no workspace row
  * ever points at the manager root even when it sits inside a scan root.
  * Filesystem canonicalization errors propagate to the caller.
  */
-export async function loadManagerExtension(session: ManagerAttachmentSession, config: Pick<PimoteConfig, 'managerRoot'>): Promise<boolean> {
-  const [cwd, managerRoot] = await Promise.all([realpath(session.cwd), realpath(config.managerRoot)]);
+export async function loadManagerExtension(conversation: ManagerAttachmentConversation, config: Pick<PimoteConfig, 'managerRoot'>): Promise<boolean> {
+  const [cwd, managerRoot] = await Promise.all([realpath(conversation.cwd), realpath(config.managerRoot)]);
   return cwd === managerRoot;
 }
