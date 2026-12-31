@@ -96,7 +96,7 @@ export interface StartOptions {
 
 export async function main(options: StartOptions = {}) {
   let config = await loadConfig();
-  config = await ensureVapidKeys(config);
+  await ensureVapidKeys(config);
   // A Manager inside a scan root is legal: the index keeps it out of listings.
   await mkdir(config.managerRoot, { recursive: true });
   config = { ...config, managerRoot: await realpath(config.managerRoot) };

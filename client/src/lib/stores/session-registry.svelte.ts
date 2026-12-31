@@ -2762,6 +2762,9 @@ export class SessionRegistry {
 
   /** Record the workspace path resolved by the server for a session deep link. */
   setSessionWorkspace(sessionId: string, workspacePath: string): void {
+    if (!Object.hasOwn(this.sessions, sessionId)) {
+      return;
+    }
     const session = this.sessions[sessionId];
     if (!session || session.workspacePath === workspacePath) {
       return;
@@ -2775,10 +2778,10 @@ export class SessionRegistry {
    *  wire moment a session identity is created (session_opened,
    *  session_replaced). */
   bindSessionWorkspace(sessionId: string, workspace: WorkspaceInfo): void {
-    const session = this.sessions[sessionId];
-    if (!session) {
+    if (!Object.hasOwn(this.sessions, sessionId)) {
       return;
     }
+    const session = this.sessions[sessionId];
     session.workspace = this.workspaceObjectResolver ? this.workspaceObjectResolver(workspace) : workspace;
     session.workspaceName = session.workspace.agent?.name ?? session.workspace.name;
     if (workspace.nature === 'agent') {

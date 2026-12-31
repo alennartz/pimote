@@ -270,9 +270,9 @@ function parseVoiceConfig(v: unknown): VoiceConfig | undefined {
   };
 }
 
-export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfig> {
+export async function ensureVapidKeys(config: PimoteConfig): Promise<void> {
   if (config.vapidPublicKey && config.vapidPrivateKey) {
-    return config;
+    return;
   }
 
   const webpush = await import('web-push');
@@ -297,6 +297,4 @@ export async function ensureVapidKeys(config: PimoteConfig): Promise<PimoteConfi
   const tmpPath = CONFIG_PATH + '.tmp';
   await writeFile(tmpPath, JSON.stringify(existing, null, 2) + '\n', 'utf8');
   await rename(tmpPath, CONFIG_PATH);
-
-  return config;
 }
