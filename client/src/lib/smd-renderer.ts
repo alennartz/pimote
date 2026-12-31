@@ -219,6 +219,9 @@ export function createRenderer(
       mounted.set(host, mountScrollArea(host, content, code ? 'Code block' : 'Table'));
     },
     set_attr(data: Default_Renderer_Data, type: Attr, value: string) {
+      if (type === Attr.Href) {
+        value = value.replace(/^[\s\u200b]+/, '').trimEnd();
+      }
       if (type === Attr.Src && /^file:\/\/\//i.test(value.trim())) {
         value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
       }
@@ -231,7 +234,7 @@ export function createRenderer(
         return;
       }
       if (type === Attr.Href && openFile) {
-        const path = linkedFilePath(value.trim(), cwd);
+        const path = linkedFilePath(value, cwd);
         if (path) {
           const button = container.ownerDocument.createElement('button');
           button.type = 'button';
@@ -259,9 +262,9 @@ export function createRenderer(
       if (type === Attr.Lang && openBlock) {
         startBuffer(data.nodes[data.index]);
       }
-      if (type === Attr.Href && NEW_TAB_URL_PATTERN.test(value.trim())) {
+      if (type === Attr.Href && NEW_TAB_URL_PATTERN.test(value)) {
         const link = data.nodes[data.index];
-        const staysInCurrentTab = shouldNavigateStaticReportInCurrentTab(value.trim(), isMobileViewport(), container.ownerDocument.location.origin);
+        const staysInCurrentTab = shouldNavigateStaticReportInCurrentTab(value, isMobileViewport(), container.ownerDocument.location.origin);
         if (!staysInCurrentTab) {
           link.setAttribute('target', '_blank');
           link.setAttribute('rel', 'noopener noreferrer');
