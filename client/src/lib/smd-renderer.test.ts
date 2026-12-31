@@ -134,6 +134,11 @@ describe('createRenderer', () => {
       expect(link!.getAttribute('rel')).toBe('noopener noreferrer');
     });
 
+    it('ignores leading zero-width spaces in streamed report links without bypassing URL checks', () => {
+      const container = renderStreamed('[Report](\u200b/s/demo/) [unsafe](\u200bjavascript:bad) [remote](\u200b//other/x)', { cwd: '/work/project', openFile: vi.fn() });
+      expect([...container.querySelectorAll('a')].map((a) => a.getAttribute('href'))).toEqual(['/s/demo/', null, null]);
+    });
+
     it('opens static reports in the current tab on mobile', () => {
       viewport.mobile = true;
       const container = renderComplete('[Report](/s/hello-pimote/)');
