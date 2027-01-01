@@ -5,7 +5,7 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText, createModels, fauxAssistantMessage as reply, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { openAgent } from 'p-agents';
-import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
+import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from '@earendil-works/pi-durable';
 import { obj } from '@earendil-works/pi-schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runWorkspaceGit } from '../git-process.js';
@@ -107,6 +107,14 @@ it('owns one canonical root, restores the same pin and loads changed instruction
   const copied = await service.open(copy);
   expect(copied.id).not.toBe(chat.id);
   expect((await copied.historyPage()).entries).toHaveLength(4);
+});
+
+it('lets a guest wake the idle direct chat through inner dialogue', async () => {
+  const chat = await service.open(folder);
+  const respond = (context: TranscriptContext) => reply(offered(context).includes('pimote_request_done') ? 'Updated the plan.' : 'Sent the update.');
+  fake.setResponses([reply(fauxToolCall('inner_dialogue_post', { to: [ROOT_CONVERSATION_ID], message: 'The deadline moved.' }), { stopReason: 'toolUse' }), respond, respond]);
+  expect(await chat.participate('host-a', 'Notify the direct chat', 'one')).toBe('Sent the update.');
+  await vi.waitFor(() => expect(chat.latestReply()).toBe('Updated the plan.'));
 });
 
 it('keeps one independent guest thread per host and restores it without enabling resident tools', async () => {

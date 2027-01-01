@@ -312,7 +312,7 @@ export class AgentService {
       throw new Error('Agent did not initialize its direct chat settings');
     }
     const thread = await runtime.harness.root(ctx);
-    await runtime.setPresence(thread, { name: 'Direct chat' });
+    await runtime.setPresence(thread, { name: 'Direct chat', alwaysPresent: true });
     const watch = await watchAgent(thread);
     const stream = new AgentStream(thread, watch);
     void watch.closed
