@@ -967,7 +967,9 @@ export class WsHandler {
             conversations.changed();
             this.sendResponse(id, true, team);
           } else {
-            await conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            const save = () => conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            const runtime = this.globalSettings?.configRuntime;
+            await (runtime ? runtime.serializeFileEdit(save) : save());
             conversations.changed();
             this.sendResponse(id, true);
           }
@@ -1936,6 +1938,28 @@ export class WsHandler {
               ? 'missing'
               : 'unknown';
           this.sendResponse(id, true, { browser, subagents } satisfies GetIntegrationsResponseData);
+          break;
+        }
+
+        case 'get_agent_settings':
+        case 'save_agent_settings': {
+          const runtime = this.globalSettings?.configRuntime;
+          const models = this.conversationManager.getModelRuntime?.();
+          if (this.peer || !runtime || !models) {
+            throw new Error('Agent settings unavailable');
+          }
+          if (command.agentId !== undefined && (typeof command.agentId !== 'string' || !isAgentConversationId(command.agentId))) {
+            throw new Error('Invalid Agent');
+          }
+          const folder = command.agentId ? await this.conversationManager.resolveAgentFolder?.(command.agentId) : undefined;
+          const { agentSettings } = await import('./agents/settings.js');
+          const data = await agentSettings(runtime, models, command, folder);
+          if (command.type === 'save_agent_settings' && folder) {
+            this.repoIndex?.invalidateListing();
+            WsHandler.broadcastWorkspacesChanged(this.workspaceListing, [folder], [], this.clientRegistry);
+            this.conversations?.changed();
+          }
+          this.sendResponse(id, true, data);
           break;
         }
 

@@ -88,6 +88,8 @@ const commandTypeList = [
   'conversation_directory',
   'save_team',
   'save_agent_affinity',
+  'get_agent_settings',
+  'save_agent_settings',
   'list_apps',
   'register_app',
   'update_app',

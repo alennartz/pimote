@@ -10,15 +10,19 @@ import type { AgentConfig } from './config.js';
 import { loadMcp } from './mcp.js';
 import { loadAgentSkills } from './skills.js';
 
-function checkTrust(cwd: string, global: AgentConfig, local: AgentConfig) {
+export function trustDigest(local: AgentConfig): string | undefined {
   const { extensions = [], skills = [], mcpServers = {} } = local;
   if (!extensions.length && !skills.length && !Object.keys(mcpServers).length) {
     return;
   }
-  const digest = createHash('sha256').update(JSON.stringify({ extensions, skills, mcpServers })).digest('hex');
-  if (global.trustedExtras?.[cwd] !== digest) {
+  return createHash('sha256').update(JSON.stringify({ extensions, skills, mcpServers })).digest('hex');
+}
+
+function checkTrust(cwd: string, global: AgentConfig, local: AgentConfig) {
+  const digest = trustDigest(local);
+  if (digest && global.trustedExtras?.[cwd] !== digest) {
     throw new Error(
-      `Untrusted Agent extras. Review .pimote/agent.json and its referenced code, skills and MCP servers. To approve, add ${JSON.stringify({ [cwd]: digest })} to agents.trustedExtras in the server config.`,
+      `Untrusted Agent extras. Review the referenced code, skills and MCP servers in Agent settings. Approve there or add ${JSON.stringify({ [cwd]: digest })} to agents.trustedExtras in the server config.`,
     );
   }
 }

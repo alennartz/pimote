@@ -1,3 +1,4 @@
+import type { SaveAgentSettings } from './agent-settings.js';
 import type { ConversationId, ConversationMember, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
@@ -1978,6 +1979,8 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 
 export type PimoteCommand =
   | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
+  | (CommandBase & { type: 'get_agent_settings'; agentId?: string })
+  | (CommandBase & { type: 'save_agent_settings' } & SaveAgentSettings)
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })

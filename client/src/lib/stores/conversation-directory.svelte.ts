@@ -60,6 +60,7 @@ class ConversationDirectoryStore {
   teams = $state.raw<Array<TeamInfo>>([]);
   members = $state.raw<Array<ConversationMember>>([]);
   affinity = $state.raw<Array<string>>([]);
+  agentOverrideCounts = $state.raw<Record<string, number>>({});
   conversationId = $state<string>();
   loaded = $state(false);
   loading = $state(false);
@@ -91,6 +92,7 @@ class ConversationDirectoryStore {
       this.teams = data.teams;
       this.members = data.members;
       this.affinity = data.affinity;
+      this.agentOverrideCounts = data.agentOverrideCounts ?? {};
       this.loaded = true;
     } catch (error) {
       if (generation === this.sequence) {

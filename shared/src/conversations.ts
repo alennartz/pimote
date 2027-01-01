@@ -43,6 +43,7 @@ export interface TeamPost {
 }
 
 export interface ConversationDirectory {
+  agentOverrideCounts?: Record<string, number>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;
   teams: Array<TeamInfo>;

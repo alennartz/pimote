@@ -194,6 +194,14 @@ export class GlobalSettingsStore {
     await Promise.all(files.map((file) => this.ensureLoaded(file)));
   }
 
+  async refreshNativeConfig(): Promise<void> {
+    const file = this.files.find((item) => item.kind === 'pimote');
+    if (file?.loaded && !file.dirty && !file.saving) {
+      file.loaded = false;
+      await this.ensureLoaded(file);
+    }
+  }
+
   private async ensureLoaded(entry: GlobalSettingsDraft): Promise<void> {
     const { path } = entry;
     if (entry.loaded) {
