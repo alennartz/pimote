@@ -23,6 +23,7 @@
     "@pimote/sdk": "*",
     "colorjs.io": "^0.7.1",
     "jiti": "^2.7.0",
+    "saxes": "^6.0.0",
     "semver": "^7.8.6",
     "typebox": "^1.4.8",
     "web-push": "^4.0.0",

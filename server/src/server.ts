@@ -874,6 +874,7 @@ export async function createServer(
       },
       archived: async (conversationId, workspacePath, archived) => {
         if (archived) {
+          await globalSettings?.conversations?.archiveGuests(conversationId);
           await WsHandler.unlinkExternalConversationForObservers(conversationId, clientRegistry, userProfiles, 'archived');
         } else if (userProfiles) {
           for (const user of await userProfiles.resumeArchived(conversationId)) {

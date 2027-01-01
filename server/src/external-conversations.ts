@@ -111,7 +111,7 @@ export interface ExternalSlot {
   receiveConversationMessage(sender: ConversationMessageDetails, message: string): Promise<'started' | 'queued'>;
   stageContext(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
   postPassive(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void>;
-  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<void>;
+  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<boolean>;
   recentConversation(): Array<ConversationLine>;
   submitChat(prompt: ExternalPrompt, observer: ExternalObserver, username: string): Promise<'started' | 'queued'>;
   holdKickoff(held: boolean): void;
@@ -1140,27 +1140,27 @@ class LiveExternalSlot implements ExternalSlot {
     await this.stageOrStart(input, observer, username, 'stage');
   }
 
-  postPassive(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
-    return this.postDirected({ ...input, username }, false, observer);
+  async postPassive(input: ExternalPrompt, observer: ExternalObserver, username: string): Promise<void> {
+    await this.postDirected({ ...input, username }, false, observer);
   }
 
-  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<void> {
+  appendContext(text: string, author: ConversationMember, requestId: string, wake: boolean): Promise<boolean> {
     return this.postDirected({ text, author, requestId, username: author.handle }, wake);
   }
 
-  private async postDirected(input: ExternalPrompt, wake: boolean, observer?: ExternalObserver): Promise<void> {
+  private async postDirected(input: ExternalPrompt, wake: boolean, observer?: ExternalObserver): Promise<boolean> {
     const { author, requestId, text, images, clientMessageId, username } = input;
     if (!author || !username || !requestId || (observer ? author.kind !== 'human' || author.id !== username : author.kind !== 'agent')) {
       throw new Error('Invalid conversation author');
     }
     const bytes = promptInputBytes({ type: observer ? 'submit_chat_message' : 'prompt', message: text, images, clientMessageId });
-    await this.promptAdmission.run(async () => {
+    return this.promptAdmission.run(async () => {
       const runtime = this.promptRuntime(input);
       if (images?.length && !runtime.acceptsPromptContext) {
         throw new Error('This harness cannot stage images as context.');
       }
       if (this.savedRecord().messages.some((message) => message.submissionId === requestId)) {
-        return;
+        return false;
       }
       // A launch in progress must finish consuming its own context before we stage more.
       if (this.turn && !this.turn.dispatched) {
@@ -1170,11 +1170,12 @@ class LiveExternalSlot implements ExternalSlot {
       const hasStarter = this.kickoff.starterId !== undefined;
       if (wake && !this.turn && !hasStarter) {
         await this.startPrompt(input);
-        return;
+        return true;
       }
       this.staging = true;
       try {
         await this.saveChatPost(input, observer, username, wake && !hasStarter, hasStarter);
+        return true;
       } finally {
         this.staging = false;
         this.kickoff.schedule();

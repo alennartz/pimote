@@ -4,6 +4,9 @@ import { decodeReply } from './replies.js';
 /** Pimote's stable transcript address, distinct from a backend session ID. */
 export type ConversationId = string;
 
+/** Directed post IDs reserved for guest departures in coding transcripts. */
+export const GUEST_LEFT_PREFIX = 'guest-left:';
+
 export interface ConversationRef {
   /** A saved transcript, never an attachment to a runtime. */
   archived?: true;
@@ -44,7 +47,11 @@ export interface TeamPost {
   mentions: Array<ConversationMember>;
 }
 
+export const MAX_AGENT_ICON_BYTES = 64 * 1024;
+
 export interface ConversationDirectory {
+  /** Content revisions only; icons are fetched once, never copied into members or messages. */
+  agentIcons?: Record<string, string>;
   agentOverrideCounts?: Record<string, number>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;

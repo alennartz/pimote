@@ -1,6 +1,9 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import { MAX_AGENT_ICON_BYTES } from '@pimote/shared';
+  import { ChevronRight, MessageSquare, Pencil, RotateCcw, Settings2, Users, Upload } from '@lucide/svelte';
+  import ActionMenu from '#lib/home/ActionMenu.svelte';
   import AgentSettings from './AgentSettings.svelte';
-  import { ChevronRight, MessageSquare, Pencil, Settings2, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -22,6 +25,27 @@
   const entry = $derived(team ?? agent);
   const teams = $derived(conversationDirectory.teams.filter((team) => team.members.some((member) => member.kind === 'agent' && member.id === id)));
   const title = $derived(!id ? 'New team' : !entry ? 'Conversation' : !editing ? entry.name : team ? 'Edit team' : 'Edit workspace affinity');
+
+  let fileInput = $state<HTMLInputElement>();
+  const iconActions = $derived([
+    { label: 'Change icon', icon: Upload, disabled: busy, run: () => fileInput?.click() },
+    ...(agent && conversationDirectory.agentIcons[agent.id] ? [{ label: 'Reset to default', icon: RotateCcw, disabled: busy, run: () => void saveIcon(null) }] : []),
+  ]);
+  async function saveIcon(file: File | null) {
+    if (!agent || busy) return;
+    busy = true;
+    error = '';
+    try {
+      if (file && file.size > MAX_AGENT_ICON_BYTES) {
+        throw new Error(`Choose an SVG file up to ${MAX_AGENT_ICON_BYTES / 1024} KB.`);
+      }
+      await conversationDirectory.saveAgentIcon(agent.id, file ? await file.text() : null);
+    } catch (e) {
+      error = e instanceof Error ? e.message : 'Could not save Agent icon.';
+    } finally {
+      busy = false;
+    }
+  }
 
   async function open(entry: DirectoryEntry) {
     busy = true;
@@ -51,11 +75,33 @@
   <Dialog.Content
     class="max-md:top-auto max-md:bottom-0 max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md"
   >
-    <Dialog.Header class="pr-10">
-      <Dialog.Title class="wrap-anywhere">{title}</Dialog.Title>
+    <Dialog.Header class="flex-row items-center gap-3 pr-10">
       {#if agent && !editing}
-        <Dialog.Description class="wrap-anywhere">@{agent.handle}{agent.description ? ' · ' + agent.description : ''}</Dialog.Description>
+        <ActionMenu label="Edit icon" items={iconActions} class="relative size-12 rounded-full">
+          {#snippet trigger()}
+            <AgentIcon id={agent.id} class="size-10 rounded-full" />
+            <span class="bg-background text-foreground ring-border absolute right-0 bottom-0 grid size-5 place-items-center rounded-full ring-1"><Pencil class="size-3" /></span>
+          {/snippet}
+        </ActionMenu>
+        <input
+          type="file"
+          class="hidden"
+          accept=".svg,image/svg+xml"
+          aria-label="Choose SVG icon"
+          bind:this={fileInput}
+          onchange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void saveIcon(file);
+          }}
+        />
       {/if}
+      <div class="flex min-w-0 flex-col gap-1">
+        <Dialog.Title class="wrap-anywhere">{title}</Dialog.Title>
+        {#if agent && !editing}
+          <Dialog.Description class="wrap-anywhere">@{agent.handle}{agent.description ? ' · ' + agent.description : ''}</Dialog.Description>
+        {/if}
+      </div>
     </Dialog.Header>
     {#if id && !entry}
       <p role="alert">{conversationDirectory.error || 'This conversation is unavailable.'}</p>
@@ -86,6 +132,7 @@
               disabled={member.kind !== 'agent' || !conversationDirectory.agents.some((agent) => agent.id === member.id)}
               onclick={() => (homeNavigation.dialog = { kind: 'manage', id: member.id })}
             >
+              {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
               <span class="min-w-0 flex-1 truncate">{member.name}</span>
               <span class="text-muted-foreground max-w-1/2 truncate">@{member.handle}</span>
               {#if member.kind === 'agent'}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}

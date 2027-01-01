@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { conversationMentions, isTeamConversationId } from '../../../shared/dist/index.js';
+import { conversationMentions, isTeamConversationId, MAX_AGENT_ICON_BYTES } from '../../../shared/dist/index.js';
 import { readAgentConfig } from '../agents/config.js';
 import { agentConversationId } from '../agents/id.js';
 import type { PimoteConversationManager } from '../conversation-manager.js';
@@ -116,7 +116,7 @@ it('uses current handles to address an existing Team after an Agent rename witho
   const question = await router.postTeam(team.id, 'Ada', '@bob, any updates?');
   expect(question.mentions).toEqual([renamed]);
   await vi.waitFor(() => expect(router.busy(team.id)).toBe(false));
-  expect(participate).toHaveBeenCalledWith(team.id, expect.stringContaining('You are @bob '), expect.any(String), expect.anything());
+  expect(participate.mock.calls[0]).toEqual(expect.arrayContaining([team.id, expect.stringContaining('You are @bob ')]));
   expect(store.posts(team.id)).toEqual([original, question, expect.objectContaining({ author: renamed })]);
 });
 
@@ -167,6 +167,12 @@ it('keeps invitations and delivery cursors independent per Agent and per convers
   expect(store.delivered('other', iris.id)).toBeUndefined();
   expect((await store.list('Ada', agent, iris.id)).members.filter((member) => member.kind === 'agent')).toEqual([iris]);
   expect((await store.list('Ada', primary, 'other')).members.map((row) => row.kind)).toEqual(['coding', 'human']);
+  store.removeGuest('conversation', manager.id);
+  restart();
+  expect(store.members('conversation')).toEqual([iris.id]);
+  expect(store.delivered('conversation', manager.id)).toBeUndefined();
+  expect(store.delivered('conversation', iris.id)).toBe('pi:2');
+  expect(store.delivered(iris.id, manager.id)).toBe('direct:3');
 });
 
 it('matches Team and Agent globs against the task primary without inviting anyone or exposing private Teams', async () => {
@@ -186,6 +192,49 @@ it('matches Team and Agent globs against the task primary without inviting anyon
   expect((await store.list('Ada', '/elsewhere')).affinity).toEqual([]);
   await store.saveAgentAffinity(iris.id, []);
   expect((await store.list('Bob', primary)).affinity).toEqual([]);
+});
+
+it('persists an Agent icon alongside simultaneous affinity edits, without embedding images in rosters or posts', async () => {
+  const id = agentConversationId(agent);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><style>.petal{fill:url(#pink)}</style><linearGradient id="pink"/><text class="petal">🌸</text></svg>';
+  await Promise.all([store.saveAgentIcon(id, svg), store.saveAgentAffinity(id, ['**/docs'])]);
+  restart();
+  const directory = await store.list('Ada');
+  const iris = directory.agents.find((member) => member.id === id)!;
+  const team = await store.saveTeam('Ada', { name: 'Docs', members: [iris], workspaces: [] });
+  const post = await store.post(team.id, iris, 'Hello', []);
+  expect(JSON.stringify({ directory, team, post })).not.toContain('🌸');
+  const revision = directory.agentIcons![id];
+  expect(Buffer.from(await store.agentIcon(id, revision), 'base64').toString()).toBe(svg);
+  await store.saveAgentIcon(id, null);
+  restart();
+  expect((await store.list('Ada')).agentIcons?.[id]).toBeUndefined();
+  await expect(store.agentIcon(id, revision)).rejects.toThrow(/unavailable/);
+  expect(await readAgentConfig(agent)).toEqual({ model: 'local/iris', name: 'Iris', description: 'Research', workspaces: ['**/docs'] });
+});
+
+it('rejects invalid or oversized SVGs on import and refuses active content in hand-edited icon settings', async () => {
+  const id = agentConversationId(agent);
+  const wrap = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`;
+  const active = wrap('<script>alert(1)</script>');
+  for (const bad of [
+    'not an image',
+    '<svg/>',
+    wrap('<path>'),
+    active,
+    wrap('<g onload="go()"/>'),
+    wrap('<image href="https://example.com"/>'),
+    wrap('<style><![CDATA[@import "https://example.com/style.css";]]></style>'),
+    wrap('<path fill="url(https://example.com/paint.svg#red)"/>'),
+    wrap('<use xml:base="https://example.com" href="#shape"/>'),
+    wrap('<set attributeName="href" to="https://example.com"/>'),
+    wrap('é'.repeat(MAX_AGENT_ICON_BYTES / 2)),
+  ]) {
+    await expect(store.saveAgentIcon(id, bad)).rejects.toThrow(/SVG/);
+  }
+  await expect(store.saveAgentIcon(agent, wrap(''))).rejects.toThrow(/Agent not found/);
+  await writeFile(join(agent, '.pimote', 'agent.json'), JSON.stringify({ iconSvg: active }));
+  await expect(store.agentIcon(id, (await store.list('Ada')).agentIcons![id])).rejects.toThrow(/SVG/);
 });
 
 it('will not overwrite invalid settings or follow a linked settings directory when changing Agent affinity', async () => {

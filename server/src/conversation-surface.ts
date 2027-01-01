@@ -298,7 +298,7 @@ export interface ConversationSurface {
   refreshChatPresence(): void;
   setConversationDirectory(directory: ConversationDirectory): void;
   recentConversation(): Array<ConversationLine>;
-  appendContext(text: string, author: ConversationMember, requestId: string, wake?: boolean): Promise<void>;
+  appendContext(text: string, author: ConversationMember, requestId: string, wake?: boolean): Promise<boolean>;
   /** Subscribe to native Pi events and sync queue state without building a snapshot. */
   ensureInitialized(): Promise<void>;
   /** Subscribe to native Pi events before taking the first transcript snapshot. */
@@ -817,20 +817,21 @@ export function createConversationSurface(options: ConversationSurfaceOptions): 
   }
   refreshChatPresence();
 
-  async function appendContext(message: string, author: ConversationMember, requestId: string, wake = false): Promise<void> {
+  async function appendContext(message: string, author: ConversationMember, requestId: string, wake = false): Promise<boolean> {
     if (!chat || author.kind === 'coding') {
       throw new Error('Only human and guest posts can be added to a root chat');
     }
-    await admit(async () => {
+    return admit(async () => {
       if (wake) {
         await options.onBeforePrompt?.();
         assertOpen();
       }
-      await chat.submit(
+      const entryId = await chat.submit(
         { type: 'submit_chat_message', delivery: wake ? 'followUp' : 'nextTurn', message },
         { username: author.kind === 'human' ? author.id : author.handle, author, requestId },
         assertOpen,
       );
+      return entryId !== undefined;
     }, Buffer.byteLength(message));
   }
 

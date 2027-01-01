@@ -87,7 +87,10 @@ const commandTypeList = [
   'get_ui_theme',
   'set_theme',
   'conversation_directory',
+  'remove_guest',
   'save_team',
+  'get_agent_icon',
+  'save_agent_icon',
   'save_agent_affinity',
   'get_agent_settings',
   'save_agent_settings',
@@ -212,6 +215,8 @@ const eventTypeList = [
   'notification_state',
   'user_conversations_changed',
   'rotation_changed',
+  'guest_reply',
+  'team_exchange',
   'rotation_archives',
   'rotation_restore',
   'rotation_advance',
@@ -263,6 +268,9 @@ interface PimoteEnvelopeFields {
   error?: unknown;
   type?: unknown;
   conversationId?: unknown;
+  agentId?: unknown;
+  revision?: unknown;
+  svg?: unknown;
   queue?: unknown;
   force?: unknown;
   archived?: unknown;
@@ -347,6 +355,9 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'archive_view_state' ||
       (isNonemptyId(value.conversationId) && typeof value.protected === 'boolean' && (value.draft === undefined || (value.draft === true && value.protected)))) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
+    (value.type !== 'get_agent_icon' || (isNonemptyId(value.agentId) && isNonemptyId(value.revision))) &&
+    (value.type !== 'save_agent_icon' || (isNonemptyId(value.agentId) && (typeof value.svg === 'string' || value.svg === null))) &&
+    (value.type !== 'remove_guest' || (isNonemptyId(value.conversationId) && isNonemptyId(value.agentId))) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&

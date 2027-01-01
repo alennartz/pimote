@@ -1441,7 +1441,7 @@
             bind:this={mirror}
             class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent! [&_mark]:text-transparent!"
           >
-            <ConversationReferences projection={editor} />
+            <ConversationReferences projection={editor} mirror />
           </div>
         {/if}
         <textarea

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
   import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
@@ -8,6 +9,7 @@
   let {
     id,
     path,
+    agentId,
     rootConversationId = '',
     name = undefined,
     persona = undefined,
@@ -19,6 +21,7 @@
   }: {
     id?: string;
     path: AgentPath;
+    agentId?: string;
     rootConversationId?: string;
     name?: string;
     persona?: string;
@@ -57,7 +60,9 @@
   >
     {#if leading === 'bot' || leading === 'user'}
       <span class="agent-chip-glyph" aria-hidden="true">
-        {#if leading === 'bot'}
+        {#if agentId}
+          <AgentIcon id={agentId} class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
+        {:else if leading === 'bot'}
           <Bot class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
         {:else}
           <User class={appearance === 'avatar' ? 'size-4' : 'size-3'} />

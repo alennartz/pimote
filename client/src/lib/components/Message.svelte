@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConversationReferences from './ConversationReferences.svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import type {
     AgentPath,
@@ -12,7 +13,7 @@
     PimoteTokenTotals,
     StreamingMessage,
   } from '@pimote/shared';
-  import { splitAttachments } from '@pimote/shared';
+  import { GUEST_LEFT_PREFIX, splitAttachments } from '@pimote/shared';
   import { decodeReply, type ReplyChip, type ShowPassage } from '#lib/rich/interactive/replies.js';
   import AttachmentChip from './AttachmentChip.svelte';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
@@ -351,6 +352,8 @@
 
 {#if message.role === 'toolResult'}
   <!-- Tool results are displayed inline with their tool calls — skip standalone rendering -->
+{:else if message.role === 'user' && agentSpeaker && 'submissionId' in message && message.submissionId?.startsWith(GUEST_LEFT_PREFIX)}
+  <div class="text-muted-foreground py-2 text-center text-xs wrap-anywhere">{textContent}</div>
 {:else if message.role === 'user' && !agentSpeaker}
   <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
     {#if entryId && showNavigationMenu}
@@ -464,7 +467,14 @@
   <div class="message assistant-message">
     {#if agentLabel && !hideSpeaker}
       <div class="mb-1.5 flex min-w-0">
-        <AgentChip leading="bot" appearance="avatar" path={[]} name={agentLabel.name} title="@{agentLabel.handle}" />
+        <AgentChip
+          leading="bot"
+          agentId={agentLabel.kind === 'agent' && connection.isLocalConversation(subagentRootConversationId || conversationId) ? agentLabel.id : undefined}
+          appearance="avatar"
+          path={[]}
+          name={agentLabel.name}
+          title="@{agentLabel.handle}"
+        />
       </div>
     {/if}
     {#if abortedIsEmpty}

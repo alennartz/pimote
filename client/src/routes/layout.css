@@ -193,6 +193,10 @@
   --radius-4xl: calc(var(--radius) * 2.6);
 }
 
+.live-agent-tone {
+  --tone: oklch(73% 0.15 var(--agent-hue));
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

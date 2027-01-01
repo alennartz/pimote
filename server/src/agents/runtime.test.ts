@@ -5,9 +5,11 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText, createModels, fauxAssistantMessage as reply, fauxProvider, fauxText, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { openAgent } from 'p-agents';
-import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
+import { defineExtension, defineTool, ROOT_CONVERSATION_ID, section } from '@earendil-works/pi-durable';
 import { obj } from '@earendil-works/pi-schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { ConversationDirectoryStore } from '../conversations/directory.js';
+import { guestLeave } from '../conversations/inspect.js';
 import { runWorkspaceGit } from '../git-process.js';
 import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { guestConversationId } from './guest.js';
@@ -107,6 +109,125 @@ it('owns one canonical root, restores the same pin and loads changed instruction
   const copied = await service.open(copy);
   expect(copied.id).not.toBe(chat.id);
   expect((await copied.historyPage()).entries).toHaveLength(4);
+});
+
+it('lets a guest wake the idle direct chat through inner dialogue', async () => {
+  const chat = await service.open(folder);
+  const respond = (context: TranscriptContext) => reply(offered(context).includes('pimote_request_done') ? 'Updated the plan.' : 'Sent the update.');
+  fake.setResponses([reply(fauxToolCall('inner_dialogue_post', { to: [ROOT_CONVERSATION_ID], message: 'The deadline moved.' }), { stopReason: 'toolUse' }), respond, respond]);
+  expect(await chat.participate('host-a', 'Notify the direct chat', 'one')).toBe('Sent the update.');
+  await vi.waitFor(() => expect(chat.latestReply()).toBe('Updated the plan.'));
+});
+
+it('keeps a Team guest present from roster entry until removal and restores its context on rejoin', async () => {
+  await service.close();
+  const directory = new ConversationDirectoryStore({
+    stateDir: root,
+    managerRoot: folder,
+    users: () => ['Sam'],
+    workspaces: async () => [],
+    primary: (path) => path,
+    agents: () => ({
+      resolveAgentFolder: async () => folder,
+      openAgent: (path) => service.open(path),
+      archiveGuest: (host, agentId) => service.archiveGuest(host, agentId),
+    }),
+  });
+  service = new AgentService({
+    config: () => ({}),
+    directory,
+    guestExtensions: () => [
+      guestLeave(folder, () => {
+        throw new Error('Not a coding guest');
+      }),
+    ],
+  });
+  const active = async () => {
+    const chat = await service.open(folder);
+    let prompt = '';
+    fake.setResponses([
+      ({ messages }) => {
+        prompt = messages.flatMap((m) => (m.role === 'system' ? Object.values(m.sections ?? {}) : [])).findLast((s) => s?.includes('<active-conversations>')) ?? '';
+        return reply('Ready');
+      },
+    ]);
+    const done = settled(chat);
+    await chat.submit('Who is present?');
+    await done;
+    return prompt;
+  };
+  try {
+    const chat = await service.open(folder);
+    const { agents } = await directory.list('Sam');
+    const team = await directory.saveTeam('Sam', { name: 'Design', members: agents, workspaces: [] });
+    expect(fake.state.callCount).toBe(0);
+    expect(await active()).toContain('Team: Design');
+    const presence = { name: 'Team: Design' };
+    fake.setResponses([reply('Keep the violet cover.')]);
+    await chat.participate(team.id, 'Choose a color', 'one', presence);
+    const removed = await directory.saveTeam('Sam', { ...team, teamId: team.id, members: [] });
+    expect(await chat.participate(team.id, 'Late mention', 'stale', presence)).toBe('');
+    expect(await active()).not.toContain('Team: Design');
+    await service.unload(folder);
+    expect(await active()).not.toContain('Team: Design');
+    await directory.saveTeam('Sam', { ...removed, teamId: team.id, members: agents });
+    expect(await active()).toContain('Team: Design');
+    let previous = '';
+    let tools: Array<string> = [];
+    fake.setResponses([
+      (context) => {
+        previous = JSON.stringify(context.messages);
+        tools = offered(context);
+        return reply('Violet.');
+      },
+    ]);
+    await (await service.open(folder)).participate(team.id, 'Which color?', 'two', presence);
+    expect(previous).toContain('Keep the violet cover.');
+    expect(tools).not.toContain('leave_conversation');
+  } finally {
+    directory.close();
+  }
+});
+
+it('does not replay a suspended guest tool after removal and reinvitation while offline', async () => {
+  await service.close();
+  const directory = new ConversationDirectoryStore({ stateDir: root, managerRoot: folder, users: () => ['Sam'], workspaces: async () => [], primary: (path) => path });
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  const lookup = defineTool({
+    name: 'lookup',
+    description: 'Check the project.',
+    parameters: obj({}),
+    replay: 'safe',
+    async execute(_args, _api, context) {
+      if (++calls === 1) {
+        started.resolve();
+        await new Promise<void>((resolve) => {
+          context.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        context.abortSignal?.throwIfAborted();
+      }
+      return { output: [] };
+    },
+  });
+  service = new AgentService({ config: () => ({}), directory, guestExtensions: () => [defineExtension({ name: 'checks', tools: [lookup] })] });
+  try {
+    const chat = await service.open(folder);
+    await directory.invite('project', [chat.id]);
+    fake.setResponses([reply(fauxToolCall('lookup', {}), { stopReason: 'toolUse' })]);
+    const pending = chat.participate('project', 'Old request', 'old').catch(() => undefined);
+    await started.promise;
+    await service.unload(folder);
+    await pending;
+    directory.removeGuest('project', chat.id);
+    await directory.invite('project', [chat.id]);
+    fake.setResponses([reply('Fresh answer')]);
+    const reopened = await service.open(folder);
+    expect(await reopened.participate('project', 'New request', 'new')).toBe('Fresh answer');
+    expect(calls).toBe(1);
+  } finally {
+    directory.close();
+  }
 });
 
 it('keeps one independent guest thread per host and restores it without enabling resident tools', async () => {

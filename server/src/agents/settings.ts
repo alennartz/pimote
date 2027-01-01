@@ -46,13 +46,14 @@ function editable({ embedding: _, trustedExtras: __, ...settings }: AgentConfig)
 async function readScope(global: AgentConfig, folder?: string) {
   let soul: string | undefined;
   let settings: AgentSettingsValues;
+  let iconSvg: string | undefined;
   if (folder) {
     const path = join(folder, 'SOUL.md');
     if (!(await lstat(path)).isFile()) {
       throw new Error('Expected a regular SOUL.md file.');
     }
     soul = (await readEditableFile(path)).content;
-    settings = await readAgentConfig(folder);
+    ({ iconSvg, ...settings } = await readAgentConfig(folder));
   } else {
     settings = editable(global);
   }
@@ -61,11 +62,14 @@ async function readScope(global: AgentConfig, folder?: string) {
   const revision = createHash('sha256')
     .update(JSON.stringify([folder, settings, soul, requiresApproval]))
     .digest('hex');
-  return { settings, soul, revision, requiresApproval };
+  return { settings, soul, revision, requiresApproval, iconSvg };
 }
 
 function validateEdit(input: SaveAgentSettings, global: AgentConfig) {
   const settings = parseLocalAgentConfig(input.settings);
+  if (settings.iconSvg !== undefined) {
+    throw new Error('Change the icon from the Agent profile.');
+  }
   if (input.agentId === undefined) {
     if (settings.name !== undefined || settings.description !== undefined || settings.workspaces !== undefined || input.soul !== undefined || input.approveExtras) {
       throw new Error('Agent profiles can only be edited on individual Agents.');
@@ -118,9 +122,10 @@ async function save(runtime: ConfigRuntime, input: SaveAgentSettings, folder?: s
       }
       if (JSON.stringify(previous.settings) !== JSON.stringify(settings)) {
         const original = await readEditableFile(settingsPath);
-        await writeAgentConfig(folder, settings);
+        const config = { ...settings, iconSvg: previous.iconSvg };
+        await writeAgentConfig(folder, config);
         rollback.defer(async () => {
-          if (JSON.stringify(await readAgentConfig(folder)) === JSON.stringify(settings)) {
+          if (JSON.stringify(await readAgentConfig(folder)) === JSON.stringify(config)) {
             if (original.exists) {
               await writeEditableFile(settingsPath, original.content);
             } else {
@@ -162,7 +167,7 @@ export async function agentSettings(
   const config = runtime.snapshot();
   const global = config.agents ?? {};
   const defaults = editable(global);
-  const scope = await readScope(global, folder);
+  const { iconSvg: _, ...scope } = await readScope(global, folder);
   return {
     ...scope,
     agentId,

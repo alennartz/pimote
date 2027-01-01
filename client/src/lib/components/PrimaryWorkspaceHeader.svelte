@@ -59,7 +59,7 @@
         data-home-result={contextOnly ? undefined : true}
       >
         <ChevronRight class="text-muted-foreground size-4 shrink-0 {expanded ? 'rotate-90' : ''}" />
-        <WorkspaceNatureIcon kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
+        <WorkspaceNatureIcon workspacePath={workspace.path} kind={iconKind} class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
         <span class="min-w-0 flex-1">
           <span class="flex items-baseline gap-1.5 leading-5">
             <span class="min-w-0 font-semibold wrap-anywhere" class:opacity-70={workspace.archived} data-workspace-path={workspace.path}>{workspace.name}</span>

@@ -4,6 +4,11 @@ import type { PerConversationState } from './stores/conversation-registry.svelte
 import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from './subagent-card.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
 
+// Guest posts have their own speaker on Live; they aren't the user's request or the resident's progress.
+function guest(message: PimoteAgentMessage) {
+  return message.author?.kind === 'agent';
+}
+
 type Execution = PerConversationState['toolExecutions'][string];
 
 export interface AgentStep {
@@ -13,7 +18,7 @@ export interface AgentStep {
 }
 
 export function lastRequest(conversation: PerConversationState): PimoteAgentMessage | undefined {
-  return conversation.messages.findLast((item) => item.role === 'user' && item.display !== false);
+  return conversation.messages.findLast((item) => item.role === 'user' && item.display !== false && !guest(item));
 }
 
 export function textMessage(text: string): PimoteAgentMessage {
@@ -84,7 +89,7 @@ export function currentStep(conversation: PerConversationState): AgentStep | und
   }
   for (let i = conversation.messages.length - 1; i >= 0; i--) {
     const message = conversation.messages[i];
-    if (message.display === false) {
+    if (message.display === false || guest(message)) {
       continue;
     }
     if (message.role === 'user') {
@@ -120,7 +125,7 @@ export function transcriptTail(conversation: PerConversationState, limit: number
   }
   for (let i = conversation.messages.length - 1; i >= 0 && rows.length < limit; i--) {
     const message = conversation.messages[i];
-    if (message.display === false) {
+    if (message.display === false || guest(message)) {
       continue;
     }
     if (message.role === 'user') {

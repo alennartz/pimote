@@ -114,7 +114,19 @@ export function isCostBands(value: unknown): value is CostBands {
   return true;
 }
 
+export interface LiveGuest {
+  conversationId: string;
+  agentId: string;
+  name: string;
+}
+
+/** Only newly published posts, never private runs or transcript replay. */
+export type LiveAgentEvent = LiveGuest & { entryId: string; text: string } & (
+    { type: 'guest_reply' } | { type: 'team_exchange'; boardName: string; recipients: Array<{ agentId: string; name: string }> }
+  );
+
 export interface RotationSnapshot {
+  guestRuns?: Array<LiveGuest>;
   transcriptWidth?: TranscriptWidth;
   costBands?: CostBands;
   delaySeconds?: number;
@@ -239,6 +251,7 @@ export function isRotationAction(value: unknown): value is RotationAction {
 }
 
 export type RotationEvent =
+  | LiveAgentEvent
   | { type: 'rotation_archives'; archives: Array<RotationArchive> }
   | { type: 'rotation_restore'; sourceId: string }
   | { type: 'rotation_changed' }

@@ -1,7 +1,8 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversationEntry } from '#lib/agents/directory.js';
-  import { UserRound, Users } from '@lucide/svelte';
+  import { Users } from '@lucide/svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import { getAppName } from '#lib/branding.js';
   import { getConversationDisplayName, getWorkingDirectoryName } from '#lib/conversation-summary.js';
@@ -36,7 +37,7 @@
         {#if 'members' in entry}
           <Users class="size-3 shrink-0" />{entry.members.length} {entry.members.length === 1 ? 'member' : 'members'}
         {:else}
-          <UserRound class="size-3 shrink-0" /><span class="truncate">{entry.description || '@' + entry.handle}</span>
+          <AgentIcon id={entry.id} class="size-3.5 shrink-0" /><span class="truncate">{entry.description || '@' + entry.handle}</span>
         {/if}
       </span>
     </button>

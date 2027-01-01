@@ -144,6 +144,10 @@ export class Gateway {
   }
 
   private receive(origin: string, message: PimoteEvent) {
+    // Live uses the local Agent directory and Team roster only.
+    if (message.type === 'guest_reply' || message.type === 'team_exchange') {
+      return;
+    }
     const attached = this.attachments.get(origin);
     if (attached) {
       switch (message.type) {

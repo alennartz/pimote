@@ -79,6 +79,7 @@ const localSchema = T.Object(
     ...settings,
     name: T.Optional(nonblank),
     description: T.Optional(T.String()),
+    iconSvg: T.Optional(T.String()),
     workspaces: T.Optional(workspaceGlobs),
   },
   { additionalProperties: false },
@@ -151,8 +152,8 @@ export function workspacePatterns(input: unknown): Array<string> {
   return [...new Set(input.map((pattern) => pattern.trim()))];
 }
 
-export async function writeAgentWorkspaces(folder: string, workspaces: Array<string>): Promise<void> {
-  await writeAgentConfig(folder, { ...(await readAgentConfig(folder)), workspaces: workspacePatterns(workspaces) });
+export async function updateAgentConfig(folder: string, patch: Pick<Static<typeof localSchema>, 'workspaces' | 'iconSvg'>): Promise<void> {
+  await writeAgentConfig(folder, { ...(await readAgentConfig(folder)), ...patch });
 }
 
 export async function writeAgentConfig(folder: string, config: Static<typeof localSchema>): Promise<void> {

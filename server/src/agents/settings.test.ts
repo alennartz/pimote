@@ -60,6 +60,20 @@ it('saves defaults and sparse overrides independently without replacing installa
   expect((await get()).soul).toBe(local.soul);
 });
 
+it('keeps profile icons separate from settings drafts', async () => {
+  const { agentId, revision } = await get();
+  const iconSvg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>';
+  await mkdir(join(folder, '.pimote'));
+  await writeFile(join(folder, '.pimote', 'agent.json'), JSON.stringify({ iconSvg }));
+  const settings = { name: 'Mira' };
+  const command = { type: 'save_agent_settings' as const, agentId, revision, settings };
+  const saved = await agentSettings(runtime, models, command, folder);
+  expect(saved.settings).toEqual(settings);
+  expect(await readAgentConfig(folder)).toEqual({ ...settings, iconSvg });
+  const patch = { ...settings, iconSvg: 'not an icon' };
+  await expect(agentSettings(runtime, models, { ...command, revision: saved.revision, settings: patch }, folder)).rejects.toThrow(/icon/);
+});
+
 it('trusts only the exact extras reviewed in the editor, even after external changes or an unrelated profile save', async () => {
   const { agentId, revision } = await get();
   const command = { type: 'save_agent_settings', agentId, revision, approveExtras: true, settings: { mcpServers: { demo: { command: 'example', enabled: false } } } } as const;

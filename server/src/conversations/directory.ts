@@ -3,10 +3,12 @@ import { homedir } from 'node:os';
 import { basename, matchesGlob } from 'node:path';
 import { conversationMentions, countAgentOverrides, isTeamConversationId } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
-import { readAgentConfig, workspacePatterns, writeAgentWorkspaces } from '../agents/config.js';
+import { readAgentConfig, updateAgentConfig, workspacePatterns } from '../agents/config.js';
+import { iconRevision, validateAgentIcon } from '../agents/icon.js';
 import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
 import { ConversationRecords } from './records.js';
 
 type Workspace = Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'agent'>;
@@ -16,6 +18,7 @@ type DirectoryOptions = {
   workspaces: () => Promise<ReadonlyArray<Workspace>>;
   users: () => ReadonlyArray<string>;
   primary: (path: string) => string;
+  agents?: () => Pick<PimoteConversationManager, 'resolveAgentFolder' | 'openAgent' | 'archiveGuest'>;
 };
 
 function handles(reserved: Array<string> = []) {
@@ -48,6 +51,10 @@ function rosterMember(members: Array<ConversationMember>, requested: Conversatio
   return member;
 }
 
+function agentIds(roster: Array<ConversationMember>) {
+  return new Set(roster.flatMap((m) => (m.kind === 'agent' ? [m.id] : [])));
+}
+
 // Team membership is durable by kind and ID. Offline members keep their saved identity,
 // but may need a new handle if someone in the directory now uses theirs.
 function liveRoster(team: TeamInfo, agents: Array<ConversationMember>, humans: Array<ConversationMember>): TeamInfo {
@@ -63,6 +70,7 @@ type PostListener = (teamId: string, post: TeamPost) => void;
 
 export class ConversationDirectoryStore extends ConversationRecords {
   private readonly listeners = new Set<PostListener>();
+  private settingsWrite = Promise.resolve();
 
   constructor(private readonly options: DirectoryOptions) {
     super(options.stateDir);
@@ -100,6 +108,12 @@ export class ConversationDirectoryStore extends ConversationRecords {
   async list(user: string, workspacePath?: string, conversationId?: string, actingAgentId?: string): Promise<ConversationDirectory> {
     const { agents, humans, settings } = await this.people(user);
     const agentOverrideCounts = Object.fromEntries(agents.map((agent, i) => [agent.id, countAgentOverrides(settings[i] ?? {})]));
+    const agentIcons: Record<string, string> = {};
+    for (const [index, local] of settings.entries()) {
+      if (local?.iconSvg !== undefined) {
+        agentIcons[agents[index].id] = iconRevision(local.iconSvg);
+      }
+    }
     const teams = this.teams()
       .filter((team) => team.members.some((member) => member.kind === (actingAgentId ? 'agent' : 'human') && member.id === (actingAgentId ?? user)))
       .map((team) => liveRoster(team, agents, humans));
@@ -139,15 +153,61 @@ export class ConversationDirectoryStore extends ConversationRecords {
         }
       }
     }
-    return { agents, humans, teams, members, affinity: [...affinity], agentOverrideCounts };
+    return { agents, humans, teams, members, affinity: [...affinity], agentOverrideCounts, agentIcons };
   }
 
-  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+  private async agentFolder(agentId: string) {
     const agent = (await this.folders()).find((row) => agentConversationId(row.path) === agentId);
     if (!agent) {
       throw new Error('Agent not found.');
     }
-    await writeAgentWorkspaces(agent.path, workspaces);
+    return agent.path;
+  }
+
+  private updateSettings(agentId: string, patch: Parameters<typeof updateAgentConfig>[1]) {
+    // Affinity and icon edits read-modify-write the same portable settings file.
+    const write = this.settingsWrite.then(async () => updateAgentConfig(await this.agentFolder(agentId), patch));
+    this.settingsWrite = write.catch(() => {});
+    return write;
+  }
+
+  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+    await this.updateSettings(agentId, { workspaces: workspacePatterns(workspaces) });
+  }
+
+  async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {
+    if (svg !== null) {
+      validateAgentIcon(svg);
+    }
+    await this.updateSettings(agentId, { iconSvg: svg ?? undefined });
+  }
+
+  async agentIcon(agentId: string, revision: string): Promise<string> {
+    const { iconSvg } = await readAgentConfig(await this.agentFolder(agentId));
+    if (!iconSvg || iconRevision(iconSvg) !== revision) {
+      throw new Error('Agent icon unavailable.');
+    }
+    validateAgentIcon(iconSvg);
+    return Buffer.from(iconSvg).toString('base64');
+  }
+
+  isGuest(host: string, agentId: string): boolean {
+    return isTeamConversationId(host) ? !!this.team(host)?.members.some((member) => member.kind === 'agent' && member.id === agentId) : this.members(host).includes(agentId);
+  }
+
+  private async syncMember(team: TeamInfo, agentId: string, joined: boolean) {
+    const manager = this.options.agents?.();
+    if (!manager) {
+      return;
+    }
+    if (!joined) {
+      return manager.archiveGuest(team.id, agentId);
+    }
+    const folder = await manager.resolveAgentFolder(agentId);
+    const chat = folder && (await manager.openAgent(folder));
+    if (chat && chat.id === agentId) {
+      await chat.joinGuest(team.id, { name: `Team: ${team.name}` }, () => this.team(team.id)?.name === team.name);
+    }
   }
 
   // Concurrent posts share the same scan so disk latency can't reorder them on a board.
@@ -193,7 +253,21 @@ export class ConversationDirectoryStore extends ConversationRecords {
       members,
       workspaces: workspacePatterns(input.workspaces),
     };
-    this.putTeam(team);
+    const previous = agentIds(existing?.members ?? []);
+    const current = agentIds(members);
+    this.putTeam(
+      team,
+      [...previous].filter((id) => !current.has(id)),
+    );
+    const changes: Array<Promise<void>> = [];
+    for (const agentId of new Set([...previous, ...current])) {
+      const joined = current.has(agentId);
+      if (!joined || !previous.has(agentId) || existing?.name !== team.name) {
+        changes.push(this.syncMember(team, agentId, joined));
+      }
+    }
+    // The durable roster is authoritative even when a member is offline. Agent startup reconciles it.
+    await Promise.all(changes.map((change) => change.catch((error: unknown) => console.warn(`[Team] Could not sync membership for ${id}`, error))));
     return team;
   }
 
@@ -203,7 +277,11 @@ export class ConversationDirectoryStore extends ConversationRecords {
   }
 
   async post(id: string, author: ConversationMember, message: string, mentions?: Array<ConversationMember>, entryId: string = randomUUID()): Promise<TeamPost> {
+    const generation = author.kind === 'agent' ? this.guestGeneration(id, author.id) : undefined;
     const team = await this.liveTeam(id);
+    if (generation !== undefined && generation !== this.guestGeneration(id, author.id)) {
+      throw new Error('Team membership changed before the post was sent.');
+    }
     if (!team) {
       throw new Error('Team not found.');
     }

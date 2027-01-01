@@ -710,6 +710,7 @@ export class WsHandler {
   private readonly client?: ClientSocket;
   private readonly ws: EventSocket & { close(): void };
   private readonly peer: boolean;
+  private readonly unsubscribeLive?: () => void;
   private readonly hiddenManager?: ManagerPrivacy;
   private readonly browserKey = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
@@ -758,6 +759,13 @@ export class WsHandler {
     this.peer = !!peer;
     this.client = localId && !this.peer ? new ClientSocket(socket, localId) : undefined;
     this.ws = this.client ?? socket;
+    if (userProfiles) {
+      this.unsubscribeLive = this.conversations?.subscribeLive(user, (event) => {
+        if (this.isCurrentConnection()) {
+          this.sendEvent(event);
+        }
+      });
+    }
     if (peer && !peer.shareManager) {
       this.hiddenManager = new ManagerPrivacy(managerRoot, (id) =>
         id === agentConversationId(managerRoot)
@@ -818,7 +826,12 @@ export class WsHandler {
       }
       const snapshot = await rotation.snapshot(this.user);
       const contribution = this.peer ? peerRotation(snapshot) : snapshot;
-      return this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
+      const visible = this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
+      if (!this.peer && this.conversations && this.userProfiles) {
+        const hosts = new Set(visible.rows.map((row) => row.conversationId));
+        return { ...visible, guestRuns: await this.conversations.guestRuns(this.user, hosts) };
+      }
+      return visible;
     }
     const { workspaceListing, repoIndex } = this.requireWorkspaceDeps();
     if (read.type === 'list_workspace_parents') {
@@ -926,6 +939,7 @@ export class WsHandler {
           'delete_conversation',
           'rename_conversation',
           'invite_to_conversation',
+          'remove_guest',
           'list_conversation_invitees',
           'expire_draft',
           'handoff',
@@ -949,6 +963,8 @@ export class WsHandler {
       switch (command.type) {
         case 'conversation_directory':
         case 'save_team':
+        case 'get_agent_icon':
+        case 'save_agent_icon':
         case 'save_agent_affinity': {
           const conversations = this.conversations;
           if (!conversations) {
@@ -959,6 +975,8 @@ export class WsHandler {
               throw new Error('Invalid conversation');
             }
             this.sendResponse(id, true, await conversations.list(this.user, command.conversationId));
+          } else if (command.type === 'get_agent_icon') {
+            this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));
           } else if (command.type === 'save_team') {
             const prior = command.teamId ? conversations.teamFor(command.teamId, this.user) : undefined;
             const team = await conversations.directory.saveTeam(this.user, command);
@@ -970,7 +988,10 @@ export class WsHandler {
             conversations.changed();
             this.sendResponse(id, true, team);
           } else {
-            const save = () => conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            const save = () =>
+              command.type === 'save_agent_icon'
+                ? conversations.directory.saveAgentIcon(command.agentId, command.svg)
+                : conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
             const runtime = this.globalSettings?.configRuntime;
             await (runtime ? runtime.serializeFileEdit(save) : save());
             conversations.changed();
@@ -1422,6 +1443,16 @@ export class WsHandler {
           break;
         }
 
+        case 'remove_guest': {
+          const access = this.liveConversationAccess(command.conversationId);
+          if (!this.conversations || !access || access.archived || !access.isAttached(this)) {
+            throw new Error('Open this conversation before removing a guest.');
+          }
+          await this.conversations.removeGuest(command.conversationId, command.agentId);
+          this.sendResponse(id, true);
+          break;
+        }
+
         case 'list_conversation_invitees':
         case 'invite_to_conversation': {
           const { access, recipients } = this.conversationInvitees(command.conversationId);
@@ -1540,9 +1571,13 @@ export class WsHandler {
               }
               return deleted;
             };
-            return this.conversationOrchestrator
-              ? this.conversationOrchestrator.deleteHistory(deleteConversationId, deleteWorkspacePath, deleteActive, (file) => this.conversationMetadataStore.delete(file))
-              : deleteActive();
+            const deleted = this.conversationOrchestrator
+              ? await this.conversationOrchestrator.deleteHistory(deleteConversationId, deleteWorkspacePath, deleteActive, (file) => this.conversationMetadataStore.delete(file))
+              : await deleteActive();
+            if (deleted) {
+              await this.globalSettings?.conversations?.archiveGuests(deleteConversationId);
+            }
+            return deleted;
           };
           const deleted = this.conversationOrchestrator
             ? await this.conversationOrchestrator.withTransition(deleteConversationId, remove)
@@ -1589,6 +1624,7 @@ export class WsHandler {
                 const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
                 if (found) {
                   if (command.archived) {
+                    await this.globalSettings?.conversations?.archiveGuests(archiveConversationId);
                     await this.unlinkExternalConversation(archiveConversationId, 'archived');
                   } else {
                     await this.resumeReaders(archiveConversationId);
@@ -1629,6 +1665,7 @@ export class WsHandler {
                   )
                 : undefined;
               if (command.archived) {
+                await this.globalSettings?.conversations?.archiveGuests(archiveConversationId);
                 await WsHandler.unlinkConversationProfiles(archiveConversationId, this.clientRegistry, this.userProfiles, 'archived');
               } else {
                 await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, () =>
@@ -4709,6 +4746,7 @@ export class WsHandler {
   }
 
   cleanup(): void {
+    this.unsubscribeLive?.();
     for (const id of this.archiveProtection) {
       void this.userProfiles?.archiveActivity(this.user, id, this.clientId, true);
     }
