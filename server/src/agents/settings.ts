@@ -12,7 +12,7 @@ import { parseLocalAgentConfig, readAgentConfig, writeAgentConfig } from './conf
 import type { AgentConfig } from './config.js';
 import { trustDigest } from './extensions.js';
 import { agentConversationId } from './id.js';
-import { iconRevision } from './icon.js';
+import { iconRevision } from '../icon.js';
 import { checkMcp } from './mcp.js';
 
 async function catalog(runtime: ModelRuntime, settings: AgentSettingsValues): Promise<Array<AgentSettingsModel>> {

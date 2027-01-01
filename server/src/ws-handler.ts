@@ -961,6 +961,22 @@ export class WsHandler {
         return;
       }
       switch (command.type) {
+        case 'get_user_icon':
+        case 'save_user_icon': {
+          if (!this.userProfiles) {
+            throw new Error('User profiles unavailable');
+          }
+          if (command.type === 'get_user_icon') {
+            this.sendResponse(id, true, this.userProfiles.icon(command.username, command.revision));
+          } else {
+            this.assertCurrentConnection();
+            if (await this.userProfiles.saveIcon(this.user, command.svg)) {
+              this.conversations?.changed();
+            }
+            this.sendResponse(id, true);
+          }
+          break;
+        }
         case 'conversation_directory':
         case 'save_team':
         case 'get_agent_icon':
@@ -974,7 +990,9 @@ export class WsHandler {
             if (command.conversationId !== undefined && typeof command.conversationId !== 'string') {
               throw new Error('Invalid conversation');
             }
-            this.sendResponse(id, true, await conversations.list(this.user, command.conversationId));
+            const directory = await conversations.list(this.user, command.conversationId);
+            directory.userIcons = this.userProfiles?.iconRevisions();
+            this.sendResponse(id, true, directory);
           } else if (command.type === 'get_agent_icon') {
             this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));
           } else if (command.type === 'save_team') {

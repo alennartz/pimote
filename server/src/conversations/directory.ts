@@ -5,7 +5,7 @@ import { basename, matchesGlob } from 'node:path';
 import { conversationMentions, countAgentOverrides, isTeamConversationId } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
 import { readAgentConfig, updateAgentConfig, workspacePatterns } from '../agents/config.js';
-import { iconRevision, validateAgentIcon } from '../agents/icon.js';
+import { encodedIcon, iconRevision, validateIcon } from '../icon.js';
 import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
@@ -182,18 +182,14 @@ export class ConversationDirectoryStore extends ConversationRecords {
 
   async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {
     if (svg !== null) {
-      validateAgentIcon(svg);
+      validateIcon(svg);
     }
     await this.updateSettings(agentId, { iconSvg: svg ?? undefined });
   }
 
   async agentIcon(agentId: string, revision: string): Promise<string> {
     const { iconSvg } = await readAgentConfig(await this.agentFolder(agentId));
-    if (!iconSvg || iconRevision(iconSvg) !== revision) {
-      throw new Error('Agent icon unavailable.');
-    }
-    validateAgentIcon(iconSvg);
-    return Buffer.from(iconSvg).toString('base64');
+    return encodedIcon(iconSvg, revision);
   }
 
   // A directory scan may have finished before the Agent was moved to recovery.

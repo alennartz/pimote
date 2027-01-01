@@ -55,6 +55,7 @@ export interface ConversationDirectory {
   teamRecipients?: Array<ConversationMember>;
   /** Content revisions only; icons are fetched once, never copied into members or messages. */
   agentIcons?: Record<string, string>;
+  userIcons?: Record<string, string>;
   agentOverrideCounts?: Record<string, number>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;

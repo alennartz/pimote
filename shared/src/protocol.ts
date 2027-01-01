@@ -2002,6 +2002,8 @@ export type PimoteCommand =
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
   | (CommandBase & { type: 'get_agent_icon'; agentId: string; revision: string })
   | (CommandBase & { type: 'save_agent_icon'; agentId: string; svg: string | null })
+  | (CommandBase & { type: 'get_user_icon'; username: string; revision: string })
+  | (CommandBase & { type: 'save_user_icon'; svg: string | null })
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })
   | (CommandBase & { type: 'get_entry_content'; conversationId: string; entryIds: Array<string>; leafId?: string })

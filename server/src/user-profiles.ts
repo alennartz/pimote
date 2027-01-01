@@ -28,6 +28,7 @@ import type {
 } from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
 import { agentConversationId } from './agents/id.js';
+import { encodedIcon, iconRevision, validateIcon } from './icon.js';
 
 export type { ConversationRef } from '../../shared/dist/index.js';
 
@@ -183,6 +184,7 @@ interface UserProfile {
   selectedConversationId: string | null;
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
+  iconSvg?: string;
   autoAdvance?: boolean;
   delaySeconds?: number;
   parkMinutes?: number;
@@ -326,6 +328,7 @@ function parseDocument(raw: string): ProfileDocument {
       const rawOrder = profileProperty(candidate, 'order');
       const selectedConversationId = profileProperty(candidate, 'selectedConversationId');
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
+      const iconSvg = profileProperty(candidate, 'iconSvg');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
       const parkMinutes = profileProperty(candidate, 'parkMinutes');
@@ -362,6 +365,7 @@ function parseDocument(raw: string): ProfileDocument {
         order: normalizeOrder(rawConversations, isStringArray(rawOrder) ? rawOrder : undefined),
         selectedConversationId: normalizeSelection(rawConversations, selectedConversationId),
         selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
+        iconSvg: typeof iconSvg === 'string' ? iconSvg : undefined,
         orderVersion: typeof orderVersion === 'number' && orderVersion >= 0 ? orderVersion : 0,
       };
     }
@@ -1096,6 +1100,36 @@ export class UserProfiles {
   /** Whether a persisted profile exists for one username. */
   hasUser(user: string): boolean {
     return Object.hasOwn(this.document.users, user);
+  }
+
+  iconRevisions(): Record<string, string> {
+    return Object.fromEntries(Object.entries(this.document.users).flatMap(([name, { iconSvg }]) => (iconSvg ? [[name, iconRevision(iconSvg)]] : [])));
+  }
+
+  icon(user: string, revision: string): string {
+    return encodedIcon(this.document.users[user]?.iconSvg, revision);
+  }
+
+  async saveIcon(user: string, svg: string | null): Promise<boolean> {
+    if (svg !== null) {
+      validateIcon(svg);
+    }
+    const previous = this.document.users[user]?.iconSvg;
+    const next = svg ?? undefined;
+    if (previous === next) {
+      return false;
+    }
+    const profile = this.ensureProfile(user);
+    profile.iconSvg = next;
+    try {
+      await this.persist();
+    } catch (error) {
+      if (profile.iconSvg === next) {
+        profile.iconSvg = previous;
+      }
+      throw error;
+    }
+    return true;
   }
 
   /** The user's saved theme override, or null when following the server default. */
