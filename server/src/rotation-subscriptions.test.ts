@@ -324,7 +324,7 @@ it('includes saved external replies in the queue and limits transcript access to
   expect((await call('read_conversation', args)).isError).toBe(true);
 });
 
-it('delivers to a private interpreter only during its call, including after a queue refresh', async () => {
+it('delivers to a Manager without an open profile only during its queue call, including after a queue refresh', async () => {
   const { subscriptions, cwd, source, conversations, conversationId, open, subscribe } = await openQueue();
   const root = SessionManager.inMemory(cwd);
   const receiveConversationMessage = vi.fn(async (_sender, _body, _signal: AbortSignal) => 'queued' as const);
@@ -333,7 +333,7 @@ it('delivers to a private interpreter only during its call, including after a qu
   const first = ask(source);
   await subscribe();
   expect(() => subscriptions.subscribe(root, 'Alice')).toThrow();
-  const snapshot = await subscriptions.subscribeInterpreter(root, 'Alice', { receiveConversationMessage });
+  const { snapshot } = await subscriptions.monitor(root, 'Alice', { receiveConversationMessage }, true);
   expect(snapshot).toMatchObject({ rows: [{ conversationId, questions: [{ requestId: first.requestId }] }] });
   expect(() => subscriptions.subscribe(root, 'Bob')).toThrow();
   expect(() => subscriptions.view(root, 'Bob')).toThrow();

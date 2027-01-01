@@ -59,7 +59,7 @@ import com.pimote.android.net.WsState
 import com.pimote.android.conversation.CallDirectory
 import com.pimote.android.conversation.DriveDestination
 import com.pimote.android.conversation.driveBlocker
-import com.pimote.android.conversation.driveInterpreter
+import com.pimote.android.conversation.driveWorkQueue
 import com.pimote.android.conversation.driveWorkspaces
 import com.pimote.android.conversation.driveConversations
 import com.pimote.android.app.AppContainer
@@ -192,7 +192,8 @@ internal fun DrivePicker(
     val space = PimoteTheme.spacing
     val scope = rememberCoroutineScope()
     var selection by remember { mutableStateOf<DriveSelection?>(null) }
-    var newConversation by remember(status.book.canStartNewCall) { mutableStateOf(false) }
+    val canChooseWorkspace = status.book.canStartNewCall || status.book.managerToOpen != null
+    var newConversation by remember(canChooseWorkspace) { mutableStateOf(false) }
     var placing by remember { mutableStateOf(false) }
     var callFailed by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
@@ -265,10 +266,10 @@ internal fun DrivePicker(
                     val destination = review.destination
                     val blocker = status.callBlocker(review)
                     Column(verticalArrangement = Arrangement.spacedBy(space.s)) {
-                        if (destination == driveInterpreter) {
+                        if (destination == driveWorkQueue) {
                             Text("Manage your work queue by voice", style = fonts.labelMedium)
                         } else {
-                            Text(if (destination.conversationId == null) "Start a new conversation in" else "Resume conversation", style = fonts.labelMedium)
+                            Text(if (destination.conversationId == null && destination.workspacePath != book.managerRoot) "Start a new conversation in" else "Resume conversation", style = fonts.labelMedium)
                         }
                         Text(destination.title, style = fonts.titleMedium)
                         destination.workspacePath?.let { Text(it, style = fonts.bodyMedium, color = colors.inkSecondary) }
@@ -294,9 +295,9 @@ internal fun DrivePicker(
                 }
             } else {
                 if (account != null && status.voiceBlocker == null) item {
-                    val choice = DriveSelection(account, driveInterpreter)
+                    val choice = DriveSelection(account, driveWorkQueue)
                     val blocker = status.callBlocker(choice)
-                    PimoteButton(ConversationTarget.VoiceInterpreter.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
+                    PimoteButton(ConversationTarget.WorkQueue.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
                         enabled = blocker == null, leadingIcon = painterResource(R.drawable.lu_phone_call))
                     if (blocker != null) Hint(blocker)
                     if (status.permission != null) TextButton(onClick = openPermissions) { Text("Open app permissions") }
@@ -307,7 +308,7 @@ internal fun DrivePicker(
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
-                    if (book.canStartNewCall) item {
+                    if (canChooseWorkspace) item {
                         ChoiceBar("Open conversations", "New conversation", newConversation) { newConversation = it }
                         Spacer(Modifier.height(14.dp))
                     }
@@ -320,7 +321,7 @@ internal fun DrivePicker(
                         options.isEmpty() -> item {
                             val message = when {
                                 newConversation -> "No workspaces available."
-                                !book.canStartNewCall -> "No open conversations support voice calls."
+                                !canChooseWorkspace -> "No open conversations support voice calls."
                                 else -> "No open conversations. Choose New conversation to call a workspace."
                             }
                             Text(message, style = fonts.bodyMedium)

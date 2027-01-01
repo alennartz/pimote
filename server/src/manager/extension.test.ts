@@ -13,7 +13,7 @@ import { ConversationDelivery } from '../conversation-message.js';
 import type { PimoteConversationManager } from '../conversation-manager.js';
 import { agentConversationId } from '../agents/id.js';
 import type { WorkspaceInfo, ConversationHarnessDescriptor, TaskRequest, TaskResult, TaskWorkspace } from '../../../shared/dist/index.js';
-import { createInterpreterExtension, createManagerChildExtension, createManagerExtension, interpreterToolNames } from './index.js';
+import { createManagerChildExtension, createManagerExtension } from './index.js';
 import { serveQueueAction } from './queue-actions.js';
 import { RepoIndex } from '../repo-index.js';
 import { WorkspaceRegistry } from '../workspace-registry.js';
@@ -285,47 +285,6 @@ async function callThroughPi(tool: any, args: any) {
     { tools: [tool], assistantMessage: {} as never, context: { systemPrompt: '', messages: [] } },
   );
 }
-
-describe('Voice Interpreter', () => {
-  it('registers only the restricted orchestration tools and delegates administration to a Manager conversation', async () => {
-    const { api, toolDefs } = makeFakePi();
-    const ports = spyPorts();
-    const context = makeContext(ports);
-    await createInterpreterExtension(context, 'Alice')(api);
-    const names = toolDefs.map((tool) => tool.name);
-    expect(new Set(names)).toEqual(new Set(interpreterToolNames));
-    expect(names).toEqual(
-      expect.arrayContaining([
-        'pimote_search_tasks',
-        'pimote_task_transcript',
-        'pimote_create_task',
-        'pimote_peek_conversation',
-        'pimote_switch_conversation',
-        'pimote_answer_question',
-      ]),
-    );
-    for (const name of [
-      'pimote_create_workspace',
-      'pimote_touch_workspace',
-      'pimote_archive_tasks',
-      'pimote_unarchive_conversation',
-      'pimote_set_theme',
-      'pimote_list_users',
-      'pimote_subscribe_work_queue',
-      'pimote_unsubscribe_work_queue',
-    ]) {
-      expect(names).not.toContain(name);
-    }
-    const start = toolNamed(toolDefs, 'pimote_start_conversation');
-    const message = 'Create the new hub.';
-    expect((await callThroughPi(start, { workspacePath: '/unknown', firstMessage: message })).isError).toBe(true);
-    expect((await callThroughPi(start, { workspacePath: context.config.managerRoot, firstMessage: message })).result.structuredContent).toMatchObject({
-      conversationId: 'conversation-new',
-      firstMessageSent: true,
-    });
-    expect(ports.conversations.openConversation).toHaveBeenCalledExactlyOnceWith(context.config.managerRoot, message);
-  });
-});
 
 describe('createManagerExtension()', () => {
   it('registers exactly the pinned pimote toolset on the extension API', () => {
@@ -996,6 +955,15 @@ describe('pimote_start_conversation', () => {
     expect(result.structuredContent.firstMessageSent).toBe(false);
   });
 
+  it('does not dispatch a request back into the Manager’s own conversation', async () => {
+    const ports = spyPorts();
+    const { config } = makeContext(ports);
+    ports.workspaces.list.mockResolvedValue([makeAgentWorkspace(config.managerRoot)]);
+    const result = await startTool(ports).execute('call', { workspacePath: config.managerRoot, firstMessage: 'Try again' });
+    expect(result.isError).toBe(true);
+    expect(ports.conversations.openConversation).not.toHaveBeenCalled();
+  });
+
   it('rejects an unknown workspace without opening a conversation', async () => {
     const ports = spyPorts();
     ports.workspaces.list.mockResolvedValue([makeWorkspace('/w/alpha')]);
@@ -1078,11 +1046,11 @@ describe('Manager work queue', () => {
     expect((await rows('Alice')).find((row) => row.conversationId === 'shared')?.park).toBeUndefined();
   });
 
-  it('binds interpreter queue actions to the caller even when a tool is invoked with another username', async ({ onTestFinished }) => {
+  it('binds monitored queue actions to the caller even when a tool is invoked with another username', async ({ onTestFinished }) => {
     const { context, rows, rotation } = await queueFixture();
     onTestFinished(() => rotation.dispose());
     const { api, toolDefs } = makeFakePi();
-    await createInterpreterExtension(context, 'Bob')(api);
+    await createManagerExtension({ ...context, queue: { ...context.queue!, requester: () => 'Bob', monitoring: () => true } })(api);
     const call = (name: string, args: Record<string, unknown>) => callThroughPi(toolNamed(toolDefs, `pimote_${name}`), args);
     expect((await call('get_rotation', {})).result.structuredContent).toMatchObject({ username: 'Bob', rows: [{ conversationId: 'shared' }] });
     const park = toolNamed(toolDefs, 'pimote_park_conversations');
@@ -1110,7 +1078,9 @@ describe('Manager work queue', () => {
       remote.rotation.dispose();
     };
     const { api, toolDefs } = makeFakePi();
-    await createInterpreterExtension(local.context, 'Bob')(api);
+    local.context.queue!.requester = () => 'Bob';
+    local.context.queue!.monitoring = () => true;
+    await createManagerExtension(local.context)(api);
     const call = async (name: string, args: Record<string, unknown> = {}) => {
       const { result, isError } = await callThroughPi(toolNamed(toolDefs, `pimote_${name}`), args);
       expect(isError, JSON.stringify(result.structuredContent)).toBe(false);
@@ -1125,7 +1095,7 @@ describe('Manager work queue', () => {
     return { local, remote, origin, toolDefs, call, dispose };
   }
 
-  it('routes interpreter actions to the mapped profile and keeps same-named local conversations separate', async ({ onTestFinished }) => {
+  it('routes monitored queue actions to the mapped profile and keeps same-named local conversations separate', async ({ onTestFinished }) => {
     const { local, remote, origin, toolDefs, call, dispose } = await federatedQueue();
     onTestFinished(dispose);
     const shared = `${origin}~shared`;
@@ -1157,6 +1127,14 @@ describe('Manager work queue', () => {
       expect.objectContaining({ conversationId: shared, archive: expect.objectContaining({ id: results[0].archiveId, by: 'Alice' }) }),
     );
     expect(await local.rows('Bob')).toMatchObject([{ conversationId: `${serverId}~shared`, locked: false }]);
+  });
+
+  it('rejects remote unarchive instead of changing the local conversation with the same ID', async ({ onTestFinished }) => {
+    const { local, toolDefs, dispose } = await federatedQueue();
+    onTestFinished(dispose);
+    const unarchive = toolNamed(toolDefs, 'pimote_unarchive_conversation');
+    expect((await callThroughPi(unarchive, { conversationId: foreignId })).isError).toBe(true);
+    expect(local.context.completion!.unarchive).not.toHaveBeenCalled();
   });
 
   it('reviews and accepts completion on the origin using the original review token', async ({ onTestFinished }) => {

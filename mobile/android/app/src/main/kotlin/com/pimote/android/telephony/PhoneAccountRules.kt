@@ -4,7 +4,7 @@ private const val PIMOTE_URI_SCHEME: String = "pimote"
 
 /** Dial URIs and labels shared by the phone picker, Android Auto and Assistant shortcuts. */
 object PhoneAccountRules {
-    const val INTERPRETER_URI = "pimote:voice-interpreter"
+    const val WORK_QUEUE_URI = "pimote:work-queue"
 
     /**
      * Returns the last path segment of [workspacePath]'s parent — the configured
@@ -38,12 +38,12 @@ object PhoneAccountRules {
     fun conversationHandleId(conversationId: String): String = "conversation:$conversationId"
 
     /**
-     * Decode a Pimote dial URI of the form [INTERPRETER_URI], `pimote:conversation:<id>` or
+     * Decode a Pimote dial URI of the form [WORK_QUEUE_URI], `pimote:conversation:<id>` or
      * `pimote:project:<base64url(workspacePath)>`. Returns null on
      * unparseable input.
      */
     fun parseDialUri(uri: String): ParsedDial? {
-        if (uri == INTERPRETER_URI) return ParsedDial.VoiceInterpreter
+        if (uri == WORK_QUEUE_URI) return ParsedDial.WorkQueue
         // Accept both literal and percent-encoded separators.
         val parsed = try { java.net.URI(uri) } catch (_: Throwable) { return null }
         if (parsed.scheme != PIMOTE_URI_SCHEME) return null
@@ -67,7 +67,7 @@ object PhoneAccountRules {
     }
 
     sealed interface ParsedDial {
-        data object VoiceInterpreter : ParsedDial
+        data object WorkQueue : ParsedDial
         data class Conversation(val conversationId: String) : ParsedDial
         data class Workspace(val workspacePath: String) : ParsedDial
     }

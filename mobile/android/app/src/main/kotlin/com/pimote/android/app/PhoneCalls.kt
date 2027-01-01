@@ -76,7 +76,7 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
             })
             .put("id", call?.id?.takeIf { live } ?: JSONObject.NULL)
             .put("conversationId", conversationId?.takeIf { live } ?: JSONObject.NULL)
-            .put("interpreter", live && call.interpreter)
+            .put("queue", live && call.queue)
             .put("startedAt", (phase as? CallState.Active)?.startedAt?.takeIf { live } ?: JSONObject.NULL)
             .put("micMuted", live && signals.isMicMuted.value)
             .put("systemMuted", audio?.isMuted == true)
@@ -94,7 +94,7 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
         dialer.control(config.id, id) {
             when (action) {
                 "call.end" -> endCurrentCall()
-                "call.abort" -> abortInterpreter()
+                "call.abort" -> abortRun()
                 "call.mute" -> (data.opt("muted") as? Boolean)?.let(::setMicMuted)
                 "call.route" -> AudioRoute.entries.find { it.name.lowercase() == data.opt("route") }?.let(::setAudioRoute)
             }
@@ -102,8 +102,12 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
     }
 
     suspend fun open(activity: ComponentActivity, action: String, data: JSONObject) {
-        if (action != "call.start" || !data.has("conversationId")) return
-        val id = if (data.isNull("conversationId")) null else data.opt("conversationId") as? String ?: return
+        if (action != "call.start") return
+        val id = when {
+            data.opt("queue") == true && !data.has("conversationId") -> null
+            data.has("queue") && data.opt("queue") != false -> return
+            else -> (data.opt("conversationId") as? String)?.takeIf { it.isNotBlank() } ?: return
+        }
         attempt.value = Attempt(signals.state.value)
         val error = try {
             val saved = app.settings.servers.value.find { it.id == config.id }
@@ -145,7 +149,7 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
         } ?: return "start_failed"
         fun authorized() = server in app.settings.servers.value && server.hasRequiredGrant(app.access.signedIn.value)
         if (!authorized()) return "signed_out"
-        val uri = if (conversationId == null) PhoneAccountRules.INTERPRETER_URI else {
+        val uri = if (conversationId == null) PhoneAccountRules.WORK_QUEUE_URI else {
             val uri = "pimote:${PhoneAccountRules.conversationHandleId(conversationId)}"
             if (PhoneAccountRules.parseDialUri(uri) != PhoneAccountRules.ParsedDial.Conversation(conversationId)) return "conversation_gone"
             uri
@@ -160,7 +164,7 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
                 }
             } ?: return if (directory.value.profileLoaded && !directory.value.hasTarget()) "conversation_gone" else "start_failed"
             if (ready.voiceSupported != true) return "start_failed"
-            val placed = dialer.placeCall(source.calls, uri, fromWeb = true) {
+            val placed = dialer.placeCall(source.calls, uri, fromWeb = true, allowTakeover = true) {
                 val latest = directory.value
                 !activity.isFinishing && activity.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) &&
                     authorized() && source.ws.state.value == WsState.Connected && latest.voiceSupported == true && latest.hasTarget()

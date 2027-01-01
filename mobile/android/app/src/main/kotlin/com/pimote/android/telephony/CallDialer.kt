@@ -30,7 +30,7 @@ internal data class CallPresentation(
     val displayName: String,
     val fromCar: Boolean,
     val handsFree: Boolean,
-    val interpreter: Boolean,
+    val queue: Boolean,
     val fromWeb: Boolean,
     val id: String = UUID.randomUUID().toString(),
 ) {
@@ -55,6 +55,11 @@ internal class CallDialer(
         return true
     }
 
+    fun confirmTakeover(serverId: String, callId: String) {
+        if (projected()) return
+        control(serverId, callId) { confirmTakeover() }
+    }
+
     suspend fun placeCall(
         account: CallAccount,
         dialUri: String,
@@ -64,20 +69,15 @@ internal class CallDialer(
         isReady: () -> Boolean = { true },
     ): Boolean {
         val target = when (val dial = PhoneAccountRules.parseDialUri(dialUri)) {
-            PhoneAccountRules.ParsedDial.VoiceInterpreter -> ConversationTarget.VoiceInterpreter
+            PhoneAccountRules.ParsedDial.WorkQueue -> ConversationTarget.WorkQueue
             is PhoneAccountRules.ParsedDial.Workspace -> ConversationTarget.NewConversationInWorkspace(dial.workspacePath)
             is PhoneAccountRules.ParsedDial.Conversation -> ConversationTarget.ExistingConversation(dial.conversationId)
             null -> return false
         }
-        return admit(account, dialUri, target, account.directory.value.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
-            allowTakeover = allowTakeover && !fromCar && target is ConversationTarget.ExistingConversation) {
-            val latest = account.directory.value
-            isReady() && latest.voiceSupported == true && when (target) {
-                ConversationTarget.VoiceInterpreter -> true
-                is ConversationTarget.NewConversationInWorkspace -> latest.newCallWorkspaces.any { it.workspacePath == target.workspacePath }
-                is ConversationTarget.ExistingConversation -> latest.callableConversations.any { it.conversationId == target.conversationId }
-            }
-        }
+        val snapshot = account.directory.value
+        if (snapshot.voiceSupported != true) return false
+        return admit(account, dialUri, target, snapshot.callerName(target), fromCar, handsFree = false, fromWeb = fromWeb,
+            allowTakeover = allowTakeover && !fromCar && target !is ConversationTarget.NewConversationInWorkspace, canStart = isReady)
     }
 
     suspend fun placeDriveCall(account: CallAccount, destination: DriveDestination, isReady: () -> Boolean): Boolean {
@@ -108,7 +108,8 @@ internal class CallDialer(
         canStart: () -> Boolean,
     ): Boolean {
         currentCoroutineContext().ensureActive()
-        if (!canStart()) return false
+        fun ready() = canStart() && account.directory.value.canCall(target)
+        if (!ready()) return false
         val admission = reserve(account, allowTakeover) ?: return false
         val connection = admission.connection
         scope.launch {
@@ -133,19 +134,27 @@ internal class CallDialer(
         }
 
         return connection.dispatch(target, startForeground) {
-            if (!canStart()) return@dispatch null
+            if (!ready()) return@dispatch null
             val inCar = fromCar || projected()
             CallPresentation(
                 account.serverId, account.directory, name, fromCar = inCar, handsFree = inCar || handsFree,
-                interpreter = target == ConversationTarget.VoiceInterpreter, fromWeb = fromWeb,
+                queue = target == ConversationTarget.WorkQueue, fromWeb = fromWeb,
             )
         }
     }
 }
 
+private fun CallDirectory.canCall(target: ConversationTarget): Boolean = voiceSupported == true && when (target) {
+    ConversationTarget.WorkQueue -> true
+    is ConversationTarget.ExistingConversation -> profileLoaded && callableConversations.any {
+        it.conversationId == target.conversationId
+    }
+    is ConversationTarget.NewConversationInWorkspace -> canOpenForCall(target.workspacePath)
+}
+
 private fun CallDirectory.callerName(target: ConversationTarget): String {
     val label = when (target) {
-        ConversationTarget.VoiceInterpreter -> ConversationTarget.VoiceInterpreter.NAME
+        ConversationTarget.WorkQueue -> ConversationTarget.WorkQueue.NAME
         is ConversationTarget.NewConversationInWorkspace -> workspaceLabel(target.workspacePath)
         is ConversationTarget.ExistingConversation -> {
             val conversation = openConversations.firstOrNull { it.conversationId == target.conversationId } ?: return "Pimote"

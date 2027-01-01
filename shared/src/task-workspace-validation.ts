@@ -165,6 +165,7 @@ const gitStatus: Fields<TaskGitStatus> = {
   behind: count,
   blocked: optionalText,
   containedBy: optionalText,
+  unmergedInto: optionalText,
   squash: optional(commit),
   unverifiedSquash: optional(commit),
   abandoned: listOf(commit),

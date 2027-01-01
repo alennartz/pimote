@@ -3,20 +3,29 @@ import { lstat, mkdir, readdir, readFile, realpath, writeFile } from 'node:fs/pr
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText } from '@earendil-works/pi-ai';
+import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { AgentRuntime } from 'p-agents';
-import type { Conversation, Extension } from '@earendil-works/pi-durable';
+import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
+import type { Conversation, Extension, HarnessOptions } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../conversation-change-history/git.js';
+import { bindResidentVoice } from '../voice/index.js';
+import { agentVoice, voicePrompt } from './voice.js';
+import type { AgentVoice, VoiceAuthor } from './voice.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
-import { appendPost, humanMessage } from './posts.js';
+import { requestDoneExtension } from './request-done.js';
+import { AgentRunSettings } from './run-settings.js';
+import { appendPost, humanMessage, queueNotice, submitNotice, voiceGreeting } from './posts.js';
 import { agentConversationId } from './id.js';
-import { AgentStream, watchAgent } from './stream.js';
+import { AgentStream, replyText, watchAgent } from './stream.js';
 
 export { agentConversationId, isAgentConversationId } from './id.js';
 
 export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
+  voiceAuthor?: VoiceAuthor;
+  directExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   managerExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
 };
@@ -56,6 +65,7 @@ async function privateDirectory(folder: string) {
 
 export class AgentChat {
   readonly id: string;
+  readonly voiceBus = createEventBus();
   private readonly closing = new Set<() => void>();
   private participating = 0;
 
@@ -65,15 +75,14 @@ export class AgentChat {
     private readonly thread: Conversation,
     private readonly stream: AgentStream,
     private readonly residentOnly: Array<Extension>,
+    readonly voice: AgentVoice,
+    readonly runSettings: AgentRunSettings,
   ) {
     this.id = agentConversationId(folder);
   }
 
-  get model() {
-    return this.runtime.configuration.model;
-  }
-  get thinkingLevel() {
-    return this.runtime.configuration.thinkingLevel;
+  get settings() {
+    return this.runSettings.state;
   }
   get isStreaming() {
     return this.stream.isStreaming;
@@ -110,6 +119,10 @@ export class AgentChat {
     const submission = await this.runtime.submit(this.thread, { ...humanMessage(text, requestId, author), whenBusy: mode, onAbort: 'keep' });
     const { status } = await submission.status(ctx);
     return { outcome: status === 'queued' ? 'queued' : 'started' } as const;
+  }
+
+  submitNotice(text: string, signal: AbortSignal) {
+    return submitNotice(this.thread, text, signal);
   }
 
   async participate(conversationId: string, text: string, requestId: string): Promise<string> {
@@ -156,23 +169,29 @@ export class AgentChat {
     return lines.reverse();
   }
 
+  get requestDone() {
+    return this.stream.requestDone;
+  }
+
+  latestReply() {
+    return this.stream.latestReply();
+  }
+
   onReply(callback: (message: string, id: string) => void) {
     return this.subscribe((event) => {
       if (event.type !== 'message_end' || !event.entryId || event.message.role !== 'assistant') {
         return;
       }
-      const { content, stopReason } = event.message;
-      if (stopReason === 'stop' || stopReason === 'length') {
-        const text = contentText(content);
-        if (text.trim()) {
-          callback(text, event.entryId);
-        }
+      const text = replyText(event.message);
+      if (text) {
+        callback(text, event.entryId);
       }
     });
   }
 
   async cancel() {
-    await this.thread.abort(ctx);
+    this.voiceBus.emit('pimote:voice:cancel-pending', undefined);
+    await this.voice.abortForeground();
   }
 
   async canUnload(): Promise<boolean> {
@@ -249,18 +268,46 @@ export class AgentService {
     ]);
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
-    const residentOnly = this.options.managerExtensions?.(folder, agentConversationId(folder)) ?? [];
+    const conversationId = agentConversationId(folder);
+    const managers = this.options.managerExtensions?.(folder, conversationId) ?? [];
+    const prompt = voicePrompt();
+    const direct = [prompt.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
+    const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
+    // A task-owned conversation inherits its owner's *current* configuration.
+    // Children of the resident must never inherit a call's temporary selection.
+    const host: Pick<HarnessOptions, 'conversationCreated'> = {
+      async conversationCreated(tx, child) {
+        if (child.owner?.conversationId === ROOT_CONVERSATION_ID) {
+          await configure(tx, child.id, { model: settings.model, thinkingLevel: settings.thinkingLevel ?? null });
+        }
+      },
+    };
+    let runSettings: AgentRunSettings | undefined;
     const runtime = await openAgent({
+      ...host,
       directory,
       models,
       env: () => new NodeExecutionEnv({ cwd: folder }),
-      settings: { ...settings, cwd: folder, instructions },
-      extensions: [...extras.extensions, ...residentOnly, ...guestOnly],
+      settings: {
+        ...settings,
+        cwd: folder,
+        instructions,
+        ignoredMemoryKinds: [...(settings.ignoredMemoryKinds ?? []), voiceGreeting.kind, queueNotice.kind],
+      },
+      extensions: [...extras.extensions, ...managers, ...guestOnly],
+      nonDelegatedExtensions: direct,
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: (harness, configuration) => configureThreads(harness, configuration, residentOnly, guestOnly),
+      beforeResume: async (harness, configuration, delegation) => {
+        runSettings = await AgentRunSettings.load(harness, models, configuration);
+        const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
+        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection);
+      },
     });
     resources.defer(() => runtime.close());
+    if (!runSettings) {
+      throw new Error('Agent did not initialize its direct chat settings');
+    }
     const thread = await runtime.harness.root(ctx);
     const watch = await watchAgent(thread);
     const stream = new AgentStream(thread, watch);
@@ -274,7 +321,9 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly);
+    const voice = agentVoice(folder, runtime, thread, stream, prompt, runSettings, this.options.voiceAuthor);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings);
+    resources.defer(bindResidentVoice(chat.voiceBus, voice));
     resources.defer(() => chat.notifyClosed());
     const live = resources.move();
     return { chat, close: () => live.disposeAsync() };

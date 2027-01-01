@@ -178,7 +178,7 @@ export class RotationFacts {
     return this.saved.get(id)?.agent;
   }
 
-  recordAgent(id: string, folder: string, phase: 'draft' | 'working' | 'waiting', messageCount: number): void {
+  recordAgent(id: string, folder: string, phase: 'draft' | 'working' | 'waiting' | 'done', messageCount: number): void {
     const previous = this.saved.get(id);
     if (previous?.fact.phase === phase && previous.agent?.messageCount === messageCount) {
       return;

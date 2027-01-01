@@ -61,9 +61,6 @@ export interface WorkspaceListingDeps {
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
   enrichRows(rows: Array<WorkspaceInfo>): Promise<void>;
-  /** Optional non-blocking git status refresh trigger for launcher hits:
-   *  serves cached status immediately and refreshes stale checkouts asynchronously. */
-  requestStatusRefresh?(rows: ReadonlyArray<WorkspaceInfo>): Promise<void>;
   /** Conversation-derived metadata source: the batched summary pass over known
    *  workspace paths, reusing the per-file summary cache. */
   conversationSummaries: Pick<ConversationSummaryIndex, 'listMany'>;
@@ -704,15 +701,12 @@ export class WorkspaceListing implements WorkspaceListingService {
         return { key, row: { ...copy, ...count, ...(lastActivity && { lastActivity }) } };
       });
       if (workspaces.length > 0) {
-        const hits = workspaces.map(({ row }) => row);
-        this.enrichCounts(hits, live, open);
-        // Browsing the whole catalog must not trigger a Git probe for every checkout.
-        const refresh = hits.slice(0, limit);
-        if (this.deps.requestStatusRefresh) {
-          void this.deps.requestStatusRefresh(refresh).catch(() => {});
-        } else {
-          void this.deps.enrichRows(structuredClone(refresh)).catch(() => {});
-        }
+        // Even background Git spawns delay the reply. The launcher only needs cached facts.
+        this.enrichCounts(
+          workspaces.map(({ row }) => row),
+          live,
+          open,
+        );
       }
     }
 

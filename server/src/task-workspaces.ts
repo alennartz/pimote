@@ -19,7 +19,7 @@ import {
   removeWorktree,
   resolveBranch,
   resolveCommit,
-  UnprotectedCommitsError,
+  ArchiveReviewRequiredError,
 } from './task-git.js';
 
 interface TaskEnvironment {
@@ -610,7 +610,7 @@ export class TaskWorkspaces {
     } catch (error) {
       try {
         for (const c of created.reverse()) {
-          await this.remove(t, c, c.startCommit);
+          await this.remove(t, c, c.startCommit, { rollback: true });
         }
       } catch (error_) {
         throw new Error(`${message(error)}; checkout kept at ${t.path}: ${message(error_)}`, { cause: error_ });
@@ -654,14 +654,14 @@ export class TaskWorkspaces {
     try {
       await this.save(next);
     } catch (error) {
-      await removeWorktree(member.source, path, commit, undefined, dedicated.checkoutId);
+      await removeWorktree(member.source, path, commit, undefined, dedicated.checkoutId, { rollback: true });
       await symlink(member.source, path, 'dir');
       throw error;
     }
     return next;
   }
   private async inspectArchive(next: TaskWorkspace) {
-    const risks = new Map<TaskCheckout, UnprotectedCommitsError>();
+    const risks = new Map<TaskCheckout, ArchiveReviewRequiredError>();
     for (const c of next.checkouts) {
       const path = checkoutPath(next, c);
       if (c.mode !== 'worktree') {
@@ -671,14 +671,14 @@ export class TaskWorkspaces {
       try {
         c.finalCommit = await checkRemoval(c.source, path, c.landedCommit, memberNames(next, c), c.checkoutId);
       } catch (error) {
-        if (!(error instanceof UnprotectedCommitsError)) {
+        if (!(error instanceof ArchiveReviewRequiredError)) {
           throw new Error(`${c.name}: ${message(error)}`, { cause: error });
         }
         c.finalCommit = error.head;
         risks.set(c, error);
       }
     }
-    const review = [...risks].map(([checkout, risk]) => [checkout.name, risk.tips]);
+    const review = [...risks].map(([checkout, risk]) => [checkout.name, risk.tips, risk.unmerged]);
     const token = risks.size
       ? createHash('sha256')
           .update(JSON.stringify([next, review]))
@@ -715,7 +715,9 @@ export class TaskWorkspaces {
         throw new TaskPreservationRequiredError(next.id, next.name, landed, token, reason);
       }
       for (const [checkout, risk] of risks) {
-        await preserveCommits(checkout.source, next.id, risk.tips);
+        if (!risk.unmerged) {
+          await preserveCommits(checkout.source, next.id, risk.tips);
+        }
       }
     }
     await archiveConversations?.();
@@ -725,8 +727,7 @@ export class TaskWorkspaces {
     const removed: Array<TaskCheckout> = [];
     try {
       for (const c of [...next.checkouts].reverse()) {
-        const risk = risks.get(c);
-        const approval = risk && (decision?.discardToken === token ? { discardTips: risk.tips } : { preservedTask: next.id });
+        const approval = risks.get(c)?.approval(next.id, decision?.discardToken === token);
         await this.remove(next, c, c.finalCommit, approval);
         removed.push(c);
       }

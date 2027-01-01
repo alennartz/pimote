@@ -8,8 +8,6 @@ import com.pimote.android.app.PhoneCalls
 import com.pimote.android.net.TypedResponse
 import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.conversation.NativeAccount
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.call.InCallActivity
@@ -100,11 +98,12 @@ class PhoneCallsTest {
         activity.finish()
         assertEquals(publicId, (calls.ws.sent.single() as CallBindCommand).conversationId)
         assertEquals("binding", tab.state.first().getString("phase"))
-        calls.bind()
+        calls.bind("canonical")
         runCurrent()
         val active = tab.state.first()
         assertEquals("connected", active.getString("phase"))
-        assertEquals(publicId, active.getString("conversationId"))
+        assertEquals("canonical", active.getString("conversationId"))
+        assertFalse(active.getBoolean("queue"))
         val id = active.getString("id")
         val command = JSONObject().put("id", id)
         val other = PhoneCalls(app, config.copy(id = "two", user = "work"))
@@ -125,6 +124,12 @@ class PhoneCallsTest {
         assertEquals("speaker", current.getString("route"))
         assertTrue(current.getBoolean("held"))
         assertTrue(current.getBoolean("micMuted"))
+        reattached.send("call.abort", command)
+        runCurrent()
+        val abort = calls.ws.sent.last() as CallAbortCommand
+        assertEquals("canonical", abort.conversationId)
+        calls.ws.respondNext(TypedResponse(abort.id, true, Unit, null))
+        runCurrent()
         reattached.send("call.end", command)
         runCurrent()
         assertEquals("idle", reattached.state.first().getString("phase"))
@@ -145,25 +150,36 @@ class PhoneCallsTest {
     }
 
     @Test
-    fun `interpreter abort uses the private holder without ending the call`() = runTest {
+    fun `missing and conflicting targets cannot start a queue call`() = runTest {
+        val calls = CallDialerTest.Calls(backgroundScope)
+        calls.ready.complete(Unit)
+        val tab = PhoneCalls(container(calls), config)
+        tab.open(activity, "call.start", JSONObject().put("conversationId", JSONObject.NULL))
+        tab.open(activity, "call.start", JSONObject().put("conversationId", "s1").put("queue", true))
+        runCurrent()
+        assertTrue(calls.names.isEmpty())
+        assertTrue(calls.ws.sent.isEmpty())
+    }
+
+    @Test
+    fun `queue abort uses the returned Manager without ending the call`() = runTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         val app = container(calls)
         calls.ready.complete(Unit)
-        PhoneCalls(app, config).open(activity, "call.start", JSONObject().put("conversationId", JSONObject.NULL))
+        PhoneCalls(app, config).open(activity, "call.start", JSONObject().put("queue", true))
         runCurrent()
         assertEquals(InCallActivity::class.java.name, shadowOf(activity).nextStartedActivity.component?.className)
-        val open = calls.ws.sent.single() as OpenVoiceInterpreterCommand
-        calls.ws.respondNext(TypedResponse(open.id, true, OpenVoiceInterpreterResponseData("private"), null))
-        runCurrent()
-        calls.bind()
+        assertEquals("call_bind", calls.ws.sent.single().type)
+        calls.bind("manager")
         runCurrent()
         val tab = PhoneCalls(app, config)
         val state = tab.state.first()
-        assertTrue(state.getBoolean("interpreter"))
+        assertTrue(state.getBoolean("queue"))
+        assertEquals("manager", state.getString("conversationId"))
         tab.send("call.abort", state)
         runCurrent()
         val abort = calls.ws.sent.last() as CallAbortCommand
-        assertEquals("private", abort.conversationId)
+        assertEquals("manager", abort.conversationId)
         calls.ws.respondNext(TypedResponse<Unit>(abort.id, false, null, "not_call_holder"))
         runCurrent()
         assertEquals("call_abort_failed", tab.state.first().getString("lastError"))

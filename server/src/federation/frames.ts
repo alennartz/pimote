@@ -326,7 +326,6 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       return 'app' in data && object(data.app) && 'createdByConversationId' in data.app && typeof data.app.createdByConversationId === 'string'
         ? { ...data, app: { ...data.app, createdByConversationId: id(data.app.createdByConversationId) } }
         : data;
-    case 'open_voice_interpreter':
     case 'call_bind':
       return conversationRef(data) ? conversation(origin, data) : data;
     case 'open_conversation':

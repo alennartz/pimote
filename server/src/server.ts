@@ -930,7 +930,7 @@ export async function createServer(
       ws.close();
       return;
     }
-    const clientId = url.searchParams.get('clientId') ?? crypto.randomUUID();
+    const clientId = url.searchParams.get('clientId')?.trim() || crypto.randomUUID();
     const user = resolveUserName(url.searchParams.get('user'));
     type InboundFrameType = 'pong' | 'message' | 'ping';
     interface InboundFrameState {

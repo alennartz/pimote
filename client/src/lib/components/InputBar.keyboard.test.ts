@@ -224,6 +224,22 @@ describe('composer files', () => {
 });
 
 describe('desktop composer controls', () => {
+  it('offers model and thinking controls in a direct Agent chat without enabling attachments or Team run settings', async () => {
+    setupConversation();
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.durable = true;
+    conversation.model = { provider: 'test', id: 'chat', name: 'Chat model' };
+    conversation.thinkingLevel = 'high';
+    const target = await render();
+    expect(target.textContent).toContain('Chat model');
+    expect(target.textContent).toContain('High');
+    expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
+    conversation.team = true;
+    await settle();
+    expect(target.textContent).not.toContain('Chat model');
+    expect(target.textContent).not.toContain('High');
+  });
+
   it('offers desktop voice only when both the server and the conversation support it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
     setupConversation();
@@ -237,6 +253,10 @@ describe('desktop composer controls', () => {
     await settle();
     expect(call()).toBeNull();
     conversationRegistry.conversations.s1.features = ['voice'];
+    setupConversation('other~remote');
+    await settle();
+    expect(call()).toBeNull();
+    conversationRegistry.switchTo('s1');
     setMobile(true);
     await settle();
     expect(call()).toBeNull();
@@ -383,12 +403,26 @@ describe('conversation mentions', () => {
     conversationDirectory.affinity = [];
   });
 
-  it.each([false, true])('offers participants, workspace Agents and local humans without changing the draft until selected (mobile: %s)', async (mobile) => {
-    setMobile(mobile);
+  it('completes a typed mention on mobile without a dedicated button', async () => {
+    setMobile(true);
+    const target = await render();
+    expect(target.querySelector('[aria-label="Mention a person or Agent"]')).toBeNull();
+    const field = await enter(target, 'Review this @sa');
+    const suggestion = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('@sage'));
+    suggestion!.click();
+    await settle();
+    expect(field.value.trimEnd()).toBe('Review this @sage');
+    expect(target.querySelector('mark')?.textContent).toBe('@sage');
+  });
+
+  it('offers participants, workspace Agents and local humans through Add context without changing the draft until selected', async () => {
     const target = await render();
     const field = await enter(target, 'Review this');
     field.setSelectionRange(0, 0);
-    target.querySelector<HTMLButtonElement>('[aria-label="Mention a person or Agent"]')!.click();
+    target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!.click();
+    await settle();
+    const mention = [...document.querySelectorAll('button')].find((button) => button.textContent?.includes('Mention a person or Agent'));
+    mention!.click();
     await settle();
     const search = document.querySelector<HTMLInputElement>('[aria-label="Search people and Agents"]')!;
     expect(field.value).toBe('Review this');
@@ -478,6 +512,30 @@ describe('conversation mentions', () => {
     await vi.waitFor(() =>
       expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', delivery: 'followUp', message: 'Check the results afterwards' })),
     );
+  });
+
+  it('keeps a completed request visible after messaging only a human, but clears it for the next Agent request', async ({ onTestFinished }) => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const previous = rotation.snapshot;
+    onTestFinished(() => {
+      rotation.snapshot = previous;
+    });
+    rotation.snapshot = { ...previous, rows: [{ conversationId: 's1', workspacePath: '/workspace/s1', durable: true, phase: 'done', since: 1, revision: 'first' }] };
+    conversationRegistry.conversations.s1.durable = true;
+    conversationDirectory.members = [{ ...iris, id: 's1' }, ren];
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, '@ren Please review.');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe('Type to continue…');
+
+    await enter(target, '/etc/hosts needs a check');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe('Message the agent…');
   });
 
   it('ignores other Agents in a direct chat but supports humans and the resident', async () => {

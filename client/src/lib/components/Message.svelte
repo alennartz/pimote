@@ -217,10 +217,6 @@
   const members = $derived(author ? addresses.filter((member) => member.kind !== 'human' || member.id !== author) : addresses);
   const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== userIdentity.connectionName ? author : undefined));
 
-  // An assistant turn cancelled by conversation.abort() (e.g. a voice-mode barge-in
-  // produces one per interrupt). `aborted` comes from the wire; the server-side
-  // message-mapper sets it when pi-agent-core tags the turn with
-  // stopReason: 'aborted'.
   let isAbortedAssistant = $derived(message.role === 'assistant' && (message as PimoteAgentMessage).aborted === true);
   let abortedIsEmpty = $derived(
     isAbortedAssistant &&

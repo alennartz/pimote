@@ -1,6 +1,7 @@
 <script lang="ts">
   import Mic from '@lucide/svelte/icons/mic';
   import { tick } from 'svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { voiceCallStore } from '#lib/stores/voice-call-store.js';
 
   interface Props {
@@ -11,6 +12,8 @@
   }
 
   let { conversationId, variant = 'inline', onAction }: Props = $props();
+
+  const local = $derived(conversationId && !conversationId.startsWith('pending-') && (!conversationId.includes('~') || conversationId.startsWith(`${connection.serverId}~`)));
 
   let inCall = $derived.by(() => {
     if (!conversationId) return false;
@@ -54,7 +57,7 @@
   }
 </script>
 
-{#if variant === 'inline'}
+{#if local && variant === 'inline'}
   <button
     type="button"
     class="text-muted-foreground hover:text-foreground hover:bg-accent inline-flex size-8 items-center justify-center rounded-md transition-colors disabled:cursor-not-allowed disabled:opacity-40"
@@ -65,7 +68,7 @@
   >
     <Mic class={inCall ? 'text-destructive size-4' : 'size-4'} />
   </button>
-{:else}
+{:else if local}
   <button type="button" aria-label={action.label} onclick={() => void onClick()} disabled={!action.run}>
     <Mic class="text-muted-foreground size-[15px] shrink-0" aria-hidden="true" />
     {action.label}

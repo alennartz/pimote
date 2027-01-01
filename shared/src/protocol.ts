@@ -187,6 +187,10 @@ export type ConversationFeature =
   | 'handoff';
 
 export const AGENT_CONVERSATION_FEATURES: ReadonlyArray<ConversationFeature> = [
+  'modelSelection',
+  'thinkingLevel',
+  'configureWhileRunning',
+  'voice',
   'usage',
   'contextUsage',
   'folderInstructions',
@@ -430,8 +434,7 @@ export interface PimoteAgentMessage {
   fromEntry?: boolean;
   /**
    * True for assistant messages whose turn ended with `stopReason: 'aborted'`.
-   * Common in voice conversations (every barge-in produces one) — the UI renders
-   * these with an "interrupted" indicator rather than as empty bubbles.
+   * Rendered with an "interrupted" indicator rather than an empty bubble.
    */
   aborted?: boolean;
   /** Present on assistant messages whose turn failed before producing content. */
@@ -1586,36 +1589,32 @@ export interface KillConflictingConversationsCommand extends CommandBase {
   conversationIds: Array<string>;
 }
 
-/** Resolve the caller's private Voice Interpreter without opening it in the work queue. */
-export interface OpenVoiceInterpreterCommand extends CommandBase {
-  type: 'open_voice_interpreter';
-  id: string;
-}
-
-export interface OpenVoiceInterpreterResponseData {
-  conversationId: string;
-}
-
-/** Stop the private interpreter's work without ending the holder's call. */
+/** Stop the resident's response without ending the holder's call. */
 export interface CallAbortCommand extends CommandBase {
   type: 'call_abort';
   id: string;
   conversationId: string;
 }
 
-/** Bind a voice call to a conversation. When the conversation is not live in server
- *  memory but a disk record exists, the server reopens it for the call: no
- *  observer attaches, no transcript syncs, and the call-holder reap guard
- *  holds the conversation only for the call's duration. Thin clients may
- *  therefore bind conversations they are not viewing. */
-export interface CallBindCommand extends CommandBase {
+/** Only a queue call asks the local Manager to follow the caller's work queue. */
+export type CallTarget = { queue: true; conversationId?: never } | { queue?: false; conversationId: string };
+
+/** A call can reopen a dormant conversation without attaching an observer. */
+export type CallBindCommand = CallTarget & {
   type: 'call_bind';
   id: string;
-  conversationId: string;
   /** If true, displace an existing call owner on this conversation. */
   force?: boolean;
   /** Opt this call into hands-free Android Auto voice controls. */
   car?: boolean;
+};
+
+/** Activate the bound resident only once the holder's WebRTC peer has connected. */
+export interface CallConnectedCommand extends CommandBase {
+  type: 'call_connected';
+  id: string;
+  conversationId: string;
+  bindId: string;
 }
 
 export interface CallEndCommand extends CommandBase {
@@ -2045,9 +2044,9 @@ export type PimoteCommand =
   | KillConflictingProcessesCommand
   | KillConflictingConversationsCommand
   | ExtensionUiResponseCommand
-  | OpenVoiceInterpreterCommand
   | CallAbortCommand
   | CallBindCommand
+  | CallConnectedCommand
   | CallEndCommand
   | LoginListCommand
   | LoginBeginCommand
@@ -2880,6 +2879,7 @@ export interface CallBindResponse {
   type: 'call_bind_response';
   /** Correlates with the originating CallBindCommand.id */
   id: string;
+  /** Canonical conversation ID for call controls and events, including queue calls. */
   conversationId: string;
   webrtcSignalUrl: string;
 }
@@ -2895,6 +2895,8 @@ export type CallEndReason = 'user_hangup' | 'displaced' | 'server_ended' | 'erro
 export interface CallEndedEvent {
   type: 'call_ended';
   conversationId: string;
+  /** The original call_bind request, even if a replacement now holds the same conversation. */
+  bindId?: string;
   reason: CallEndReason;
 }
 
@@ -2906,12 +2908,7 @@ export interface CallStatusEvent {
   status: CallStatus;
 }
 
-/**
- * Custom entry customType appended by the voice extension when it observes a
- * speechmux rollback/abort frame. The payload records the user-heard watermark
- * so persisted scrollback carries evidence of the interrupt even though pi
- * itself leaves no assistant entry for an aborted turn.
- */
+/** Append-only playback marker. A barge-in does not abort the resident's turn. */
 export const VOICE_INTERRUPT_CUSTOM_TYPE = 'pimote:voice:interrupt';
 
 export interface VoiceInterruptEntryData {

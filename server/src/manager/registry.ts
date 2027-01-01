@@ -11,8 +11,7 @@ export interface ToolContext {
   executeTool?(name: 'pimote_static_host', input: RegisterToolInput, options: { signal?: AbortSignal }): Promise<{ isError: boolean; result: AgentToolResult<unknown> }>;
 }
 
-// Both runtimes register the same definitions. Pi-only hooks (including private
-// queue subscriptions) stay outside this shared surface.
+// Both runtimes register the same definitions. Pi-only hooks stay outside this shared surface.
 export interface ToolRegistry {
   registerTool<T extends TSchema>(
     tool: Omit<ToolDefinition<T>, 'execute' | 'renderCall' | 'renderResult'> & {

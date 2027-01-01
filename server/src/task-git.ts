@@ -209,10 +209,10 @@ async function requireClean(path: string, gitDir: string, memberNames: Array<str
   }
 }
 
-async function verifiedSquash(source: string, head: string, landed: string): Promise<boolean> {
+async function verifiedSquash(source: string, head: string, landed: string, target: string): Promise<boolean> {
   try {
     const commit = await verifyCommit(source, landed);
-    if (await git(source, 'rev-list', '--max-count=1', commit, '--not', '--branches', '--remotes')) {
+    if (await git(source, 'rev-list', '--max-count=1', commit, '--not', target)) {
       return false;
     }
     const [tree, parent, other] = (await git(source, 'show', '-s', '--format=%T %P', commit)).split(' ');
@@ -230,6 +230,21 @@ async function verifiedSquash(source: string, head: string, landed: string): Pro
   }
 }
 
+async function landingStatus(source: string, head: string, landed?: string) {
+  const { choices, defaultBranch } = await branchChoices(source);
+  const target = defaultBranch && choices.get(defaultBranch);
+  if (target) {
+    if (head === target || !(await git(source, 'rev-list', '--max-count=1', head, '--not', target))) {
+      return { containedBy: defaultBranch };
+    }
+    if (landed && (await verifiedSquash(source, head, landed, target))) {
+      return { squash: landed };
+    }
+  }
+  const containedBy = await git(source, 'for-each-ref', '--contains', head, '--sort=-HEAD', '--count=1', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/');
+  return containedBy ? { containedBy, unmergedInto: defaultBranch ?? 'the default branch' } : undefined;
+}
+
 async function comparePrimary(source: string, head: string) {
   const { primary, head: current } = await verifiedHead(source, source);
   const [ahead, behind] = (await git(source, 'rev-list', '--left-right', '--count', `${head}...${current.commit}`)).split(/\s+/).map(Number);
@@ -242,13 +257,11 @@ async function comparePrimary(source: string, head: string) {
   return { branch: current.branch, primary: current.commit, ahead, behind, blocked };
 }
 
-export async function archiveGitStatus(source: string, name: string, head: string, landed?: string, risk?: UnprotectedCommitsError): Promise<TaskGitStatus> {
+export async function archiveGitStatus(source: string, name: string, head: string, landed?: string, risk?: ArchiveReviewRequiredError): Promise<TaskGitStatus> {
   const comparison = await comparePrimary(source, head);
   const subject = await git(source, 'show', '-s', '--format=%s', head);
-  const containedBy = risk
-    ? undefined
-    : (await git(source, 'for-each-ref', '--contains', head, '--sort=-HEAD', '--count=1', '--format=%(refname:short)', 'refs/heads/', 'refs/remotes/')) || undefined;
-  if (!risk && !containedBy && !(landed && (await verifiedSquash(source, head, landed)))) {
+  const status = risk ? risk.unmerged : await landingStatus(source, head, landed);
+  if (!risk && (!status || status.unmergedInto)) {
     throw new Error('Git history changed. Refresh Git status.');
   }
   return {
@@ -256,8 +269,7 @@ export async function archiveGitStatus(source: string, name: string, head: strin
     name,
     head,
     subject,
-    containedBy,
-    squash: !risk && !containedBy ? landed : undefined,
+    ...status,
     unverifiedSquash: risk ? landed : undefined,
     abandoned: risk?.tips.slice(1) ?? [],
   };
@@ -294,13 +306,34 @@ export async function fastForward(source: string, path: string, expectedId: stri
   }
 }
 
-export class UnprotectedCommitsError extends Error {
+interface UnmergedBranch {
+  containedBy: string;
+  unmergedInto: string;
+}
+
+export class ArchiveReviewRequiredError extends Error {
   constructor(
     readonly head: string,
     readonly tips: Array<string>,
     reason: string,
+    readonly unmerged?: UnmergedBranch,
   ) {
     super(reason);
+  }
+
+  approval(taskId: string, discard: boolean): RemovalApproval {
+    if (this.unmerged) {
+      return { unmerged: this.unmerged };
+    }
+    return discard ? { discardTips: this.tips } : { preservedTask: taskId };
+  }
+
+  approvedBy(approval?: RemovalApproval) {
+    if (this.unmerged) {
+      const reviewed = approval?.unmerged;
+      return approval?.rollback || (reviewed?.containedBy === this.unmerged.containedBy && reviewed.unmergedInto === this.unmerged.unmergedInto);
+    }
+    return this.tips.every((tip) => approval?.discardTips?.includes(tip));
   }
 }
 
@@ -311,12 +344,15 @@ export async function preserveCommits(source: string, taskId: string, tips: Arra
   await runRecorderGit(source, [...gitOptions, 'update-ref', '--no-deref', '--stdin'], { input: Buffer.from(commands.join('')), rejectStderr: true });
 }
 
-async function removalRisk(source: string, path: string, head: string, landed?: string, preservedTask?: string): Promise<UnprotectedCommitsError | undefined> {
-  const refs = ['--branches', '--remotes'];
-  const unpublished = await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs);
-  if (!unpublished || (landed && (await verifiedSquash(source, head, landed)))) {
+async function removalRisk(source: string, path: string, head: string, landed?: string, preservedTask?: string): Promise<ArchiveReviewRequiredError | undefined> {
+  const status = await landingStatus(source, head, landed);
+  if (status) {
+    if (status.unmergedInto) {
+      return new ArchiveReviewRequiredError(head, [], `On ${status.containedBy}, not merged into ${status.unmergedInto}.`, status);
+    }
     return undefined;
   }
+  const refs = ['--branches', '--remotes'];
   // A backup protects only the approved history. Conversation shutdown may have added more reflog entries.
   if (preservedTask) {
     refs.push(`--glob=${archiveRefs(preservedTask)}/*`);
@@ -338,7 +374,7 @@ async function removalRisk(source: string, path: string, head: string, landed?: 
     }
   }
   if (preservedTask && !(await git(source, 'rev-list', '--max-count=1', head, '--not', ...refs))) {
-    return abandoned.size ? new UnprotectedCommitsError(head, [head, ...abandoned], 'Earlier commits changed during archive. Review Git status again.') : undefined;
+    return abandoned.size ? new ArchiveReviewRequiredError(head, [head, ...abandoned], 'Earlier commits changed during archive. Review Git status again.') : undefined;
   }
   const reasons = ['The final commit is not on any local or remote-tracking branch.'];
   if (landed) {
@@ -347,10 +383,12 @@ async function removalRisk(source: string, path: string, head: string, landed?: 
   if (abandoned.size) {
     reasons.push('Some earlier commits are not on any branch.');
   }
-  return new UnprotectedCommitsError(head, [head, ...abandoned], reasons.join(' '));
+  return new ArchiveReviewRequiredError(head, [head, ...abandoned], reasons.join(' '));
 }
 
 export interface RemovalApproval {
+  rollback?: true;
+  unmerged?: UnmergedBranch;
   preservedTask?: string;
   discardTips?: Array<string>;
 }
@@ -373,7 +411,7 @@ export async function checkRemoval(
   if (current.head.commit !== head.commit || !sameCheckout(primary, current.primary) || !sameCheckout(target, current.target)) {
     throw new Error(`Git checkout changed during archive: ${path}`);
   }
-  if (risk && !risk.tips.every((tip) => approval?.discardTips?.includes(tip))) {
+  if (risk && !risk.approvedBy(approval)) {
     throw risk;
   }
   return head.commit;

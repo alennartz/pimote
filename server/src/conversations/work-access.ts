@@ -1,4 +1,6 @@
 import type { ConversationId, PimoteAgentMessage, QuestionVote, RotationRow, ConversationInfo } from '../../../shared/dist/index.js';
+import { agentConversationId, isAgentConversationId } from '../agents/id.js';
+import { readAgentHistory } from '../agents/queue-history.js';
 import { externalSettledReply, readRecentConversation } from '../conversation-history.js';
 import type { SettledReply } from '../conversation-history.js';
 import type { Rotation } from '../rotation.js';
@@ -45,6 +47,13 @@ export class ConversationWorkAccess {
   ) {}
 
   preview(username: string, { conversationId: id, workspacePath, phase, teamName }: RotationRow) {
+    const settled = phase === 'done' || phase === 'waiting';
+    if (isAgentConversationId(id)) {
+      if (agentConversationId(workspacePath) !== id) {
+        return;
+      }
+      return { name: teamName, message: settled ? this.conversations.getAgent(id)?.latestReply() : undefined, questions: [] };
+    }
     const slot = this.conversations.getConversation(id);
     const external = slot ? undefined : this.external?.();
     const summary = external?.getSummary(id);
@@ -52,7 +61,7 @@ export class ConversationWorkAccess {
       return;
     }
     const reply =
-      !slot?.slotState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting')
+      !slot?.slotState.archiveAfterReplyBy && settled
         ? summary
           ? external?.settledReply
             ? external.settledReply(id)
@@ -67,6 +76,19 @@ export class ConversationWorkAccess {
   }
 
   read(id: ConversationId, workspacePath: string, limit: number, signal: AbortSignal | undefined, recheck: () => void) {
+    if (isAgentConversationId(id)) {
+      return this.conversations.withConversationOperation(id, async () => {
+        signal?.throwIfAborted();
+        recheck();
+        if (agentConversationId(workspacePath) !== id) {
+          throw new Error('Agent is unavailable.');
+        }
+        const history = await readAgentHistory(workspacePath, limit, signal);
+        signal?.throwIfAborted();
+        recheck();
+        return history;
+      });
+    }
     return readRecentConversation(
       {
         livePiSlot: (conversationId) => this.conversations.getConversation(conversationId),

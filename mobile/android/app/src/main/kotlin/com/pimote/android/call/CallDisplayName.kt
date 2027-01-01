@@ -6,7 +6,7 @@ import com.pimote.android.conversation.conversationDisplayName
 internal fun callDisplayName(state: CallState, directory: CallDirectory): String? {
     val id = when (state) {
         is CallState.Dialing -> when (val target = state.target) {
-            ConversationTarget.VoiceInterpreter -> return ConversationTarget.VoiceInterpreter.NAME
+            ConversationTarget.WorkQueue -> return ConversationTarget.WorkQueue.NAME
             is ConversationTarget.ExistingConversation -> target.conversationId
             is ConversationTarget.NewConversationInWorkspace -> return directory.workspaceLabel(target.workspacePath)
         }

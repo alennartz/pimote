@@ -198,20 +198,27 @@ data class HandoffCommand(
 )
 
 @Serializable
-@SerialName("open_voice_interpreter")
-data class OpenVoiceInterpreterCommand(
-    override val id: String,
-    override val type: String = "open_voice_interpreter",
-) : PimoteCommand
-
-@Serializable
 @SerialName("call_bind")
 data class CallBindCommand(
     override val id: String,
-    val conversationId: String,
+    val conversationId: String? = null,
+    val queue: Boolean? = null,
     val force: Boolean? = null,
     val car: Boolean? = null,
     override val type: String = "call_bind",
+) : PimoteCommand {
+    init {
+        require(if (queue == true) conversationId == null else !conversationId.isNullOrBlank())
+    }
+}
+
+@Serializable
+@SerialName("call_connected")
+data class CallConnectedCommand(
+    override val id: String,
+    val conversationId: String,
+    val bindId: String,
+    override val type: String = "call_connected",
 ) : PimoteCommand
 
 @Serializable
@@ -249,9 +256,6 @@ data class OpenConversationResponseData(
     val restoreMode: String? = null,
     val workspace: WorkspaceInfo? = null,
 )
-
-@Serializable
-data class OpenVoiceInterpreterResponseData(val conversationId: String)
 
 @Serializable
 data class CallBindResponseData(
@@ -395,6 +399,7 @@ data class ThemeCatalogChangedEvent(
 data class ServerCapabilitiesEvent(
     val voice: Boolean = false,
     val harnesses: List<ConversationHarnessDescriptor>? = null,
+    val serverId: String? = null,
     override val type: String = "server_capabilities",
 ) : PimoteEvent
 
@@ -438,6 +443,7 @@ enum class CallEndReasonWire {
 data class CallEndedEvent(
     val conversationId: String,
     val reason: CallEndReasonWire,
+    val bindId: String? = null,
     override val type: String = "call_ended",
 ) : PimoteEvent
 

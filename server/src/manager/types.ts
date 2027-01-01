@@ -203,6 +203,8 @@ export interface ManagerToolContext {
   completion?: CompletionPort;
   queue?: {
     peers?: QueuePeers;
+    requester?: () => string;
+    monitoring?: () => boolean;
     subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'view' | 'unsubscribe' | 'readConversation' | 'answer'>;
     listUsers(): Array<{ username: string; connected: boolean }>;
     close(username: string, conversationId: string): Promise<boolean>;

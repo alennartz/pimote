@@ -452,6 +452,24 @@ describe('Home tasks', () => {
     expect(requested).toHaveBeenLastCalledWith({ op: 'archive', primary, ids: [ready.id] });
   });
 
+  it('warns about feature branches without offering unnecessary backup refs', async () => {
+    render();
+    await press(/^Cleanup\s*2$/);
+    await press(/^Cleanup · Voice reconnect/);
+    await vi.waitFor(() => control(/^Clean up 1 task$/));
+    requested
+      .mockReturnValueOnce({ skipped: [{ id: ready.id, reason: 'Unmerged', preserveToken: 'old' }] })
+      .mockReturnValueOnce({ review: { token: 'fresh', checkouts: [{ ...unmerged, containedBy: 'feature', unmergedInto: 'main' }] } });
+    await press(/^Clean up 1 task$/);
+    await vi.waitFor(() => control(/^Archive without merging$/));
+    expect(document.body.textContent).toContain('On feature, not merged into main');
+    expect(document.body.textContent).not.toContain('Add Git refs and archive');
+    control(/^Fast-forward main$/);
+    requested.mockReturnValueOnce({ skipped: [] });
+    await press(/^Archive without merging$/);
+    expect(requested).toHaveBeenLastCalledWith({ op: 'archive', primary, ids: [ready.id], preserveToken: 'fresh' });
+  });
+
   it('requires explicit confirmation to archive unmerged work without new Git refs', async () => {
     render();
     await press(/^Cleanup\s*2$/);

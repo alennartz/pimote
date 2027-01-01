@@ -72,6 +72,10 @@ data class ConversationMeta(
     val detailsUnavailable: Boolean = false,
 )
 
+internal fun String.isCallWorkspace(): Boolean = !startsWith("/.pimote/") && !startsWith("team:")
+
+private val teamConversation = Regex("team-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", RegexOption.IGNORE_CASE)
+
 data class CallDirectory(
     val workspaces: List<WorkspaceMeta> = emptyList(),
     val openConversations: List<ConversationMeta> = emptyList(),
@@ -83,20 +87,35 @@ data class CallDirectory(
     val workspaceLoadFailed: Boolean = false,
     internal val workspacesEpoch: Long? = null,
     val harnesses: List<ConversationHarnessDescriptor>? = null,
+    internal val localServerId: String? = null,
 ) {
+    internal fun isCallConversation(id: String, path: String): Boolean = path.isCallWorkspace() &&
+        (localServerId == null || '~' !in id || id.substringBefore('~') == localServerId) &&
+        !teamConversation.matches(id.substringAfter('~'))
+
     internal val defaultHarness: ConversationHarnessDescriptor? get() = harnesses?.firstOrNull { it.default == true }
     internal val canStartNewCall: Boolean get() = supportsVoice(defaultHarness?.features)
     internal val newCallWorkspaces: List<WorkspaceMeta> get() = if (canStartNewCall) {
-        workspaces.filterNot { it.isAgent || it.workspacePath == managerRoot || it.workspacePath.startsWith("team:") }
+        workspaces.filter { !it.isAgent && it.workspacePath != managerRoot && it.workspacePath.isCallWorkspace() }
     } else emptyList()
 
+    // An open Manager must pass the same feature and availability checks as any other chat.
+    internal val managerToOpen: String? get() = managerRoot?.takeIf { root ->
+        voiceSupported == true && profileLoaded && workspacesLoaded && !workspaceLoadFailed &&
+            root.isCallWorkspace() && openConversations.none { it.workspacePath == root }
+    }
+
+    internal fun canOpenForCall(path: String): Boolean = workspacesLoaded && !workspaceLoadFailed &&
+        (path == managerToOpen || newCallWorkspaces.any { it.workspacePath == path })
+
     internal val callableConversations: List<ConversationMeta> get() {
-        // Legacy servers omit features. Never apply their voice fallback to an Agent or Team.
+        // Legacy servers omit features. Never apply their voice fallback to an Agent.
         val agents = workspaces.filter { it.isAgent }.mapTo(mutableSetOf()) { it.workspacePath }
         return openConversations.filter {
-            val id = it.conversationId.substringAfter('~')
-            it.workspacePath != managerRoot && it.workspacePath !in agents && !it.workspacePath.startsWith("team:") &&
-                !id.startsWith("agent-") && !id.startsWith("team-") && supportsVoice(it.features)
+            val agent = it.workspacePath == managerRoot || it.workspacePath in agents ||
+                it.conversationId.substringAfter('~').startsWith("agent-")
+            !it.archived && isCallConversation(it.conversationId, it.workspacePath) &&
+                (!agent || it.features != null) && supportsVoice(it.features)
         }
     }
 
@@ -223,11 +242,11 @@ class ConversationRepositoryImpl(
         synchronized(lock) {
             val run = running ?: return
             val before = _directory.value
-            if (before.openConversations.any { it.conversationId == conversationId }) return
+            if (!before.isCallConversation(conversationId, workspacePath) || before.openConversations.any { it.conversationId == conversationId }) return
             val stamp = nowProvider()
             val label = workspace?.agent?.name?.takeIf(String::isNotBlank) ?: workspace?.name
                 ?: before.workspaceLabel(workspacePath)
-            val harness = before.defaultHarness
+            val harness = before.defaultHarness.takeUnless { workspacePath == before.managerRoot }
             val row = ConversationMeta(
                 conversationId = conversationId,
                 workspacePath = workspacePath,
@@ -309,8 +328,8 @@ class ConversationRepositoryImpl(
             workspaces += page.workspaces
             if (!page.more) {
                 return WorkspaceListing(
-                    workspaces.filterNot { it.archived }.map(WorkspaceInfo::toWorkspace),
-                    page.managerRoot,
+                    workspaces.filter { !it.archived && it.path.isCallWorkspace() }.map(WorkspaceInfo::toWorkspace),
+                    page.managerRoot?.takeIf { it.isCallWorkspace() },
                     page.epoch,
                 )
             }
@@ -404,7 +423,8 @@ private fun reduceDirectory(
     workspaceGap: Boolean,
 ): CallDirectory = when (event) {
     is UserConversationsChangedEvent -> {
-        val refs = event.conversations.filterNot { it.conversationId in goneConversationIds }.associateBy { it.conversationId }
+        val refs = event.conversations.filter { it.conversationId !in goneConversationIds && before.isCallConversation(it.conversationId, it.workspacePath) }
+            .associateBy { it.conversationId }
         val existing = before.openConversations.associateBy { it.conversationId }
         val ordered = (event.order + refs.keys).distinct().mapNotNull(refs::get)
         before.copy(
@@ -416,12 +436,18 @@ private fun reduceDirectory(
             profileLoaded = true,
         )
     }
-    is ServerCapabilitiesEvent -> before.copy(voiceSupported = event.voice, harnesses = event.harnesses)
+    is ServerCapabilitiesEvent -> {
+        val directory = before.copy(voiceSupported = event.voice, harnesses = event.harnesses, localServerId = event.serverId ?: before.localServerId)
+        val local = directory.openConversations.filter { directory.isCallConversation(it.conversationId, it.workspacePath) }
+        directory.copy(openConversations = local, selectedConversationId = directory.selectedConversationId?.takeIf { id -> local.any { it.conversationId == id } })
+    }
     is ConversationRenamedEvent -> before.mapConversation(event.conversationId) { it.copy(name = event.name.ifBlank { null }) }
     is ConversationDeletedEvent -> before.withoutConversation(event.conversationId)
     is ConversationArchivedEvent -> if (event.archived) before.withoutConversation(event.conversationId) else before
     is ConversationClosedEvent -> if (event.reason == null) before.withoutConversation(event.conversationId) else before
-    is ConversationReplacedEvent -> {
+    is ConversationReplacedEvent -> if (!before.isCallConversation(event.newConversationId, event.workspace.path)) {
+        before.withoutConversation(event.oldConversationId)
+    } else {
         val replaced = before.mapConversation(event.oldConversationId) {
             it.copy(conversationId = event.newConversationId, workspacePath = event.workspace.path, workspaceName = event.workspace.displayName())
         }
@@ -449,7 +475,7 @@ private fun reduceDirectory(
             val workspaces = before.workspaces.associateBy { it.workspacePath }.toMutableMap()
             for (path in event.removedPaths) workspaces.remove(path)
             for (row in event.changed) {
-                if (row.archived) workspaces.remove(row.path) else workspaces[row.path] = row.toWorkspace()
+                if (row.archived || !row.path.isCallWorkspace()) workspaces.remove(row.path) else workspaces[row.path] = row.toWorkspace()
             }
             before.copy(workspaces = workspaces.values.toList(), workspacesEpoch = event.epoch).relabelConversations()
         }

@@ -29,8 +29,14 @@ function without(configuration: AgentChange, excluded: Array<Extension>): AgentC
   return { ...configuration, extensions: extensions.filter((extension) => !excluded.includes(extension)) };
 }
 
-export async function configureThreads(harness: Harness, configuration: AgentChange, residentOnly: Array<Extension>, guestOnly: Array<Extension>) {
-  const resident = without(configuration, guestOnly);
+export async function configureThreads(
+  harness: Harness,
+  configuration: AgentChange,
+  residentOnly: Array<Extension>,
+  guestOnly: Array<Extension>,
+  direct?: Pick<AgentChange, 'model' | 'thinkingLevel'>,
+) {
+  const resident = { ...without(configuration, guestOnly), ...direct };
   const guest = without(configuration, residentOnly);
   const root = await harness.root(ctx, { agent: resident });
   await harness.commit(async (tx) => {

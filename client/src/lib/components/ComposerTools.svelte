@@ -1,6 +1,8 @@
 <script lang="ts">
   import { tick } from 'svelte';
   import type { ComposerPolicy } from '#lib/composer-policy.js';
+  import type { MentionChoice } from '@pimote/shared';
+  import AtSign from '@lucide/svelte/icons/at-sign';
   import ChevronLeft from '@lucide/svelte/icons/chevron-left';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import FileText from '@lucide/svelte/icons/file-text';
@@ -14,25 +16,29 @@
   import ThinkingPicker from './ThinkingPicker.svelte';
 
   let {
+    allowContext,
     disabled,
     conversationId,
     policy,
+    mentions,
     onopen,
     onfiles,
     oninsert,
   }: {
+    allowContext: boolean;
     disabled: boolean;
     conversationId: string;
     policy: ComposerPolicy;
+    mentions: MentionChoice[];
     onopen: () => void;
     onfiles: (files: File[]) => void;
-    oninsert: (token: string) => void;
+    oninsert: (token: string, mention: boolean) => void;
   } = $props();
 
   const pickerId = $props.id();
   let picker: HTMLInputElement;
   let open = $state(false);
-  let page = $state<'files' | 'commands' | null>(null);
+  let page = $state<'files' | 'commands' | 'mentions' | null>(null);
   let search = $state('');
   let input: HTMLInputElement | undefined = $state();
   let actions: HTMLDivElement | undefined = $state();
@@ -49,7 +55,7 @@
   }
 
   function select(item: { name: string; value?: string }) {
-    if (item.value) {
+    if (page === 'files' && item.value) {
       const selection = resolveFileRefSelection(item.value);
       if (selection.nextPrefix) {
         search = selection.nextPrefix.slice(1);
@@ -62,10 +68,11 @@
   }
 
   function restoreFocus(event: Event) {
+    const mention = page === 'mentions';
     page = null;
     if (!pendingToken) return;
     event.preventDefault();
-    oninsert(pendingToken);
+    oninsert(pendingToken, mention);
     pendingToken = undefined;
   }
 
@@ -91,7 +98,7 @@
   }
 </script>
 
-<div class="flex max-w-full min-w-0 flex-[1_1_12rem] items-center gap-0.5">
+{#snippet addContext()}
   <input
     bind:this={picker}
     hidden
@@ -138,7 +145,8 @@
       }}
       onCloseAutoFocus={restoreFocus}
     >
-      {#if page && (page === 'files' ? policy.supportsFileReferences : policy.offersSlashSuggestions)}
+      {#if page && (page === 'files' ? policy.supportsFileReferences : page === 'commands' ? policy.offersSlashSuggestions : mentions.length)}
+        {@const label = page === 'mentions' ? 'people and Agents' : page}
         <header class="border-border/55 mb-1 flex items-center gap-1 border-b px-1 pt-1 pb-2">
           <button type="button" class="text-primary hover:bg-muted cursor-pointer rounded-lg p-1.5" aria-label="Back" onclick={() => navigate(null)}>
             <ChevronLeft class="size-4.5" />
@@ -147,11 +155,11 @@
             bind:this={input}
             bind:value={search}
             role="combobox"
-            aria-label="Search {page}"
+            aria-label="Search {label}"
             aria-expanded="true"
             aria-controls={pickerId}
             aria-activedescendant={results?.activeOptionId()}
-            placeholder="Search {page}…"
+            placeholder="Search {label}…"
             autocomplete="off"
             spellcheck={false}
             class="min-w-0 flex-1 bg-transparent outline-none"
@@ -161,9 +169,10 @@
           bind:this={results}
           {pickerId}
           items={policy.commandItems}
-          query={page === 'files' ? `@${search.replace(/^@/, '')}` : search.replace(/^\//, '')}
+          mentions={page === 'mentions' ? mentions : []}
+          query={page === 'files' ? `@${search.replace(/^@/, '')}` : page === 'commands' ? search.replace(/^\//, '') : search}
           visible={open}
-          mode={page === 'files' ? 'fileRefs' : 'command'}
+          mode={page === 'files' ? 'fileRefs' : page === 'commands' ? 'command' : 'mentions'}
           {conversationId}
           commandName=""
           onselect={select}
@@ -185,6 +194,12 @@
               <kbd aria-hidden="true">@</kbd><ChevronRight class="size-3.5 opacity-70" />
             </button>
           {/if}
+          {#if mentions.length}
+            <button type="button" data-page="mentions" onclick={() => navigate('mentions')}>
+              <AtSign class="text-primary size-[17px]" />Mention a person or Agent
+              <kbd aria-hidden="true">@</kbd><ChevronRight class="size-3.5 opacity-70" />
+            </button>
+          {/if}
           {#if policy.offersSlashSuggestions}
             <button type="button" data-page="commands" onclick={() => navigate('commands')}>
               <Slash class="text-primary size-[17px]" />Slash commands
@@ -195,6 +210,10 @@
       {/if}
     </PopoverContent>
   </Popover>
+{/snippet}
+
+<div class="flex max-w-full min-w-0 flex-[1_1_12rem] items-center gap-0.5">
+  {#if allowContext}{@render addContext()}{/if}
   {#if policy.showModel}<ModelPicker />{/if}
   {#if policy.showThinking}<ThinkingPicker />{/if}
 </div>

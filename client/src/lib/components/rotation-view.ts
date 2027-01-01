@@ -42,8 +42,13 @@ export interface Entry {
   name: string;
   subtitle: string;
   conversation: PerConversationState;
+  agentChat: boolean;
   row?: RotationRow;
   archives: Array<{ label: string; menuOnly?: boolean; action: Extract<RotationAction, { op: 'archive' }> }>;
+}
+
+export function completionActionId(conversationId: string) {
+  return `completion-action-${conversationId}`;
 }
 
 export function doneRevision(conversation: PerConversationState | null) {
@@ -148,6 +153,7 @@ export function rotationView() {
     const entry: Entry = {
       id,
       conversation,
+      agentChat: !!(conversation.durable || row?.durable) && !conversation.team,
       name: row?.followUp ?? teamName ?? row?.teamName ?? getConversationDisplayName(conversation) ?? (team ? 'Team' : workspace),
       subtitle: team || conversation.durable || row?.durable ? subtitle : `${subtitle} · ${getHarnessLabel(conversation)}`,
       row,

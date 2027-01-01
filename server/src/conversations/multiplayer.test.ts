@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -46,12 +46,18 @@ async function collaboration() {
   vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
   const profiles = new UserProfiles(join(root, 'profiles.json'));
   const facts = new RotationFacts(join(root, 'rotation.json'), (id) => rotation.changed(id));
+  const advances: Array<{ user: string; sourceId: string; reason: string; phase?: string }> = [];
   const rotation = new Rotation({
     profiles,
     facts,
     tasks: () => [],
     participants: () => [],
-    emit: vi.fn(),
+    emit(user, event) {
+      if (event.type === 'rotation_advance') {
+        const phase = rotation.workRows(user).find((row) => row.conversationId === event.sourceId)?.phase;
+        advances.push({ user, sourceId: event.sourceId, reason: event.reason, phase });
+      }
+    },
     cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
   });
   const directory = new ConversationDirectoryStore({
@@ -138,7 +144,7 @@ async function collaboration() {
     return result.data;
   };
   const say = (conversationId: string, message: string) => send({ type: 'submit_chat_message', conversationId, message, delivery: 'steer', clientMessageId: randomUUID() });
-  return { directory, rotation, conversations, createRouter, manager, project, fake, send, say, errors };
+  return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors };
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
@@ -302,10 +308,72 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   expect(directory.posts(team.id)).toHaveLength(1);
   expect(directory.relays()).toHaveLength(1);
   const next = createRouter();
+  onTestFinished(() => next.stop());
   next.recover(async () => false);
-  await vi.waitFor(() => expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.'), { timeout: 7000 });
-  expect(directory.relays()).toEqual([]);
+  await vi.waitFor(() => expect(directory.relays()).toEqual([]), { timeout: 7000 });
+  expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.');
   expect(errors).not.toHaveBeenCalled();
+}, 15_000);
+
+it('advances the sender’s queue for direct Agent requests and queued messages, but not human-only posts', async () => {
+  const { directory, advances, fake, say, send } = await collaboration();
+  const { agents } = await directory.list('alice');
+  const conversationId = agents[0].id;
+  await send({ type: 'open_conversation', conversationId });
+  await say(conversationId, '@bob take a look.');
+  expect(advances).toEqual([]);
+
+  const response = Promise.withResolvers<void>();
+  fake.setResponses([
+    async () => {
+      await response.promise;
+      return fauxAssistantMessage('Ready.');
+    },
+    fauxAssistantMessage('Updated.'),
+  ]);
+  try {
+    await say(conversationId, 'Review the layout.');
+    const receipt = { user: 'alice', sourceId: conversationId, reason: 'dispatch', phase: 'working' };
+    expect(advances).toEqual([receipt]);
+    await say(conversationId, 'Include mobile.');
+    expect(advances).toEqual([receipt, receipt]);
+  } finally {
+    response.resolve();
+  }
+}, 15_000);
+
+it('marks a fulfilled direct request Done without closing the chat or clearing another user’s mention', async () => {
+  const { directory, rotation, fake, say, send } = await collaboration();
+  const { agents } = await directory.list('alice');
+  const conversationId = agents[0].id;
+  await send({ type: 'open_conversation', conversationId });
+  const finish = Promise.withResolvers<void>();
+  const answering = Promise.withResolvers<void>();
+  fake.setResponses([
+    fauxAssistantMessage(fauxToolCall('pimote_request_done', {}), { stopReason: 'toolUse' }),
+    async () => {
+      answering.resolve();
+      await finish.promise;
+      return fauxAssistantMessage('The layout fits.');
+    },
+    fauxAssistantMessage('Which screen size?'),
+  ]);
+  const rows = () => rotation.workRows('alice');
+  try {
+    await say(conversationId, '@manager review the layout. FYI @bob');
+    await answering.promise;
+    expect(rows()).toMatchObject([{ conversationId, phase: 'working' }]);
+  } finally {
+    finish.resolve();
+  }
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, durable: true, phase: 'done' }]));
+  await send({ type: 'detach_conversation', conversationId });
+  expect(rows()).toEqual([]);
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, phase: 'waiting', mentioned: true }]);
+  await send({ type: 'open_conversation', conversationId });
+  expect(rows()).toMatchObject([{ conversationId, phase: 'done' }]);
+  await say(conversationId, 'Try another size.');
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, phase: 'waiting' }]));
 }, 15_000);
 
 it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {

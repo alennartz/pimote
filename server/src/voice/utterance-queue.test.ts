@@ -2,14 +2,11 @@ import { setImmediate as nextTick } from 'node:timers/promises';
 import { Agent } from '@earendil-works/pi-agent-core';
 import { createAssistantMessageEventStream } from '@earendil-works/pi-ai';
 import type { AssistantMessage, Model } from '@earendil-works/pi-ai';
-import { AgentSession, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
-import type { AgentSessionConfig, Extension } from '@earendil-works/pi-coding-agent';
+import { AgentSession, createEventBus, createExtensionRuntime, createSyntheticSourceInfo, SessionManager, SettingsManager } from '@earendil-works/pi-coding-agent';
+import type { AgentSessionConfig, Extension, ExtensionAPI } from '@earendil-works/pi-coding-agent';
 import { describe, expect, it, vi } from 'vitest';
-import { VoiceUtteranceQueue } from './utterance-queue.js';
-
-interface ConversationRef {
-  current: AgentSession | null;
-}
+import { createVoiceExtension } from './index.js';
+import type { IncomingFrame, OutgoingFrame } from './speechmux-client.js';
 
 const model: Model<'openai-completions'> = {
   id: 'voice-test',
@@ -24,20 +21,31 @@ const model: Model<'openai-completions'> = {
   cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
 };
 
-async function harness(options: { delayInput?: boolean; failInput?: boolean } = {}) {
+async function harness(options: { delayInput?: boolean; failInput?: boolean; voiceModel?: string } = {}) {
+  const fast = { ...model, id: 'fast', reasoning: true };
+  const requests: Array<{ id: string; effort?: string }> = [];
   const streams: Array<{ finish: (reason: 'stop' | 'aborted') => void; aborted: boolean }> = [];
   const errors: Array<unknown> = [];
-  const conversationRef: ConversationRef = { current: null };
+  const frames: Array<OutgoingFrame> = [];
   const gate = { release: (): void => {}, blocked: Boolean(options.delayInput), fail: Boolean(options.failInput) };
   const inputGate = new Promise<void>((resolve) => {
     gate.release = resolve;
   });
-  const delivered = vi.fn();
-  const queue = new VoiceUtteranceQueue(
-    () => conversationRef.current!,
-    (error) => errors.push(error),
-    delivered,
-  );
+  const bus = createEventBus();
+  const incoming = new Set<(frame: IncomingFrame) => void>();
+  const cancel = () => bus.emit('pimote:voice:cancel-pending', undefined);
+  const queue = {
+    submit(text: string) {
+      for (const listener of incoming) {
+        listener({ type: 'user', text });
+      }
+    },
+    beforeAbort: cancel,
+    cancelPending: cancel,
+    endCall() {
+      bus.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', conversationId: 'pi' });
+    },
+  };
   const runtime = createExtensionRuntime();
   const extension: Extension = {
     path: '<voice-test>',
@@ -66,7 +74,8 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
   };
   const agent = new Agent({
     initialState: { model },
-    streamFn: (_model, _context, streamOptions) => {
+    streamFn: (requested, _context, streamOptions) => {
+      requests.push({ id: requested.id, effort: streamOptions?.reasoning });
       const stream = createAssistantMessageEventStream();
       const state = { finished: false };
       const entry = {
@@ -78,10 +87,10 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
           state.finished = true;
           const message: AssistantMessage = {
             role: 'assistant',
-            content: [],
+            content: reason === 'stop' ? [{ type: 'text', text: 'Reply' }] : [],
             api: model.api,
             provider: model.provider,
-            model: model.id,
+            model: requested.id,
             usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, totalTokens: 0, cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } },
             stopReason: reason,
             timestamp: Date.now(),
@@ -107,7 +116,12 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
     sessionManager: SessionManager.inMemory('/tmp'),
     settingsManager: SettingsManager.inMemory({ compaction: { enabled: false }, retry: { enabled: false } }),
     cwd: '/tmp',
-    modelRuntime: { getModel: () => model, hasConfiguredAuth: () => true } as unknown as AgentSessionConfig['modelRuntime'],
+    modelRuntime: {
+      getModel: (_provider: string, id: string) => [model, fast].find((item) => item.id === id),
+      getAllAvailable: async () => [model, fast],
+      getAuth: async () => ({ auth: { apiKey: 'fixture' } }),
+      hasConfiguredAuth: () => true,
+    } as unknown as AgentSessionConfig['modelRuntime'],
     initialActiveToolNames: [],
     resourceLoader: {
       getExtensions: () => ({ extensions: [extension], errors: [], runtime }),
@@ -123,13 +137,40 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
       extendResources: () => {},
     },
   });
-  conversationRef.current = session;
+  const pi = {
+    events: bus,
+    on(name: string, handler: (...args: Array<unknown>) => void) {
+      extension.handlers.set(name, [...(extension.handlers.get(name) ?? []), handler]);
+    },
+  } as unknown as ExtensionAPI;
+  await createVoiceExtension({
+    getConversation: () => session,
+    speechmuxClientFactory: async () => ({
+      send(frame) {
+        frames.push(frame);
+      },
+      onFrame(listener) {
+        incoming.add(listener);
+        return () => incoming.delete(listener);
+      },
+      onDisconnect: () => () => {},
+      close() {},
+    }),
+  })(pi);
   await session.bindExtensions({});
-  queue.beginCall('sam');
-  queue.greet('greeting');
+  bus.on('pimote:voice:deactivate', (message) => errors.push(message));
+  bus.emit('pimote:voice:activate', {
+    type: 'pimote:voice:activate',
+    conversationId: 'pi',
+    speechmuxWsUrl: 'ws://test',
+    username: 'sam',
+    ...(options.voiceModel && { voiceModel: options.voiceModel }),
+  });
   await vi.waitFor(() => expect(streams).toHaveLength(1));
   streams.shift()!.finish('stop');
   await session.waitForIdle();
+  expect(frames.map((frame) => frame.type)).toEqual(['token', 'end', 'floor_released']);
+  frames.length = 0;
   if (gate.fail) {
     vi.spyOn(session, 'prompt').mockImplementationOnce(async () => {
       await inputGate;
@@ -138,11 +179,12 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
   }
   return {
     queue,
+    requests,
     session,
     streams,
     errors,
     gate,
-    delivered,
+    frames,
     userTexts: () =>
       session.messages
         .filter((message) => message.role === 'user')
@@ -152,6 +194,39 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean } = 
 }
 
 describe('voice queue against the installed session interface', () => {
+  it('routes greeting and speech to the voice model without changing the resumed or post-hangup selection', async () => {
+    const h = await harness({ voiceModel: 'test/fast:low' });
+    try {
+      expect(h.requests).toEqual([{ id: 'fast', effort: 'low' }]);
+      expect(h.session.sessionManager.buildSessionContext().model?.modelId).toBe(model.id);
+      h.queue.submit('first');
+      await vi.waitFor(() => expect(h.streams).toHaveLength(1));
+      await h.session.steer('typed follow-up');
+      h.queue.endCall();
+      h.streams[0].finish('stop');
+      await vi.waitFor(() => expect(h.streams).toHaveLength(2));
+      h.streams[1].finish('stop');
+      await h.session.waitForIdle();
+      expect(h.requests.slice(1)).toEqual([
+        { id: 'fast', effort: 'low' },
+        { id: model.id, effort: undefined },
+      ]);
+      expect(h.session.thinkingLevel).toBe('off');
+    } finally {
+      h.session.dispose();
+    }
+  });
+
+  it('keeps the call usable when the configured voice model is missing', async () => {
+    const h = await harness({ voiceModel: 'test/not-installed' });
+    try {
+      expect(h.requests).toEqual([{ id: model.id, effort: undefined }]);
+    } finally {
+      h.queue.endCall();
+      h.session.dispose();
+    }
+  });
+
   it('steers an existing run in FIFO order without aborting it', async () => {
     const h = await harness();
     try {
@@ -163,12 +238,13 @@ describe('voice queue against the installed session interface', () => {
       expect(h.streams[0].aborted).toBe(false);
       h.streams[0].finish('stop');
       await vi.waitFor(() => expect(h.streams).toHaveLength(2));
-      expect(h.delivered).not.toHaveBeenCalled();
+      expect(h.frames).toEqual([]);
       h.streams[1].finish('stop');
       await vi.waitFor(() => expect(h.streams).toHaveLength(3));
-      expect(h.delivered).toHaveBeenCalledOnce();
+      expect(h.frames).toEqual([]);
       h.streams[2].finish('stop');
       await original;
+      expect(h.frames.map((frame) => frame.type)).toEqual(['token', 'end', 'floor_released']);
       expect(h.userTexts()).toEqual(['original', 'first', 'second'].map((text) => [{ type: 'text', text }]));
       expect(h.errors).toEqual([]);
     } finally {
@@ -193,7 +269,7 @@ describe('voice queue against the installed session interface', () => {
       await vi.waitFor(() => expect(h.streams).toHaveLength(2));
       h.streams[1].finish('stop');
       await h.session.waitForIdle();
-      expect(h.errors).toEqual([]);
+      expect(h.frames).toEqual([]);
     } finally {
       h.session.dispose();
     }
@@ -246,18 +322,15 @@ describe('voice queue against the installed session interface', () => {
     }
   });
 
-  it('reports preflight failure and continues with the remaining backlog', async () => {
+  it('ends the call on preflight failure without leaking its backlog', async () => {
     const h = await harness({ failInput: true });
     try {
       h.queue.submit('first');
       h.queue.submit('second');
       h.gate.release();
-      await vi.waitFor(() => expect(h.streams).toHaveLength(1));
-      expect(h.errors).toHaveLength(1);
-      expect(h.streams[0].aborted).toBe(false);
-      h.streams[0].finish('stop');
-      await h.session.waitForIdle();
-      expect(h.userTexts()).toEqual([[{ type: 'text', text: 'second' }]]);
+      await vi.waitFor(() => expect(h.errors).toHaveLength(1));
+      expect(h.streams).toEqual([]);
+      expect(h.userTexts()).toEqual([]);
     } finally {
       h.queue.endCall();
       h.session.dispose();

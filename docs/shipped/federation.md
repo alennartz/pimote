@@ -92,7 +92,7 @@ For another hop, VPS must also allow Home to reshare. Every relay checks the ful
 
 **Ask Manager** always starts on the server you’re connected to. To also make the laptop Manager available from the VPS, add `"shareManager": true` beside `"share": "local"` on the laptop’s VPS entry above. Restart the laptop server. The VPS does not have to share its own Manager.
 
-- Search for **Manager** in the launcher on the VPS to start a conversation directly on the laptop, or open one of its previous Manager conversations.
+- Search for **Manager** in the launcher on the VPS to open the laptop Manager’s shared direct chat.
 - Ask the VPS Manager to delegate a request to the laptop. Only Manager conversations can list remote Managers and target one with `pimote_ask_manager`. The request goes to the laptop Manager’s shared conversation, with its own tools, instructions and memory.
 - For Home to reach the laptop Manager through the VPS in the chain above, turn on `shareManager` on both the Laptop → VPS and VPS → Home offers. Each link must permit Manager access along the active route. If a fallback route doesn't, ordinary work remains available but Manager access goes away.
 
@@ -100,7 +100,7 @@ Without Manager sharing, Pimote omits that Manager from remote search, work queu
 
 ## Send messages without sharing conversations
 
-A root agent can use `pimote_send_message` with a known conversation ID without being able to list, read or open the target. A message **starts a turn or steers an active agent**. This applies to existing Manager conversations too, even when `shareManager` is off. If you don't want this, set `allowMessages` to `false` on the receiving server for that peer. This does not disable direct interaction with conversations you've explicitly shared.
+A root agent can use `pimote_send_message` with a known conversation ID without being able to list, read or open the target. A message **starts a turn or steers an active agent**. If the harness doesn’t support steering, the message waits for the next turn. This applies to existing Manager conversations too, even when `shareManager` is off. If you don't want this, set `allowMessages` to `false` on the receiving server for that peer. This does not disable direct interaction with conversations you've explicitly shared.
 
 For example, a laptop Manager can reply to a VPS Manager while the VPS shares no workspaces. Disabling incoming messages on the VPS blocks the reply, not the original delegation. For a relayed reply, the destination must allow onward sharing (`allowReshare`), the relay must offer `everything` to the sender, and each hop must allow messages. An origin may allow onward messaging even with `share: "none"`. If the recipient was closed or reaped, its origin resumes the saved conversation in the background. Messages never unarchive a conversation.
 
@@ -108,7 +108,7 @@ For example, a laptop Manager can reply to a VPS Manager while the VPS shares no
 
 The origin maps the **first server the user connected to** and the original username to a local profile. Intermediate servers do not rename the user. For the chain above, put Home’s ID in Laptop’s `users` map even though Laptop connects only to VPS. Use `{"default":"default"}` for the default profile on both machines. Unmapped names get separate stable identities derived from the requesting server’s ID and username. A mapping is not an access policy.
 
-The Voice Interpreter stays on the server you call. During a call it follows your combined work queue, using the same user mappings and Manager visibility as the web app. Peers must support voice queue sharing; they don’t need Speechmux. The interpreter follows one conversation at a time across the combined queue. Switching focus leaves your browser selection alone. The interpreter can request recent conversation text, answer a pending question, manage a queue entry, or start a conversation or task in a queued project on its own server. Sending an agent message requires messaging permission along the queue route.
+Manager follows your combined work queue from the server you’re connected to, using the same user mappings and Manager visibility as the web app. Peers must support queue sharing but don’t need Speechmux. Manager can switch focus without navigating your browser, read recent messages, answer a pending question or start work in a queued project on its own server. Sending an agent message requires messaging permission along the queue route.
 
 Open membership, participation, locks and parking live at the origin. The server you connect to keeps combined order and selection in `federation-profiles.json` and supplies work queue preferences. The public conversation ID is `<origin-server-uuid>~<local-conversation-id>`, even on the origin itself and with federation disabled. Use the full ID unchanged between machines, including in links to `/conversations/<conversationId>`. Preserve `federation-id` when moving the installation. Remote paths carry their origin UUID. `/.pimote/<uuid>/…` paths are client addresses, not local directories.
 

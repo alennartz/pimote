@@ -47,11 +47,12 @@ it('requires server approval for this canonical folder and exact local extras be
   expect(await readFile(join(folder, 'event'), 'utf8')).toBe('closed');
 });
 
-it('exposes coding tools, only explicit skills, and live MCP tools to a durable conversation', async () => {
+it('exposes coding tools, Agent home and configured skills, and live MCP tools to a durable conversation', async () => {
   const skill = join(folder, 'configured');
-  for (const dir of [skill, join(folder, '.pi/skills/ambient')]) {
+  const homeSkill = join(folder, '.agents/skills/review');
+  for (const [name, dir] of Object.entries({ configured: skill, review: homeSkill, ambient: join(folder, '.pi/skills/ambient') })) {
     await mkdir(dir, { recursive: true });
-    await writeFile(join(dir, 'SKILL.md'), `---\nname: ${dir === skill ? 'configured' : 'ambient'}\ndescription: Skill in ${dir}\n---\nRead me.`);
+    await writeFile(join(dir, 'SKILL.md'), `---\nname: ${name}\ndescription: Skill in ${dir}\n---\nRead me.`);
   }
   await writeFile(
     join(folder, 'fixture.cjs'),
@@ -100,6 +101,7 @@ it('exposes coding tools, only explicit skills, and live MCP tools to a durable 
     const submission = await thread.submit({ type: 'input', content: 'Greet and write' }, context);
     expect((await submission.wait(context)).status).toBe('done');
     expect(prompt).toContain(join(skill, 'SKILL.md'));
+    expect(prompt).toContain(join(homeSkill, 'SKILL.md'));
     expect(prompt).not.toContain('ambient');
     const messages = (await thread.context(context)).contributions.flat();
     expect(messages).toContainEqual(expect.objectContaining({ role: 'toolResult', toolName: 'mcp__fixture__greet', content: [{ type: 'text', text: 'Hello Ada' }] }));

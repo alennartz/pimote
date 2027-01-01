@@ -112,7 +112,7 @@ class ConversationRepositoryImplTest {
     }
 
     @Test
-    fun `Agent homes and Team boards stay in the profile but never become call destinations without feature metadata`() = runTest {
+    fun `legacy voice fallback excludes Agent chats and Team boards`() = runTest {
         val agent = WorkspaceInfo("/work/reviewer", "reviewer", nature = "agent")
         val board = UserConversationRef("team-12e6b7da-cf8e-4e5a-a6df-cc3cbe3b11ac", "team:12e6b7da-cf8e-4e5a-a6df-cc3cbe3b11ac")
         val profile = listOf(workConversation, manager, UserConversationRef("reviewer", agent.path), board)
@@ -127,9 +127,37 @@ class ConversationRepositoryImplTest {
         runCurrent()
 
         val book = repo.directory.value
-        assertEquals(profile.map { it.conversationId }, book.openConversations.map { it.conversationId })
+        assertEquals(listOf("work", "manager", "reviewer"), book.openConversations.map { it.conversationId })
+        assertNull(book.selectedConversationId)
         assertEquals(listOf(work.path), book.driveWorkspaces().map { it.destination.workspacePath })
         assertEquals(listOf(workConversation.conversationId), book.driveConversations().map { it.destination.conversationId })
+    }
+
+    @Test
+    fun `only local direct chats and workspaces reach Drive and Android Auto`() = runTest {
+        val remote = WorkspaceInfo("/.pimote/22222222-2222-2222-2222-222222222222/repo", "Remote")
+        val team = "team-11111111-1111-1111-1111-111111111111"
+        val direct = UserConversationRef("local~agent-coach", work.path)
+        val ws = FakeWs().apply {
+            listWorkspacePage = { ListWorkspacesResponseData(listOf(work, remote), epoch = 1) }
+            listConversations = { listOf(conversation(direct.conversationId, "Coach").copy(features = listOf("voice"))) }
+        }
+        val repo = ConversationRepositoryImpl(ws, backgroundScope)
+        repo.start()
+        ws.connect("https://pimote.example")
+        ws.events.emit(ServerCapabilitiesEvent(voice = true, serverId = "local"))
+        ws.events.emit(UserConversationsChangedEvent(listOf(
+            direct, UserConversationRef("local~$team", "team:11111111-1111-1111-1111-111111111111"),
+            UserConversationRef("other~s", work.path), UserConversationRef("remote", remote.path),
+        ), selectedConversationId = "other~s"))
+        runCurrent()
+        ws.events.emit(WorkspacesChangedEvent(listOf(remote), emptyList(), epoch = 2))
+        runCurrent()
+        val directory = repo.directory.value
+        assertEquals(listOf(direct.conversationId), directory.driveConversations().map { it.destination.conversationId })
+        assertEquals(listOf(work.path), directory.driveWorkspaces().map { it.destination.workspacePath })
+        assertEquals(listOf(direct.conversationId), directory.conversationsInCallOrder().map { it.conversationId })
+        assertNull(directory.selectedConversationId)
     }
 
     @Test

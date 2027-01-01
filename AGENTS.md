@@ -16,7 +16,7 @@ Before merging a large batch from `main` into a branch with external harness sup
 
 ## Product manager
 
-A product manager persona exists in `../product-manager` if the user asks about pulling features or the backlog or the pm, spin up a long lived subagent in that cwd and interact with it. Dont tell it who it is or how to act, it already knows.
+For backlog questions, feature pulls or requests for the PM, mention `@product-manager` in a plain chat reply. Include the requested scope and ask for a handoff to `@coding` if work should continue here. Leave backlog edits to the PM. Don't spawn a subagent in its home.
 
 ## other
 

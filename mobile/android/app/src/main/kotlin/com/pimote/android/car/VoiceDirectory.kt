@@ -11,10 +11,10 @@ import com.pimote.android.conversation.workspacesInCallOrder
 import com.pimote.android.conversation.conversationsInCallOrder
 import com.pimote.android.telephony.PhoneAccountRules
 
-internal enum class Destination { INTERPRETER, CURRENT, CONVERSATION, WORKSPACE }
+internal enum class Destination { WORK_QUEUE, CURRENT, CONVERSATION, MANAGER, WORKSPACE }
 
-internal val interpreter = CarTarget(
-    PhoneAccountRules.INTERPRETER_URI, ConversationTarget.VoiceInterpreter.NAME, "Manage your work queue by voice", Destination.INTERPRETER,
+internal val workQueue = CarTarget(
+    PhoneAccountRules.WORK_QUEUE_URI, ConversationTarget.WorkQueue.NAME, "Manage your work queue by voice", Destination.WORK_QUEUE,
 )
 
 internal data class CarTarget(
@@ -48,9 +48,13 @@ internal class VoiceDirectory(
     private val byId = conversationEntries()
     private val current = byId[book.selectedConversationId]
     private val last = byId[redial]
+    private val manager = byId[conversations.firstOrNull { it.workspacePath == book.managerRoot }?.conversationId]
+        ?: book.managerToOpen?.let { root ->
+            Entry(CarTarget(workspaceUri(root), "Call Manager", "Ask about workspaces and conversations", Destination.MANAGER), "manager")
+        }
     private val workspaceChoices by lazy { workspaceEntries() }
     private val searchEntries by lazy {
-        val quick = listOfNotNull(current, last)
+        val quick = listOfNotNull(current, last, manager)
         if (conversations.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
     }
 
@@ -61,9 +65,10 @@ internal class VoiceDirectory(
         }
 
     fun find(uri: String): CarTarget? = when (val parsed = PhoneAccountRules.parseDialUri(uri)) {
-        PhoneAccountRules.ParsedDial.VoiceInterpreter -> interpreter
+        PhoneAccountRules.ParsedDial.WorkQueue -> workQueue
         is PhoneAccountRules.ParsedDial.Conversation -> byId[parsed.conversationId]?.target
-        is PhoneAccountRules.ParsedDial.Workspace -> workspaceChoices.firstOrNull { it.target.uri == uri }?.target
+        is PhoneAccountRules.ParsedDial.Workspace -> manager?.target?.takeIf { it.uri == uri }
+            ?: workspaceChoices.firstOrNull { it.target.uri == uri }?.target
         null -> null
     }
 
@@ -85,8 +90,9 @@ internal class VoiceDirectory(
         when (query) {
             "redial" -> return show(listOfNotNull(last), last)
             "resume", "continue", "resume current" -> return if (current != null) show(listOf(current), current) else show(byId.values)
-            "call voice interpreter", "voice interpreter" -> {
-                val entry = Entry(interpreter)
+            "call manager" -> return show(listOfNotNull(manager), manager)
+            "call work queue", "work queue" -> {
+                val entry = Entry(workQueue)
                 return show(listOf(entry), entry.takeIf { query.startsWith("call ") })
             }
             "" -> return show(if (workspaces) workspaceChoices else searchEntries)
@@ -110,8 +116,10 @@ internal class VoiceDirectory(
 
     private fun conversationEntries(): Map<String, Entry> {
         val labels = PhoneAccountRules.disambiguateWorkspaceLabels(conversations.map { it.workspacePath })
+        val byPath = book.workspaces.associateBy { it.workspacePath }
         return conversations.associate { conversation ->
-            val workspace = labels[conversation.workspacePath] ?: conversation.workspaceName
+            val workspace = if (conversation.workspacePath == book.managerRoot) "Manager" else byPath[conversation.workspacePath]?.agentName
+                ?: labels[conversation.workspacePath] ?: conversation.workspaceName
             conversation.conversationId to conversationEntry(conversation, workspace)
         }
     }

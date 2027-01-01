@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, onTestFinished } from 'vitest';
 import { ExternalConversations } from './external-conversations.js';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
+import type { AgentChat } from './agents/runtime.js';
 import { AgentActivity } from './agents/activity.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
 import { Conversations } from './conversations/router.js';
@@ -5149,14 +5150,21 @@ describe('WsHandler', () => {
   });
 
   describe('call_end', () => {
-    it('routes call_ended to the call owner, not the requesting client (#9)', async () => {
+    it('keeps another observer from hanging up the holder’s call', async () => {
       const slot = createMockSlot({ id: 'call-session', connectedClientId: 'A' });
       const conversations = new Map([['call-session', slot]]);
       const conversationManager = createMockConversationManager(conversations);
       const clientRegistry: ClientRegistry = new Map();
 
       const endCall = vi.fn(async () => {});
-      const orchestrator: WsVoiceOrchestrator = { endCall, bindCall: vi.fn(), callHolder: new Map([['call-session', 'A']]) };
+      const orchestrator: WsVoiceOrchestrator = {
+        endCall,
+        connected: vi.fn(),
+        hasMedia: () => true,
+        bindId: () => 'active',
+        bindCall: vi.fn(),
+        callHolder: new Map([['call-session', 'A']]),
+      };
 
       const { ws: wsA, sent: sentA } = createMockWs();
       const handlerA = new WsHandler(
@@ -5186,14 +5194,12 @@ describe('WsHandler', () => {
       );
       clientRegistry.set('B', handlerB);
 
-      // Non-owner B ends the call.
-      await handlerB.handleMessage(JSON.stringify({ type: 'call_end', conversationId: 'call-session', id: 'req-end' }));
-
-      expect(endCall).toHaveBeenCalledWith({ conversationId: 'call-session', reason: 'user_hangup' });
-      // Owner A is told the call ended; requester B is not.
-      expect(findEvents(sentA, 'call_ended')).toHaveLength(1);
+      await handlerB.handleMessage(JSON.stringify({ type: 'call_end', conversationId: 'call-conversation', id: 'req-end' }));
+      expect(endCall).not.toHaveBeenCalled();
+      expect(findEvents(sentA, 'call_ended')).toHaveLength(0);
       expect(findEvents(sentB, 'call_ended')).toHaveLength(0);
-      // B still gets its command response.
+      await handlerB.handleMessage(JSON.stringify({ type: 'abort', conversationId: 'call-session', id: 'req-stop' }));
+      expect(findResponse(sentB, 'req-stop')?.error).toBe('not_call_holder');
       expect(findResponse(sentB, 'req-end')!.success).toBe(true);
     });
   });
@@ -6894,7 +6900,7 @@ describe('call_bind — dormant conversation reopen', () => {
   }
 
   function buildHarness(args: {
-    interpreters?: VoiceOrchestrator['interpreters'];
+    monitorQueue?: (username: string) => Promise<{ snapshot: string; release: () => void }>;
     conversations: Map<string, ManagedSlot>;
     conversationRecords: WsConversationRecords;
     conversationMetadataStore?: WsConversationMetadataStore;
@@ -6907,19 +6913,17 @@ describe('call_bind — dormant conversation reopen', () => {
     }
     const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
     const orchestrator = new VoiceOrchestrator({
-      interpreters: args.interpreters,
+      monitorQueue: args.monitorQueue,
       config: {
         roots: [],
-        managerRoot: '/tmp/pimote-manager',
+        managerRoot: '/srv/manager-home',
         idleTimeout: 1_800_000,
         bufferSize: 1000,
         port: 0,
         voice: { speechmuxSignalUrl: SIGNAL_URL, speechmuxLlmWsUrl: 'wss://speechmux.test/llm' },
       } satisfies PimoteConfig,
-      conversationManager,
       busResolver: {
-        getSlot: (id: string) => args.conversations.get(id) ?? null,
-        getEventBus: () => bus,
+        getEventBus: (id) => conversationManager.getAgent?.(id)?.voiceBus ?? (args.conversations.has(id) ? bus : null),
       },
     });
     const clientRegistry: ClientRegistry = new Map();
@@ -6941,31 +6945,58 @@ describe('call_bind — dormant conversation reopen', () => {
     return { handler, sent, conversationManager, orchestrator, bus, conversations: args.conversations };
   }
 
-  it('calls and controls the caller’s interpreter without opening a project or attaching an observer', async () => {
-    const bus = { on: vi.fn(() => () => {}), emit: vi.fn(), clear: vi.fn() };
-    const interpreters = {
-      open: vi.fn(async (username: string) => username + '-voice'),
-      has: (id: string) => id === 'default-voice',
-      bus: () => bus,
-      abort: vi.fn(async () => {}),
-      shutdown: vi.fn(async () => {}),
+  function agentHarness() {
+    const release = vi.fn();
+    const monitorQueue = vi.fn(async (username: string) => ({ snapshot: username + ' queue', release }));
+    const harness = buildHarness({ conversations: new Map(), conversationRecords: createMockConversationRecords(), monitorQueue });
+    const cancel = vi.fn(async () => {});
+    const folder = '/srv/manager-home';
+    const conversationId = agentConversationId(folder);
+    const chat = { id: conversationId, folder, voiceBus: harness.bus, cancel } as unknown as AgentChat;
+    let live = false;
+    harness.conversationManager.getAgent = (id) => (live && id === conversationId ? chat : undefined);
+    harness.conversationManager.resolveAgentFolder = async (id) => (id === conversationId ? folder : undefined);
+    harness.conversationManager.openAgent = async (path) => {
+      if (path !== folder) {
+        return undefined;
+      }
+      live = true;
+      return chat;
     };
-    const { handler, sent, orchestrator, conversationManager } = buildHarness({ conversations: new Map(), conversationRecords: createMockConversationRecords(), interpreters });
-    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_voice_interpreter', username: 'someone-else' }));
-    const conversationId = 'default-voice';
-    expect(findResponse(sent, 'open')).toMatchObject({ success: true, data: { conversationId } });
+    return { ...harness, release, monitorQueue, cancel, conversationId };
+  }
+
+  it('binds the shared Manager without an observer and follows only the connection profile', async () => {
+    const { handler, sent, orchestrator, bus, cancel, conversationId, release } = agentHarness();
     await handler.handleMessage(JSON.stringify({ id: 'early', type: 'call_abort', conversationId }));
     expect(findResponse(sent, 'early')?.success).toBe(false);
-    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', conversationId }));
+    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', queue: true, username: 'someone-else' }));
     expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { conversationId, webrtcSignalUrl: SIGNAL_URL } });
-    expect(conversationManager.getConversation(conversationId)).toBeFalsy();
     expect(findEvents(sent, 'conversation_opened')).toEqual([]);
+    expect(bus.emit).not.toHaveBeenCalled();
+    await handler.handleMessage(JSON.stringify({ id: 'premature', type: 'call_abort', conversationId }));
+    expect(findResponse(sent, 'premature')?.success).toBe(false);
+    await handler.handleMessage(JSON.stringify({ id: 'ready', type: 'call_connected', conversationId, bindId: 'bind' }));
+    expect(findResponse(sent, 'ready')).toMatchObject({ success: true });
+    const snapshot = bus.emit.mock.calls.find(([type]) => type === 'pimote:voice:activate')?.[1].queueSnapshot;
+    await expect(snapshot).resolves.toBe('default queue');
     await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', conversationId }));
-    expect(interpreters.abort).toHaveBeenCalledExactlyOnceWith(conversationId, 'default');
+    expect(cancel).toHaveBeenCalledOnce();
     expect(orchestrator.isCallActive(conversationId)).toBe(true);
     handler.cleanup();
     expect(orchestrator.isCallActive(conversationId)).toBe(false);
+    expect(release).toHaveBeenCalledOnce();
     expect(bus.emit).toHaveBeenCalledWith('pimote:voice:deactivate', expect.objectContaining({ conversationId }));
+  });
+
+  it('direct calls to Manager do not start monitoring and compete for the same holder', async () => {
+    const { handler, sent, conversationId, monitorQueue } = agentHarness();
+    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', conversationId }));
+    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { conversationId } });
+    await handler.handleMessage(JSON.stringify({ id: 'queue', type: 'call_bind', queue: true }));
+    expect(findResponse(sent, 'queue')).toMatchObject({ success: false, error: 'call_bind_failed_owned' });
+    expect(monitorQueue).not.toHaveBeenCalled();
+    handler.cleanup();
   });
 
   function recordsWithConversationFile(file: string): WsConversationRecords {
@@ -7061,6 +7092,7 @@ describe('call_bind — dormant conversation reopen', () => {
     const conversations = new Map([['session-1', createMockSlot({ id: 'session-1' })]]);
     const { handler, bus } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
     await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'bind', car }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_connected', id: 'ready', conversationId: 'session-1', bindId: 'bind' }));
     const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });

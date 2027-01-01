@@ -121,7 +121,7 @@
   const mobileCallActive = $derived(
     isMobileViewport() &&
       !conversationRegistry.viewedSubagentAttachment &&
-      !voiceCallStore.state.interpreter &&
+      !voiceCallStore.state.queue &&
       voiceCallStore.state.phase !== 'idle' &&
       voiceCallStore.state.conversationId === conversationRegistry.viewedConversationId,
   );

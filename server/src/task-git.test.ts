@@ -191,6 +191,8 @@ describe('safe task retirement', () => {
     await expect(checkRemoval(source, task)).rejects.toThrow();
     await expect(removeWorktree(source, task)).rejects.toThrow();
     await git(source, 'update-ref', 'refs/remotes/origin/feature', head);
+    await expect(checkRemoval(source, task)).rejects.toThrow(/origin\/feature.*not merged into main/);
+    await git(source, 'merge', '--ff-only', head);
     expect(await checkRemoval(source, task)).toBe(head);
     await expect(removeWorktree(source, task, base)).rejects.toThrow();
     await removeWorktree(source, task, head);
@@ -239,6 +241,7 @@ describe('safe task retirement', () => {
     const head = await git(task, 'rev-parse', 'HEAD');
     await expect(checkRemoval(source, task, base)).rejects.toThrow();
     await expect(checkRemoval(source, task, head)).rejects.toThrow();
+    await git(source, 'switch', '-qc', 'integration');
     await writeFile(join(source, 'unrelated'), 'another task');
     await git(source, 'add', 'unrelated');
     await git(source, 'commit', '-qm', 'concurrent work');
@@ -247,6 +250,9 @@ describe('safe task retirement', () => {
     const landed = await git(source, 'rev-parse', 'HEAD');
     await git(source, 'commit', '--allow-empty', '-qm', 'later work');
     expect(landed).not.toBe(head);
+    await expect(checkRemoval(source, task, landed)).rejects.toThrow(/could not verify.*squash/i);
+    await git(source, 'switch', '-q', 'main');
+    await git(source, 'merge', '--ff-only', 'integration');
     await expect(checkRemoval(source, task)).rejects.toThrow();
     expect(await checkRemoval(source, task, landed)).toBe(head);
     await removeWorktree(source, task, head, landed);

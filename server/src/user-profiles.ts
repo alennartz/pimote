@@ -778,7 +778,7 @@ export class UserProfiles {
   }
 
   /** Synchronous: a removed root must stop receiving queued data before persistence. */
-  onOpenConversationsChange?: () => void;
+  onOpenConversationsChange?: (user: string) => void;
   onFollowUp?: (user: string, ref: ConversationRef, message: string) => void;
 
   hasFollowUp(conversationId: string): boolean {
@@ -861,7 +861,7 @@ export class UserProfiles {
     }
     // A new conversation appends to the persisted order; the order is never re-sorted.
     profile.order = normalizeOrder(profile.conversations, profile.order);
-    this.onOpenConversationsChange?.();
+    this.onOpenConversationsChange?.(user);
     await this.persistOrLog();
     this.openSetsChanged?.(previous ? [previous, ref.workspacePath] : [ref.workspacePath]);
     return true;
@@ -879,7 +879,7 @@ export class UserProfiles {
     profile.order = normalizeOrder(conversations, profile.order);
     profile.selectedConversationId = normalizeSelection(conversations, profile.selectedConversationId);
     this.removeNotifications(user, (item) => item.conversationId === conversationId);
-    this.onOpenConversationsChange?.();
+    this.onOpenConversationsChange?.(user);
     return true;
   }
 

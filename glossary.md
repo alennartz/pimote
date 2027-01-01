@@ -58,7 +58,7 @@ The Agent home configured by `managerRoot` (default `~/.local/state/pimote/manag
 _Avoid_: manager working directory
 
 **Manager conversation**:
-The shared direct chat at the Manager root. Manager’s management tools belong to that chat, not to its guest appearances.
+The shared direct chat at the Manager root, where Manager can delegate management work to subagents but only the resident controls queue monitoring. Manager has no management authority as a guest.
 _Avoid_: ephemeral Manager chat
 
 **Conversation**:
@@ -93,11 +93,14 @@ _Avoid_: rotation, inbox
 A view of work a source currently supplies for one user. It disappears when the source stops supplying it; the queue keeps no completion record.
 _Avoid_: conversation (the conversation can outlast the item)
 
+**Queue monitoring**:
+Manager follows a user's work queue through a live subscription. The subscription can start from a request in chat or a work queue call.
+
 **Queue focus**:
-The conversation a work queue subscription follows, independently of browser selection. Locks and parking belong to the user.
+The one conversation a work queue subscription follows, independently of browser selection. Locks and parking belong to the user.
 
 **Done**:
-The coding agent’s assessment that its assignment is ready for review once the run settles. The work stays in the queue for review; **Done** does not authorize checkout removal.
+The resident’s assessment that its coding assignment or current direct chat request is complete once the run settles. The work stays in the queue for review; **Done** does not authorize checkout removal.
 _Avoid_: archived, accepted
 
 **Park**:
@@ -123,7 +126,7 @@ An ordered set of Git working-tree observations owned by one root conversation, 
 The saved entry ID for one user's progress in one conversation. Participation and **Mark caught up** advance it in append order. A private recap uses the starting anchor for that visit. If the anchor lies on an abandoned branch, the recap starts after the last shared entry.
 
 **Subagent**:
-A child conversation backed by a Pi session and managed by my-pi’s subagents extension. It has its own transcript and live runtime but is not an independent root conversation.
+A child conversation with its own transcript, delegated by a resident rather than opened as an independent root. Pi uses my-pi’s subagents extension; an Agent uses p-agents.
 _Avoid_: Agent, guest, independent conversation
 
 **Subagent view**:
@@ -282,12 +285,15 @@ _Avoid_: intermediate nodes
 A saved coding conversation removed from everyone’s work queue with its runtime and observers closed. Unarchiving it does not by itself open it.
 _Avoid_: deleted conversation
 
-**Voice Interpreter**:
-The persistent switchboard that coordinates root conversations for a caller. Each username has a separate conversation outside the work queue, subscribed to the caller’s work queue across connected servers during a call.
-_Avoid_: voice mode, Manager
+**Voice mode**:
+A temporary interaction mode in which the resident receives the caller’s speech as messages and speaks its replies in the same conversation.
 
 **Direct call**:
-A voice call to an existing or newly opened conversation in its own role, rather than a call to the Voice Interpreter.
+A call to a local Pi coding conversation or an Agent’s direct chat that leaves queue monitoring unchanged.
+
+**Work queue call**:
+A call to Manager that starts queue monitoring for the caller or uses their existing subscription.
+_Avoid_: Voice Interpreter
 
 **Voice call holder**:
 The client bound to the single active voice call for a conversation. A forced bind transfers the call, not the conversation.

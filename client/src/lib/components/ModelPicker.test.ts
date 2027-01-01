@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { AGENT_CONVERSATION_FEATURES } from '@pimote/shared';
 import type { ConversationFeature } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
@@ -56,13 +57,17 @@ function modelButton(target: HTMLElement, modelName = currentModel.name) {
   return [...target.querySelectorAll('button')].find((button) => button.textContent?.trim() === modelName);
 }
 
-async function chooseNextModel(target: HTMLElement) {
+async function openModelOptions(target: HTMLElement) {
   const button = modelButton(target);
   expect(button).toBeDefined();
   button!.click();
   const findOption = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((item) => item.textContent?.trim() === nextModel.name);
   await vi.waitFor(() => expect(findOption()).toBeDefined());
-  findOption()!.click();
+  return findOption()!;
+}
+
+async function chooseNextModel(target: HTMLElement) {
+  (await openModelOptions(target)).click();
 }
 
 it('hides the picker when a populated model lacks model selection', async () => {
@@ -189,6 +194,35 @@ it('keeps Pi thinking and model controls, and refreshes metadata after changing 
   await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'get_conversation_meta', conversationId: 'root' })));
   expect(send).toHaveBeenCalledWith({ type: 'set_model', conversationId: 'root', provider: 'anthropic', modelId: piNextModel.id });
   expect(modelButton(target, piNextModel.name)).toBeDefined();
+});
+
+it('changes the resident Agent model without offering a harness switch', async () => {
+  const conversation = conversationRegistry.viewed!;
+  conversation.durable = true;
+  conversation.features = AGENT_CONVERSATION_FEATURES;
+  conversation.model = currentModel;
+  serverCapabilities.handleEvent({
+    type: 'server_capabilities',
+    voice: false,
+    tagSnippets: [],
+    harnesses: [{ id: 'external', label: 'External', models: [{ provider: 'other', id: 'other', name: 'External model' }] }],
+  });
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+    if (command.type === 'get_available_models') {
+      return { id: 'list', success: true, data: { models: [currentModel, nextModel] } };
+    }
+    if (command.type === 'set_model') {
+      return { id: 'change', success: true, data: { model: nextModel, thinkingLevel: 'high' } };
+    }
+    return { id: 'unexpected', success: false };
+  });
+  const target = await render();
+  const next = await openModelOptions(target);
+  expect(document.body.textContent).not.toContain('External model');
+  next.click();
+  await vi.waitFor(() => expect(modelButton(target, nextModel.name)).toBeDefined());
+  expect(send).toHaveBeenCalledWith({ type: 'set_model', conversationId: 'root', provider: nextModel.provider, modelId: nextModel.id });
+  expect(target.querySelector('[title="Thinking level: high"]')).not.toBeNull();
 });
 
 it('switches harness directly without a modal when picking another harness model on an empty draft', async () => {

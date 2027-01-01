@@ -22,5 +22,5 @@ The manager could not perform several workspace operations available in the dash
 
 ## Consequences
 
-- The full workspace-management toolset is for the Manager Agent. The Voice Interpreter shares a bounded orchestration subset, including workspace and conversation search, but not workspace creation or hub management. See [DR-103](DR-103-share-agent-memory-not-conversation-context.md).
+- The full workspace-management toolset is for the Manager Agent. Work queue calls use Manager’s own tools. See [DR-103](DR-103-share-agent-memory-not-conversation-context.md).
 - Manager reads do not expose the discovery walk's structure. If discovery diagnosis becomes a recurring need, add a read rather than infer the structure from rows.

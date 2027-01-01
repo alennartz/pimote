@@ -4,7 +4,8 @@ import type { TaskWorkspace } from '../../shared/dist/index.js';
 import { browserCapability, browserEnv, browserNamespace, browserSessionName } from './browser/runtime.js';
 import { AGENT_BROWSER_SECTION } from './browser/shell.js';
 import { outputGuidance, pimoteDocsSection } from './pimote-docs/index.js';
-import { DEFAULT_DONE_CRITERIA, goalVersion, taskGoalInstruction } from './task-runtime.js';
+import { DEFAULT_DONE_CRITERIA } from './config.js';
+import { goalVersion, taskGoalInstruction } from './task-runtime.js';
 
 export interface ExternalHostContextOptions {
   getTask?: (cwd: string) => TaskWorkspace | undefined;

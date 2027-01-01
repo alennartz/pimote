@@ -1,4 +1,4 @@
-import type { NotificationStateEvent } from '@pimote/shared';
+import type { CallTarget, NotificationStateEvent } from '@pimote/shared';
 import type { PhoneCall } from './phone-call.js';
 import type { PhoneSettings, PhoneSettingsAction } from './phone-settings.js';
 import { isObject } from './wire-guards.js';
@@ -47,8 +47,8 @@ function isSnapshot(value: unknown): value is Snapshot {
     (call.startedAt === null || typeof call.startedAt === 'number') &&
     'micMuted' in call &&
     typeof call.micMuted === 'boolean' &&
-    'interpreter' in call &&
-    typeof call.interpreter === 'boolean' &&
+    'queue' in call &&
+    typeof call.queue === 'boolean' &&
     'held' in call &&
     typeof call.held === 'boolean' &&
     'systemMuted' in call &&
@@ -115,7 +115,7 @@ export class Phone {
 
   // Posting to a detached MessagePort succeeds silently. Require Android to
   // acknowledge dispatch; never retry a call through the browser.
-  private request(port: MessagePort, action: string, data: { id?: string; muted?: boolean; route?: string; conversationId?: string | null; enabled?: boolean }) {
+  private request(port: MessagePort, action: string, data: { id?: string; muted?: boolean; route?: string; conversationId?: string; queue?: boolean; enabled?: boolean }) {
     this.clearRequest();
     const request = crypto.randomUUID();
     const timer = setTimeout(() => {
@@ -190,7 +190,9 @@ export class Phone {
     return true;
   }
 
-  open(action: PhoneSettingsAction | 'call.start', data: { conversationId?: string | null; enabled?: boolean } = {}) {
+  open(action: 'call.start', data: CallTarget): boolean;
+  open(action: PhoneSettingsAction, data?: { enabled?: boolean }): boolean;
+  open(action: PhoneSettingsAction | 'call.start', data: CallTarget | { enabled?: boolean } = {}) {
     if (!this.connected || !this.port || (action === 'call.start' && this.settings?.user !== userIdentity.connectionName)) {
       return false;
     }

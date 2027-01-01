@@ -116,10 +116,12 @@ describe('Conversation actions', () => {
   });
 
   it('offers Team details without workspace editing or runtime controls', async () => {
+    vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     conversationRegistry.updateMeta('root', { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
     conversationRegistry.viewed!.sessionFile = undefined;
     const pane = await renderPane();
     expect(pane.textContent).toContain('Conversation ID');
+    expect(pane.querySelector('[aria-label="Start voice call"]')).toBeNull();
     expect(pane.textContent).not.toMatch(/Runtime|Run settings|Workspace|SOUL\.md|AGENTS\.md|Model|Thinking/);
   });
 
@@ -305,7 +307,10 @@ describe('Conversation pane details', () => {
     expect(Boolean(pane.querySelector('button[aria-label="Start voice call"]'))).toBe(server && advertised);
   });
 
-  it('exits before starting a voice call from a root conversation', async () => {
+  it.each(['coding', 'Agent'])('exits before starting a direct voice call (%s chat)', async (kind) => {
+    if (kind === 'Agent') {
+      conversationRegistry.updateMeta('root', { durable: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 });
+    }
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     const onExit = vi.fn();
     let exitedBeforeStart = false;
@@ -440,8 +445,11 @@ describe('Conversation pane run settings', () => {
     expect(conversationRegistry.viewed!.thinkingLevel).toBe('off');
   });
 
-  it('shows the viewed model, thinking level, and context usage in the compact settings', async () => {
+  it.each(['coding', 'Agent'])('shows the viewed model, thinking level, and context usage in the compact settings (%s chat)', async (kind) => {
     const conversation = conversationRegistry.viewed!;
+    if (kind === 'Agent') {
+      conversation.durable = true;
+    }
     conversation.model = { provider: 'anthropic', id: 'opus', name: 'Claude Opus' };
     conversation.thinkingLevel = 'high';
     conversation.contextUsage = { percent: 42, contextWindow: 200_000 };

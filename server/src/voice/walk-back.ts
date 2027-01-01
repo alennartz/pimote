@@ -1,336 +1,72 @@
-// Trim what the user didn't hear without undoing the agent's other tool calls.
-// Speechmux echoes the speak tool call ID on rollback so repeated utterances
-// and multiple speaks in a turn are unambiguous.
-
 import type { AgentMessage } from '@earendil-works/pi-agent-core';
+import type { SpeechCorrection } from './resident.js';
 
-/** Generic content block — we only inspect `type` + tool-call shape. */
-export interface ContentBlock {
-  type: string;
-  // oxlint-disable-next-line quality/no-unsafe-dictionary-type -- Pi and provider blocks are extensible; walkback preserves unrecognized fields without interpreting them.
-  [key: string]: unknown;
-}
+/** Pi clones messages for context hooks and only assigns persistent IDs after
+ * message_end. Count same-millisecond assistant messages to disambiguate them. */
+export class VoiceContext {
+  private readonly counts = new Map<number, number>();
+  private readonly edits = new Map<string, Map<number, string>>();
 
-/** Helper output type kept for back-compat with downstream consumers. */
-export interface SpeakToolUseBlock extends ContentBlock {
-  type: 'tool_use' | 'toolCall';
-  name: 'speak';
-  id?: string;
-  input?: { text: string };
-  arguments?: { text: string };
-}
-
-/** Any non-speak block. */
-export type OtherBlock = ContentBlock;
-
-export interface WalkBackInput {
-  /** The messages array pi is about to feed to the LLM. */
-  messages: Array<AgentMessage>;
-  /**
-   * If non-null, a rollback is pending: rewrite the targeted speak
-   * block's text to `heardText` and remove later speech.
-   */
-  rollback: {
-    heardText: string;
-    targetSpeakToolCallId: string;
-  } | null;
-}
-
-/**
- * Apply walkback against `messages`. Pure function.
- *
- * Returns the original array when unchanged, or a new array; never mutates the input.
- */
-export function walkBack(input: WalkBackInput): Array<AgentMessage> {
-  const stripped = stripTrailingAbortedEmpty(input.messages);
-  if (input.rollback === null) {
-    return stripped;
+  identify(timestamp: number): string {
+    const ordinal = (this.counts.get(timestamp) ?? 0) + 1;
+    this.counts.set(timestamp, ordinal);
+    return `${timestamp}:${ordinal}`;
   }
-  return rewriteByToolCallId(stripped, input.rollback.heardText, input.rollback.targetSpeakToolCallId);
-}
 
-/** True for the synthetic assistant pi appends to state on abort. */
-export function isAbortedEmptyAssistant(msg: AgentMessage): boolean {
-  if (!isAssistantMessage(msg)) {
-    return false;
-  }
-  if (stopReason(msg) !== 'aborted') {
-    return false;
-  }
-  return isEmptyText(contentOf(msg));
-}
-
-function stripTrailingAbortedEmpty(messages: Array<AgentMessage>): Array<AgentMessage> {
-  let cut = messages.length;
-  while (cut > 0 && isAbortedEmptyAssistant(messages[cut - 1])) {
-    cut -= 1;
-  }
-  return cut === messages.length ? messages : messages.slice(0, cut);
-}
-
-function rewriteByToolCallId(messages: Array<AgentMessage>, heardText: string, targetId: string): Array<AgentMessage> {
-  // Search from the back — toolCallIds are unique per conversation, so the
-  // first match is the right one, but searching backward minimises work
-  // for the common case (target is in the recent tail).
-  let targetMsgIdx = -1;
-  let targetBlockIdx = -1;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    const msg = messages[i];
-    if (!isAssistantMessage(msg)) {
-      continue;
+  correct(changes: ReadonlyArray<SpeechCorrection>): void {
+    for (const { entryId, contentIndex, heard } of changes) {
+      if (entryId) {
+        const blocks = this.edits.get(entryId) ?? new Map<number, string>();
+        blocks.set(contentIndex, heard);
+        this.edits.set(entryId, blocks);
+      }
     }
-    const content = contentOf(msg);
-    for (let j = 0; j < content.length; j++) {
-      if (isSpeakToolCall(content[j]) && getToolCallId(content[j]) === targetId) {
-        targetMsgIdx = i;
-        targetBlockIdx = j;
+  }
+
+  apply(messages: Array<AgentMessage>): { messages: Array<AgentMessage> } | undefined {
+    let end = messages.length;
+    // Aborted runs can leave a synthetic empty assistant in Pi's in-memory context.
+    while (end > 0) {
+      const last = messages[end - 1];
+      if (last.role !== 'assistant' || last.stopReason !== 'aborted' || last.content.some((block) => block.type !== 'text' || block.text.trim())) {
         break;
       }
+      end--;
     }
-    if (targetMsgIdx !== -1) {
-      break;
+    if (this.edits.size === 0) {
+      return end === messages.length ? undefined : { messages: messages.slice(0, end) };
     }
-  }
-
-  if (targetMsgIdx === -1) {
-    // The target may have been compacted out of the conversation.
-    return messages;
-  }
-
-  // Walkback is about what the user *heard* (speech), not about undoing the
-  // agent's real work. So we surgically prune only speak() calls from the
-  // target onward — truncate/drop the target, drop later speaks — and keep
-  // every other tool call (and its result) and other content intact. Results
-  // of pruned speaks are dropped too (a tool_result with no tool_use is the
-  // riskier dangling direction). `stopReason` is preserved, not synthesised:
-  // the target is no longer necessarily the last message.
-  const droppedSpeakIds = new Set<string>();
-
-  const targetMsg = messages[targetMsgIdx];
-  const targetContent = contentOf(targetMsg);
-  const targetBlock = targetContent[targetBlockIdx];
-  const originalText = getSpeakText(targetBlock);
-
-  // Blocks before the target were spoken/heard earlier in the turn — keep.
-  const newBlocks: Array<ContentBlock> = targetContent.slice(0, targetBlockIdx);
-
-  if (heardText.length === 0) {
-    droppedSpeakIds.add(targetId); // nothing heard — drop the speak + its result
-  } else if (heardText.length >= originalText.length) {
-    newBlocks.push(targetBlock); // whole utterance heard — keep intact (+ its result)
-  } else {
-    newBlocks.push(replaceSpeakText(targetBlock, heardText)); // partial — truncate
-    droppedSpeakIds.add(targetId); // a truncated speak's result is no longer grounded
-  }
-
-  // Blocks after the target in the same message: drop later speaks, keep the rest.
-  for (let j = targetBlockIdx + 1; j < targetContent.length; j++) {
-    const block = targetContent[j];
-    if (isSpeakToolCall(block)) {
-      const id = getToolCallId(block);
-      if (id) {
-        droppedSpeakIds.add(id);
-      }
-    } else {
-      newBlocks.push(block);
-    }
-  }
-
-  const out: Array<AgentMessage> = messages.slice(0, targetMsgIdx);
-  if (newBlocks.length > 0) {
-    out.push(withContent(targetMsg, newBlocks));
-  }
-
-  // Subsequent messages: keep them, but drop speak tool calls (and the
-  // tool_results of any dropped speak). Forward iteration guarantees a speak's
-  // id is recorded before its (later) result message is examined.
-  for (let i = targetMsgIdx + 1; i < messages.length; i++) {
-    const kept = filterPrunedSpeaks(messages[i], droppedSpeakIds);
-    if (kept) {
-      out.push(kept);
-    }
-  }
-  return out;
-}
-
-/**
- * Drop pruned-speak content from a trailing message: removes speak tool calls
- * (recording their ids) and the tool_results of any dropped speak, keeping all
- * other content. Returns the (possibly rewritten) message, or null if it ends
- * up empty.
- */
-function filterPrunedSpeaks(msg: AgentMessage, droppedSpeakIds: Set<string>): AgentMessage | null {
-  // pi's runtime shape: a tool result is its own message (role 'toolResult')
-  // referencing one toolCallId at the message level.
-  if (isToolResultMessage(msg)) {
-    const ref = toolResultMessageRefId(msg);
-    return ref && droppedSpeakIds.has(ref) ? null : msg;
-  }
-
-  const content = contentOf(msg);
-  if (content.length === 0) {
-    return msg;
-  }
-
-  let changed = false;
-  const kept: Array<ContentBlock> = [];
-  for (const block of content) {
-    if (isSpeakToolCall(block)) {
-      const id = getToolCallId(block);
-      if (id) {
-        droppedSpeakIds.add(id);
-      }
-      changed = true;
-      continue;
-    }
-    // Block-level tool_result (Anthropic shape) for a dropped speak.
-    if (isToolResultBlock(block)) {
-      const ref = toolResultBlockRefId(block);
-      if (ref && droppedSpeakIds.has(ref)) {
-        changed = true;
+    const corrected: Array<AgentMessage> = [];
+    const remaining = new Map(this.counts);
+    // The beginning of the conversation may have been compacted away.
+    for (let i = end - 1; i >= 0; i--) {
+      const message = messages[i];
+      if (message.role !== 'assistant') {
+        corrected.push(message);
         continue;
       }
+      const ordinal = remaining.get(message.timestamp) ?? 0;
+      if (ordinal) {
+        remaining.set(message.timestamp, ordinal - 1);
+      }
+      const edits = this.edits.get(`${message.timestamp}:${ordinal}`);
+      if (!edits) {
+        corrected.push(message);
+        continue;
+      }
+      const content: typeof message.content = [];
+      for (const [index, block] of message.content.entries()) {
+        const heard = edits.get(index);
+        if (block.type !== 'text' || heard === undefined) {
+          content.push(block);
+        } else if (heard) {
+          content.push({ ...block, text: heard });
+        }
+      }
+      if (content.length) {
+        corrected.push({ ...message, content });
+      }
     }
-    kept.push(block);
+    return { messages: corrected.reverse() };
   }
-
-  if (!changed) {
-    return msg;
-  }
-  if (kept.length === 0) {
-    return null;
-  }
-  return withContent(msg, kept);
-}
-
-// Shape-tolerant accessors. pi-agent-core's runtime AgentMessage uses
-// `toolCall`/`arguments`; the Anthropic API shape uses `tool_use`/`input`.
-// Tests / tooling may pass either; we accept both. Field reads narrow with
-// runtime guards (`in` + typeof) instead of type assertions.
-
-/** A message rebuilt by content surgery: the original message's fields with
- *  `content` swapped for shape-tolerant blocks. */
-interface RebuiltMessage {
-  role?: unknown;
-  content?: unknown;
-}
-
-/** Message-shape guard: every pi AgentMessage variant carries `role` and
- *  `content`. Used to re-type messages rebuilt by content surgery. */
-function isMessageLike(value: RebuiltMessage): value is AgentMessage {
-  return 'role' in value && 'content' in value;
-}
-
-/** Rebuild a message with replaced content, preserving all other fields. */
-function withContent(msg: AgentMessage, content: Array<ContentBlock>): AgentMessage {
-  const rebuilt = { ...msg, content };
-  return isMessageLike(rebuilt) ? rebuilt : msg;
-}
-
-/** ContentBlock contract: an object carrying a string `type` tag. */
-function isContentBlock(value: unknown): value is ContentBlock {
-  return typeof value === 'object' && value !== null && 'type' in value && typeof value.type === 'string';
-}
-
-function isAssistantMessage(msg: AgentMessage): boolean {
-  return 'role' in msg && msg.role === 'assistant';
-}
-
-function stopReason(msg: AgentMessage): string | undefined {
-  if (!('stopReason' in msg)) {
-    return undefined;
-  }
-  const reason: unknown = msg.stopReason;
-  return typeof reason === 'string' ? reason : undefined;
-}
-
-function contentOf(msg: AgentMessage): Array<ContentBlock> {
-  if (!('content' in msg) || !Array.isArray(msg.content)) {
-    return [];
-  }
-  const blocks: Array<unknown> = msg.content;
-  return blocks.filter(isContentBlock);
-}
-
-function isEmptyText(blocks: Array<ContentBlock>): boolean {
-  if (blocks.length === 0) {
-    return true;
-  }
-  return blocks.every((b) => {
-    if (b.type !== 'text') {
-      return false;
-    }
-    const t: unknown = b.text;
-    return typeof t === 'string' && t.trim() === '';
-  });
-}
-
-export function isSpeakToolCall(block: ContentBlock): boolean {
-  if (block.type !== 'toolCall' && block.type !== 'tool_use') {
-    return false;
-  }
-  return block.name === 'speak';
-}
-
-function getToolCallId(block: ContentBlock): string | undefined {
-  const id: unknown = block.id;
-  return typeof id === 'string' ? id : undefined;
-}
-
-/** pi runtime tool-result message (role 'toolResult', message-level toolCallId). */
-function isToolResultMessage(msg: AgentMessage): boolean {
-  return 'role' in msg && msg.role === 'toolResult';
-}
-
-function toolResultMessageRefId(msg: AgentMessage): string | undefined {
-  if (!('toolCallId' in msg)) {
-    return undefined;
-  }
-  const id: unknown = msg.toolCallId;
-  return typeof id === 'string' ? id : undefined;
-}
-
-/** Block-level tool result (Anthropic `tool_result` / pi `toolResult`). */
-function isToolResultBlock(block: ContentBlock): boolean {
-  return block.type === 'tool_result' || block.type === 'toolResult';
-}
-
-function toolResultBlockRefId(block: ContentBlock): string | undefined {
-  const ref: unknown = block.tool_use_id ?? block.toolCallId;
-  return typeof ref === 'string' ? ref : undefined;
-}
-
-function getSpeakText(block: ContentBlock): string {
-  // Try both shapes; whichever holds a string wins.
-  const args: unknown = block.arguments;
-  if (args && typeof args === 'object' && 'text' in args) {
-    const t: unknown = args.text;
-    if (typeof t === 'string') {
-      return t;
-    }
-  }
-  const input: unknown = block.input;
-  if (input && typeof input === 'object' && 'text' in input) {
-    const t: unknown = input.text;
-    if (typeof t === 'string') {
-      return t;
-    }
-  }
-  return '';
-}
-
-function replaceSpeakText(block: ContentBlock, text: string): ContentBlock {
-  // Preserve whichever args/input shape was present, replacing only the
-  // `text` field. We don't normalise to a single shape — that would
-  // diverge from whatever pi-agent-core/the provider expects.
-  const args: unknown = block.arguments;
-  const input: unknown = block.input;
-  if (args && typeof args === 'object') {
-    return { ...block, arguments: { ...args, text } };
-  }
-  if (input && typeof input === 'object') {
-    return { ...block, input: { ...input, text } };
-  }
-  // Neither shape present — set both defensively.
-  return { ...block, arguments: { text }, input: { text } };
 }

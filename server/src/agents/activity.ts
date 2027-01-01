@@ -5,7 +5,7 @@ import type { WorkspaceLiveConversation } from '../workspace-live-activity.js';
 import { agentConversationId } from './id.js';
 import type { AgentChat } from './runtime.js';
 
-type ActivitySource = Pick<AgentChat, 'folder' | 'id' | 'isStreaming' | 'subscribe' | 'onClose'>;
+type ActivitySource = Pick<AgentChat, 'folder' | 'id' | 'isStreaming' | 'requestDone' | 'subscribe' | 'onClose'>;
 
 interface LiveAgent<Chat extends ActivitySource> {
   workspacePath: string;
@@ -110,8 +110,8 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
     this.publish(entry);
   }
 
-  private publish({ slotState, workspacePath, messageCount }: LiveAgent<Chat>) {
-    const phase = slotState.status === 'working' ? 'working' : messageCount ? 'waiting' : 'draft';
+  private publish({ chat, slotState, workspacePath, messageCount }: LiveAgent<Chat>) {
+    const phase = slotState.status === 'working' ? 'working' : chat.requestDone ? 'done' : messageCount ? 'waiting' : 'draft';
     this.facts?.recordAgent(slotState.id, workspacePath, phase, messageCount);
     this.changed?.(slotState.id, workspacePath);
   }

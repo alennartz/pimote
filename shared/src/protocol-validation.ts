@@ -102,9 +102,9 @@ const commandTypeList = [
   'kill_conflicting_processes',
   'kill_conflicting_conversations',
   'extension_ui_response',
-  'open_voice_interpreter',
   'call_abort',
   'call_bind',
+  'call_connected',
   'call_end',
   'login_list',
   'login_begin',
@@ -260,6 +260,9 @@ interface PimoteEnvelopeFields {
   error?: unknown;
   type?: unknown;
   conversationId?: unknown;
+  queue?: unknown;
+  force?: unknown;
+  bindId?: unknown;
   historyId?: unknown;
   workspacePath?: unknown;
   conversationName?: unknown;
@@ -303,6 +306,10 @@ export function isPimoteTokenTotals(value: unknown): value is PimoteTokenTotals 
   );
 }
 
+function isNonemptyId(value: unknown): boolean {
+  return typeof value === 'string' && value.trim() !== '';
+}
+
 function isLauncherContext(value: unknown): boolean {
   return (
     Array.isArray(value) &&
@@ -332,6 +339,11 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
+    (value.type !== 'call_connected' || (isNonemptyId(value.id) && isNonemptyId(value.conversationId) && isNonemptyId(value.bindId))) &&
+    (value.type !== 'call_bind' ||
+      (isNonemptyId(value.id) &&
+        (value.force === undefined || typeof value.force === 'boolean') &&
+        (value.queue === true ? value.conversationId === undefined : (value.queue === undefined || value.queue === false) && isNonemptyId(value.conversationId)))) &&
     (value.id === undefined || typeof value.id === 'string') &&
     (value.conversationId === undefined || typeof value.conversationId === 'string')
   );
@@ -353,6 +365,9 @@ export function isPimoteServerMessageEnvelope(value: unknown): value is PimoteSe
     return false;
   }
   if (value.conversationId !== undefined && typeof value.conversationId !== 'string') {
+    return false;
+  }
+  if (value.type === 'call_ended' && (!isNonemptyId(value.conversationId) || (value.bindId !== undefined && !isNonemptyId(value.bindId)))) {
     return false;
   }
   if (value.cursor !== undefined && (typeof value.cursor !== 'number' || !Number.isFinite(value.cursor))) {

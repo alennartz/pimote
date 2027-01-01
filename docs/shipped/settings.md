@@ -17,7 +17,7 @@ On desktop, open **Settings → User → Transcript** to change the maximum widt
 
 The [work queue](conversations.md#work-queue) shows the highest-priority items at the bottom by default. To reverse the display for your profile, turn on **Settings → User → Work queue → Highest priority at top** and save. This doesn’t change which conversation comes next.
 
-To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what coding agents consider finished across the installation, edit **Settings → Configuration → Conversations → Completion criteria** (`conversationDoneCriteria`). By default, coding agents mark a conversation **Done** when they’ve completed all requested work and have no plausible follow-ups to offer, or when you tell them they’re done. Chatting, exploring ideas, or asking questions without a clear goal keeps the conversation open. If you ask for clarification after a conversation is **Done**, the agent marks it **Done** again after answering.
+To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what counts as finished across the installation, edit **Settings → Configuration → Conversations → Completion criteria** (`conversationDoneCriteria`). These criteria apply to the assignment in a coding conversation or the current request in an Agent’s direct chat. By default, agents mark work **Done** when they’ve completed all requested work and have no plausible follow-ups to offer, or when you tell them they’re done. Chatting, exploring ideas, or asking questions without a clear goal keeps the conversation open. If you ask for clarification after a conversation is **Done**, the agent marks it **Done** again after answering.
 
 Set **Settings → User → Default park duration** to change how long the clock parks a conversation for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change conversations you've already parked.
 
@@ -45,10 +45,10 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `defaultModel`                                        | `{harnessId, modelId, provider?, thinkingLevel?}` | First available Pi model, then first available external model | Model and effort for new coding conversations. Effort starts at `medium` when supported, otherwise the first supported level.         |
 | `idleTimeout`                                         | number                                            | `1800000`                                                     | Milliseconds before the reaper closes an idle runtime.                                                                                |
 | `bufferSize`                                          | number                                            | `1000`                                                        | Events retained per conversation replay buffer.                                                                                       |
-| `defaultInterpreterModel`                             | string or `{provider, modelId}`                   | automatic                                                     | Voice interpreter model; the slug form accepts a `:level` thinking suffix. Empty or unset leaves the conversation model to pi.        |
-| `conversationDoneCriteria`                            | nonempty string                                   | see criteria above                                            | Replaces the completion criteria in the coding agent’s system prompt. Does not bypass archive checks.                                 |
+| `defaultVoiceModel`                                   | string or `{provider, modelId}`                   | current conversation model                                    | Temporary model for Pi and Agent calls, including Manager. For example, `provider/model:low`.                                         |
+| `conversationDoneCriteria`                            | nonempty string                                   | see criteria above                                            | Sets the completion criteria for coding assignments and direct chat requests. Does not bypass archive checks.                         |
 | `recapModel`                                          | string or `{provider, modelId}`                   | current conversation model                                    | Pi model reference for recaps. Add a thinking level, for example `provider/modelId:high`. Empty or unset uses the conversation model. |
-| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                                            | none                                                          | Voice signalling and interpreter endpoints.                                                                                           |
+| `voice.speechmuxSignalUrl`, `voice.speechmuxLlmWsUrl` | string                                            | none                                                          | Speechmux signalling and model endpoints.                                                                                             |
 | `apps.publicUrlTemplate`, `apps.caddyAdminUrl`        | string                                            | none                                                          | Wildcard App URL template and loopback Caddy admin API endpoint (`apps.caddyListen`, `apps.caddyServerName` optional).                |
 | `settingsFiles`                                       | string[]                                          | none                                                          | Extra files in the global Settings catalog.                                                                                           |
 | `agents`                                              | object                                            | none                                                          | Persistent Agent providers, embeddings, extensions, skills, MCP and trust.                                                            |
@@ -56,9 +56,9 @@ The file is `$XDG_CONFIG_HOME/pimote/config.json`, which defaults to `~/.config/
 | `vapidPublicKey`, `vapidPrivateKey`                   | string                                            | generated at startup if missing                               | Web push key pair. If either key is missing, Pimote generates both.                                                                   |
 | `vapidEmail`                                          | string                                            | `pimote@localhost`                                            | Web push contact email.                                                                                                               |
 
-To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
+Leave `defaultVoiceModel` empty to keep the conversation’s model. Without a thinking suffix, the voice model uses the conversation’s effort level where supported. An unknown or unavailable model at connection time leaves the original selection in place. The retired `defaultInterpreterModel` and `defaultWorkerModel` settings are ignored.
 
-`defaultInterpreterModel` applies only to the [Voice Interpreter](conversations.md#voice-calls). A direct voice call keeps the conversation’s current model. Conversations started by the interpreter use their own workspace defaults. The former `defaultWorkerModel` setting is ignored.
+To enable voice, set both `voice.speechmuxSignalUrl` and `voice.speechmuxLlmWsUrl` to endpoints on an externally managed speechmux deployment. Pimote does not start speechmux.
 
 ### Validation
 
@@ -78,22 +78,22 @@ A field with the wrong type falls back to its default. Only the cases above fail
 
 Pimote watches the native config file on disk and hot-reloads valid changes from both dashboard saves and external edits. Invalid external edits are ignored with a warning, and the last valid configuration stays active.
 
-| Field                                             | Applies                                                                                                             |
-| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `conversationDoneCriteria`                        | When Pimote creates a coding agent runtime.                                                                         |
-| `recapModel`                                      | On the next recap request, including in open conversations.                                                         |
-| `settingsFiles`, `defaultTheme`                   | At once.                                                                                                            |
-| `defaultModel`                                    | At once; applies to new coding conversations.                                                                       |
-| `appName`                                         | At once for federation; on the next HTML shell or manifest request for the web app.                                 |
-| `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open conversations stay open.                         |
-| `idleTimeout`                                     | At the next reaper check.                                                                                           |
-| `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                      |
-| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                           |
-| `bufferSize`                                      | Snapshotted per conversation (new conversations, resets, forks, and subagent hosts).                                |
-| `defaultInterpreterModel`                         | Applies when the Voice Interpreter runtime is next created.                                                         |
-| `voice`                                           | Capabilities update at once; active calls keep their URLs, new calls use updated URLs, new conversations attach it. |
-| `apps`                                            | Gateway changes at once; new conversations attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior).      |
-| `port`, `managerRoot`                             | Only at restart.                                                                                                    |
+| Field                                             | Applies                                                                                                        |
+| ------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `conversationDoneCriteria`                        | When Pimote starts a coding runtime or loads an Agent.                                                         |
+| `recapModel`                                      | On the next recap request, including in open conversations.                                                    |
+| `settingsFiles`, `defaultTheme`                   | At once.                                                                                                       |
+| `defaultModel`                                    | At once; applies to new coding conversations.                                                                  |
+| `appName`                                         | At once for federation; on the next HTML shell or manifest request for the web app.                            |
+| `roots`                                           | At once; workspace discovery re-walks and broadcasts changes. Open conversations stay open.                    |
+| `idleTimeout`                                     | At the next reaper check.                                                                                      |
+| `updateCheck`                                     | At once; enabling checks npm and broadcasts available updates.                                                 |
+| `vapidPublicKey`, `vapidPrivateKey`, `vapidEmail` | At once when both keys are present; incomplete keys keep the active keys.                                      |
+| `bufferSize`                                      | Snapshotted per conversation (new conversations, resets, forks, and subagent hosts).                           |
+| `defaultVoiceModel`                               | On the next call, including in open conversations.                                                             |
+| `voice`                                           | Capabilities update at once. Active calls keep their URLs; new calls use the updated URLs.                     |
+| `apps`                                            | Gateway changes at once; new conversations attach or omit tools. See [Apps](apps.md#sync-and-reload-behavior). |
+| `port`, `managerRoot`                             | Only at restart.                                                                                               |
 
 A write to a startup-only field succeeds and changes nothing until the server restarts. Restart the server after such a change.
 
@@ -122,7 +122,7 @@ Choose one server-wide `embedding` configuration:
 
 Both external options accept either `baseUrl` or `endpointFile`, plus a key file. Pimote sends a test input on initialization and shares one embedder across Agents. Restart after changing it. The two Granite configurations can reuse the same vectors; rankings may differ. A different embedding model requires re-embedding the database first.
 
-Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its chat, ingestion, dream and decision models. These changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
+Use `.pimote/agent.json` in an Agent's repository to set `name`, `description` or override its default chat, ingestion, dream and decision models. A model and thinking level chosen in the [direct chat](agents.md) take precedence there. These file changes take effect when Pimote next loads the Agent. Dismissing its conversation doesn't unload it; restart the server to reload immediately.
 
 Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge the `workspaces` array with any existing settings:
 
@@ -132,7 +132,9 @@ Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge t
 }
 ```
 
-Add `extensions` (JavaScript or TypeScript files), `skills` (files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
+Every Agent, including Manager, automatically discovers skills at `.agents/skills/<name>/SKILL.md` relative to its own `SOUL.md` directory. No configuration or `trustedExtras` entry is needed for these skills.
+
+Add `extensions` (JavaScript or TypeScript files), `skills` (additional files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
 
 Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. For local extras, review the configuration, files and dependencies before adding the canonical path and digest shown in the approval error to `agents.trustedExtras` in the server config. The digest covers settings, **not** the contents of referenced files.
 

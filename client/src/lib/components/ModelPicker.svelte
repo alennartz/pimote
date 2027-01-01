@@ -30,8 +30,8 @@
   let switchError = $state<string>();
   let fetchController: AbortController | null = null;
 
-  const isChild = $derived(!!conversationRegistry.viewedSubagentAttachment);
   const conversation = $derived(conversationRegistry.viewedConversation);
+  const canSwitchHarness = $derived(!conversationRegistry.viewedSubagentAttachment && !conversation?.durable);
   const switchBusy = $derived((pendingSwitch ? conversationRegistry.conversations[pendingSwitch.conversationId] : conversation)?.isSwitchingHarness === true);
   const activeModel = $derived(conversation?.model);
   const activeHarnessId = $derived(conversation?.harnessId ?? 'pi');
@@ -40,7 +40,7 @@
   const modelTitle = $derived(streamingLock ? 'Cannot change models while streaming' : activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected');
 
   const effectiveHarnesses = $derived.by(() => {
-    const catalog = isChild ? serverCapabilities.harnesses.filter((harness) => harness.id === activeHarnessId) : serverCapabilities.harnesses;
+    const catalog = canSwitchHarness ? serverCapabilities.harnesses : serverCapabilities.harnesses.filter((harness) => harness.id === activeHarnessId);
     if (catalog.some((harness) => harness.id === activeHarnessId)) {
       return catalog;
     }
@@ -193,7 +193,7 @@
   selectedProvider={activeModel?.provider}
   selectedModelId={activeModel?.id}
   selectedLabel={activeModel?.name ?? 'No model'}
-  showSwitchCue={!isChild}
+  showSwitchCue={canSwitchHarness}
   {loading}
   disabled={streamingLock || switchBusy}
   title={modelTitle}

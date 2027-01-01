@@ -88,6 +88,10 @@ class CallViewModel internal constructor(private val container: AppContainer, pr
         container.muteCall(call.serverId, call.id, muted)
     }
 
+    fun confirmTakeover() {
+        container.dialer.confirmTakeover(call.serverId, call.id)
+    }
+
     fun toggleSpeaker() {
         container.dialer.control(call.serverId, call.id) { setSpeakerphone(!isSpeakerphoneOn.value) }
     }
@@ -109,7 +113,7 @@ fun InCallScreen(
         systemMuted = route?.isMuted == true,
         speaker = speakerOnState.takeIf { route?.supportedRoutes?.contains(AudioRoute.SPEAKER) == true },
         toggleMute = { viewModel.setMicMuted(!muted) }, toggleSpeaker = viewModel::toggleSpeaker,
-        hangUp = viewModel::endCall, close = onClose,
+        hangUp = viewModel::endCall, close = onClose, confirmTakeover = viewModel::confirmTakeover,
     )
 }
 
@@ -117,13 +121,14 @@ fun InCallScreen(
 internal fun CallPanel(
     state: CallState, name: String, server: String?,
     muted: Boolean, held: Boolean, handsFree: Boolean, systemMuted: Boolean, speaker: Boolean?,
-    toggleMute: () -> Unit, toggleSpeaker: () -> Unit, hangUp: () -> Unit, close: () -> Unit,
+    toggleMute: () -> Unit, toggleSpeaker: () -> Unit, hangUp: () -> Unit, close: () -> Unit, confirmTakeover: () -> Unit,
 ) {
     val colors = PimoteTheme.colors
     val ended = state is CallState.Ended
     val status = when (state) {
         CallState.Idle, is CallState.Dialing -> "Dialing…"
-        is CallState.Binding, is CallState.Negotiating -> "Connecting…"
+        is CallState.Binding -> if (state.awaitingTakeover) "In a call on another device" else "Connecting…"
+        is CallState.Negotiating -> "Connecting…"
         is CallState.Ended -> describeEndReason(state.reason)
         is CallState.Active -> when {
             held -> "On hold"
@@ -160,6 +165,9 @@ internal fun CallPanel(
                 horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (ended) {
                     CallAction("Close", R.drawable.lu_x, close)
+                } else if (state is CallState.Binding && state.awaitingTakeover && !handsFree) {
+                    CallAction("Cancel", R.drawable.lu_x, hangUp)
+                    CallAction("Move call here", R.drawable.ic_call_outlined, confirmTakeover)
                 } else {
                     CallAction(if (muted) "Unmute" else "Mute", if (muted) R.drawable.lu_mic else R.drawable.lu_mic_off,
                         toggleMute, selected = muted, enabled = !systemMuted)

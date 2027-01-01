@@ -48,8 +48,8 @@ vi.mock('@earendil-works/pi-coding-agent', async (importOriginal) => ({
 import { PimoteConversationManager } from '../conversation-manager.js';
 import type { PushNotificationService } from '../push-notification.js';
 
-describe('voice session binding', () => {
-  it('binds a fresh voice factory to each newly constructed or replacement session', async () => {
+describe('voice conversation binding', () => {
+  it('installs a dormant receiver on existing and replacement conversations before hot-enabling voice', async () => {
     const manager = await PimoteConversationManager.create(
       {
         roots: [],
@@ -57,8 +57,6 @@ describe('voice session binding', () => {
         idleTimeout: 1000,
         bufferSize: 10,
         port: 0,
-        voice: { speechmuxSignalUrl: 'http://test', speechmuxLlmWsUrl: 'ws://test' },
-        defaultInterpreterModel: 'test/voice',
       },
       { notify: async () => {} } as unknown as PushNotificationService,
     );

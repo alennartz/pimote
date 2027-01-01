@@ -4,9 +4,13 @@ Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home
 
 Each Agent has one identity, memory and commitments across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
 
+Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
+
+You can [call an Agent](conversations.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
+
 ## Who replies?
 
-Type `@` or choose **Mention a person or Agent** and search by name or handle. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
+Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
 | Message                                 | Who gets called                                                                                    |
 | --------------------------------------- | -------------------------------------------------------------------------------------------------- |
@@ -18,7 +22,9 @@ Everyone in the conversation can see the message and its replies. To include the
 
 While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘+Enter** queues a follow-up. Team boards support immediate posts only.
 
-Direct chats, Team boards and guest requests are text-only. Send images to a coding agent that accepts them without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
+When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](conversations.md#work-queue). The history stays available. Send another request to continue in the same chat.
+
+Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
 
 A mention puts a **Waiting** item in the person’s [work queue](conversations.md#work-queue), even if they closed the conversation. Reading doesn’t clear it. Reply or choose **Close** to remove the mention from your queue. Choose **Park** to defer it. A new mention brings it back. Other people’s items are unaffected.
 

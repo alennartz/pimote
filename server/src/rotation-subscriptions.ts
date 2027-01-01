@@ -17,12 +17,14 @@ import { connectedSlotUsers } from './conversation-slot.js';
 import type { ConversationSurface } from './conversation-surface.js';
 import type { UserProfiles } from './user-profiles.js';
 
-type Root = ExtensionContext['sessionManager'];
-type InterpreterRecipient = Pick<ConversationSurface, 'receiveConversationMessage'>;
+type Root = Pick<ExtensionContext['sessionManager'], 'getSessionId'>;
+type Recipient = {
+  receiveConversationMessage(sender: ConversationMessageDetails, message: string, signal: AbortSignal): ReturnType<ConversationSurface['receiveConversationMessage']>;
+};
 interface Subscription {
   username: string;
   root: Root;
-  interpreter?: InterpreterRecipient;
+  manager?: { recipient: Recipient; transient: boolean };
   remote?: RemoteQueue;
   initializing?: boolean;
   focus?: string;
@@ -62,11 +64,6 @@ export class RotationSubscriptions {
     this.link = link;
   }
 
-  peers(root: Root) {
-    const subscription = this.subscriptions.get(root.getSessionId());
-    return subscription?.root === root ? subscription.remote?.peers : undefined;
-  }
-
   hasPeer(username: string) {
     return [...this.peerFeeds].some((feed) => feed.username === username);
   }
@@ -99,9 +96,9 @@ export class RotationSubscriptions {
     this.workAccess = new ConversationWorkAccess(profiles, rotation, facts, conversations, records, external);
   }
 
-  private recipient({ root, username, interpreter }: Subscription) {
-    if (interpreter) {
-      return interpreter;
+  private recipient({ root, username, manager }: Subscription) {
+    if (manager) {
+      return manager.transient || this.profiles.hasOpenConversation(username, root.getSessionId()) ? manager.recipient : undefined;
     }
     const id = root.getSessionId();
     const slot = this.conversations.getConversation(id);
@@ -114,7 +111,7 @@ export class RotationSubscriptions {
 
   subscribe(root: Root, username: string) {
     const previous = this.subscriptions.get(root.getSessionId());
-    if (previous?.interpreter) {
+    if (previous?.manager) {
       throw new Error('This root is unavailable.');
     }
     if (previous?.root === root && previous.username === username) {
@@ -124,33 +121,66 @@ export class RotationSubscriptions {
     return this.view(root, username, 'first');
   }
 
-  subscribeInterpreter(root: Root, username: string, recipient: InterpreterRecipient) {
-    const subscription: Subscription = { root, username, interpreter: recipient };
-    this.start(subscription);
-    if (this.link) {
-      subscription.remote = new RemoteQueue(
-        this.link,
-        username,
-        root.getSessionId(),
-        () => this.refreshOne(subscription),
-        (id) => this.advance(subscription, id, 'unlock'),
-      );
-    }
-    return this.initialize(subscription);
+  owner(root: Root) {
+    const sub = this.subscriptions.get(root.getSessionId());
+    return sub?.root === root ? sub.username : undefined;
   }
 
-  private async initialize(subscription: Subscription) {
-    await subscription.remote?.ready;
-    if (this.subscriptions.get(subscription.root.getSessionId()) !== subscription) {
-      throw new Error('This call is no longer subscribed.');
+  delivery(root: Root, username: string) {
+    const sub = this.current(root, username);
+    return {
+      peers: sub.remote?.peers,
+      active: () => this.subscriptions.get(root.getSessionId()) === sub,
+      includes: (id: string) => this.subscriptions.get(root.getSessionId()) === sub && this.profiles.hasOpenConversation(username, id),
+    };
+  }
+
+  async monitor(root: Root, username: string, recipient: Recipient, transient: boolean, signal?: AbortSignal) {
+    signal?.throwIfAborted();
+    const id = root.getSessionId();
+    const previous = this.subscriptions.get(id);
+    if (previous && (previous.root !== root || previous.username !== username)) {
+      throw new Error('Another user or Manager already follows a work queue here.');
     }
-    return this.view(subscription.root, subscription.username, 'first');
+    const sub: Subscription = previous ?? { root, username, manager: { recipient, transient } };
+    const release = () => {
+      if (!previous && this.subscriptions.get(id) === sub) {
+        this.unsubscribe(root);
+      }
+    };
+    signal?.addEventListener('abort', release, { once: true });
+    try {
+      if (!previous) {
+        this.start(sub);
+        if (this.link) {
+          sub.remote = new RemoteQueue(
+            this.link,
+            username,
+            id,
+            () => this.refreshOne(sub),
+            (target) => this.advance(sub, target, 'unlock'),
+          );
+        }
+      }
+      await sub.remote?.ready;
+      signal?.throwIfAborted();
+      if (this.subscriptions.get(id) !== sub) {
+        throw new Error('This subscription has ended.');
+      }
+      const snapshot = this.view(root, username, sub.initializing ? 'first' : 'peek');
+      return { snapshot, release };
+    } catch (error) {
+      release();
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', release);
+    }
   }
 
   private start(subscription: Subscription) {
     const { root } = subscription;
     if (!this.recipient(subscription)) {
-      throw new Error('Subscribe from a live root open only in the specified user’s queue.');
+      throw new Error('Open the Manager in your own work queue before subscribing.');
     }
     const previous = this.subscriptions.get(root.getSessionId());
     if (previous) {
@@ -281,9 +311,14 @@ export class RotationSubscriptions {
   }
 
   private rows(username: string, visible?: (path: string) => boolean) {
+    // One visibility check per distinct path per snapshot: peer privacy checks canonicalize paths.
+    const visibility = new Map<string, boolean>();
     return this.rotation.workRows(username).flatMap((row) => {
       const { conversationId: id, workspacePath, phase, since, parked, locked } = row;
-      if (this.subscriptions.has(id) || (visible && !visible(workspacePath))) {
+      if (visible && !visibility.has(workspacePath)) {
+        visibility.set(workspacePath, visible(workspacePath));
+      }
+      if (this.subscriptions.has(id) || visibility.get(workspacePath) === false) {
         return [];
       }
       const preview = this.workAccess.preview(username, row);
@@ -324,11 +359,14 @@ export class RotationSubscriptions {
   }
 
   private refreshOne(subscription: Subscription) {
-    if (subscription.initializing || this.subscriptions.get(subscription.root.getSessionId()) !== subscription) {
+    if (this.subscriptions.get(subscription.root.getSessionId()) !== subscription) {
       return;
     }
     if (!this.recipient(subscription)) {
       this.unsubscribe(subscription.root);
+      return;
+    }
+    if (subscription.initializing) {
       return;
     }
     const rows = this.combined(subscription);
@@ -389,7 +427,7 @@ export class RotationSubscriptions {
         throw new Error('The queue subscription changed.');
       }
     } else if (!this.peerFeeds.has(subscription)) {
-      throw new Error('The call has ended.');
+      throw new Error('The subscription has ended.');
     }
     const id = localConversationId(this.serverId, target);
     const workspacePath = this.openPath(subscription.username, id);

@@ -131,9 +131,9 @@ pimote usable as a phone client.
 
 ### 8. Voice call — bind, in-call, hangup
 
-**What:** Start a direct call from the desktop composer or from **Conversation actions** on mobile. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the conversation open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
+**What:** Call a local Pi coding conversation and an Agent’s direct chat from the desktop composer or from **Conversation details** on mobile. Check that connecting interrupts the resident’s current run, speaking over it stops only playback, and hanging up restores the original model and effort. Desktop keeps the chat open with the call bar. Mobile direct calls use a full-screen read-only transcript with a bottom zone: tap to toggle mute, swipe up to hang up, and swipe down to abort the current run without hanging up. A call end leaves the conversation open. Verify the client reports an unexpected end or displacement to the caller, and extension dialogs reject during a direct call.
 
-Also start a Voice Interpreter call from the desktop sidebar or mobile work queue. Its call bar stays available while switching conversations; hanging up leaves your queue and conversations in place.
+Call from the desktop sidebar or mobile work queue. Verify Manager follows the caller’s queue, its call bar stays available while switching conversations and the exchange appears in Manager’s chat. Repeat after asking Manager to monitor the queue by text. Only the second subscription should survive hangup. A direct call to Manager should leave monitoring unchanged. With a Pi and an external conversation in the queue, ask Manager to switch focus between them without moving the browser selection. Only the Pi conversation should offer a direct call.
 
 **Drivers:**
 
@@ -153,8 +153,9 @@ Also start a Voice Interpreter call from the desktop sidebar or mobile work queu
    start a call. Check audio routing after explicitly choosing and calling.
 4. On a device with Assistant App Actions fulfillment, try a named
    workspace shortcut and the separate "call Pimote" shortcut. The latter
-   resumes the selected voice-enabled conversation. Check that Manager and
-   Team boards are not call targets. The app should not request Contacts access.
+   resumes the selected voice-enabled conversation. Check that local Agent
+   chats with voice support can take direct calls, but Team boards and
+   external harness conversations cannot. The app should not request Contacts access.
 
 **Driver:** physical Android device and head unit or Desktop Head Unit.
 See [Android Auto](../../mobile/android/README.md#android-auto).

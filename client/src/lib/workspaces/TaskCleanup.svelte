@@ -114,7 +114,7 @@
       {#if count}
         <p class="leading-relaxed">
           Primary files, shared files, commit IDs and conversation history stay. Git-ignored files in removed worktrees will be deleted. Tasks with active conversations, observers,
-          or uncommitted changes are skipped. You can review unpublished commits before archiving.
+          or uncommitted changes are skipped. You can review unmerged commits before archiving.
         </p>
       {/if}
       <div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-3">

@@ -24,7 +24,7 @@ A **slot** is the live state of a conversation. It holds the Pi runtime, a repla
 
 ## Work queue
 
-Your **work queue** shows outstanding work, not a history of what you’ve finished. Open an item to see its conversation. **Done** means the coding agent thinks the assignment is ready for review. Archiving a coding conversation removes it from everyone’s queue. Replying to a personal mention removes just that mention from your queue and leaves the conversation open.
+Your **work queue** shows outstanding work, not a history of what you’ve finished. Open an item to see its conversation. **Done** means the coding agent considers its assignment ready for review or an Agent has finished your current request. Archiving a coding conversation removes it from everyone’s queue. Replying to a personal mention removes just that mention from your queue and leaves the conversation open.
 
 If you're waiting to review a migration until its implementation task is archived, open **Parking options**, check that task and choose **Park**. Merging a pull request alone won't bring the review back. If you'd rather check tomorrow regardless of progress, park it until tomorrow morning instead.
 
@@ -44,6 +44,7 @@ The web client removes unused drafts from your open list after about 5 minutes a
 
 - A [mention](agents.md#who-replies) creates a **Waiting** item for you, even if you closed the conversation. Reading doesn’t clear the mention. Reply to clear it or park it for later. Team boards stay **Active** and accessible after you reply.
 - **Waiting** includes unanswered dialogs and ordinary replies where the agent stopped without declaring completion. A coding agent calls `pimote_conversation_done` when it judges the assignment against the [completion criteria](settings.md) and considers it complete. The item becomes **Done** when the run settles. Choose **Review changes** to open the workspace’s recorded Git changes when available. Send a message to request more work. Typing hides the immediate actions. On desktop, arriving at a Done conversation focuses **Archive conversation** when available. Press **Enter** to archive just that conversation. Press **Tab** to move through the actions to the composer, or **↓** to jump there from any action.
+- In a direct chat, the Agent calls `pimote_request_done` when the current request meets the same criteria. Once the reply finishes, choose **Close chat** to remove it from your queue without affecting anyone else’s. On desktop, press **Enter** when **Close chat** has focus. Sending another request clears **Done** and continues the same conversation.
 - Choose **Compact and continue** or send `/compact [focus]` to summarize the context without starting another turn. The conversation shows as **Working** during compaction. If Auto-advance is on and the conversation is unlocked, the usual countdown to the next conversation or Live overview starts immediately. After successful compaction it returns to **Waiting** for your next message, even if it was Done or parked.
 - With **Settings → User → Auto-advance** on (the default), a countdown starts when the agent receives your message or answer. Steers and follow-ups start the countdown as soon as Pi queues them, even if the agent is still working. The default is 0 seconds (immediate); choose 0–60 seconds in User settings. Select **Lock here** to stay. If the agent replies or needs input before you leave, you stay in the current conversation. A shared countdown or unresolved vote does not advance you. Other people's replies do not move you. **Lock** keeps you here; unlocking advances only after you contributed while locked. Press **Mod+L** to lock or unlock the current conversation.
 - After an automatic switch, a reminder appears only if your last message or answer in that conversation is more than 60 seconds old. It shows the workspace, its primary if applicable, the conversation name and your last interaction. It fades over five seconds or disappears as soon as you type. Questions take precedence.
@@ -53,7 +54,7 @@ The web client removes unused drafts from your open list after about 5 minutes a
   - Check any combination of tasks and conversations, then choose **Park**. The conversation returns when all selected items are archived. Checking a task includes its conversations. Uncheck a child to wait only for the remaining checked conversations instead of the task. You can select other conversations in the same task. Closing a conversation doesn’t count as archiving it.
   - For a timed return, tap **30m** or **2h**, or enter a duration like `45m`, `1h 30m` or `2d` and press Enter or tap the arrow. Numbers alone mean minutes. The calendar opens a date and local time picker, initially set to tomorrow at 9:00. Choose **Park conversation** to confirm or **Back** to return to your selections.
   - For no automatic return, choose the infinity button (**Until I unpark**).
-- **Close** removes a conversation from your open set without stopping it. For a coding conversation, **Archive conversation** closes it for everyone but keeps its record and harness history. For active work, choose **Abort and archive** to stop the run and archive the conversation. On mobile, swipe left to close or right to archive. Stopping active work requires a tap after the swipe. Long-press for other actions. Check the scope before [archiving a whole task](tasks.md#ready-archive-and-restore).
+- **Close** removes a conversation from your open set without stopping it. For a coding conversation, **Archive conversation** closes it for everyone but keeps its record and harness history. For active work, choose **Abort and archive** to stop the run and archive the conversation. On mobile, swipe left to close or right to archive. Stopping active work requires a tap after the swipe. Swipe an Agent’s queue row either way to close its direct chat for you. Long-press for other actions. Check the scope before [archiving a whole task](tasks.md#ready-archive-and-restore).
 - If someone else has an affected conversation open and is connected, a 15-second countdown allows either of you to hold, resume, cancel or archive now. **Keep open** cancels the archive. The run continues until the archive goes ahead. New work cancels the pending archive.
 
 With auto-advance on, sending a message, closing, archiving or parking the current conversation takes you to the next Done, Waiting or Draft item. If none are ready, you’ll see **Live overview** while any unparked conversation is working. If the queue is empty or only parked conversations remain, you’ll return to **Home**.
@@ -125,9 +126,9 @@ A child chat keeps the root’s outputs. Run settings and diagnostics follow the
 
 To talk about multiple conversations on mobile, swipe up from the center of the queue bar and tap **Call** beside **New…**. On desktop, click the phone icon at the top of the left sidebar. You can move between conversations while the call stays connected. In the Android app, these controls open the native call screen unless Android Auto is handling the call. Lock the phone or go back to the transcript without hanging up. Tap the ongoing notification to return to the call. If the app can’t reach Android, reopen Pimote and check **Settings → This phone**. You can also use **Drive** or the first row in Android Auto.
 
-The Voice Interpreter remembers your conversation across calls on this server, separately for each username. It doesn’t appear in the workspace tree or your queue. Each call starts with the first ready conversation in your work queue, including conversations on connected [federated servers](federation.md#users-and-conversations). Only that conversation’s updates come through. If nothing is ready, the interpreter waits. When you move on, you get the next conversation’s current state rather than every update you missed.
+A **work queue call** connects you to Manager’s shared chat. Anyone with access to that chat can read your conversation, including queue details. Manager follows the first ready item in your queue across [connected servers](federation.md#users-and-conversations), or keeps your current focus if it’s already monitoring for you. Only the focused conversation’s updates come through. If nothing is ready, Manager waits. When you move on, you get the next conversation’s current state rather than a backlog.
 
-With auto-advance on, sending work or answering a question moves you on after your usual delay. Lock the conversation to stay with it. The interpreter can change focus without moving your browser. Messages, answers, locks, parking and archives affect the same queue you see there. Try:
+With auto-advance on, sending work or answering a question moves you on after your usual delay. Lock the conversation to stay with it. Manager can change focus without moving your browser. Messages, answers, locks, parking and archives affect the same queue you see there. Try:
 
 - “What needs my attention?”
 - “Lock onto this one and ask it to run the tests.”
@@ -139,9 +140,11 @@ With auto-advance on, sending work or answering a question moves you on after yo
 
 You can answer a pending question with a listed choice, a choice with a note, or your own answer. The conversation’s server checks that the original question is still open. If someone has already resolved it, your answer won’t be applied to a replacement question.
 
-The interpreter sends work to conversations, not local subagents. It can create tasks, manage your queue and accept completed work. Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops the interpreter and its queue subscription, not work already sent to other conversations.
+Check the scope before confirming an archive: accepting an entire task can remove its checkouts. Hanging up stops monitoring only if the call started it. Work already delegated continues.
 
-To **call a conversation directly**, use the microphone in the desktop composer or **Conversation details** on mobile. Starting a direct call interrupts the current run. The agent keeps its role, model and tools. A direct call to the Manager does not automatically subscribe it to your queue.
+To **call a conversation directly**, use the microphone in the desktop composer or **Conversation details** on mobile. On the server you’re connected to, you can call a Pi coding conversation or an Agent’s direct chat. Calling Manager this way leaves queue monitoring unchanged. External harnesses and Team boards don’t accept direct calls.
+
+Connecting interrupts the resident’s current run. If another device holds the call, choose **Take over** in the browser or **Move call here** on the phone to transfer it. Android Auto never takes over. The conversation keeps its tools and transcript. Calls use its model unless you set a [voice model](settings.md#native-config). Hanging up or losing the connection restores the conversation’s model and thinking level. Delegated work keeps its own model. Replies are spoken as they stream and you can pick up by typing after you hang up.
 
 During either kind of call, talking over the agent stops its speech, not its work. If it’s busy, your words steer it after the current turn and its tool calls. Use the abort control to stop the speaking agent’s work. On Android Auto, say “Pimote, hang up” on its own to disconnect.
 
@@ -293,7 +296,7 @@ Press **Ctrl/⌘+F** to find text in the conversation. In Agent chats and Team b
 
 Opening an older result or quoted passage shows the surrounding messages. Use **Load earlier messages** or **Load later messages** to keep reading, or **Jump to latest** to return to the live conversation.
 
-On desktop, the header shows the workspace, task (when applicable) and conversation name. Open **Add context** (+) to attach files, search the workspace or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Commands supplied by an external harness show that harness’s icon beside the command name. Press **Escape** to return from search to the menu.
+On desktop, the header shows the workspace, task (when applicable) and conversation name. Open **Add context** (+) to attach files, search the workspace, [mention someone](agents.md#who-replies) or choose a slash command. **Reference workspace file** inserts an `@path` at the cursor without uploading a copy. Choosing a command puts it at the beginning of the draft without sending it. Commands supplied by an external harness show that harness’s icon beside the command name. Press **Escape** to return from search to the menu.
 
 **Reference another conversation.** Type `#` at the start of a word and search by conversation name. Choose a result with ↑/↓ and Enter or Tab, or press Escape to keep typing. The label opens the conversation. The agent receives the full conversation ID alongside the name, so you can ask it to coordinate with that conversation. Inserting a reference doesn't notify anyone.
 
@@ -315,13 +318,13 @@ After a conversation reopens from its file, the call summaries remain. The indiv
 
 ## Message another conversation
 
-Give your agent the full ID of another root conversation. Use the Pimote conversation ID for `conversationId`, not a harness’s backend session ID. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-conversations) when the receiving server allows messages. A root agent, including Manager, can use `pimote_send_message { conversationId, message }`. The Manager and the Voice Interpreter can look up conversations with `pimote_find_conversations`. Subagents cannot send or receive conversation messages.
+Give your agent the full ID of another root conversation. Use the Pimote conversation ID for `conversationId`, not a harness’s backend session ID. The same ID works locally and across [federation](federation.md#send-messages-without-sharing-conversations) when the receiving server allows messages. A root agent, including Manager, can use `pimote_send_message { conversationId, message }`. Manager can look up conversations with `pimote_find_conversations`. Pi subagents cannot send or receive conversation messages.
 
 Incoming messages appear separately from user messages. Select the sender’s name to open its conversation if it is shared with you. The icon uses the conversation’s status color when available, and the short label shows its task or workspace. Right-click or long-press the sender, or select **…**, to **Copy conversation ID**.
 
 A member Agent can also use `pimote_send_message` with a local Team ID. That adds an authored board post; include a member's `@handle` if you want to call them. Sending to a Team does not start a resident turn.
 
-If a saved chat was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent if the harness supports steering. The message doesn’t consume context staged for the next user prompt. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived conversation fails. A discarded draft with no saved record cannot be resumed.
+If a saved chat was closed or reaped, Pimote resumes it in the background without adding it to anyone’s queue. A message starts a turn if the recipient is idle. During a run, it steers the agent if the harness supports steering or queues a follow-up otherwise. The message doesn’t consume context staged for the next user prompt. The sender gets a dispatch result, not the answer. The recipient can reply with the same tool using the sender’s ID. Sending to yourself or to an archived conversation fails. A discarded draft with no saved record cannot be resumed.
 
 ## Ask the Manager
 
@@ -331,16 +334,14 @@ A Manager can also delegate to a [shared remote Manager](federation.md#share-man
 
 ### Manage a work queue
 
-Ask the Manager “What’s waiting for me?” or “Park my review until the migration is archived.” If the speaker is unclear, specify a username. `pimote_list_users` lists known usernames and whether each is connected, including users who are offline.
+Ask Manager “What’s waiting for me?” for a one-time check, or “Follow my work queue” for live updates. Ask it to stop monitoring when you’re done. Only one person’s queue can be monitored at a time in the shared chat. Monitoring ends if you close the Manager conversation or the server restarts. Only the resident can start or stop monitoring. Anyone with access to the chat can read the updates.
 
-`pimote_get_rotation { username }` shows that user’s open conversations in work queue order, including unsaved drafts, parking conditions, scheduled prompts, locks and pending archives. This differs from searching saved records with `pimote_find_conversations`.
-
-- `pimote_close_conversations { username, conversationIds }` removes the conversations from that user’s open list across all tabs. It does not stop work or archive anything.
-- `pimote_park_conversations { username, conversationIds }` parks until manually unparked. Specify `until` (Unix milliseconds) for a deadline, or `afterConversationIds` and/or `afterTaskIds` to wait for all selected items to be archived.
-- `pimote_schedule_follow_up { username, conversationId, message }` returns the new draft’s ID. Use `pimote_unpark_conversations { username, conversationIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
-- `pimote_set_conversation_lock { username, conversationId, locked }` keeps that user on the conversation or releases the lock.
-
-Manager does not subscribe to a user's private work queue in its shared conversation.
+- `pimote_subscribe_work_queue` and `pimote_unsubscribe_work_queue` start and stop monitoring. `pimote_peek_conversation` checks an item without switching. `pimote_switch_conversation` changes focus.
+- `pimote_get_rotation` shows your other open conversations in work queue order, including unsaved drafts, parking conditions, scheduled prompts, locks and pending archives. This differs from searching saved records with `pimote_find_conversations`.
+- `pimote_close_conversations { conversationIds }` removes the conversations from your open list across all tabs. It does not stop work or archive anything.
+- `pimote_park_conversations { conversationIds }` parks until manually unparked. Specify `until` (Unix milliseconds) for a deadline, or `afterConversationIds` and/or `afterTaskIds` to wait for all selected items to be archived.
+- `pimote_schedule_follow_up { conversationId, message }` returns the new draft’s ID. Use `pimote_unpark_conversations { conversationIds }` on the draft to cancel the schedule. Replacing its parking conditions also cancels the prompt.
+- `pimote_set_conversation_lock { conversationId, locked }` keeps you on the conversation or releases the lock.
 
 ## Start, resume, archive
 
@@ -348,13 +349,11 @@ Manager does not subscribe to a user's private work queue in its shared conversa
 
 `pimote_resume_conversation` reopens the original record and clears its archive flag. It returns `resumed`, `already_open`, or `not_found`, and it never creates a replacement conversation.
 
-`pimote_archive_conversations { username, conversationIds }` archives idle coding conversations from that user’s queue **for everyone**. If another connected user has a conversation open, the usual shared countdown starts. A `pending` result means the archive is not final; the queue shows the countdown and offers controls to hold or cancel it.
-
-Omit `username` to archive saved records outside the queue. This mode blocks conversations open by connected users. Outcomes are `archived`, `open_slot_evicted`, and `not_found`. Neither mode retires task checkouts. A batch can return `error` for individual conversations without undoing successful archives.
+`pimote_archive_conversations { conversationIds }` archives idle coding conversations **for everyone** without retiring task checkouts. While monitoring, only conversations in your queue qualify. Other connected participants get the shared countdown and a `pending` result means the archive is not final. Outside monitoring, connected participants block archiving. A batch can return `error` for individual conversations without undoing successful archives.
 
 `pimote_unarchive_conversation { conversationId }` clears the archive flag without opening a runtime or adding the conversation to anyone’s work queue. Restore an archived task first.
 
-To accept Done work, call `pimote_inspect_completion { conversationId }`. Review the remaining task conversations and choose an available scope. Pass that option’s `scope` (`conversation` or `task`) and `reviewToken` with `conversationId` to `pimote_accept_completion`. Task scope archives all remaining conversations and removes dedicated worktrees, including ignored files. If work changes, inspect again. Connected participants or pending shared archives require the work queue.
+To accept Done work in a coding conversation, call `pimote_inspect_completion { conversationId }`. Review the remaining task conversations and choose an available scope. Pass that option’s `scope` (`conversation` or `task`) and `reviewToken` with `conversationId` to `pimote_accept_completion`. Task scope archives all remaining conversations and removes dedicated worktrees, including ignored files. If work changes, inspect again. Connected participants or pending shared archives require the work queue.
 
 ## Read a response in a separate window
 

@@ -113,8 +113,8 @@ describe('conversation rotation', () => {
     vi.spyOn(serverCapabilities, 'voice', 'get').mockReturnValue(true);
     await render((await import('../../routes/+page.svelte')).default);
     await render(VoiceCallBar);
-    const open = Promise.withResolvers<PimoteResponse>();
-    vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'open_voice_interpreter' ? open.promise : { id: 'test', success: true }));
+    const binding = Promise.withResolvers<PimoteResponse>();
+    vi.mocked(connection.send).mockImplementation(async (command) => (command.type === 'call_bind' ? binding.promise : { id: 'test', success: true }));
 
     expect(document.querySelector('[aria-label="Call"]')).toBeNull();
     if (isMobile) {
@@ -127,14 +127,14 @@ describe('conversation rotation', () => {
     await click('Mute microphone');
     expect(button('Unmute microphone')).toBeDefined();
     await click('Hang up');
-    open.resolve({ id: 'test', success: true, data: { conversationId: 'private' } });
-    await tick();
+    binding.resolve({ id: 'test', success: true, data: { conversationId: 'home~manager', webrtcSignalUrl: 'wss://speechmux/signal' } });
+    const bind = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'call_bind')?.[0];
+    expect(bind).toEqual({ type: 'call_bind', queue: true, id: expect.any(String) });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end', conversationId: 'home~manager', bindId: bind?.id })));
     if (isMobile) {
       await swipe('New conversation', 0, -50);
     }
     expect(button('Call')).toBeDefined();
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'open_voice_interpreter' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ conversationId: 'private' }));
     expect(conversationRegistry.viewedConversationId).toBeNull();
   });
 
@@ -613,6 +613,28 @@ describe('conversation rotation', () => {
     expect(rotation.close).toHaveBeenCalledWith('Ada');
   });
 
+  it.each([-130, 130])('closes an Agent chat with a horizontal swipe (%i) without archiving', async (dx) => {
+    add('Ada', 'waiting', 2, { durable: true });
+    await render();
+    await swipe('Next: Ada', 0, -50);
+    await swipe('Ada', dx);
+    expect(rotation.close).toHaveBeenCalledExactlyOnceWith('Ada');
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('offers only Close chat for a completed Agent request (mobile: %s)', async (isMobile) => {
+    mobile.mockReturnValue(isMobile);
+    add('Ada', 'done', 2, { durable: true });
+    conversationRegistry.switchTo('Ada');
+    await render();
+    const completion = document.querySelector('[aria-label="Conversation completion"]')!;
+    expect(completion.textContent).toContain('Marked done');
+    expect([...completion.querySelectorAll('button, a')]).toEqual([button('Close chat')]);
+    await click('Close chat');
+    expect(rotation.close).toHaveBeenCalledExactlyOnceWith('Ada');
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   it('offers abort and archive for a conversation waiting on a tool dialog', async () => {
     add('Question', 'waiting', 2);
     conversationRegistry.conversations.Question.isStreaming = true;
@@ -819,6 +841,40 @@ describe('conversation rotation', () => {
     expect(document.querySelector('[aria-label="Compact and continue"]')).toBeNull();
   });
 
+  it('focuses Close chat on desktop and lets the user continue the Agent conversation without losing focus', async () => {
+    mobile.mockReturnValue(false);
+    add('Reading', 'waiting', 1);
+    add('Ada', 'done', 2, { durable: true });
+    conversationRegistry.conversations.Ada.durable = true;
+    conversationRegistry.switchTo('Reading');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    conversationRegistry.switchTo('Ada', { automatic: true });
+    await tick();
+    await tick();
+    const close = button('Close chat');
+    expect(document.activeElement).toBe(close);
+    expect(press(' ')).toBe(false);
+    expect(press('Enter')).toBe(true);
+    const composer = document.querySelector<HTMLTextAreaElement>('#conversation-composer')!;
+    expect(composer.placeholder).toBe('Type to continue…');
+    for (const key of ['Tab', 'ArrowDown']) {
+      close.focus();
+      press(key);
+      expect(document.activeElement).toBe(composer);
+    }
+    composer.value = 'One more thing';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(document.querySelector('[aria-label="Conversation completion"]')).toBeNull();
+    composer.value = '';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Close chat')).toBeTruthy();
+    expect(document.activeElement).toBe(composer);
+    expect(rotation.close).not.toHaveBeenCalled();
+  });
+
   it('blocks native Space activation but leaves Enter active on the Done Archive conversation button', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 4);
@@ -918,12 +974,16 @@ describe('conversation rotation', () => {
     expect(composer.placeholder).toBe('Type to continue…');
   });
 
-  it('hides Done actions during a follow-up until the conversation is marked done again', async ({ onTestFinished }) => {
+  it.for([
+    { durable: undefined, action: 'Archive conversation' },
+    { durable: true as const, action: 'Close chat' },
+  ])('hides $action during a follow-up until the conversation is marked done again', async ({ durable, action }, { onTestFinished }) => {
     connection.ready = true;
     onTestFinished(() => {
       connection.ready = false;
     });
-    add('Finished', 'done', 4);
+    add('Finished', 'done', 4, { durable });
+    conversationRegistry.conversations.Finished.durable = durable;
     conversationRegistry.switchTo('Finished');
     await render();
     await render((await import('./InputBar.svelte')).default);
@@ -937,14 +997,14 @@ describe('conversation rotation', () => {
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit' }));
     expect(composer.value).toBe('');
     expect(document.body.textContent).not.toContain('Marked done');
-    expect(document.body.textContent).not.toContain('Archive conversation');
+    expect(document.body.textContent).not.toContain(action);
     add('Other', 'waiting', 1);
     conversationRegistry.switchTo('Other');
     await tick();
     rotation.snapshot.rows[0].revision = 'new-completion';
     conversationRegistry.switchTo('Finished');
     await tick();
-    expect(button('Archive conversation')).toBeTruthy();
+    expect(button(action)).toBeTruthy();
   });
 
   it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {

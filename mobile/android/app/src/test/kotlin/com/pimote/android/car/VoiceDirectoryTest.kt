@@ -39,7 +39,18 @@ class VoiceDirectoryTest {
         assertTrue(search("resume").direct!!.busy)
         assertEquals("pimote:conversation:one", search("Redial.").direct?.uri)
         assertEquals("pimote:conversation:two", search("Resume car audio").direct?.uri)
-        assertNull(search("Call Manager").direct)
+        assertEquals(newCall("/state/manager"), search("Call Manager").direct?.uri)
+        assertEquals(PhoneAccountRules.WORK_QUEUE_URI, search("Call Work queue").direct?.uri)
+    }
+
+    @Test
+    fun `an open Manager can only be resumed when its conversation advertises voice`() {
+        val manager = ConversationMeta("local~agent-manager", "/state/manager", "Manager", null, false, features = listOf("voice"))
+        fun target(row: ConversationMeta) = VoiceDirectory(directory.copy(openConversations = listOf(row)))
+            .choices("Call Manager", workspaces = false, limit = 1).direct
+        assertEquals("pimote:conversation:local~agent-manager", target(manager)?.uri)
+        assertNull(target(manager.copy(features = emptyList())))
+        assertNull(target(manager.copy(features = null)))
     }
 
     @Test
@@ -65,9 +76,9 @@ class VoiceDirectoryTest {
             ),
         )
         val contacts = VoiceDirectory(mixed, redial = "two")
-        assertEquals(listOf("pimote:conversation:one"), contacts.choices("", false, 10).rows.map { it.uri })
+        assertEquals(listOf(newCall("/state/manager"), "pimote:conversation:one"), contacts.choices("", false, 10).rows.map { it.uri })
         assertEquals("pimote:conversation:one", contacts.choices("resume update login", false, 1).direct?.uri)
-        for (query in listOf("redial", "resume", "call manager", "new in notes")) {
+        for (query in listOf("redial", "resume", "new in notes")) {
             assertNull(contacts.choices(query, false, 1).direct)
         }
         val queue = contacts.queue(listOf(

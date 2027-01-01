@@ -139,7 +139,7 @@
     </section>
   {/if}
 
-  {#if !desktop && !conversation?.durable && (!conversation || showModel || showThinking || showUsage)}
+  {#if !desktop && (!conversation || showModel || showThinking || showUsage)}
     <section aria-labelledby="{id}-settings">
       <h2 id="{id}-settings">Run settings</h2>
       {#if conversation}
@@ -209,7 +209,7 @@
             <dd>{conversation.durable ? 'Agent · ' : ''}{runtime}</dd>
           </div>
         {/if}
-        {#if conversation.durable && conversation.model}
+        {#if desktop && conversation.durable && conversation.model}
           <div>
             <dt>Model</dt>
             <dd>{conversation.model.provider}/{conversation.model.id}</dd>

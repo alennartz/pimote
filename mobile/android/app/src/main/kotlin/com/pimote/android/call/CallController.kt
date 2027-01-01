@@ -7,20 +7,20 @@ import com.pimote.android.protocol.CallAbortCommand
 import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.protocol.CallBindErrorCodes
 import com.pimote.android.protocol.CallBindResponseData
+import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
 import com.pimote.android.protocol.WorkspaceInfo
 import com.pimote.android.protocol.OpenConversationCommand
 import com.pimote.android.protocol.OpenConversationResponseData
-import com.pimote.android.protocol.OpenVoiceInterpreterCommand
-import com.pimote.android.protocol.OpenVoiceInterpreterResponseData
 import com.pimote.android.telephony.CallConnection
 import com.pimote.android.util.L
 import com.pimote.android.voice.PeerState
 import com.pimote.android.voice.SpeechmuxPeer
 import java.util.UUID
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
@@ -37,8 +37,8 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.builtins.serializer
 
 sealed interface ConversationTarget {
-    data object VoiceInterpreter : ConversationTarget {
-        const val NAME = "Voice Interpreter"
+    data object WorkQueue : ConversationTarget {
+        const val NAME = "Work queue"
         const val ACTION = "Call $NAME"
     }
     data class ExistingConversation(val conversationId: String) : ConversationTarget
@@ -48,7 +48,7 @@ sealed interface ConversationTarget {
 sealed interface CallState {
     object Idle : CallState
     data class Dialing(val target: ConversationTarget) : CallState
-    data class Binding(val conversationId: String) : CallState
+    data class Binding(val conversationId: String?, val awaitingTakeover: Boolean = false) : CallState
     data class Negotiating(val conversationId: String) : CallState
     data class Active(val conversationId: String) : CallState {
         val startedAt = System.currentTimeMillis()
@@ -77,7 +77,8 @@ interface CallController {
 
     fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean = false)
     fun endCurrentCall()
-    fun abortInterpreter()
+    fun confirmTakeover()
+    fun abortRun()
     fun onAppShutdown()
     fun setMicMuted(muted: Boolean)
     fun setHeld(held: Boolean)
@@ -109,7 +110,7 @@ class CallControllerImpl(
     private val audioRouter: CallAudioRouter? = null,
     /** Invoked after `open_conversation` creates a new conversation so local state stays in sync. */
     private val onConversationOpened: ((conversationId: String, workspacePath: String, workspace: WorkspaceInfo?) -> Unit)? = null,
-    private val canStartNewCall: () -> Boolean = { true },
+    private val canStartNewCall: (String) -> Boolean = { true },
     private val signals: CallSignals = CallSignals(),
     private val serverId: String? = null,
     private val allowTakeover: Boolean = false,
@@ -129,10 +130,13 @@ class CallControllerImpl(
 
     // Identity, not conversation id, distinguishes two successive attempts on the same workspace.
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
+    private data class Binding(val id: String, val conversationId: String, val signalUrl: String)
+
     private class Call(val connection: CallConnection, val car: Boolean, val target: ConversationTarget) {
         lateinit var job: Job
         var conversationId: String? = null
-        var binding: CallBindCommand? = null
+        var binding: Binding? = null
+        val takeover = CompletableDeferred<Unit>()
         var peer: SpeechmuxPeer? = null
         var localMute = false
     }
@@ -167,45 +171,56 @@ class CallControllerImpl(
         call.job.start()
     }
 
-    private suspend fun resolve(target: ConversationTarget): String? = when (target) {
-        ConversationTarget.VoiceInterpreter -> {
-            val result = wsClient.request(OpenVoiceInterpreterCommand(newId()), OpenVoiceInterpreterResponseData.serializer())
-            result.data?.conversationId?.takeIf { result.success && it.isNotBlank() }
-        }
-        is ConversationTarget.ExistingConversation -> target.conversationId
-        is ConversationTarget.NewConversationInWorkspace -> {
-            val result = wsClient.request(
-                OpenConversationCommand(newId(), target.workspacePath), OpenConversationResponseData.serializer(),
-            )
-            result.data?.takeIf { result.success }?.also {
-                onConversationOpened?.invoke(it.conversationId, it.workspacePath ?: target.workspacePath, it.workspace)
-            }?.conversationId
-        }
+    private suspend fun openConversation(path: String): String? {
+        val result = wsClient.request(OpenConversationCommand(newId(), path), OpenConversationResponseData.serializer())
+        return result.data?.takeIf { result.success }?.also {
+            onConversationOpened?.invoke(it.conversationId, it.workspacePath ?: path, it.workspace)
+        }?.conversationId
     }
 
     private suspend fun connect(call: Call) = coroutineScope {
-        if (call.target is ConversationTarget.NewConversationInWorkspace && !canStartNewCall()) {
+        if (call.target is ConversationTarget.NewConversationInWorkspace && !canStartNewCall(call.target.workspacePath)) {
             return@coroutineScope finish(call, CallEndReason.BIND_FAILED, failure = "New conversations do not support voice calls")
         }
-        val id = resolve(call.target) ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
+        val requested = when (val target = call.target) {
+            ConversationTarget.WorkQueue -> null
+            is ConversationTarget.ExistingConversation -> target.conversationId
+            is ConversationTarget.NewConversationInWorkspace -> openConversation(target.workspacePath)
+                ?: return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
+        }
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
-            call.conversationId = id
-            _state.value = CallState.Binding(id)
+            call.conversationId = requested
+            _state.value = CallState.Binding(requested)
         }
-        // Speechmux can end the call before the bind reply, or while ICE is still connecting.
+
+        // Speechmux can end the call before the bind reply tells us the canonical conversation.
+        val earlyEnds = mutableMapOf<Pair<String, String?>, CallEndReason>()
         launch(start = CoroutineStart.UNDISPATCHED) {
-            val end = wsClient.events.filterIsInstance<CallEndedEvent>().first { it.conversationId == id }
-            val reason = when (end.reason) {
-                CallEndReasonWire.USER_HANGUP -> CallEndReason.USER_HANGUP
-                CallEndReasonWire.DISPLACED -> CallEndReason.DISPLACED
-                CallEndReasonWire.SERVER_ENDED -> CallEndReason.SERVER_ENDED
-                CallEndReasonWire.ERROR -> CallEndReason.PEER_FAILED
+            wsClient.events.filterIsInstance<CallEndedEvent>().collect { end ->
+                val reason = when (end.reason) {
+                    CallEndReasonWire.USER_HANGUP -> CallEndReason.USER_HANGUP
+                    CallEndReasonWire.DISPLACED -> CallEndReason.DISPLACED
+                    CallEndReasonWire.SERVER_ENDED -> CallEndReason.SERVER_ENDED
+                    CallEndReasonWire.ERROR -> CallEndReason.PEER_FAILED
+                }
+                synchronized(this@CallControllerImpl) {
+                    val binding = call.binding
+                    if (binding == null) earlyEnds[end.conversationId to end.bindId] = reason
+                    else if (end.conversationId == binding.conversationId && (end.bindId == null || end.bindId == binding.id)) {
+                        finish(call, reason, remote = true)
+                    }
+                }
             }
-            finish(call, reason, remote = true)
         }
-        val data = bind(call, id) ?: return@coroutineScope
-        val peer = peerFactory(data.webrtcSignalUrl)
+        val binding = bind(call, requested) ?: return@coroutineScope
+        val id = binding.conversationId
+        synchronized(this@CallControllerImpl) {
+            if (current !== call) return@coroutineScope
+            val end = earlyEnds[id to binding.id] ?: earlyEnds[id to null]
+            if (end != null) return@coroutineScope finish(call, end, remote = true)
+        }
+        val peer = peerFactory(binding.signalUrl)
         synchronized(this@CallControllerImpl) {
             if (current !== call) {
                 peer.disconnect()
@@ -215,45 +230,64 @@ class CallControllerImpl(
             updateAudio(call)
             _state.value = CallState.Negotiating(id)
         }
-        peer.connect(data.webrtcSignalUrl, id)
+        peer.connect(binding.signalUrl, id)
+        launch(start = CoroutineStart.UNDISPATCHED) {
+            // A SpeechMux bye closes only the media leg. Only Pimote's call_ended
+            // confirms that the binding has already been released.
+            when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
+                PeerState.Closed -> finish(call, CallEndReason.SERVER_ENDED)
+                else -> finish(call, CallEndReason.PEER_FAILED)
+            }
+        }
+        if (synchronized(this@CallControllerImpl) { current !== call }) return@coroutineScope
+        val connected = wsClient.request(CallConnectedCommand(newId(), binding.conversationId, binding.id), Unit.serializer())
+        if (!connected.success) return@coroutineScope finish(call, CallEndReason.BIND_FAILED)
         synchronized(this@CallControllerImpl) {
             if (current !== call) return@coroutineScope
             call.connection.reportActive()
-            if (call.car && call.target != ConversationTarget.VoiceInterpreter) onDriveActive(id)
+            if (call.car && call.target != ConversationTarget.WorkQueue) onDriveActive(id)
             _state.value = CallState.Active(id)
-        }
-        when (peer.state.first { it is PeerState.Failed || it is PeerState.Closed }) {
-            // A SpeechMux bye closes only the media leg. Only Pimote's call_ended
-            // confirms that the binding has already been released.
-            PeerState.Closed -> finish(call, CallEndReason.SERVER_ENDED)
-            else -> finish(call, CallEndReason.PEER_FAILED)
         }
     }
 
-    private suspend fun bind(call: Call, id: String): CallBindResponseData? {
+    private suspend fun bind(call: Call, id: String?): Binding? {
         // A handset call can explicitly transfer an existing binding. An in-car request
         // must never take the microphone away from another client.
-        val attempts = if (call.car || !allowTakeover) listOf(false) else listOf(false, true)
-        for (force in attempts) {
+        var force = false
+        while (true) {
             if (synchronized(this) { current !== call }) return null
-            val command = CallBindCommand(newId(), id, force, car = true.takeIf { call.car })
+            val command = CallBindCommand(
+                newId(), conversationId = id, queue = true.takeIf { call.target == ConversationTarget.WorkQueue },
+                force = force, car = true.takeIf { call.car },
+            )
             // Drain the bounded request even if the driver hangs up: the server may have
             // granted the call. Only a confirmed binding may be released.
             val result = withContext(NonCancellable) {
-                wsClient.request(command, CallBindResponseData.serializer())
+                wsClient.request(command, CallBindResponseData.serializer(), timeoutMillis = 30_000)
             }
-            if (result.success && result.data != null) {
+            val data = result.data
+            if (result.success && data != null && data.conversationId.isNotBlank()) {
+                val binding = Binding(command.id, data.conversationId, data.webrtcSignalUrl)
                 synchronized(this) {
                     if (current !== call) {
-                        release(command)
+                        release(binding)
                         return null
                     }
-                    call.binding = command
+                    call.conversationId = data.conversationId
+                    call.binding = binding
                 }
-                return result.data
+                return binding
             }
             val reason = when (result.error) {
-                CallBindErrorCodes.OWNED -> if (call.car || !allowTakeover) CallEndReason.IN_USE else continue
+                CallBindErrorCodes.OWNED -> when {
+                    force -> CallEndReason.BIND_FAILED
+                    call.car || !allowTakeover -> CallEndReason.IN_USE
+                    awaitTakeover(call) -> {
+                        force = true
+                        continue
+                    }
+                    else -> CallEndReason.IN_USE
+                }
                 CallBindErrorCodes.CONVERSATION_NOT_FOUND -> CallEndReason.CONVERSATION_GONE
                 else -> CallEndReason.BIND_FAILED
             }
@@ -261,11 +295,27 @@ class CallControllerImpl(
             finish(call, reason, failure = failure)
             return null
         }
-        finish(call, CallEndReason.BIND_FAILED)
-        return null
     }
 
-    private fun release(binding: CallBindCommand) {
+    private suspend fun awaitTakeover(call: Call): Boolean {
+        synchronized(this) {
+            if (current !== call) return false
+            _state.value = CallState.Binding(call.conversationId, awaitingTakeover = true)
+        }
+        if (withTimeoutOrNull(30_000) { call.takeover.await() } == null) return false
+        synchronized(this) {
+            if (current !== call) return false
+            _state.value = CallState.Binding(call.conversationId)
+        }
+        return true
+    }
+
+    @Synchronized
+    override fun confirmTakeover() {
+        if ((_state.value as? CallState.Binding)?.awaitingTakeover == true) current?.takeover?.complete(Unit)
+    }
+
+    private fun release(binding: Binding) {
         scope.launch(start = CoroutineStart.UNDISPATCHED) {
             runCatching {
                 // The WebRTC leg can outlive a cellular handoff or a transfer.
@@ -296,7 +346,7 @@ class CallControllerImpl(
                 else -> call.connection.disconnectWithError(failure ?: reason.name.lowercase())
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
-        if (reason == CallEndReason.CONVERSATION_GONE && call.target != ConversationTarget.VoiceInterpreter) call.conversationId?.let(onConversationGone)
+        if (reason == CallEndReason.CONVERSATION_GONE) call.conversationId?.let(onConversationGone)
         _state.value = CallState.Ended(call.conversationId, reason, serverId)
     }
 
@@ -306,9 +356,8 @@ class CallControllerImpl(
     }
 
     @Synchronized
-    override fun abortInterpreter() {
+    override fun abortRun() {
         val call = current ?: return
-        if (call.target != ConversationTarget.VoiceInterpreter) return
         val binding = call.binding ?: return
         signals.abortFailed.value = false
         scope.launch(call.job) {

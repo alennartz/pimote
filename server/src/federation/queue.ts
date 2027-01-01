@@ -154,7 +154,7 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
         case 'answer':
           return feed.answer(id, command.requestId, command.vote);
         case 'message': {
-          const sender = { conversationId: qualifyId(origin, interpreterId), conversationName: 'Voice Interpreter', workspacePath: 'Voice Interpreter' };
+          const sender = { conversationId: qualifyId(origin, interpreterId), conversationName: 'Manager', workspacePath: 'Manager' };
           const reply = await delivery.receive({ type: 'sendMessage', sender, conversationId: command.conversationId, message: command.message }, () => visible(id));
           if (!reply.success) {
             throw new Error(reply.error ?? 'Message not delivered.');
@@ -280,7 +280,7 @@ export class RemoteQueue {
       if (this.loading.get(origin) === request) {
         this.entries.delete(origin);
         this.changed();
-        console.warn('[voice] Queue unavailable:', origin, error);
+        console.warn('[rotation] Queue unavailable:', origin, error);
       }
     }
   }

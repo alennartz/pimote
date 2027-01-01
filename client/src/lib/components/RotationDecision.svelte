@@ -5,6 +5,7 @@
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import FoldVertical from '@lucide/svelte/icons/fold-vertical';
   import Plus from '@lucide/svelte/icons/plus';
+  import X from '@lucide/svelte/icons/x';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
@@ -15,12 +16,12 @@
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { newConversationInWorkspace, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { compactConversation, doneRevision, type Entry, type View } from './rotation-view.js';
+  import { compactConversation, completionActionId, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
   const done = $derived(
-    view.current?.archives.length &&
-      !view.current.archives[0].action.abort &&
+    view.current &&
+      (view.current.agentChat || (view.current.archives.length && !view.current.archives[0].action.abort)) &&
       !view.current.conversation.draftText &&
       !conversationRegistry.viewedSubagentAttachment &&
       doneRevision(view.current.conversation)
@@ -45,6 +46,10 @@
     if (response && !response.success && !isConversationOpenCancelledResponse(response)) {
       rotation.error = response.error ?? 'Could not start a conversation.';
     }
+  }
+
+  function blockSpace(event: KeyboardEvent) {
+    if (event.key === ' ') event.preventDefault();
   }
 
   function navigateCompletion(event: KeyboardEvent & { currentTarget: HTMLElement }) {
@@ -134,81 +139,85 @@
             <span class={hasTaskAction ? 'max-md:@max-[28rem]:sr-only' : '@max-[21rem]:sr-only'}>Marked done</span>
           </p>
 
-          <div
-            class="flex gap-1.5 md:gap-2 md:@max-[35rem]:grid md:@max-[35rem]:grid-cols-2 {hasTaskAction
-              ? 'md:@max-[51rem]:order-last md:@max-[51rem]:w-full'
-              : 'md:@max-[39rem]:order-last md:@max-[39rem]:w-full'}"
-          >
-            {#each done.archives as choice (JSON.stringify(choice.action))}
-              {#if choice.action.scope === 'conversation'}
-                {@const swipe = archiveOption && isMobileViewport()}
-                <div
-                  class="flex md:min-w-0 md:flex-auto {archiveOption && !swipe ? 'has-focus-visible:ring-ring/50 rounded-lg has-focus-visible:ring-3' : ''}"
-                  class:col-span-full={hasTaskAction}
-                >
-                  <Button
-                    id={`archive-conversation-${done.id}`}
-                    class="{actionClass} {swipe
-                      ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]'
-                      : archiveOption
-                        ? 'rounded-r-none bg-clip-border focus-visible:border-transparent focus-visible:ring-0'
-                        : ''}"
-                    aria-label={choice.label}
-                    aria-haspopup={swipe ? 'dialog' : undefined}
-                    aria-describedby={swipe ? archiveHint : undefined}
-                    onkeydown={(event) => {
-                      if (event.key === ' ') event.preventDefault();
-                    }}
-                    onclick={() => void rotation.act(choice.action)}
-                    {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
+          {#if done.agentChat}
+            <Button id={completionActionId(done.id)} class="{actionClass} md:flex-initial" onkeydown={blockSpace} onclick={() => rotation.close(done.id)}>
+              <X /> Close chat
+            </Button>
+          {:else}
+            <div
+              class="flex gap-1.5 md:gap-2 md:@max-[35rem]:grid md:@max-[35rem]:grid-cols-2 {hasTaskAction
+                ? 'md:@max-[51rem]:order-last md:@max-[51rem]:w-full'
+                : 'md:@max-[39rem]:order-last md:@max-[39rem]:w-full'}"
+            >
+              {#each done.archives as choice (JSON.stringify(choice.action))}
+                {#if choice.action.scope === 'conversation'}
+                  {@const swipe = archiveOption && isMobileViewport()}
+                  <div
+                    class="flex md:min-w-0 md:flex-auto {archiveOption && !swipe ? 'has-focus-visible:ring-ring/50 rounded-lg has-focus-visible:ring-3' : ''}"
+                    class:col-span-full={hasTaskAction}
                   >
-                    {#if swipe}<ChevronUp class="absolute top-0.5 size-3" />{/if}
-                    <Archive class={hasTaskAction ? 'max-md:hidden' : ''} />{isMobileViewport() ? 'Archive' : choice.label}
-                  </Button>
-                  {#if archiveOption}
-                    {#if swipe}<span id={archiveHint} class="sr-only">Swipe up, hold or press Arrow Up for archive options</span>{/if}
-                    <ActionMenu
-                      bind:this={archiveMenu}
-                      showMobileTrigger={false}
-                      label="Archive options"
-                      class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 focus-visible:bg-primary-foreground focus-visible:text-primary w-8 rounded-l-none rounded-r-lg border-l focus-visible:ring-0"
-                      items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
+                    <Button
+                      id={completionActionId(done.id)}
+                      class="{actionClass} {swipe
+                        ? 'relative touch-none pt-1.5 [-webkit-touch-callout:none]'
+                        : archiveOption
+                          ? 'rounded-r-none bg-clip-border focus-visible:border-transparent focus-visible:ring-0'
+                          : ''}"
+                      aria-label={choice.label}
+                      aria-haspopup={swipe ? 'dialog' : undefined}
+                      aria-describedby={swipe ? archiveHint : undefined}
+                      onkeydown={blockSpace}
+                      onclick={() => void rotation.act(choice.action)}
+                      {@attach swipe ? rotationGesture('action', () => archiveMenu?.open()) : undefined}
                     >
-                      {#snippet trigger()}
-                        <ChevronDown class="size-4" />
-                      {/snippet}
-                    </ActionMenu>
-                  {/if}
-                </div>
-              {:else if choice.menuOnly}
-                <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewConversation(done.id)}>
-                  <Plus />{isMobileViewport() ? 'New' : 'Start new conversation'}
-                </Button>
-              {:else}
-                <Button variant="outline" class={actionClass} aria-label={choice.label} onclick={() => void rotation.act(choice.action)}>
-                  {#if isMobileViewport()}
-                    {@const count = done.row?.task?.remaining}
-                    Archive task{count && count > 1 ? ` (${count})` : ''}
-                  {:else}
-                    {choice.label}
-                  {/if}
+                      {#if swipe}<ChevronUp class="absolute top-0.5 size-3" />{/if}
+                      <Archive class={hasTaskAction ? 'max-md:hidden' : ''} />{isMobileViewport() ? 'Archive' : choice.label}
+                    </Button>
+                    {#if archiveOption}
+                      {#if swipe}<span id={archiveHint} class="sr-only">Swipe up, hold or press Arrow Up for archive options</span>{/if}
+                      <ActionMenu
+                        bind:this={archiveMenu}
+                        showMobileTrigger={false}
+                        label="Archive options"
+                        class="bg-primary text-primary-foreground hover:bg-primary/85 hover:text-primary-foreground data-[state=open]:bg-primary/85 border-primary-foreground/30 focus-visible:bg-primary-foreground focus-visible:text-primary w-8 rounded-l-none rounded-r-lg border-l focus-visible:ring-0"
+                        items={[{ label: archiveOption.label, icon: Archive, run: () => void rotation.act(archiveOption.action) }]}
+                      >
+                        {#snippet trigger()}
+                          <ChevronDown class="size-4" />
+                        {/snippet}
+                      </ActionMenu>
+                    {/if}
+                  </div>
+                {:else if choice.menuOnly}
+                  <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewConversation(done.id)}>
+                    <Plus />{isMobileViewport() ? 'New' : 'Start new conversation'}
+                  </Button>
+                {:else}
+                  <Button variant="outline" class={actionClass} aria-label={choice.label} onclick={() => void rotation.act(choice.action)}>
+                    {#if isMobileViewport()}
+                      {@const count = done.row?.task?.remaining}
+                      Archive task{count && count > 1 ? ` (${count})` : ''}
+                    {:else}
+                      {choice.label}
+                    {/if}
+                  </Button>
+                {/if}
+              {/each}
+              {#if hasConversationFeature(done.conversation, 'autoCompaction')}
+                <Button
+                  variant="outline"
+                  class={actionClass}
+                  aria-label="Compact and continue"
+                  disabled={!connection.ready || done.conversation.isNavigatingTree}
+                  onclick={() => void compactAndContinue(done)}
+                >
+                  {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
+                  <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
                 </Button>
               {/if}
-            {/each}
-            {#if hasConversationFeature(done.conversation, 'autoCompaction')}
-              <Button
-                variant="outline"
-                class={actionClass}
-                aria-label="Compact and continue"
-                disabled={!connection.ready || done.conversation.isNavigatingTree}
-                onclick={() => void compactAndContinue(done)}
-              >
-                {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
-                <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
-              </Button>
-            {/if}
-          </div>
-          <ConversationChangesButton labeled />
+            </div>
+            <ConversationChangesButton labeled />
+          {/if}
         </section>
       {/if}
     </div>

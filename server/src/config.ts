@@ -43,8 +43,7 @@ export interface PimoteConfig {
   defaultTheme?: string;
   /** Default harness and model for new conversations. */
   defaultModel?: DefaultModelConfig;
-  /** Voice interpreter model ref (`provider/model[:level]`). Empty or unset leaves the conversation model to pi. */
-  defaultInterpreterModel?: string;
+  defaultVoiceModel?: string;
   recapModel?: string;
   /** Completion criteria in the root agent's system prompt. */
   conversationDoneCriteria?: string;
@@ -64,6 +63,12 @@ export interface PimoteConfig {
 
 export const CONFIG_PATH = PIMOTE_CONFIG_PATH;
 
+export const DEFAULT_DONE_CRITERIA = [
+  'You’re done when all the work the user asked for is complete and you have no plausible follow-ups to offer, or when the user says you’re done.',
+  'If there’s no clear goal and the user is chatting, exploring ideas, or asking questions, you’re not done.',
+  'If you were done and the user asks for clarification, you’re still done after answering.',
+].join(' ');
+
 const DEFAULTS = {
   idleTimeout: 1_800_000,
   bufferSize: 1000,
@@ -81,7 +86,7 @@ interface PimoteConfigInput {
   appName?: unknown;
   defaultTheme?: unknown;
   defaultModel?: unknown;
-  defaultInterpreterModel?: unknown;
+  defaultVoiceModel?: unknown;
   recapModel?: unknown;
   conversationDoneCriteria?: unknown;
   voice?: unknown;
@@ -198,7 +203,7 @@ function parseConfigObject(obj: PimoteConfigInput, configPath: string, home: str
     appName: typeof obj.appName === 'string' ? obj.appName : undefined,
     defaultTheme: normalizeBuiltinThemeId(typeof obj.defaultTheme === 'string' && obj.defaultTheme.trim() ? obj.defaultTheme : DEFAULT_THEME_ID),
     defaultModel: parseDefaultModel(obj.defaultModel, configPath),
-    defaultInterpreterModel: normalizeModelRef(obj.defaultInterpreterModel),
+    defaultVoiceModel: normalizeModelRef(obj.defaultVoiceModel)?.trim() || undefined,
     recapModel: normalizeModelRef(obj.recapModel)?.trim() || undefined,
     conversationDoneCriteria: obj.conversationDoneCriteria?.trim(),
     voice: parseVoiceConfig(obj.voice),

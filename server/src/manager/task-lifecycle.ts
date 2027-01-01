@@ -70,8 +70,7 @@ export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
     exposure: 'direct',
     executionMode: 'sequential',
     promptSnippet: 'Flag finished work for later cleanup without removing checkouts.',
-    description:
-      'Returns the ready task without verifying or merging commits. Archive requires each landed commit to be reachable from a branch and to contain the checkout tip or match its tree.',
+    description: 'Returns the ready task without verifying or merging commits. Archive checks each checkout tip or reported squash against its repository’s default branch.',
     parameters: toolObject({
       taskId,
       landed: opt(arr(landed, { description: 'One entry per worktree whose changes landed under a different commit; defaults to no new entries.' })),
@@ -99,7 +98,7 @@ export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
     annotations: { destructiveHint: true },
     promptSnippet: 'Retire ready task checkouts while retaining their Conversation history.',
     description:
-      'Removes dedicated worktrees including ignored files after idle, checkout identity, cleanliness and commit protection checks. Shared files and Conversation archive flags are unchanged. Returns results per distinct ID and skippedCount; skips flag an error with a reason per skipped task and do not roll back successes.',
+      'Removes dedicated worktrees including ignored files after idle, checkout identity and cleanliness checks, skipping tasks whose tips or verified squashes are missing from the default branches. Shared files and Conversation archive flags are unchanged. Returns results per distinct ID and skippedCount; skips flag an error with a reason per skipped task and do not roll back successes.',
     parameters: toolObject({
       primary: str({ minLength: 1, description: 'Canonical path of the primary repository or hub owning these tasks.' }),
       taskIds: arr(taskId, { minItems: 1, description: 'Ready tasks to archive under this primary.' }),

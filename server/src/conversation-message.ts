@@ -9,7 +9,6 @@ import { matchesSessionFile } from './session-file.js';
 import { isAgentConversationId } from './agents/id.js';
 import type { SessionIdentity, ToolRegistry } from './manager/registry.js';
 import type { PimoteConversationManager } from './conversation-manager.js';
-import type { ConversationSurface } from './conversation-surface.js';
 import type { ConversationRecordLocation } from './conversation-records.js';
 import { toolObject } from './tool-parameters.js';
 import { jsonToolResult } from './tool-result.js';
@@ -26,7 +25,11 @@ interface ConversationRecipients {
   receiveConversationMessage(id: string, sender: ConversationMessageDetails, message: string, allowed?: () => boolean): Promise<'started' | 'queued'>;
 }
 
-type MessageScope = 'server' | 'queue';
+interface QueueScope {
+  active: () => boolean;
+  includes: (id: string) => boolean;
+  peers?: QueuePeers;
+}
 
 export function piConversationSender(root: SessionIdentity, workspacePath: string): ConversationMessageDetails {
   return { conversationId: root.getSessionId(), conversationName: root.getSessionName(), workspacePath };
@@ -42,15 +45,6 @@ type Remote = (origin: string, request: Dispatch) => Promise<Reply>;
 export class ConversationDelivery {
   private remote?: Remote;
   conversations?: Conversations;
-  private readonly privateRecipients = new Map<
-    string,
-    {
-      recipient: Pick<ConversationSurface, 'receiveConversationMessage'>;
-      includes: (id: string) => boolean;
-      peers?: QueuePeers;
-      signal: AbortSignal;
-    }
-  >();
 
   constructor(
     private readonly serverId: string,
@@ -65,28 +59,22 @@ export class ConversationDelivery {
     this.remote = remote;
   }
 
-  /** Private calls can exchange messages with the caller's open roots without becoming public slots. */
-  connectPrivateRoot(id: string, recipient: Pick<ConversationSurface, 'receiveConversationMessage'>, includes: (id: string) => boolean, peers?: QueuePeers) {
-    const controller = new AbortController();
-    this.privateRecipients.set(id, { recipient, includes, peers, signal: controller.signal });
-    return () => {
-      controller.abort();
-      this.privateRecipients.delete(id);
-    };
-  }
-
   private sender({ conversationId, conversationName, workspacePath }: ConversationMessageDetails): ConversationMessageDetails {
     const id = localConversationId(this.serverId, conversationId);
     return { conversationId: qualifyId(this.serverId, id), conversationName, workspacePath };
   }
 
-  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, scope: MessageScope = 'server') {
+  async send(root: SessionIdentity, workspacePath: string, recipient: string, message: string, resolveScope?: () => QueueScope | undefined) {
+    const scope = resolveScope?.();
     const result = await this.sendFrom(piConversationSender(root, workspacePath), recipient, message, scope);
-    await this.onSent?.(root, result.conversationId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    // Pi has no scope resolver. A Manager without a subscription at dispatch must never credit a later subscriber.
+    if (!resolveScope || scope?.active()) {
+      await this.onSent?.(root, result.conversationId).catch((error: unknown) => console.warn('[rotation] Could not advance after delivery:', error));
+    }
     return result;
   }
 
-  async sendFrom(local: ConversationMessageDetails, recipient: string, message: string, scope: MessageScope = 'server') {
+  async sendFrom(local: ConversationMessageDetails, recipient: string, message: string, scope?: QueueScope) {
     const sender = this.sender(local);
     const target = recipient.trim();
     if (!message.trim() || !target) {
@@ -99,26 +87,20 @@ export class ConversationDelivery {
     }
     const request = { type: 'sendMessage' as const, conversationId, sender, message };
     let data: unknown;
-    if (scope === 'server' && origin === this.serverId && isTeamConversationId(conversationId)) {
+    if (!scope && origin === this.serverId && isTeamConversationId(conversationId)) {
       if (!this.conversations) {
         throw new Error('Team unavailable');
       }
       await this.conversations.postAsAgent(localConversationId(origin, conversationId), localConversationId(this.serverId, sender.conversationId), message);
       return { conversationId, outcome: 'posted' as const };
     }
-    if (scope === 'server') {
+    if (!scope) {
       data = await this.dispatch(origin, request);
+    } else if (origin === this.serverId) {
+      const id = localConversationId(origin, target);
+      data = this.unwrap(await this.receive(request, () => scope.includes(id)));
     } else {
-      const call = this.privateRecipients.get(localConversationId(this.serverId, sender.conversationId));
-      if (!call) {
-        throw new Error('No active interpreter call.');
-      }
-      if (origin === this.serverId) {
-        const id = localConversationId(origin, target);
-        data = this.unwrap(await this.receive(request, () => !call.signal.aborted && call.includes(id)));
-      } else {
-        data = this.unwrap(await call.peers?.request(origin, { type: 'message', conversationId, message }));
-      }
+      data = this.unwrap(await scope.peers?.request(origin, { type: 'message', conversationId, message }));
     }
     if (!data || typeof data !== 'object' || !('outcome' in data) || (data.outcome !== 'started' && data.outcome !== 'queued')) {
       throw new Error('Missing conversation message acknowledgement');
@@ -171,17 +153,6 @@ export class ConversationDelivery {
         const outcome = await recipients.receiveConversationMessage(id, sender, message, allowed);
         return { success: true, data: { outcome } };
       }
-      const call = this.privateRecipients.get(id);
-      if (call) {
-        const origin = originOf(sender.conversationId);
-        const remote = origin && origin !== this.serverId;
-        const member = remote ? await call.peers?.request(origin, { type: 'member', conversationId: sender.conversationId }) : undefined;
-        if (remote ? !member?.success || member.data !== true : !call.includes(localConversationId(this.serverId, sender.conversationId))) {
-          return { success: false, error: 'Conversation unavailable.' };
-        }
-        const outcome = await call.recipient.receiveConversationMessage(sender, message, call.signal);
-        return { success: true, data: { outcome } };
-      }
       if (isAgentConversationId(id)) {
         let agent = conversations.getAgent(id);
         if (!agent) {
@@ -230,34 +201,28 @@ export class ConversationDelivery {
   }
 }
 
-function messageTool(scope: MessageScope) {
-  return {
-    name: 'pimote_send_message',
-    label: 'Send Conversation message',
-    exposure: 'direct' as const,
-    executionMode: 'sequential' as const,
-    promptSnippet: 'Message another Conversation by its known ID.',
-    promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
-    description:
-      scope === 'queue'
-        ? 'Sends text to another open Conversation in the caller’s work queue, including federated Conversations where messaging is allowed. Returns conversationId and outcome (started or queued), not the reply.'
-        : 'Sends text with your identity to another Conversation, reopening it unless archived, or posts to a local Team you belong to. Returns conversationId and outcome: started, queued or posted; only @mentions wake Team members.',
-    parameters: toolObject({
-      conversationId: str({
-        minLength: 1,
-        description: scope === 'queue' ? 'ID of an open Conversation in the caller’s queue.' : 'ID of a local or federated Conversation or a local Team.',
-      }),
-      message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
+export const conversationMessageTool = {
+  name: 'pimote_send_message',
+  label: 'Send Conversation message',
+  exposure: 'direct' as const,
+  executionMode: 'sequential' as const,
+  promptSnippet: 'Message another Conversation by its known ID.',
+  promptGuidelines: ['Use pimote_send_message to reply to another agent only when a response is useful.'],
+  description:
+    'Sends text with your identity to another Conversation or posts to a local Team you belong to. When following a work queue, use open Conversations in that queue. Returns conversationId and outcome: started, queued or posted; only @mentions wake Team members.',
+  parameters: toolObject({
+    conversationId: str({
+      minLength: 1,
+      description: 'ID of a local or federated Conversation or a local Team.',
     }),
-  };
-}
+    message: str({ minLength: 1, description: 'Message for the receiving agent.' }),
+  }),
+};
 
-export const conversationMessageTool = messageTool('server');
-
-export function createConversationMessageExtension(root: SessionIdentity, workspacePath: string, delivery: ConversationDelivery, scope: MessageScope = 'server') {
+export function createConversationMessageExtension(root: SessionIdentity, workspacePath: string, delivery: ConversationDelivery, scope?: () => QueueScope | undefined) {
   return (pi: ToolRegistry) => {
     pi.registerTool({
-      ...messageTool(scope),
+      ...conversationMessageTool,
       outputSchema: obj({ conversationId: str(), outcome: oneOf(['started', 'queued', 'posted']) }),
       execute: async (_id, params, signal, _onUpdate, ctx) => {
         signal?.throwIfAborted();

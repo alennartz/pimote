@@ -1,12 +1,18 @@
 import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createModels, fauxAssistantMessage as reply, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
-import { defineExtension, section } from '@earendil-works/pi-durable';
+import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
+import { contentText, createModels, fauxAssistantMessage as reply, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
+import type { TranscriptContext } from '@earendil-works/pi-ai';
+import { openAgent } from 'p-agents';
+import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
+import { obj } from '@earendil-works/pi-schema';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { runWorkspaceGit } from '../git-process.js';
+import { VoiceOrchestrator } from '../voice-orchestrator.js';
 import { guestConversationId } from './guest.js';
 import { AgentResources } from './models.js';
+import { AgentObserver } from './observer.js';
 import { agentProjection } from './projection.js';
 import { AgentService } from './runtime.js';
 import type { AgentChat } from './runtime.js';
@@ -145,6 +151,7 @@ it('keeps one independent guest thread per host and restores it without enabling
   expect(prompts[3]).not.toContain('second guest task');
   for (const prompt of prompts.slice(1)) {
     expect(prompt).not.toContain('Resident tools');
+    expect(prompt).not.toContain('pimote_request_done');
     expect(prompt).not.toContain('resident task');
   }
   expect(await reopened.historyPage()).toEqual(history);
@@ -152,6 +159,437 @@ it('keeps one independent guest thread per host and restores it without enabling
 
 const human = { kind: 'human', id: 'Sam', handle: 'sam', name: 'Sam' } as const;
 const guest = { kind: 'agent', id: 'agent-editor', handle: 'editor', name: 'Editor' } as const;
+
+function offered({ messages }: TranscriptContext) {
+  return messages.flatMap((message) => (message.role === 'system' ? (message.toolsAdded ?? []).map((tool) => tool.name) : []));
+}
+
+it('enables native delegation on existing direct chats, retains child results and isolates direct-only instructions', async () => {
+  const { provider, id: modelId } = fake.getModel();
+  const legacy = await openAgent({ directory: join(folder, '.pimote', 'agent'), models, settings: { model: { provider, modelId }, brain: false } });
+  const prior = await legacy.root(ctx);
+  expect((await prior.agent(ctx)).tools.map(({ name }) => name)).not.toContain('subagent');
+  await legacy.close();
+  await service.close();
+  service = new AgentService({
+    config: () => ({}),
+    directExtensions: () => [defineExtension({ name: 'queue', sections: [section('queue', () => 'Only the caller can switch focus.')] })],
+    managerExtensions: () => [defineExtension({ name: 'projects', sections: [section('projects', () => 'Manage projects.')] })],
+  });
+  const chat = await service.open(folder);
+  let rootTools: Array<string> = [];
+  fake.setResponses([
+    (context) => {
+      rootTools = offered(context);
+      return reply('Ready.');
+    },
+  ]);
+  const ready = settled(chat);
+  await chat.submit('Start');
+  await ready;
+  expect(rootTools).toContain('subagent');
+  expect(rootTools).toContain('pimote_request_done');
+  const phone = fauxProvider({ provider: 'phone', models: [{ id: 'fast' }] });
+  models.setProvider(phone.provider);
+  const call = new AbortController();
+  await chat.voice.prepare(call.signal, 'phone/fast');
+  chat.voice.setVoicePrompt('Speak to the caller.');
+  const child = Promise.withResolvers<TranscriptContext>();
+  const finish = Promise.withResolvers<void>();
+  const route = async (context: TranscriptContext) => {
+    if (offered(context).includes('message_parent')) {
+      child.resolve(context);
+      await finish.promise;
+      return reply('Child-only findings');
+    }
+    return reply(JSON.stringify(context).includes('Child-only findings') ? 'Shared result' : 'Working');
+  };
+  fake.setResponses([route]);
+  phone.setResponses([reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', message: 'Check spelling' }), { stopReason: 'toolUse' }), route, route]);
+  const heard: Array<string> = [];
+  chat.voice.subscribe((event) => {
+    if (event.type === 'message_end' && event.message.role === 'assistant') {
+      const text = contentText(event.message.content);
+      if (text) {
+        heard.push(text);
+      }
+    }
+  });
+  const dispatched = settled(chat);
+  await chat.submit('Delegate');
+  try {
+    await dispatched;
+    const request = JSON.stringify(await child.promise);
+    expect(request).toContain('Manage projects.');
+    expect(request).not.toContain('Only the caller');
+    expect(request).not.toContain('pimote_request_done');
+    expect(request).not.toContain('Speak to the caller.');
+    expect(heard).toEqual(['Working']);
+    expect(fake.getPendingResponseCount()).toBe(0);
+  } finally {
+    finish.resolve();
+  }
+  await vi.waitFor(() => expect(heard).toEqual(['Working', 'Shared result']));
+  call.abort();
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  let listing = '';
+  fake.setResponses([
+    reply(fauxToolCall('subagent', { action: 'list' }), { stopReason: 'toolUse' }),
+    ({ messages }) => {
+      listing = contentText(messages.filter((message) => message.role === 'toolResult').at(-1)!.content);
+      return reply('Listed');
+    },
+  ]);
+  const listed = settled(reopened);
+  await reopened.submit('List');
+  await listed;
+  expect(JSON.parse(listing)).toMatchObject([{ name: 'editor', status: 'idle' }]);
+});
+
+it('switches the direct chat model and effort for all observers and restores them independently of guests and calls', async () => {
+  const alternate = fauxProvider({ provider: 'alternate', models: [{ id: 'smart', reasoning: true }] });
+  models.setProvider(alternate.provider);
+  const chat = await service.open(folder);
+  const conversationId = chat.id;
+  const projection = await agentProjection(chat);
+  const observer = new AgentObserver(
+    chat,
+    projection,
+    undefined,
+    () => {},
+    () => {},
+  );
+  const updates = vi.fn();
+  const other = new AgentObserver(chat, projection, {}, updates, () => {});
+  const model = { provider: 'alternate', id: 'smart' };
+  const catalog = await observer.dispatch({ type: 'get_available_models', conversationId, catalog: 'refresh' });
+  expect(catalog).toMatchObject({ models: expect.arrayContaining([expect.objectContaining(model)]) });
+  await observer.dispatch({ type: 'set_model', conversationId, provider: 'alternate', modelId: 'smart' });
+  const chosen = { model: expect.objectContaining(model), availableThinkingLevels: expect.arrayContaining(['low', 'high']) };
+  expect(projection.state()).toMatchObject({ ...chosen, features: expect.arrayContaining(['modelSelection', 'thinkingLevel', 'voice']) });
+  await observer.dispatch({ type: 'set_thinking_level', conversationId, level: 'low' });
+  expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'conversation_settings_changed', conversationId, ...chosen, thinkingLevel: 'low' }));
+  await expect(observer.dispatch({ type: 'set_thinking_level', conversationId, level: 'invalid' })).rejects.toThrow(/thinking level/);
+  await expect(observer.dispatch({ type: 'set_model', conversationId, provider: 'alternate', modelId: 'missing' })).rejects.toThrow(/unavailable/);
+  observer.detach();
+  other.detach();
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  expect((await agentProjection(reopened)).state()).toMatchObject({ ...chosen, thinkingLevel: 'low' });
+
+  fake.setResponses([reply('Guest reply'), reply('Voice reply')]);
+  expect(await reopened.participate('other-chat', 'Check', 'guest')).toBe('Guest reply');
+  const call = new AbortController();
+  const original = fake.getModel();
+  await reopened.voice.prepare(call.signal, `${original.provider}/${original.id}`);
+  await reopened.runSettings.setThinkingLevel('medium');
+  const spoken = settled(reopened);
+  await reopened.submit('During call');
+  await spoken;
+  expect(reopened.latestReply()).toBe('Voice reply');
+  call.abort();
+  const efforts: Array<string | undefined> = [];
+  alternate.setResponses([
+    (_context, options) => {
+      efforts.push(options?.reasoning);
+      return reply('Direct reply');
+    },
+  ]);
+  const done = settled(reopened);
+  await reopened.submit('After call');
+  await done;
+  expect(reopened.latestReply()).toBe('Direct reply');
+  expect(efforts).toEqual(['medium']);
+});
+
+it('uses the bound voice model for a queue call, isolates guests and restores the resident after transport loss', async () => {
+  const phone = fauxProvider({ provider: 'phone', models: [{ id: 'fast', reasoning: true }] });
+  models.setProvider(phone.provider);
+  const chat = await service.open(folder);
+  const efforts: Array<string | undefined> = [];
+  phone.setResponses([
+    (_context, options) => {
+      efforts.push(options?.reasoning);
+      return reply('Welcome');
+    },
+  ]);
+  fake.setResponses([reply('Guest reply'), reply('Typed reply')]);
+  let disconnect = () => {};
+  const config = {
+    roots: [folder],
+    managerRoot: folder,
+    idleTimeout: 1000,
+    bufferSize: 10,
+    port: 0,
+    voice: { speechmuxSignalUrl: 'wss://test', speechmuxLlmWsUrl: 'ws://test' },
+    defaultVoiceModel: 'phone/fast:low',
+  };
+  const calls = new VoiceOrchestrator({
+    config,
+    busResolver: { getEventBus: () => chat.voiceBus },
+    monitorQueue: async () => ({ snapshot: 'Waiting', release() {} }),
+    preconnect: async () => ({
+      onFrame: () => () => {},
+      onDisconnect(listener) {
+        disconnect = listener;
+        return () => {};
+      },
+      send() {},
+      close() {},
+    }),
+  });
+  const binding = { conversationId: chat.id, clientId: 'client', bindId: 'bind', username: 'Sam' };
+  try {
+    await calls.bindCall({ ...binding, queue: true, force: false });
+    config.defaultVoiceModel = 'phone/fast:high';
+    const greeting = settled(chat);
+    expect(calls.connected(binding)).toBe(true);
+    await greeting;
+    expect(efforts).toEqual(['low']);
+    expect(await chat.participate('other-chat', 'Check', 'guest')).toBe('Guest reply');
+    disconnect();
+    expect(calls.isCallActive(chat.id)).toBe(false);
+    const done = settled(chat);
+    await chat.submit('Continue');
+    await done;
+    expect(JSON.stringify(await chat.historyPage())).toContain('Typed reply');
+  } finally {
+    await calls.stop();
+  }
+});
+
+it('admits attributed speech on the same direct chat and reconciles heard blocks only in model context', async () => {
+  await service.close();
+  service = new AgentService({ config: () => ({}), voiceAuthor: async () => human });
+  const chat = await service.open(folder);
+  const voice = chat.voice;
+  const signal = new AbortController().signal;
+  await voice.prepare(signal);
+  const delivered: Array<string> = [];
+  const assistant: Array<{ entryId: string; timestamp: number }> = [];
+  voice.subscribe((event) => {
+    if (event.type === 'message_start' && event.clientMessageId) {
+      delivered.push(event.clientMessageId);
+    }
+    if (event.type === 'message_end' && event.message.role === 'assistant') {
+      assistant.push({ entryId: event.entryId!, timestamp: event.message.timestamp });
+    }
+  });
+  voice.setVoicePrompt('Speak to the caller.');
+  const requests: Array<TranscriptContext> = [];
+  fake.setResponses([
+    (context) => {
+      requests.push(context);
+      return reply('Welcome.');
+    },
+    reply([fauxText('Welcome.'), fauxText('Checking now'), fauxToolCall('read', { path: 'SOUL.md' })], { stopReason: 'toolUse' }),
+    reply('Never heard this.'),
+    (context) => {
+      requests.push(context);
+      return reply('Done.');
+    },
+  ]);
+  const greet = settled(chat);
+  await voice.submit({ id: 'intro', username: 'Sam', text: 'Greet the caller.', greeting: true }, signal);
+  await greet;
+  expect(JSON.stringify(requests[0])).toContain('Speak to the caller.');
+  const answer = settled(chat);
+  const spoken = { id: 'check', username: 'Sam', text: 'Check', greeting: false };
+  await voice.submit(spoken, signal);
+  await voice.submit(spoken, signal);
+  await answer;
+  expect(delivered).toEqual(['intro', 'check']);
+  expect((await chat.recentConversation()).filter(({ author }) => author === 'sam')).toMatchObject([{ message: 'Check' }]);
+  await voice.reconcile([
+    { ...assistant[1], contentIndex: 1, heard: 'Check' },
+    { ...assistant[2], contentIndex: 0, heard: '' },
+  ]);
+  voice.setVoicePrompt(undefined);
+  const last = settled(chat);
+  await chat.submit('Continue');
+  await last;
+  const context = requests[1].messages;
+  expect(context.filter((m) => m.role === 'assistant').flatMap((m) => m.content.filter((block) => block.type === 'text').map((block) => block.text))).toEqual([
+    'Welcome.',
+    'Welcome.',
+    'Check',
+  ]);
+  expect(context.some((m) => m.role === 'toolResult' && m.toolName === 'read')).toBe(true);
+  expect(context.filter((m) => m.role === 'system').at(-1)?.sections).toMatchObject({ voice: null });
+  expect(JSON.stringify(await chat.historyPage())).toContain('Checking now');
+  expect(JSON.stringify(await chat.historyPage())).toContain('Never heard this.');
+});
+
+it('corrects an interrupted partial before the model answers speech already steering that run', async () => {
+  const chat = await service.open(folder);
+  const signal = new AbortController().signal;
+  const partial = Promise.withResolvers<void>();
+  const corrected = Promise.withResolvers<void>();
+  let context: TranscriptContext | undefined;
+  const long = 'Hello ' + 'inaudible '.repeat(50);
+  fake.setResponses([
+    reply(long),
+    (request) => {
+      context = request;
+      return reply('Go ahead.');
+    },
+  ]);
+  chat.voice.subscribe((event) => {
+    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+      partial.resolve();
+    }
+    if (event.type === 'message_end' && event.message.role === 'assistant' && contentText(event.message.content) === long) {
+      corrected.resolve(chat.voice.reconcile([{ entryId: event.entryId, timestamp: event.message.timestamp, contentIndex: 0, heard: 'Hello' }]));
+    }
+  });
+  const done = settled(chat);
+  await chat.voice.submit({ id: 'intro', username: 'Sam', text: 'Start talking', greeting: true }, signal);
+  await partial.promise;
+  await chat.voice.submit({ id: 'interruption', username: 'Sam', text: 'Hold on', greeting: false }, signal);
+  expect(chat.queue.steering).toEqual(['Hold on']);
+  await corrected.promise;
+  await done;
+  expect(JSON.stringify(context)).toContain('Hold on');
+  expect(context?.messages.filter((message) => message.role === 'assistant').map((message) => contentText(message.content))).toEqual(['Hello']);
+});
+
+it('answers speech received while a stopped tool is still cleaning up', async () => {
+  const started = Promise.withResolvers<void>();
+  const cancelling = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  const tool = defineTool({
+    name: 'wait_for_stop',
+    description: 'Wait until stopped.',
+    parameters: obj({}),
+    async execute(_args, _api, context) {
+      context.abortSignal?.addEventListener('abort', () => cancelling.resolve(), { once: true });
+      started.resolve();
+      await finish.promise;
+      return { output: [] };
+    },
+  });
+  await service.close();
+  service = new AgentService({ config: () => ({}), managerExtensions: () => [defineExtension({ name: 'wait', tools: [tool] })] });
+  const chat = await service.open(folder);
+  fake.setResponses([reply(fauxToolCall(tool.name, {}), { stopReason: 'toolUse' }), reply('New answer')]);
+  await chat.submit('Begin');
+  await started.promise;
+  const stopped = chat.cancel();
+  await cancelling.promise;
+  const spoken = chat.voice.submit({ id: 'during-stop', username: 'Sam', text: 'Fresh question', greeting: false }, new AbortController().signal);
+  finish.resolve();
+  await Promise.all([stopped, spoken]);
+  await vi.waitFor(async () => expect((await chat.recentConversation()).at(-1)?.message).toBe('New answer'));
+  expect(chat.queue.steering).toEqual([]);
+  expect((await chat.recentConversation()).filter((line) => line.requestId === 'during-stop')).toHaveLength(1);
+});
+
+it('restores a completed request but does not carry a declaration through a new steer', async () => {
+  const chat = await service.open(folder);
+  const declare = () => reply(fauxToolCall('pimote_request_done', {}), { stopReason: 'toolUse' });
+  fake.setResponses([declare(), reply('Ready.')]);
+  const first = settled(chat);
+  await chat.submit('Review the notes.');
+  await first;
+  expect(chat.requestDone).toBe(true);
+  await chat.appendContext('@sam Please review.', human, 'passive');
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  expect(reopened.requestDone).toBe(true);
+
+  const writing = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  fake.setResponses([
+    declare(),
+    async () => {
+      writing.resolve();
+      await finish.promise;
+      return reply('Updated.');
+    },
+    reply('Which change?'),
+  ]);
+  const steered = settled(reopened);
+  await reopened.submit('Update the notes.');
+  await writing.promise;
+  try {
+    expect(reopened.requestDone).toBe(false);
+    await reopened.submit('One more change.', 'change', 'steer');
+  } finally {
+    finish.resolve();
+  }
+  await steered;
+  expect(reopened.latestReply()).toBe('Which change?');
+  expect(reopened.requestDone).toBe(false);
+});
+
+it('exposes only the latest settled answer on the live chat and after reopen', async () => {
+  const chat = await service.open(folder);
+  expect(chat.latestReply()).toBeUndefined();
+  fake.setResponses([reply('Ready.'), reply([fauxText('Checked.'), fauxToolCall('pimote_request_done', {})], { stopReason: 'toolUse' }), reply('long '.repeat(2000))]);
+  const first = settled(chat);
+  await chat.submit('Start');
+  await first;
+  expect(chat.latestReply()).toBe('Ready.');
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  expect(reopened.latestReply()).toBe('Ready.');
+  const stopped = settled(reopened);
+  await reopened.submit('Check');
+  await vi.waitFor(() => expect(contentText(reopened.streamingMessage?.content ?? [])).toContain('long'));
+  expect(reopened.latestReply()).toBeUndefined();
+  await reopened.cancel();
+  await stopped;
+  expect(reopened.latestReply()).toBeUndefined();
+  expect(reopened.requestDone).toBe(false);
+  await service.unload(folder);
+  const restored = await service.open(folder);
+  expect(restored.latestReply()).toBeUndefined();
+  expect(restored.requestDone).toBe(false);
+});
+
+it('prepares by settling the foreground only, then withdraws pending speech and notices without losing observer input', async () => {
+  const chat = await service.open(folder);
+  const cancelled = vi.fn();
+  chat.voiceBus.on('pimote:voice:cancel-pending', cancelled);
+  const signal = new AbortController().signal;
+  const notice = new AbortController();
+  fake.setResponses([reply('old '.repeat(2000)), reply('new '.repeat(2000))]);
+  const first = settled(chat);
+  await chat.submit('Current task');
+  await vi.waitFor(() => expect(chat.streamingMessage).toBeDefined());
+  await chat.voice.prepare(signal);
+  expect(await first).toBe(true);
+  expect(cancelled).not.toHaveBeenCalled();
+  const second = settled(chat);
+  await chat.submit('Other task');
+  await vi.waitFor(() => expect(chat.streamingMessage).toBeDefined());
+  await chat.submit('Observer', 'keep');
+  await chat.voice.submit({ id: 'speech', username: 'Sam', text: 'Withdraw me', greeting: false }, signal);
+  expect(await chat.submitNotice('Focused item completed', notice.signal)).toBe('queued');
+  expect(chat.queue.steering).toContain('Withdraw me');
+  chat.voice.withdraw('speech');
+  notice.abort();
+  await vi.waitFor(() => expect(chat.queue).toEqual({ steering: [], followUp: ['Observer'] }));
+  expect(chat.isStreaming).toBe(true);
+  await chat.cancel();
+  expect(await second).toBe(true);
+  expect(cancelled).toHaveBeenCalledOnce();
+  expect(chat.queue.followUp).toEqual(['Observer']);
+  const next = settled(chat);
+  let resumed = '';
+  fake.setResponses([
+    ({ messages }) => {
+      resumed = JSON.stringify(messages);
+      return reply('Resumed');
+    },
+  ]);
+  await chat.submit('Resume');
+  await next;
+  expect(resumed).toContain('Observer');
+  expect(resumed).not.toContain('Withdraw me');
+  expect(resumed).not.toContain('Focused item completed');
+});
 
 it('persists attributed posts without a run, then wakes once on a direct mention and reports only the final reply', async () => {
   const chat = await service.open(folder);
