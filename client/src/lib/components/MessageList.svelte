@@ -66,6 +66,7 @@
   const showUsage = $derived(hasConversationFeature(conversation, 'usage'));
   const directory = $derived(conversation && !childSurface && !source && conversationDirectory.conversationId === conversation.conversationId ? conversationDirectory : null);
   const members = $derived(directory ? mentionChoices(directory, 'human', conversation?.team).map(({ member }) => member) : []);
+  const agentRecipients = $derived(directory ? mentionChoices(directory, 'agent', conversation?.team).map(({ member }) => member) : []);
   const showUsernames = $derived(
     Boolean(conversation?.team) ||
       (hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1) ||
@@ -1050,7 +1051,7 @@
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
               {showUsernames}
-              {members}
+              members={isHumanMessage(entry.message) ? members : agentRecipients}
               {defaultAgent}
               {readOnly}
               {historyBusy}

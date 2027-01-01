@@ -3,6 +3,7 @@ import { basename } from 'node:path';
 import { conversationMentions, DEFAULT_USER_NAME, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, LiveAgentEvent, LiveGuest, SaveTeamInput, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
+import { CODING_MENTIONS } from '../conversation-chat-presence.js';
 import type { AgentChat } from '../agents/runtime.js';
 import type { ExternalConversations } from '../external-conversations.js';
 import type { ManagedSlot, PimoteConversationManager } from '../conversation-manager.js';
@@ -59,7 +60,8 @@ function guestPrompt(directory: ConversationDirectory, recipient: Member, turns:
     `You are @${recipient.handle} in a shared conversation. Participants: ${participants(directory)}.`,
     workspacePath ? 'The coding conversation is working in ' + JSON.stringify(workspacePath) + '. Your shell starts in your own Agent directory.' : '',
     others.length ? `Available by invitation: ${others.map((a) => '@' + a.handle).join(', ')}.` : '',
-    'Reply in normal assistant text. The reply is posted here, not in your direct chat. Mention a participant by @handle only to request their attention. No mention is needed to answer.',
+    'Reply in normal assistant text. The reply is posted here, not in your direct chat. No mention is needed to answer.',
+    workspacePath ? CODING_MENTIONS : 'Mention a Team member by @handle only to request their attention.',
     'Recent conversation (context only; use pimote_conversation_read for more):',
     ...lines,
     `Addressed to you by ${source.author}:\n${source.message}`,

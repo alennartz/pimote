@@ -192,6 +192,28 @@ describe('MessageList rendered window', () => {
     expect(rowKeys()).not.toContain('m0');
   });
 
+  it('highlights a human handle in a person’s post but not in coding or guest Agent replies', async ({ onTestFinished }) => {
+    const { conversationDirectory } = await import('#lib/stores/conversation-directory.svelte.js');
+    const guest = { kind: 'agent' as const, id: 'iris', name: 'Iris', handle: 'iris' };
+    seedConversation('s1', 3);
+    conversationRegistry.switchTo('s1');
+    conversationRegistry.conversations.s1.messages = [
+      { role: 'user', username: 'alice', content: [{ type: 'text', text: '@sam take a look' }] },
+      { role: 'assistant', content: [{ type: 'text', text: '@sam asked for @iris' }] },
+      { role: 'user', author: guest, content: [{ type: 'text', text: '@sam agreed' }] },
+    ];
+    onTestFinished(() => {
+      conversationDirectory.conversationId = undefined;
+      conversationDirectory.members = [];
+    });
+    conversationDirectory.conversationId = 's1';
+    conversationDirectory.members = [{ kind: 'coding', id: 's1', name: 'Coding agent', handle: 'coding' }, { kind: 'human', id: 'sam', name: 'Sam', handle: 'sam' }, guest];
+    mountList();
+    flushSync();
+    expect(container.textContent).toContain('@sam agreed');
+    expect([...container.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@sam', '@iris']);
+  });
+
   it('mounts the tail of a long transcript, not every row', () => {
     seedConversation('s1', 200);
     conversationRegistry.switchTo('s1');

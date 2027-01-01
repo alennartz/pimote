@@ -84,13 +84,17 @@ export function mentionChoices(directory: ConversationDirectory, author: Convers
       choices.push({ member, scope });
     }
   }
+  const codingChat = !team && directory.members.some((member) => member.kind === 'coding');
   for (const member of directory.members) {
+    if (codingChat && author !== 'human' && member.kind === 'human') {
+      continue;
+    }
     add(member, 'member');
   }
   if (team) {
     return choices;
   }
-  if (directory.members.some((member) => member.kind === 'coding')) {
+  if (codingChat) {
     const affinity = new Set(directory.affinity);
     for (const agent of directory.agents) {
       if (affinity.has(agent.id)) {

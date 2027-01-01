@@ -30,12 +30,15 @@ function memberRow(member: ConversationMember, status: 'participant' | 'availabl
   return `<${status} kind="${member.kind}" handle="@${escapeAttribute(member.handle)}" name="${escapeAttribute(member.name)}"${description} />`;
 }
 
+export const CODING_MENTIONS =
+  'Use an Agent’s bare @handle in your final reply only to wake a participant or invite an available Agent. To discuss an Agent without calling it, use its name or put the handle in inline code. Human handles are plain text.';
+
 export function codingParticipants({ members, agents, affinity }: ConversationDirectory): string {
   const participants = members.filter((member) => member.kind !== 'coding');
   const available = agents.filter((agent) => affinity.includes(agent.id) && !participants.some((member) => member.id === agent.id));
   return [
     'You are @coding, the default coding assistant. A plain human message addresses you. Directed posts by others may be included as context.',
-    'To address a participant or invite an available Agent for this workspace, mention their @handle in your final reply. Only mentions notify humans or wake Agents. Do not mention someone unless you intend to contact them.',
+    CODING_MENTIONS,
     ...participants.map((member) => memberRow(member, 'participant')),
     ...available.map((member) => memberRow(member, 'available')),
   ].join('\n');

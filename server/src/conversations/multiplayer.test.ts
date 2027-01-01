@@ -176,14 +176,14 @@ async function collaboration() {
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
-  const { directory, rotation, manager, project, fake, send, say, errors } = await collaboration();
+  const { directory, rotation, conversations, manager, project, fake, send, say, errors } = await collaboration();
   const id = await manager.openConversation(project);
   const slot = manager.getConversation(id)!;
   await slot.session.setModel(fake.getModel());
   await send({ type: 'open_conversation', conversationId: id });
   const prompts: Array<string> = [];
   fake.setResponses(
-    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
+    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied for @alice. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
       (reply) =>
         ({ messages }) => {
           prompts.push(JSON.stringify(messages));
@@ -194,7 +194,8 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   await say(id, 'Suggest a design reviewer. @unknown');
   await slot.session.waitForIdle();
   await say(id, '@designer what would you change?');
-  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(conversations.busy(id)).toBe(false), { timeout: 7000 });
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
   expect(rotation.workRows('bob')).toHaveLength(0);
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain(project);
@@ -212,6 +213,7 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(prompts).toHaveLength(2);
   await say(id, '@coding @bob please apply that.');
   await vi.waitFor(() => expect(slot.conversationSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
   expect(prompts[2]).toContain('Try a darker border');
   expect(directory.members(id)).toContain(resident.id);
   expect(errors).not.toHaveBeenCalled();

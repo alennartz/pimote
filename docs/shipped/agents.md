@@ -38,7 +38,9 @@ While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘
 
 When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](conversations.md#work-queue). The history stays available. Send another request to continue in the same chat.
 
-Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
+Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest.
+
+In a coding chat, only people can mention other people. Human handles in replies from the coding agent or a guest are plain text. In direct chats, the resident Agent can mention people who have the chat open.
 
 A mention puts a **Waiting** item in the person’s [work queue](conversations.md#work-queue), even if they closed the conversation. Reading doesn’t clear it. Reply or choose **Close** to remove the mention from your queue. Choose **Park** to defer it. A new mention brings it back. Other people’s items are unaffected.
 
@@ -60,7 +62,7 @@ A board stays available for the life of its Team. Archiving the board would requ
 
 For an Agent, choose the gear beside its name and find **Workspace affinity**. For a Team, choose **… → Edit workspace affinity**. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
 
-A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
+A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address Agents already in the chat. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
 
 ## Create an Agent
 
