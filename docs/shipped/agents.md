@@ -4,9 +4,9 @@ Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home
 
 Each Agent shares its identity, commitments and, when enabled, long-term memory across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
 
-Choose **… → Agent settings** beside an Agent to edit its profile, instructions, workspace affinity, Team memberships, models, memory and tools. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
+Choose the gear beside an Agent to open its settings. Edit its profile, instructions, chat model, memory, subagents, web tools, workspace affinity and Team memberships. Expand **Advanced** for limits, background models, memory tuning, skills and extensions. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
 
-To change an Agent’s portrait, open **Agents → …** beside its name, select the portrait, then choose **Change icon**. Choose a self-contained SVG up to 64 KiB without scripts, animation or external resources. Select the portrait again and choose **Reset to default** to remove a custom icon. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
+Under **Profile**, choose **Change icon**, select a self-contained SVG up to 64 KiB without scripts, animation or external resources, then choose **Save**. To remove a custom icon, choose **Reset to default** and save. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
 
 Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
 
@@ -52,13 +52,13 @@ A board stays available for the life of its Team. Archiving the board would requ
 
 ## Workspace affinity
 
-Choose **… → Edit workspace affinity** on an Agent or Team. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
+For an Agent, choose the gear beside its name and find **Workspace affinity**. For a Team, choose **… → Edit workspace affinity**. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
 
 A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
 
 ## Create an Agent
 
-[Configure models and memory](settings.md#agents) first. Choose **+** beside **Agents** and select a name and location, or put a regular file named `SOUL.md` in a directory under a [scan root](workspaces.md#discovery). Use **… → Edit SOUL.md** to change the instructions. The entire file is the prompt, with no required template or front matter. For example:
+[Configure models and memory](settings.md#agents) first. Choose **+** beside **Agents** and select a name and location, or put a regular file named `SOUL.md` in a directory under a [scan root](workspaces.md#discovery). To edit `SOUL.md`, choose the gear beside the Agent and expand **Instructions**. The entire file is the prompt, with no required template or front matter. For example:
 
 ```markdown
 You are Ada, a debugging specialist. Start with a reproduction and distinguish observations from guesses.

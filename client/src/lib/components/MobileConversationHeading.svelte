@@ -1,7 +1,6 @@
 <script lang="ts">
   import AgentIcon from '#lib/agents/AgentIcon.svelte';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
-  import { conversationEntry } from '#lib/agents/directory.js';
+  import { conversationEntry, manageEntry } from '#lib/agents/directory.js';
   import { Users } from '@lucide/svelte';
   import Folder from '@lucide/svelte/icons/folder';
   import { getAppName } from '#lib/branding.js';
@@ -31,7 +30,7 @@
 
 <div class="min-w-0 flex-1 leading-tight">
   {#if entry}
-    <button type="button" class="block w-full text-left" aria-label="Manage {entry.name}" onclick={() => (homeNavigation.dialog = { kind: 'manage', id: entry.id })}>
+    <button type="button" class="block w-full text-left" aria-label="Manage {entry.name}" onclick={() => manageEntry(entry)}>
       <span class="block truncate text-sm leading-4 font-semibold">{entry.name}</span>
       <span class="text-muted-foreground mt-0.5 flex min-w-0 items-center gap-1 text-[11px] leading-3">
         {#if 'members' in entry}

@@ -200,11 +200,11 @@
             <button
               class="hover:bg-accent mt-2 w-full rounded-lg border px-3 py-2"
               onclick={() => {
-                if (selected) homeNavigation.dialog = { kind: 'manage', id: selected.agentId };
+                if (selected) homeNavigation.dialog = { kind: 'agent', id: selected.agentId };
                 close();
               }}
             >
-              Agent profile
+              Agent settings
             </button>
           {/if}
         {:else if group}

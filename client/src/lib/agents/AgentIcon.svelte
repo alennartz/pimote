@@ -10,16 +10,18 @@
     workspacePath,
     class: className = 'size-4 shrink-0',
     fallback,
+    defaultOnly = false,
   }: ({ id: string; workspacePath?: never } | { workspacePath: string; id?: never }) & {
     class?: string;
     fallback?: Snippet;
+    defaultOnly?: boolean;
   } = $props();
   const agent = $derived(
     conversationDirectory.agents.find((entry) =>
       workspacePath !== undefined ? entry.workspacePath === workspacePath : entry.id === id || connection.publicConversationId(entry.id) === id,
     ),
   );
-  const custom = $derived(agent && conversationDirectory.agentIcon(agent.id));
+  const custom = $derived(!defaultOnly && agent && conversationDirectory.agentIcon(agent.id));
   let failed = $state<string>();
 </script>
 

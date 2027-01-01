@@ -1,5 +1,8 @@
 <script lang="ts">
-  import type { AgentSettingsValues } from '@pimote/shared';
+  import type { PolicyLevel } from './agent-policy.js';
+  import ChevronDown from '@lucide/svelte/icons/chevron-down';
+  import AgentIconPicker from './AgentIconPicker.svelte';
+  import type { AgentSettingsValues, ConversationMember } from '@pimote/shared';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import AgentPolicy from './AgentPolicy.svelte';
   import { extrasText, type AgentDraft } from './agent-settings.svelte.js';
@@ -7,14 +10,14 @@
   let {
     draft,
     defaults,
-    workspacePath,
+    agent,
     search,
     overridesOnly,
     saving,
   }: {
     draft: AgentDraft;
     defaults?: AgentSettingsValues;
-    workspacePath?: string;
+    agent?: ConversationMember;
     search: string;
     overridesOnly: boolean;
     saving: boolean;
@@ -23,6 +26,8 @@
   const snapshot = $derived(draft.snapshot);
   const local = $derived(!!snapshot.agentId);
   const term = $derived(search.trim().toLowerCase());
+  const filtered = $derived(!!term || overridesOnly);
+  let expanded = $state(false);
   const shared = $derived(defaults && extrasText(defaults));
   const extras = [
     { key: 'skills', title: 'Skill paths', hint: '.agents/skills is included automatically.' },
@@ -35,11 +40,18 @@
   }
 </script>
 
+{#snippet policy(level?: PolicyLevel)}
+  <AgentPolicy settings={draft.settings} {defaults} models={snapshot.models} {search} {overridesOnly} {level} onChange={(next) => (draft.settings = next)} />
+{/snippet}
+
 <fieldset disabled={saving} class="fields">
-  {#if local && matches(`Profile name description instructions SOUL.md ${draft.initial.name} ${draft.initial.description}`)}
+  {#if snapshot.agentId && matches(`Profile icon avatar portrait name description instructions SOUL.md ${draft.initial.name} ${draft.initial.description}`)}
     <section>
-      <h2>Profile</h2>
+      <h2 class="flex items-baseline justify-between gap-2">
+        Profile{#if agent}<span class="text-muted-foreground truncate text-sm font-normal">@{agent.handle}</span>{/if}
+      </h2>
       <div class="group">
+        <AgentIconPicker id={snapshot.agentId} {draft} />
         <div class="grid gap-3 border-b py-3.5 @lg:grid-cols-[minmax(120px,30%)_minmax(0,1fr)]">
           <label>Name<input type="text" required readonly={snapshot.manager} bind:value={draft.text.name} /></label>
           <label>Description<input type="text" bind:value={draft.text.description} /></label>
@@ -51,6 +63,8 @@
       </div>
     </section>
   {/if}
+  {@render policy(filtered ? undefined : 'basic')}
+
   {#if local && matches(`Workspace affinity paths globs patterns workspaces ${draft.initial.workspaces}`)}
     <section>
       <h2><label for={id}>Workspace affinity</label></h2>
@@ -76,9 +90,22 @@
     </section>
   {/if}
 
-  <AgentPolicy settings={draft.settings} {defaults} models={snapshot.models} {search} {overridesOnly} onChange={(next) => (draft.settings = next)} />
+  {#if !filtered}
+    <button
+      type="button"
+      class="hover:bg-accent flex min-h-12 w-full cursor-pointer items-center justify-between rounded-xl border px-4 font-semibold tracking-tight"
+      aria-expanded={expanded}
+      onclick={() => (expanded = !expanded)}
+    >
+      Advanced
+      <ChevronDown class={expanded ? 'size-4 rotate-180' : 'size-4'} />
+    </button>
+    {#if expanded}
+      {@render policy('advanced')}
+    {/if}
+  {/if}
 
-  {#if visibleExtras.length}
+  {#if visibleExtras.length && (filtered || expanded || snapshot.requiresApproval)}
     <section>
       <h2>Skills and extensions</h2>
       <div class="group pb-3.5">
@@ -100,8 +127,8 @@
             <small>{hint}</small>
           </details>
         {/each}
-        {#if workspacePath}
-          <code class="text-muted-foreground block text-xs wrap-anywhere">{workspacePath}</code>
+        {#if agent?.workspacePath}
+          <code class="text-muted-foreground block text-xs wrap-anywhere">{agent.workspacePath}</code>
         {/if}
         {#if snapshot.requiresApproval}
           <label class="mt-2 flex min-h-11 cursor-pointer items-center gap-2.5 rounded-lg border p-3">
@@ -116,7 +143,7 @@
       </div>
     </section>
   {/if}
-  {#if !local && matches('Server only embeddings providers credentials Brave Search BRAVE_API_KEY')}
+  {#if !local && (filtered || expanded) && matches('Server only embeddings providers credentials Brave Search BRAVE_API_KEY')}
     <section>
       <h2>Server only</h2>
       <div class="group divide-y">

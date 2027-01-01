@@ -8,8 +8,7 @@
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { matches, openConversation } from './directory.js';
 
-  let { team, agent, onClose }: { team?: TeamInfo; agent?: ConversationMember; onClose: () => void } = $props();
-  const creating = $derived(!team && !agent);
+  let { team, onClose }: { team?: TeamInfo; onClose: () => void } = $props();
   const key = (member: ConversationMember) => member.kind + ':' + member.id;
   const self = (member: ConversationMember) => member.kind === 'human' && member.id === userIdentity.connectionName;
   const people = $derived.by(() => {
@@ -19,7 +18,7 @@
   });
   const draftTeam = untrack(() => team);
   let name = $state(draftTeam?.name ?? '');
-  let globs = $state(untrack(() => (draftTeam?.workspaces ?? agent?.workspaces ?? []).join('\n')));
+  let globs = $state(draftTeam?.workspaces.join('\n') ?? '');
   let selected = $state(draftTeam?.members.map(key) ?? []);
   let query = $state('');
   let error = $state('');
@@ -41,9 +40,7 @@
       ),
     );
     try {
-      if (agent) {
-        await conversationDirectory.saveAgentAffinity(agent.id, workspaces);
-      } else if (draftTeam) {
+      if (draftTeam) {
         await conversationDirectory.saveTeam({ teamId: draftTeam.id, revision: draftTeam.revision, name: name.trim(), members, workspaces });
       } else {
         created ??= await conversationDirectory.saveTeam({ name: name.trim(), members, workspaces });
@@ -62,44 +59,42 @@
   {#if created}
     <p class="wrap-anywhere">{created.name}</p>
   {:else}
-    {#if !agent}
-      <label class="flex flex-col gap-1.5 font-medium">
-        Team name
-        <Input required pattern=".*\S.*" bind:value={name} />
-      </label>
-      <fieldset class="flex min-w-0 flex-col gap-2">
-        <legend class="mb-2 font-medium">Members · {members.length}</legend>
-        <Input
-          type="search"
-          aria-label="Find members"
-          placeholder="Find people and agents…"
-          bind:value={query}
-          autocapitalize="none"
-          onkeydown={(event) => {
-            if (event.key === 'Enter') event.preventDefault();
-          }}
-        />
-        <div class="max-h-[min(32dvh,17rem)] [scrollbar-width:thin] overflow-y-auto overscroll-contain">
-          {#each people.filter((member) => matches(member, query)) as member (key(member))}
-            <label class="hover:bg-accent flex min-h-10 items-center gap-2 rounded-md px-2 max-md:min-h-11">
-              <input
-                type="checkbox"
-                aria-label={member.name}
-                class="accent-primary size-4 shrink-0"
-                disabled={self(member)}
-                checked={self(member) || selected.includes(key(member))}
-                onchange={(event) => (selected = event.currentTarget.checked ? [...selected, key(member)] : selected.filter((k) => k !== key(member)))}
-              />
-              {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
-              <span class="min-w-0 flex-1 truncate">{member.name}</span>
-              <span class="text-muted-foreground max-w-1/2 truncate text-xs">@{member.handle} · {self(member) ? 'You' : member.kind === 'human' ? 'Human' : 'Agent'}</span>
-            </label>
-          {:else}
-            <p class="text-muted-foreground p-2">{conversationDirectory.loading ? 'Loading…' : 'No matches'}</p>
-          {/each}
-        </div>
-      </fieldset>
-    {/if}
+    <label class="flex flex-col gap-1.5 font-medium">
+      Team name
+      <Input required pattern=".*\S.*" bind:value={name} />
+    </label>
+    <fieldset class="flex min-w-0 flex-col gap-2">
+      <legend class="mb-2 font-medium">Members · {members.length}</legend>
+      <Input
+        type="search"
+        aria-label="Find members"
+        placeholder="Find people and agents…"
+        bind:value={query}
+        autocapitalize="none"
+        onkeydown={(event) => {
+          if (event.key === 'Enter') event.preventDefault();
+        }}
+      />
+      <div class="max-h-[min(32dvh,17rem)] [scrollbar-width:thin] overflow-y-auto overscroll-contain">
+        {#each people.filter((member) => matches(member, query)) as member (key(member))}
+          <label class="hover:bg-accent flex min-h-10 items-center gap-2 rounded-md px-2 max-md:min-h-11">
+            <input
+              type="checkbox"
+              aria-label={member.name}
+              class="accent-primary size-4 shrink-0"
+              disabled={self(member)}
+              checked={self(member) || selected.includes(key(member))}
+              onchange={(event) => (selected = event.currentTarget.checked ? [...selected, key(member)] : selected.filter((k) => k !== key(member)))}
+            />
+            {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
+            <span class="min-w-0 flex-1 truncate">{member.name}</span>
+            <span class="text-muted-foreground max-w-1/2 truncate text-xs">@{member.handle} · {self(member) ? 'You' : member.kind === 'human' ? 'Human' : 'Agent'}</span>
+          </label>
+        {:else}
+          <p class="text-muted-foreground p-2">{conversationDirectory.loading ? 'Loading…' : 'No matches'}</p>
+        {/each}
+      </div>
+    </fieldset>
     <label class="flex flex-col gap-1.5 font-medium">
       Workspace affinity
       <textarea
@@ -116,7 +111,7 @@
   <div class="flex justify-end gap-2">
     <Button type="button" variant="outline" onclick={onClose} disabled={busy}>Cancel</Button>
     <Button type="submit" disabled={busy || !conversationDirectory.loaded || !!conversationDirectory.error}>
-      {created ? 'Open conversation' : creating ? 'Create team' : 'Save'}
+      {created ? 'Open conversation' : draftTeam ? 'Save' : 'Create team'}
     </Button>
   </div>
 </form>

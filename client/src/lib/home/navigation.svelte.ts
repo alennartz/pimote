@@ -8,7 +8,7 @@ export type HomeTarget =
   | { kind: 'workspace' }
   | { kind: 'search'; query?: string };
 
-export type ConversationDialog = { kind: 'agent' | 'team' } | { kind: 'manage'; id: string };
+export type ConversationDialog = { kind: 'agent' | 'team'; id?: string };
 
 export const homeNavigation = $state<{ target?: HomeTarget; focusManager: boolean; agents: boolean; dialog?: ConversationDialog }>({ focusManager: false, agents: false });
 

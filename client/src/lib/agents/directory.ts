@@ -11,6 +11,10 @@ export function conversationEntry(conversationId: string | null | undefined) {
   return [...conversationDirectory.agents, ...conversationDirectory.teams].find((entry) => connection.publicConversationId(entry.id) === conversationId);
 }
 
+export function manageEntry(entry: DirectoryEntry) {
+  homeNavigation.dialog = { kind: 'members' in entry ? 'team' : 'agent', id: entry.id };
+}
+
 export function subtitle(entry: DirectoryEntry) {
   return 'members' in entry ? entry.members.map((member) => member.name).join(', ') : entry.description || '@' + entry.handle;
 }

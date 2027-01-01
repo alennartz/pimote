@@ -2,10 +2,9 @@
   import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { ChevronRight, UserMinus, Users } from '@lucide/svelte';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
-  import { conversationEntry } from './directory.js';
+  import { conversationEntry, manageEntry, type DirectoryEntry } from './directory.js';
 
   let { onClose, desktop }: { onClose: () => void; desktop: boolean } = $props();
   const current = $derived(conversationRegistry.viewed);
@@ -37,14 +36,14 @@
       ? (current?.chat?.participants ?? []).filter((name) => !members.some((member) => member.kind === 'human' && member.id === name))
       : [],
   );
-  function manage(id: string) {
+  function manage(entry: DirectoryEntry) {
     onClose();
-    homeNavigation.dialog = { kind: 'manage', id };
+    manageEntry(entry);
   }
 </script>
 
 {#if destination}
-  <button type="button" class="hover:bg-accent flex min-h-11 w-full items-center gap-2 rounded-md text-left font-medium md:min-h-9" onclick={() => manage(destination.id)}>
+  <button type="button" class="hover:bg-accent flex min-h-11 w-full items-center gap-2 rounded-md text-left font-medium md:min-h-9" onclick={() => manage(destination)}>
     {#if 'members' in destination}<Users class="text-muted-foreground size-4 shrink-0" />{:else}<AgentIcon id={destination.id} />{/if}
     <span class="min-w-0 flex-1 truncate">Manage {destination.name}</span>
     <ChevronRight class="text-muted-foreground size-4 shrink-0" />
@@ -65,7 +64,7 @@
             type="button"
             disabled={!agent}
             class="enabled:hover:bg-accent flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:min-h-11 md:enabled:min-h-8"
-            onclick={() => manage(member.id)}
+            onclick={() => manage(member)}
           >
             {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
             <span class="truncate">{member.name}</span>

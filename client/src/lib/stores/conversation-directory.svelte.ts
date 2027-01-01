@@ -172,13 +172,5 @@ class ConversationDirectoryStore {
     }
     await this.load();
   }
-
-  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
-    const result = await connection.send({ type: 'save_agent_affinity', agentId, workspaces });
-    if (!result.success) {
-      throw new Error(result.error ?? 'Could not save workspace affinity');
-    }
-    await this.load();
-  }
 }
 export const conversationDirectory = new ConversationDirectoryStore();

@@ -14,19 +14,31 @@ export type PolicyField = (Leaf | { group?: never; key: Exclude<keyof AgentPolic
 };
 export type PolicyValue = boolean | number | string;
 
-export const policySections: Array<{ title: string; fields: Array<PolicyField> }> = [
+export type PolicyLevel = 'basic' | 'advanced';
+
+export const policySections: Array<{ title: string; level: PolicyLevel; fields: Array<PolicyField> }> = [
   {
-    title: 'Subagents',
+    title: 'Behavior',
+    level: 'basic',
     fields: [
+      { key: 'model', title: 'Chat model', hint: 'A model you choose in the direct chat overrides this one for that chat only.' },
+      { group: 'memory', key: 'enabled', title: 'Long-term memory', hint: 'Remember information across chats. Turning this off keeps chat history and commitments.' },
       { group: 'subagents', key: 'enabled', title: 'Allow subagents', hint: 'The Agent can delegate work from its direct chat.' },
+      { key: 'web', title: 'Web tools', hint: 'Search uses Brave. Reading a page by URL doesn’t need a search key.' },
+    ],
+  },
+  {
+    title: 'Subagent limits',
+    level: 'advanced',
+    fields: [
       { group: 'subagents', key: 'maxDepth', title: 'Maximum depth', hint: '1 lets the Agent start subagents. 2 lets those subagents start their own.' },
       { group: 'subagents', key: 'maxConcurrent', title: 'Maximum width', hint: 'How many subagents can work at once, across all levels combined.' },
     ],
   },
   {
-    title: 'Models',
+    title: 'Background models',
+    level: 'advanced',
     fields: [
-      { key: 'model', title: 'Chat', hint: 'A model you choose in the direct chat overrides this one for that chat only.' },
       { key: 'memoryModel', title: 'Memory model', hint: 'Decides what to remember from conversations.' },
       { key: 'dreamModel', title: 'Dream', hint: 'Reviews saved memories and combines related information.' },
       { key: 'decision', title: 'Classifier', hint: 'Spots changes of topic and picks relevant memories and reminders.' },
@@ -34,6 +46,7 @@ export const policySections: Array<{ title: string; fields: Array<PolicyField> }
   },
   {
     title: 'Working context',
+    level: 'advanced',
     fields: [
       { group: 'context', key: 'limit', title: 'Input token budget', hint: 'First price tier or custom token limit', unit: 'tokens', automatic: 'firstTier' },
       { group: 'context', key: 'strict', title: 'Stay within budget', hint: 'Leave older messages out of the next request if needed. You can still read them in the chat.' },
@@ -43,8 +56,8 @@ export const policySections: Array<{ title: string; fields: Array<PolicyField> }
   },
   {
     title: 'Memory',
+    level: 'advanced',
     fields: [
-      { group: 'memory', key: 'enabled', title: 'Long-term memory', hint: 'Remember information across chats. Turning this off keeps chat history and commitments.' },
       {
         group: 'memory',
         key: 'idleFlushMs',
@@ -59,7 +72,8 @@ export const policySections: Array<{ title: string; fields: Array<PolicyField> }
     ],
   },
   {
-    title: 'Involuntary recall',
+    title: 'Memory recall',
+    level: 'advanced',
     fields: [
       {
         group: 'recall',
@@ -87,10 +101,6 @@ export const policySections: Array<{ title: string; fields: Array<PolicyField> }
         automatic: 'auto',
       },
     ],
-  },
-  {
-    title: 'Tools',
-    fields: [{ key: 'web', title: 'Web tools', hint: 'Search uses Brave. Reading a page by URL doesn’t need a search key.' }],
   },
 ];
 
@@ -151,8 +161,9 @@ export function visiblePolicy(settings: AgentSettingsValues, defaults: AgentSett
   const term = search.trim().toLowerCase();
   const memory = { ...agentPolicyDefaults.memory, ...defaults?.memory, ...settings.memory };
   const delegate = settings.subagents?.enabled ?? defaults?.subagents?.enabled ?? agentPolicyDefaults.subagents.enabled;
-  return policySections.map(({ title, fields }) => ({
+  return policySections.map(({ title, level, fields }) => ({
     title,
+    level,
     fields: fields.filter((field) => {
       if (overridesOnly && readPolicy(settings, field) === undefined) {
         return false;

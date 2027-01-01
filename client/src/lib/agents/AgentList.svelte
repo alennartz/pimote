@@ -1,13 +1,13 @@
 <script lang="ts">
   import AgentIcon from '#lib/agents/AgentIcon.svelte';
-  import { Ellipsis, Plus, Users } from '@lucide/svelte';
+  import { Ellipsis, Plus, Settings, Users } from '@lucide/svelte';
   import WorkspaceSearch from '#lib/components/WorkspaceSearch.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { shareTarget } from '#lib/stores/share-target.svelte.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
-  import { matches, openConversation, subtitle, type DirectoryEntry } from './directory.js';
+  import { manageEntry, matches, openConversation, subtitle, type DirectoryEntry } from './directory.js';
 
   let toolbar: WorkspaceSearch;
   let results = $state<HTMLDivElement>();
@@ -61,6 +61,7 @@
           </div>
           {#each group.entries as entry (entry.id)}
             {@const id = connection.publicConversationId(entry.id)}
+            {@const action = 'members' in entry ? `Manage ${entry.name}` : `Settings for ${entry.name}`}
             {@const current = conversationRegistry.viewedConversationId === id}
             <div class="flex items-center rounded-lg {current ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}">
               <button
@@ -86,14 +87,8 @@
                   <span class="text-muted-foreground block truncate text-xs">{subtitle(entry)}</span>
                 </span>
               </button>
-              <button
-                type="button"
-                class={icon}
-                aria-label="Manage {entry.name}"
-                title="Manage {entry.name}"
-                onclick={() => (homeNavigation.dialog = { kind: 'manage', id: entry.id })}
-              >
-                <Ellipsis class="size-4 max-md:size-5" />
+              <button type="button" class={icon} aria-label={action} title={action} onclick={() => manageEntry(entry)}>
+                {#if 'members' in entry}<Ellipsis class="size-4 max-md:size-5" />{:else}<Settings class="size-4 max-md:size-5" />{/if}
               </button>
             </div>
           {/each}

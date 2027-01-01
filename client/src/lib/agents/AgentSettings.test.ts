@@ -192,6 +192,24 @@ it('distinguishes Agents with the same name and shows the selected home before a
   expect(field('Approve all').closest('section')?.textContent).toContain('/agents/team-manager');
 });
 
+it('keeps everyday controls visible and finds advanced edits without expanding the whole form', async () => {
+  await open(manager.id);
+  expect(button('Advanced').getAttribute('aria-expanded')).toBe('false');
+  expect(button('Change icon')).toBeDefined();
+  expect(button('Long-term memory')).toBeDefined();
+  expect(document.body.textContent).toContain('Chat model');
+  expect(document.body.textContent).not.toContain('Maximum width');
+  await click('Advanced');
+  await fill('Maximum width', '3');
+  await click('Advanced');
+  await fill('Find a setting', 'Maximum width');
+  expect(field('Maximum width').value).toBe('3');
+  await fill('Find a setting', '');
+  expect(document.body.textContent).not.toContain('Maximum width');
+  await click('Overrides · 1');
+  expect(field('Maximum width').value).toBe('3');
+});
+
 it('updates inherited values on mobile after saving All Agents and keeps Manager’s name fixed', async () => {
   mobile.mockReturnValue(true);
   const { writes } = await open(manager.id);
@@ -202,6 +220,7 @@ it('updates inherited values on mobile after saving All Agents and keeps Manager
   select.dispatchEvent(new Event('change', { bubbles: true }));
   await vi.waitFor(() => expect(button('Customized · 0').disabled).toBe(false));
   await click('Allow subagents');
+  await click('Advanced');
   await fill('Skill paths', '/shared/skills');
   await click('Save');
   await vi.waitFor(() => expect(document.querySelector('[role="status"]')?.textContent).toContain('Saved'));
@@ -210,5 +229,6 @@ it('updates inherited values on mobile after saving All Agents and keeps Manager
   select.dispatchEvent(new Event('change', { bubbles: true }));
   await tick();
   expect(button('Allow subagents').getAttribute('aria-checked')).toBe('false');
+  await click('Advanced');
   expect(document.querySelector('pre')?.textContent).toBe('/shared/skills');
 });

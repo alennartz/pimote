@@ -77,6 +77,7 @@ export class AgentDraft {
   readonly initial: ReturnType<typeof textFields>;
   text: ReturnType<typeof textFields>;
   settings: AgentSettingsValues;
+  icon = $state<File | null>();
   approve = $state(false);
   settingsDirty = $derived.by(() => {
     const initial: Readonly<Record<string, string>> = this.initial;
@@ -86,7 +87,7 @@ export class AgentDraft {
       policySections.some(({ fields }) => fields.some((field) => readPolicy(this.settings, field) !== readPolicy(this.snapshot.settings, field)))
     );
   });
-  dirty = $derived.by(() => this.settingsDirty || this.teamEdits.size > 0);
+  dirty = $derived.by(() => this.settingsDirty || this.icon !== undefined || this.teamEdits.size > 0);
 
   constructor(
     readonly snapshot: AgentSettingsSnapshot,
