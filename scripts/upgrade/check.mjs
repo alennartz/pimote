@@ -54,8 +54,9 @@ function compare(stage, expected, actual) {
     }
     const labels = [];
     if (Array.isArray(a)) {
+      const byId = section === 'catalog' ? new Map(b.map((row) => [row.id, row])) : undefined;
       a.forEach((row, i) => {
-        if (isDeepStrictEqual(row, b?.[i])) {
+        if (isDeepStrictEqual(row, byId ? byId.get(row.id) : b?.[i])) {
           return;
         }
         const identity = typeof row === 'string' ? row : [row.user, row.id ?? row.slug ?? row.path].filter(Boolean).join('/');
