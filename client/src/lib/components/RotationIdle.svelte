@@ -1,6 +1,7 @@
 <script lang="ts">
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
-  import type { AgentPath } from '@pimote/shared';
+  import { onMount, untrack } from 'svelte';
+  import { isTeamConversationId, type AgentPath } from '@pimote/shared';
   import BackToWorkspaces from './BackToWorkspaces.svelte';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
@@ -11,21 +12,30 @@
   import { conversationRegistry, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
   import { queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
-  import { roamingDemo } from '#lib/agent-activity.js';
+  import { LiveVisits, type Visit } from './live-visits.svelte.js';
+  import RoamingGuests from './RoamingGuests.svelte';
   import AgentTile from './AgentTile.svelte';
   import { openAgentChat } from '#lib/open-agent-chat.js';
 
+  const playback = new LiveVisits();
+  onMount(() => playback.listen(() => view.entries));
+  $effect(() => {
+    const entries = view.entries;
+    untrack(() => playback.retain(entries));
+  });
+  const visits = $derived(playback.byHost(rotation.snapshot.guestRuns));
   const view = $derived(rotationView());
   const labels = { done: 'Done', waiting: 'Waiting', draft: 'Drafts' };
   const queue = $derived(queuePhases.map((phase) => ({ label: labels[phase], entries: view.groups[phase].filter((entry) => entry.row) })));
   const next = $derived(queue.find(({ entries }) => entries.length)?.entries[0]);
   const agents = $derived.by(() => {
-    const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number }[] = [];
+    const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number; guests: Visit[] }[] = [];
     for (const entry of view.entries.values()) {
-      if (entry.row?.park) continue;
+      if (entry.row?.park || entry.conversation.team || isTeamConversationId(entry.id)) continue;
+      const guests = visits.get(entry.id) ?? [];
       const nodes = conversationRegistry.subagentRoots[entry.id]?.nodes ?? [];
       const activeCount = nodes.filter(isActiveSubagent).length;
-      if (entry.row?.phase === 'working' || activeCount) active.push({ entry, nodes, activeCount });
+      if (entry.row?.phase === 'working' || activeCount || guests.length) active.push({ entry, nodes, activeCount, guests });
     }
     return active;
   });
@@ -39,13 +49,14 @@
   let height = $state(0);
   const mobile = $derived(isMobileViewport());
   const count = $derived(agents.length);
+  const visiting = $derived(agents.some((agent) => agent.guests.length));
   const mobileQueue = $derived(mobile && count > 0);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.activeCount, 0));
 
   const layout = $derived(
     agentGrid(count, width, height, {
-      minWidth: width < 560 ? width : height / count >= 96 ? 224 : 168,
-      minHeight: roamingDemo ? 242 : width < 560 ? 150 : 84,
+      minWidth: width < 560 ? width : visiting ? 280 : height / count >= 96 ? 224 : 168,
+      minHeight: visiting ? 242 : width < 560 ? 150 : 84,
     }),
   );
 </script>
@@ -93,20 +104,14 @@
       {/if}
     {/if}
   </header>
-  {#if count}
-    <section class="agents" class:relative={roamingDemo} aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
-      {#each agents as { entry, nodes }, i (entry.id)}
-        <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
-          <AgentTile {entry} {nodes} onOpenChat={(path) => openChat(entry.id, path)} />
-        </div>
-      {/each}
-      {#if roamingDemo}
-        {#await import('./RoamingGuests.svelte') then guests}
-          <guests.default />
-        {/await}
-      {/if}
-    </section>
-  {/if}
+  <section class="agents relative" hidden={!count} aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
+    {#each agents as { entry, nodes, guests }, i (entry.id)}
+      <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
+        <AgentTile {entry} {nodes} {guests} onOpenChat={(path) => openChat(entry.id, path)} />
+      </div>
+    {/each}
+    <RoamingGuests {playback} tiles={agents} />
+  </section>
 </div>
 
 <style>
@@ -153,7 +158,7 @@
   .monitor .shortcut {
     margin-left: 12px;
   }
-  .agents {
+  .agents:not([hidden]) {
     display: grid;
     flex: 1;
     min-height: 0;

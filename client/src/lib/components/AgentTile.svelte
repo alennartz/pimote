@@ -9,7 +9,7 @@
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
-  import { roamingDemo } from '#lib/agent-activity.js';
+  import { agentColor, type Visit } from './live-visits.svelte.js';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { conversationPrice } from '#lib/conversation-price.js';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
@@ -25,13 +25,25 @@
     entry,
     node,
     nodes,
+    guests = [],
     onOpenChat,
   }: {
     entry: Entry;
     node?: SubagentNodeSnapshot;
     nodes: TrackedSubagent[];
+    guests?: Visit[];
     onOpenChat: (path: AgentPath) => void;
   } = $props();
+  const present = $derived(guests.filter((guest) => guest.running));
+  const guestStatus = $derived(
+    !guests.length || entry.row?.phase === 'working' || entry.conversation.isStreaming
+      ? undefined
+      : present.length > 1
+        ? `${present.length} guests working`
+        : present.length
+          ? `${present[0].name} is working…`
+          : `${guests[0].name} replied`,
+  );
   const depth = $derived(node?.path.length ?? 0);
   const children = $derived(nodes.filter((child) => child.path.length === depth + 1));
   const branches = $derived(
@@ -99,7 +111,7 @@
   <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
     <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
       <div class="heading">
-        {#if roamingDemo && !node && entry.agentChat}
+        {#if !node && entry.agentChat}
           <span data-resident={entry.id} class="size-6 shrink-0"></span>
         {:else}
           <span class="signal"></span>
@@ -134,7 +146,12 @@
       </div>
       <div class="lineage">
         {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
-        {#if roamingDemo && !node && !entry.agentChat}<span data-presence={entry.id}></span>{/if}
+        {#if present.length}
+          <span class="presence" title={present.map((guest) => guest.name).join(', ')}>
+            {#each present.slice(0, 4) as guest (guest.agentId)}<i style:--tone={agentColor(guest.agentId)} aria-label="{guest.name} active here"></i>{/each}
+            {#if present.length > 4}+{present.length - 4}{/if}
+          </span>
+        {/if}
         {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
         <span class="truncate">{task?.name ?? parent}</span>
         {#if node?.persona}<span class="truncate">· {node.persona}</span>
@@ -152,8 +169,8 @@
         </span>
       </div>
 
-      <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} bind:observed />
-      {#if roamingDemo && !node && !entry.agentChat}
+      <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} {guestStatus} bind:observed />
+      {#if guests.length}
         <div data-visit={entry.id}></div>
       {/if}
       {#if roomy}
@@ -422,9 +439,18 @@
     grid-area: 3 / 1;
     margin-bottom: 88px;
   }
-  [data-presence] {
-    width: 25px;
-    flex-shrink: 0;
+  .presence {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    padding-right: 4px;
+  }
+  .presence i {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: var(--tone);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 15%, transparent);
   }
   .roomy .state {
     color: var(--live);

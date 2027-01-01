@@ -13,12 +13,14 @@
     conversation,
     node,
     observed = $bindable(null),
+    guestStatus,
   }: {
     id: string;
     rootId: string;
     conversation?: PerConversationState;
     node?: SubagentNodeSnapshot;
     observed?: SubagentStepEvent['step'];
+    guestStatus?: string;
   } = $props();
   let height = $state(0);
   let width = $state(0);
@@ -49,11 +51,11 @@
     };
   });
 
-  const step = $derived(showSummary ? undefined : conversation ? currentStep(conversation) : observed ? childStep(observed) : undefined);
-  const summary = $derived(describeStep(step, node));
+  const step = $derived(showSummary || guestStatus ? undefined : conversation ? currentStep(conversation) : observed ? childStep(observed) : undefined);
+  const summary = $derived(guestStatus ?? describeStep(step, node));
   const executions = $derived(conversation?.toolExecutions ?? (step?.execution && step.block.toolCallId ? { [step.block.toolCallId]: step.execution } : {}));
   const rows = $derived.by((): FeedRow[] => {
-    if (!detailed || showSummary) return [];
+    if (!detailed || showSummary || guestStatus) return [];
     const limit = Math.max(1, Math.ceil(tailHeight / 64));
     if (conversation && !conversation.isCompacting) return transcriptTail(conversation, limit);
     const preceding = limit > 1 ? (observed?.preceding?.slice(1 - limit) ?? []) : [];
@@ -101,7 +103,7 @@
         </div>
       {/if}
       <div class="preview">
-        {#if labeled}<span class="speaker">Agent</span>{/if}
+        {#if labeled && !guestStatus}<span class="speaker">Agent</span>{/if}
         <span class="excerpt" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</span>
       </div>
     </div>

@@ -158,14 +158,17 @@ async function collaboration() {
       }
     });
     await once(ws, 'open');
-    const send = async (command: PimoteCommand) => {
+    const request = async (command: PimoteCommand) => {
       const id = randomUUID();
       ws.send(JSON.stringify({ ...command, id }));
-      const result = await vi.waitUntil(() => responses.find((response) => response.id === id), { timeout: 5000 });
+      return vi.waitUntil(() => responses.find((response) => response.id === id), { timeout: 5000 });
+    };
+    const send = async (command: PimoteCommand) => {
+      const result = await request(command);
       expect(result, result.error).toMatchObject({ success: true });
       return result.data;
     };
-    return { send, events, posts: () => events.filter((event) => event.type === 'guest_reply' || event.type === 'team_exchange') };
+    return { send, request, events, posts: () => events.filter((event) => event.type === 'guest_reply' || event.type === 'team_exchange') };
   };
   const { send, events, posts } = await connect('alice');
   const say = (conversationId: string, message: string) => send({ type: 'submit_chat_message', conversationId, message, delivery: 'steer', clientMessageId: randomUUID() });
@@ -494,7 +497,10 @@ it('shows only newly addressed Agent posts to open Team members, even while a re
   const closed = await connect('carol');
   await send(board);
   await removed.send(board);
+  const lookup = { type: 'conversation_directory', conversationId: team.id } as const;
+  expect(await removed.send(lookup)).toMatchObject({ members: expect.arrayContaining([expect.objectContaining({ id: designer.id })]) });
   await directory.saveTeam('alice', { ...team, teamId: team.id, members: [manager, designer, carol] });
+  expect(await removed.request(lookup)).toMatchObject({ success: false, error: 'Team not found.' });
   await conversations.postAsAgent(team.id, manager.id, 'No call: `@designer`, @manager.');
   fake.setResponses([fauxAssistantMessage('Looks good.')]);
   const text = '@designer @designer check this, @alice.';

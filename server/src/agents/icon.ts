@@ -17,6 +17,27 @@ export function validateAgentIcon(svg: string): void {
   }
   const parser = new SaxesParser({ xmlns: true });
   let root = true;
+  let stylesheet: string | undefined;
+  // Keep local gradients, masks and simple class rules; reject CSS imports,
+  // escapes and resource functions that could resolve outside the image.
+  function checkStyle(value: string) {
+    if (/[@\\]|\/\*|(?:image(?:-set)?|src)\s*\(|url\s*\((?!\s*['"]?#)/i.test(value)) {
+      invalid();
+    }
+  }
+  function appendStyle(text: string) {
+    if (stylesheet !== undefined) {
+      stylesheet += text;
+    }
+  }
+  parser.on('text', appendStyle);
+  parser.on('cdata', appendStyle);
+  parser.on('closetag', () => {
+    if (stylesheet !== undefined) {
+      checkStyle(stylesheet);
+      stylesheet = undefined;
+    }
+  });
   parser.on('error', invalid);
   parser.on('doctype', invalid);
   parser.on('processinginstruction', invalid);
@@ -25,11 +46,17 @@ export function validateAgentIcon(svg: string): void {
       invalid();
     }
     root = false;
-    if (/^(script|foreignObject|iframe|object|embed)$/i.test(tag.local)) {
+    if (stylesheet !== undefined || /^(script|foreignObject|iframe|object|embed|set|animate.*|discard)$/i.test(tag.local)) {
       invalid();
     }
+    if (tag.local === 'style') {
+      stylesheet = '';
+    }
     for (const { local, value } of Object.values(tag.attributes)) {
-      if (/^on/i.test(local) || (/^(href|src)$/i.test(local) && !value.startsWith('#'))) {
+      if (local === 'style' || /url|\\|(?:image(?:-set)?|src)\s*\(/i.test(value)) {
+        checkStyle(value);
+      }
+      if (local === 'base' || /^on/i.test(local) || (/^(href|src)$/i.test(local) && !value.startsWith('#'))) {
         invalid();
       }
     }

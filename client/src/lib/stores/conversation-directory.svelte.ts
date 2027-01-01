@@ -73,7 +73,7 @@ class ConversationDirectoryStore {
 
   async load(conversationId = this.conversationId): Promise<void> {
     const generation = ++this.sequence;
-    const local = !conversationId?.includes('~') || conversationId.startsWith(connection.serverId + '~');
+    const local = connection.isLocalConversation(conversationId);
     const id = local && !conversationId?.startsWith('pending-') ? conversationId : undefined;
     if (id !== this.conversationId) {
       this.members = [];
@@ -145,12 +145,17 @@ class ConversationDirectoryStore {
         .send({ type: 'get_agent_icon', agentId, revision })
         .then((result) => {
           if (!result.success || typeof result.data !== 'string') {
+            if (this.icons.get(revision) === request) {
+              this.icons.delete(revision);
+            }
             return undefined;
           }
           return `data:image/svg+xml;base64,${result.data}`;
         })
         .catch(() => {
-          this.icons.delete(revision);
+          if (this.icons.get(revision) === request) {
+            this.icons.delete(revision);
+          }
           return undefined;
         });
       this.icons.set(revision, request);

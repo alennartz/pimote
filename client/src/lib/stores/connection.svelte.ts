@@ -283,6 +283,10 @@ export class ConnectionStore {
 
   serverId = $state<string>();
 
+  isLocalConversation(id?: string): boolean {
+    return !id?.includes('~') || id.startsWith(this.serverId + '~');
+  }
+
   /** Older bookmarks and notifications used bare local Pi IDs. */
   publicConversationId(id: string): string {
     return !this.serverId || !id || id.includes('~') || id.startsWith('pending-') ? id : `${this.serverId}~${id}`;

@@ -124,6 +124,7 @@ export class Conversations {
       await host.appendContext(`${guest.name} left the chat.`, guest, GUEST_LEFT_PREFIX + randomUUID(), false);
       this.directory.removeGuest(id, agentId);
       this.changed();
+      this.publish(id, { type: 'rotation_changed' });
       await manager.archiveGuest(id, agentId);
     });
   }
@@ -484,6 +485,11 @@ export class Conversations {
         }
         if (!turns.size) {
           this.pending.delete(id);
+          // The run ends before its public reply is delivered. Archive no longer
+          // needs to abort the host only once the last delivery drains.
+          if (!isTeamConversationId(id)) {
+            this.publish(id, { type: 'rotation_changed' });
+          }
         }
       });
     turns.set(recipient.id, run);

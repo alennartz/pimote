@@ -4,10 +4,9 @@ import type { PerConversationState } from './stores/conversation-registry.svelte
 import { subagentCardDetail, subagentCardReferences, subagentCardTitle } from './subagent-card.js';
 import { createToolArgumentStream } from './tool-argument-stream.js';
 
-export const roamingDemo = import.meta.env.DEV && import.meta.env.VITE_LIVE_ROAMING === '1';
-
+// Guest posts have their own speaker on Live; they aren't the user's request or the resident's progress.
 function guest(message: PimoteAgentMessage) {
-  return roamingDemo && message.author?.kind === 'agent';
+  return message.author?.kind === 'agent';
 }
 
 type Execution = PerConversationState['toolExecutions'][string];

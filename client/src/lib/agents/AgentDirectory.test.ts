@@ -220,6 +220,7 @@ it('imports an icon once for the directory, guest replies and mentions, and rese
   document.body.append(messages);
   mounted.push(
     mount(Message, { target: messages, props: { message: { role: 'assistant', author: ada, content: [{ type: 'text', text: 'Ready' }] } } }),
+    mount(Message, { target: messages, props: { conversationId: 'remote~chat', message: { role: 'assistant', author: ada, content: [{ type: 'text', text: 'Other host' }] } } }),
     mount(Message, { target: messages, props: { message: { role: 'user', content: [{ type: 'text', text: '@ada check' }] }, members: [ada] } }),
   );
   await click('Manage Ada');

@@ -1,5 +1,6 @@
 <script lang="ts">
   import ConversationReferences from './ConversationReferences.svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import type {
     AgentPath,
@@ -468,7 +469,7 @@
       <div class="mb-1.5 flex min-w-0">
         <AgentChip
           leading="bot"
-          agentId={agentLabel.kind === 'agent' ? agentLabel.id : undefined}
+          agentId={agentLabel.kind === 'agent' && connection.isLocalConversation(subagentRootConversationId || conversationId) ? agentLabel.id : undefined}
           appearance="avatar"
           path={[]}
           name={agentLabel.name}

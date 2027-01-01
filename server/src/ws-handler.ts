@@ -921,6 +921,7 @@ export class WsHandler {
             'get_state',
             'get_messages',
             'get_conversation_meta',
+            'conversation_directory',
             'get_commands',
             'prompt',
             'submit_chat_message',

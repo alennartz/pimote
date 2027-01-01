@@ -4,6 +4,8 @@ Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home
 
 Each Agent has one identity, memory and commitments across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
 
+To change an Agent’s portrait, open **Agents → … → Import SVG icon**. Choose a self-contained SVG up to 64 KiB without scripts, animation or external resources. **Reset icon** restores the default. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
+
 Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
 
 You can [call an Agent](conversations.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.

@@ -104,7 +104,7 @@ const rows = conversations.map(({ conversationId, workspacePath, minutes = 0, bo
   workspacePath,
   phase: board ? 'active' : 'working',
   durable,
-  teamName: board ? roaming.preview.board : undefined,
+  teamName: board ? roaming.boardName : undefined,
   since: Date.now() - minutes * 60_000,
   revision: '1',
 }));
@@ -205,7 +205,7 @@ socket.on('connection', (ws) => {
     } else if (type === 'get_theme_catalog') {
       send({ id, success: true, data: catalog });
     } else if (type === 'get_rotation') {
-      send({ id, success: true, data: { autoAdvance: false, rows, tasks: [], archives: [] } });
+      send({ id, success: true, data: { autoAdvance: false, rows, tasks: [], archives: [], guestRuns: roaming?.guestRuns } });
     } else {
       send({ id, success: false, error: 'Not part of the Live overview preview' });
     }
@@ -213,9 +213,6 @@ socket.on('connection', (ws) => {
 });
 
 process.chdir(fileURLToPath(new URL('../../client/', import.meta.url)));
-if (roaming) {
-  process.env.VITE_LIVE_ROAMING = '1';
-}
 function simulate(server) {
   server.middlewares.use((req, res, next) => {
     if (req.url !== '/') {
@@ -224,10 +221,6 @@ function simulate(server) {
     }
     res.writeHead(302, { Location: '/conversations' });
     res.end();
-  });
-  server.middlewares.use('/__roaming', (_req, res) => {
-    res.setHeader('Content-Type', 'application/json');
-    res.end(JSON.stringify(roaming.preview));
   });
   server.middlewares.use('/_federation/status', (_req, res) => {
     res.statusCode = 404;

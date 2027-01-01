@@ -347,6 +347,89 @@ it('shows the total including idle descendants without making the count a contro
   expect(conversationRegistry.viewedConversationId).toBe(root);
 });
 
+it('shows concurrent guest work once per Agent and plays only fresh, visible conversations', async () => {
+  vi.useFakeTimers();
+  vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(domRect({ width: 400, height: 90 }));
+  const socket = {
+    onmessage: null as ((event: MessageEvent) => void) | null,
+    onclose: null as (() => void) | null,
+    close() {
+      this.onclose?.();
+    },
+  };
+  vi.stubGlobal(
+    'WebSocket',
+    vi.fn(function () {
+      return socket;
+    }),
+  );
+  const deliver = (event: PimoteEvent) => socket.onmessage!(new MessageEvent('message', { data: JSON.stringify(event) }));
+  const guest = { agentId: 'architect', name: 'Architect', conversationId: root };
+  const reviewer = { agentId: 'design', name: 'Designer', conversationId: 'second' };
+  const board = 'team-df199402-9e6f-4112-abb6-761ae1841415';
+  const face = () => document.querySelectorAll('button[aria-label="Architect activity"]');
+  const emit = (conversationId: string, text: string) => deliver({ ...guest, conversationId, text, entryId: text, type: 'guest_reply' });
+  try {
+    connection.connect();
+    conversationRegistry.addConversation('second', '/client', 'Mobile');
+    conversationRegistry.conversations.second.conversationName = 'Phone handoff';
+    conversationRegistry.addConversation(board, '/teams/release', 'Release');
+    rotation.snapshot = {
+      ...rotation.snapshot,
+      rows: [row, { ...row, conversationId: 'second', phase: 'waiting' }, { ...row, conversationId: board, phase: 'active' }],
+      guestRuns: [guest, { ...guest, conversationId: 'second' }, reviewer],
+    };
+    await tick();
+    expect(face()).toHaveLength(1);
+    expect(document.querySelectorAll('[aria-label="Architect active here"]')).toHaveLength(2);
+    expect(document.querySelector('[aria-label="Open Phone handoff"]')).not.toBeNull();
+    expect(document.querySelectorAll('article')).toHaveLength(2);
+    emit('second', 'Check the mobile handoff.');
+    emit(root, 'Superseded suggestion');
+    emit(root, 'Keep the local copy.');
+    await tick();
+    expect(document.body.textContent).toContain('Check the mobile handoff.');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(document.body.textContent).toContain('Keep the local copy.');
+    expect(document.body.textContent).not.toContain('Superseded suggestion');
+    expect(face()).toHaveLength(1);
+    deliver({ ...reviewer, type: 'team_exchange', boardName: 'Release', conversationId: board, entryId: 'review', text: '@architect Looks good.', recipients: [guest] });
+    await tick();
+    expect(document.body.textContent).toContain('Release · Team board');
+    expect(document.body.textContent).toContain('@architect Looks good.');
+    expect(document.querySelectorAll('article')).toHaveLength(2);
+    rotation.snapshot = {
+      ...rotation.snapshot,
+      rows: [
+        { ...row, park: { kind: 'manual' } },
+        { ...row, conversationId: 'second' },
+      ],
+    };
+    await tick();
+    expect(document.body.textContent).not.toContain('Keep the local copy.');
+    expect(face()).toHaveLength(1);
+    conversationRegistry.removeConversation(board);
+    await tick();
+    expect(document.body.textContent).not.toContain('@architect Looks good.');
+    emit('second', 'First reply.');
+    deliver({ ...reviewer, type: 'guest_reply', entryId: 'also', text: 'Another reply.' });
+    await tick();
+    expect(document.body.textContent).toContain('First reply.');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(document.body.textContent).toContain('Another reply.');
+    connection.disconnect();
+    await tick();
+    expect(face()).toHaveLength(0);
+    expect(document.body.textContent).not.toContain('Another reply.');
+  } finally {
+    connection.disconnect();
+    conversationRegistry.removeConversation('second');
+    conversationRegistry.removeConversation(board);
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('traces live mentions only between visible teammates and clears them when a tile is replaced', async () => {
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(360);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);

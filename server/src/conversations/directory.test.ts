@@ -165,7 +165,7 @@ it('matches Team and Agent globs against the task primary without inviting anyon
 
 it('persists an Agent icon alongside simultaneous affinity edits, without embedding images in rosters or posts', async () => {
   const id = agentConversationId(agent);
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>🌸</text></svg>';
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><style>.petal{fill:url(#pink)}</style><linearGradient id="pink"/><text class="petal">🌸</text></svg>';
   await Promise.all([store.saveAgentIcon(id, svg), store.saveAgentAffinity(id, ['**/docs'])]);
   restart();
   const directory = await store.list('Ada');
@@ -193,6 +193,10 @@ it('rejects invalid or oversized SVGs on import and refuses active content in ha
     active,
     wrap('<g onload="go()"/>'),
     wrap('<image href="https://example.com"/>'),
+    wrap('<style><![CDATA[@import "https://example.com/style.css";]]></style>'),
+    wrap('<path fill="url(https://example.com/paint.svg#red)"/>'),
+    wrap('<use xml:base="https://example.com" href="#shape"/>'),
+    wrap('<set attributeName="href" to="https://example.com"/>'),
     wrap('é'.repeat(MAX_AGENT_ICON_BYTES / 2)),
   ]) {
     await expect(store.saveAgentIcon(id, bad)).rejects.toThrow(/SVG/);
