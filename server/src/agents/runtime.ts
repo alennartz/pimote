@@ -412,6 +412,10 @@ export class AgentService {
     }
   }
 
+  isLoaded(folder: string): boolean {
+    return this.agents.has(folder);
+  }
+
   async unload(path: string): Promise<void> {
     return this.release(this.agents.has(path) ? path : await realpath(path));
   }

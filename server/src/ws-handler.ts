@@ -978,14 +978,9 @@ export class WsHandler {
           } else if (command.type === 'get_agent_icon') {
             this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));
           } else if (command.type === 'save_team') {
-            const prior = command.teamId ? conversations.teamFor(command.teamId, this.user) : undefined;
-            const team = await conversations.directory.saveTeam(this.user, command);
-            for (const member of prior?.members ?? []) {
-              if (member.kind === 'human' && !team.members.some((m) => m.kind === 'human' && m.id === member.id)) {
-                await WsHandler.closeForUser(this.conversationManager, this.clientRegistry, this.userProfiles, member.id, team.id);
-              }
-            }
-            conversations.changed();
+            const team = await conversations.saveTeam(this.user, command, (user, teamId) =>
+              WsHandler.closeForUser(this.conversationManager, this.clientRegistry, this.userProfiles, user, teamId),
+            );
             this.sendResponse(id, true, team);
           } else {
             const save = () =>

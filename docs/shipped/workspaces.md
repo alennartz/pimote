@@ -46,7 +46,7 @@ When looking inside unmarked directories, the scanner skips these names before c
 
 ```text
 node_modules  .git  dist  build  target  .venv  .cache  __pycache__
-.next  .turbo  .gradle  coverage  .pnpm-store
+.next  .turbo  .gradle  coverage  .pnpm-store  .pimote-deleted-agents
 ```
 
 The scan has no depth limit. Unresolvable roots and dangling or looping links produce warnings and are skipped. After 50,000 visits a scan returns a partial tree and logs a warning.
@@ -69,7 +69,7 @@ To prepare a virtual workspace without starting a conversation, ask Manager to t
 
 ## Finding and curating workspaces
 
-`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Teams have no workspace path to search. The workspace tree also searches conversation names and first messages. In the manager, use `pimote_find_conversations` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
+`pimote_find_workspaces` searches names, Agent display names, paths, and tags. Use `nature: "agent"` for Agent homes, `nature: "code"` for repositories and hubs, or `hub: true` for hubs only. Use `pimote_find_agents` for Agent IDs, memberships and affinity, or `pimote_find_teams` for Teams. The workspace tree also searches conversation names and first messages. In the manager, use `pimote_find_conversations` for those, `pimote_search_tasks` to search across primaries, and `pimote_find_tasks` for detailed tasks under a primary.
 
 Favorites, archive state, and user tags attach to the primary workspace's `path` in `projects/registry.json` under the Pimote state directory. Moving a workspace on disk leaves this state at the old path. Set it again at the new path with `pimote_update_workspace`.
 

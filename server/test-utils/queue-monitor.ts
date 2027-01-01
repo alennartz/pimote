@@ -83,7 +83,9 @@ async function queue(dir: string, id: string, config: ReturnType<typeof parseCon
       return { task: { id: 'task', primary, path: taskPath, name, state: 'active', createdAt: Date.now(), checkouts: [] } };
     },
   };
+  const administration: Pick<ManagerToolContext, 'agents'> = {};
   const tools = (user: string): ManagerToolContext => ({
+    ...administration,
     config,
     serverId: id,
     queue: {
@@ -178,7 +180,7 @@ async function queue(dir: string, id: string, config: ReturnType<typeof parseCon
     });
     return conversations;
   }
-  return { dir, id, config, profiles, rotation, manager, delivery, subscriptions, tools, open, service, monitor, installFixtureHarness };
+  return { dir, id, config, profiles, rotation, manager, delivery, subscriptions, tools, open, service, monitor, installFixtureHarness, administration };
 }
 
 export async function setup() {

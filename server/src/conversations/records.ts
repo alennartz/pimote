@@ -174,6 +174,22 @@ export class ConversationRecords {
     return Number(row?.generation ?? 0);
   }
 
+  assertOutsideTeams(agentId: string) {
+    if (this.teams().some((team) => team.members.some((member) => member.kind === 'agent' && member.id === agentId))) {
+      throw new Error('Remove the Agent from its Teams before deleting it.');
+    }
+  }
+
+  retireAgent(agentId: string, moveHome: () => void) {
+    this.transaction(() => {
+      this.assertOutsideTeams(agentId);
+      for (const row of this.db.prepare('SELECT conversation_id FROM invitations WHERE agent_id = ?').all(agentId)) {
+        this.revoke(String(row.conversation_id), agentId);
+      }
+      moveHome();
+    });
+  }
+
   removeGuest(conversationId: string, agentId: string) {
     this.transaction(() => this.revoke(conversationId, agentId));
   }

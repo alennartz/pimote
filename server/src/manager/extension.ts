@@ -20,6 +20,8 @@ import { registerManagerSetTheme, registerManagerThemeDemo } from './theme-tools
 import { enableToolSearch } from './tool-search.js';
 import { registerManagerTaskTools } from './task-tools.js';
 import { registerTaskLifecycle } from './task-lifecycle.js';
+import { registerDirectoryTools } from './directory-tools.js';
+import { registerSettingsTools } from './settings-tools.js';
 import { registerCompletionTools } from './completion-tools.js';
 import { archiveFromQueue, registerRotationTools, registerSubscriptionTools } from './rotation-tools.js';
 
@@ -831,6 +833,41 @@ export function registerManagerTools(context: ManagerToolContext, scope: 'root' 
     registerManagerSetTheme(pi, context);
     if (scope === 'root') {
       registerManagerThemeDemo(pi, context);
+      const { agents, queue } = context;
+      if (agents && queue?.requester) {
+        const requester = queue.requester;
+        registerDirectoryTools(pi, agents, requester);
+        registerSettingsTools(pi, agents, requester);
+        pi.registerTool({
+          name: 'pimote_delete_agent',
+          label: 'Delete Agent',
+          exposure: 'model-only',
+          executionMode: 'sequential',
+          annotations: { destructiveHint: true },
+          promptSnippet: 'Remove an Agent and retain a private recovery copy.',
+          promptGuidelines: ['Before pimote_delete_agent, confirm the exact home from pimote_find_agents with the user.'],
+          description:
+            'Moves the entire home including Git, history and memory out of discovery, revoking guest invitations and local extras approval. Returns agentId and recoveryPath. Rejects Manager, open or busy Agents, Team or hub members and homes outside scan roots.',
+          parameters: toolObject({
+            agentId: str({ minLength: 1, description: 'Local Agent ID.' }),
+            confirmPath: str({ minLength: 1, description: 'Exact canonical workspacePath of the home approved for removal.' }),
+          }),
+          outputSchema: obj({ agentId: str(), recoveryPath: str() }),
+          execute: async (_id, { agentId, confirmPath }, signal) => {
+            signal?.throwIfAborted();
+            try {
+              if (!requester()?.trim()) {
+                return errorToolResult('Expected a request from one Pimote user.');
+              }
+              const recoveryPath = await agents.deleteAgent(agentId, confirmPath, signal);
+              return jsonToolResult({ agentId, recoveryPath });
+            } catch (error) {
+              signal?.throwIfAborted();
+              return errorToolResult(errorMessage(error));
+            }
+          },
+        });
+      }
     }
   };
 }

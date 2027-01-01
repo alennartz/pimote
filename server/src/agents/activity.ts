@@ -46,9 +46,16 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
     };
   }
 
-  idle(chat: Chat, timeout: number): boolean {
+  idle(chat: Chat, timeout?: number): boolean {
     const entry = this.live.get(chat.id);
-    return !!entry && entry.chat === chat && !entry.observers && !chat.isStreaming && entry.slotState.status === 'idle' && Date.now() - entry.touched > timeout;
+    return (
+      !!entry &&
+      entry.chat === chat &&
+      !entry.observers &&
+      !chat.isStreaming &&
+      entry.slotState.status === 'idle' &&
+      (timeout === undefined || Date.now() - entry.touched > timeout)
+    );
   }
 
   track(chat: Chat, messageCount: number): void {

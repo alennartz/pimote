@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { conversationMentions, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
-import type { ConversationDirectory, ConversationMember, LiveAgentEvent, LiveGuest, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
+import type { ConversationDirectory, ConversationMember, LiveAgentEvent, LiveGuest, SaveTeamInput, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
 import type { ExternalConversations } from '../external-conversations.js';
@@ -208,6 +208,21 @@ export class Conversations {
 
   subscribe(listener: (id: string, post: TeamPost) => void) {
     return this.directory.subscribe(listener);
+  }
+
+  async saveTeam(user: string, input: SaveTeamInput, close: (username: string, id: string) => Promise<boolean>) {
+    const prior = input.teamId ? this.teamFor(input.teamId, user) : undefined;
+    const team = await this.directory.saveTeam(user, input);
+    try {
+      for (const member of prior?.members ?? []) {
+        if (member.kind === 'human' && !isMember(team.members, member)) {
+          await close(member.id, team.id);
+        }
+      }
+    } finally {
+      this.changed();
+    }
+    return team;
   }
 
   teamFor(id: string, user: string): TeamInfo {
@@ -418,10 +433,7 @@ export class Conversations {
     if (directory) {
       const invitations = mentions.filter((m) => m.kind === 'agent' && !isMember(directory.members, m));
       if (invitations.length) {
-        await this.directory.invite(
-          id,
-          invitations.map((m) => m.id),
-        );
+        await this.directory.inviteAgents(id, invitations);
         directory.members.push(...invitations);
         this.changed();
       }

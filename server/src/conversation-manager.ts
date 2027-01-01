@@ -1176,6 +1176,21 @@ export class PimoteConversationManager {
     return undefined;
   }
 
+  async unloadIdleAgent(id: string) {
+    const chat = this.getAgent(id);
+    if (chat) {
+      const idle = () => !this.callActiveCheck?.(id) && this.agentActivity.idle(chat);
+      if (!idle() || !(await chat.canUnload()) || !idle()) {
+        throw new Error('Agent is still active.');
+      }
+      await this.closeConversation(id);
+    }
+  }
+
+  isAgentLoaded(folder: string) {
+    return this.agents?.isLoaded(folder) ?? false;
+  }
+
   async archiveGuest(host: string, agentId: string): Promise<void> {
     await this.agents?.archiveGuest(host, agentId);
   }

@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, matchesGlob } from 'node:path';
 import { conversationMentions, countAgentOverrides, isTeamConversationId } from '../../../shared/dist/index.js';
@@ -191,6 +192,28 @@ export class ConversationDirectoryStore extends ConversationRecords {
     return Buffer.from(iconSvg).toString('base64');
   }
 
+  // A directory scan may have finished before the Agent was moved to recovery.
+  private checkNewMembers(members: Array<ConversationMember>, existing = new Set<string>()) {
+    for (const member of members) {
+      if (
+        member.kind === 'agent' &&
+        !existing.has(member.id) &&
+        member.workspacePath !== this.options.managerRoot &&
+        (!member.workspacePath || !existsSync(member.workspacePath))
+      ) {
+        throw new Error('Agent no longer available.');
+      }
+    }
+  }
+
+  inviteAgents(id: string, agents: Array<ConversationMember>) {
+    this.checkNewMembers(agents);
+    return this.invite(
+      id,
+      agents.map((agent) => agent.id),
+    );
+  }
+
   isGuest(host: string, agentId: string): boolean {
     return isTeamConversationId(host) ? !!this.team(host)?.members.some((member) => member.kind === 'agent' && member.id === agentId) : this.members(host).includes(agentId);
   }
@@ -255,6 +278,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
     };
     const previous = agentIds(existing?.members ?? []);
     const current = agentIds(members);
+    this.checkNewMembers(members, previous);
     this.putTeam(
       team,
       [...previous].filter((id) => !current.has(id)),

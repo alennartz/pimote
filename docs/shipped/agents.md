@@ -6,6 +6,8 @@ Each Agent shares its identity, commitments and, when enabled, long-term memory 
 
 Choose the gear beside an Agent to open its settings. Edit its profile, instructions, chat model, memory, subagents, web tools, workspace affinity and Team memberships. Expand **Advanced** for limits, background models, memory tuning, skills and extensions. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
 
+In [Ask Manager](workspaces.md#open-manager), you can also ask “Which Agents help with this repository?”, “Give Ada the shared memory settings but keep her chat model” or “Create a Review Team with Ada and me.” Manager uses your Team memberships. Its direct chat is shared, so don’t paste credentials there.
+
 Under **Profile**, choose **Change icon**, select a self-contained SVG up to 64 KiB without scripts, animation or external resources, then choose **Save**. To remove a custom icon, choose **Reset to default** and save. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
 
 Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
@@ -69,6 +71,8 @@ Global, ancestor and workspace `AGENTS.md` instructions do not become the Agent'
 **Trust an Agent before you open or invite it.** Its tools can run commands and edit files with the server's permissions. Everyone with access to its direct chat shares that history. Each conversation it joins has its own working context, but the Agent can remember what it learned across conversations. A separate chat is not a privacy boundary.
 
 Commit `SOUL.md` and portable `.pimote/agent.json` settings. Keep `.pimote/agent/` private and out of Git. It holds transcripts, pending work and memory. Stop the server before moving, copying or restoring the directory. A move preserves the stored history but can change the Agent's address. A full copy can diverge independently. A Git clone without private state starts fresh. Symlinks to the same directory share state.
+
+To delete an Agent, close its direct chat for every user, remove it from Teams and hubs, then ask Manager to delete the exact home. Manager won’t delete itself or a busy Agent. It moves the entire directory, including Git, history and memory, into a private recovery folder under `.pimote-deleted-agents` beside the original home. It returns the recovery path and revokes guest invitations and approval for local extras. To recover the Agent, stop Pimote, move the saved home back to its original path, then restart Pimote. Review its extras and invite it again where needed.
 
 ## Guest context
 

@@ -19,6 +19,7 @@ const PRUNED_BASENAMES: ReadonlySet<string> = new Set([
   '.gradle',
   'coverage',
   '.pnpm-store',
+  '.pimote-deleted-agents',
 ]);
 
 /** Max concurrent filesystem I/O operations across one scan. Held only around
