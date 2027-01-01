@@ -726,12 +726,12 @@ describe('multi-harness compact, handoff, and slash command icons', () => {
     const reviewBtn = byName.get('review')!;
     const iconWrapper = reviewBtn.querySelector('[aria-label="Claude command"]');
     expect(iconWrapper).not.toBeNull();
-    expect(iconWrapper?.querySelector('svg')).not.toBeNull();
+    expect(iconWrapper?.querySelector('img')).not.toBeNull();
     expect(iconWrapper?.textContent?.trim()).toBe('');
 
     // Native Pimote commands have ZERO harness icon annotation.
     for (const nativeName of ['compact', 'handoff', 'new']) {
-      expect(byName.get(nativeName)?.querySelector('svg')).toBeNull();
+      expect(byName.get(nativeName)?.querySelector('[aria-label$="command"]')).toBeNull();
     }
   });
 
