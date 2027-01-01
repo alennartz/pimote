@@ -10,9 +10,9 @@ for (const cwd of ['../p-agents', '../second-brain']) {
 }
 npm('--prefix', '../p-agents', 'run', 'bundle');
 const manifest = (dir) => JSON.parse(readFileSync(`${dir}/package.json`, 'utf8'));
-const { hostDependencies, sources: current } = manifest('../p-agents/dist');
+const { hostDependencies, webDependencies, sources: current } = manifest('../p-agents/dist');
 const { dependencies } = manifest('.');
-for (const [name, range] of Object.entries(hostDependencies)) {
+for (const [name, range] of Object.entries({ ...hostDependencies, ...webDependencies })) {
   if (!dependencies[name] || !semver.subset(dependencies[name], range)) {
     throw new Error(`Pimote must depend on ${name}@${range} before refreshing the Agent runtime.`);
   }

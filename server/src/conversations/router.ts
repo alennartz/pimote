@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { conversationMentions, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
@@ -391,8 +392,16 @@ export class Conversations {
     const addressed = turns.findIndex((turn) => turn.id === source.id || turn.requestId === source.id);
     const through = addressed < 0 ? turns.length : addressed + 1;
     const latest = turns[through - 1]?.id;
-    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, isTeamConversationId(id) ? undefined : this.path(id));
-    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`);
+    const team = isTeamConversationId(id) ? this.directory.team(id) : undefined;
+    const workspace = team ? undefined : this.path(id);
+    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, workspace);
+    const presence = team
+      ? { name: `Team: ${team.name}` }
+      : {
+          name: workspace ? `Coding chat: ${basename(workspace)}` : 'Coding chat',
+          description: this.externalConversations?.getLive(id)?.summary().name ?? manager.getConversation(id)?.session.sessionName,
+        };
+    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence);
     if (this.stopping || !reply.trim()) {
       return;
     }

@@ -38,7 +38,7 @@ beforeEach(async () => {
     models,
     global: {},
     local: {},
-    settings: { model: { provider, modelId }, brain: false },
+    settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false },
   });
   service = new AgentService({ config: () => ({}) });
 });
@@ -142,6 +142,7 @@ it('keeps one independent guest thread per host and restores it without enabling
   expect(await reopened.participate('host-a', 'continue', 'two')).toBe('red');
   expect(prompts).toHaveLength(4);
   expect(prompts[0]).toContain('Resident tools');
+  expect(prompts[0]).toContain('Direct chat');
   expect(prompts[0]).not.toContain('guest-host');
   expect(prompts[1]).toContain('host-a');
   expect(prompts[2]).toContain('host-b');
@@ -164,9 +165,37 @@ function offered({ messages }: TranscriptContext) {
   return messages.flatMap((message) => (message.role === 'system' ? (message.toolsAdded ?? []).map((tool) => tool.name) : []));
 }
 
+it('offers web fetch without credentials and adds search when the server has a Brave key', async () => {
+  const tools = async () => {
+    const chat = await service.open(folder);
+    let names: Array<string> = [];
+    fake.setResponses([
+      (context) => {
+        names = offered(context);
+        return reply('Ready.');
+      },
+    ]);
+    const done = settled(chat);
+    await chat.submit('Start');
+    await done;
+    await service.unload(folder);
+    return names;
+  };
+  try {
+    vi.stubEnv('BRAVE_API_KEY', undefined);
+    const withoutKey = await tools();
+    expect(withoutKey).toContain('web_fetch');
+    expect(withoutKey).not.toContain('web_search');
+    vi.stubEnv('BRAVE_API_KEY', 'test-key');
+    expect(await tools()).toContain('web_search');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
+
 it('enables native delegation on existing direct chats, retains child results and isolates direct-only instructions', async () => {
   const { provider, id: modelId } = fake.getModel();
-  const legacy = await openAgent({ directory: join(folder, '.pimote', 'agent'), models, settings: { model: { provider, modelId }, brain: false } });
+  const legacy = await openAgent({ directory: join(folder, '.pimote', 'agent'), models, settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false } });
   const prior = await legacy.root(ctx);
   expect((await prior.agent(ctx)).tools.map(({ name }) => name)).not.toContain('subagent');
   await legacy.close();
@@ -205,7 +234,11 @@ it('enables native delegation on existing direct chats, retains child results an
     return reply(JSON.stringify(context).includes('Child-only findings') ? 'Shared result' : 'Working');
   };
   fake.setResponses([route]);
-  phone.setResponses([reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', message: 'Check spelling' }), { stopReason: 'toolUse' }), route, route]);
+  phone.setResponses([
+    reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', description: 'Editorial review', message: 'Check spelling' }), { stopReason: 'toolUse' }),
+    route,
+    route,
+  ]);
   const heard: Array<string> = [];
   chat.voice.subscribe((event) => {
     if (event.type === 'message_end' && event.message.role === 'assistant') {

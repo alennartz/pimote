@@ -132,6 +132,8 @@ Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge t
 }
 ```
 
+Agents can read public pages with `web_fetch`. Set `BRAVE_API_KEY` in the Pimote server environment and restart the server to enable `web_search`. Search queries go to Brave. Each Agent caches fetched pages in its private `.pimote/agent/web-cache/` directory.
+
 Every Agent, including Manager, automatically discovers skills at `.agents/skills/<name>/SKILL.md` relative to its own `SOUL.md` directory. No configuration or `trustedExtras` entry is needed for these skills.
 
 Add `extensions` (JavaScript or TypeScript files), `skills` (additional files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
