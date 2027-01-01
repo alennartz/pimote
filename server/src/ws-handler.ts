@@ -852,9 +852,7 @@ export class WsHandler {
       this.sendEvent({ type: 'panel_update', conversationId: command.conversationId, cards: getMergedPanelCards(viewedSlot.slotState.panelState) });
       this.sendSilentDownloadSnapshot(viewedSlot);
     }
-    await this.conversationManager.withConversationOperation(command.conversationId, () =>
-      this.selectConversationForUser(command.conversationId, command.workspacePath, command.automatic === true),
-    );
+    await this.selectConversationForUser(command.conversationId, command.workspacePath, command.automatic === true);
   }
 
   async handleMessage(raw: string): Promise<void> {
@@ -3848,20 +3846,25 @@ export class WsHandler {
       return;
     }
     let changed = false;
-    const held = this.userProfiles.get(this.user).some((ref) => ref.conversationId === conversationId);
-    if (!held) {
+    const profiles = this.userProfiles;
+    if (!profiles.hasOpenConversation(this.user, conversationId)) {
       if (isTeamConversationId(conversationId)) {
         return;
       }
-      const record = workspacePath ? await this.findConversationRecord(conversationId, workspacePath) : await this.findConversationRecord(conversationId);
-      if (
-        !record ||
-        this.conversationMetadataStore.isArchived(record.sessionFilePath) ||
-        this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)?.state === 'archived'
-      ) {
-        return;
-      }
-      changed = await this.userProfiles.link(this.user, { conversationId, workspacePath: record.workspacePath });
+      changed = await this.conversationManager.withConversationOperation(conversationId, async () => {
+        if (profiles.hasOpenConversation(this.user, conversationId)) {
+          return false;
+        }
+        const record = await this.findConversationRecord(conversationId, workspacePath);
+        if (
+          !record ||
+          this.conversationMetadataStore.isArchived(record.sessionFilePath) ||
+          this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)?.state === 'archived'
+        ) {
+          return false;
+        }
+        return profiles.link(this.user, { conversationId, workspacePath: record.workspacePath });
+      });
     }
     if (!this.gateway && !this.peer && (await this.userProfiles.select(this.user, conversationId))) {
       changed = true;
