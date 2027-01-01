@@ -161,7 +161,8 @@ async function synthetic() {
       ),
     };
   };
-  const { id, file: sessionFile } = await transcript('Upgrade continuity probe');
+  const marker = 'Upgrade continuity probe';
+  const { id, file: sessionFile } = await transcript(marker);
   const second = await transcript('Parked conversation');
   const archive = await transcript('Archived conversation');
   // An offline catalog lets Pimote recreate parked drafts without credentials or a live provider.
@@ -178,7 +179,7 @@ async function synthetic() {
   });
   assert.equal(wire.catalog.filter((row) => row.archived).length, 1);
   assert(wire.catalog.some((row) => row.name === 'Release notes'));
-  assert.match(JSON.stringify(wire.transcript), /Upgrade continuity probe/);
+  assert(JSON.stringify(wire.transcript).includes(marker));
   const before = await inventory(true, id);
   for (const key of ['refs', 'schedule', 'pending', 'archive', 'reports', 'downloads', 'apps', 'federation']) {
     assert(before[key].length, `Missing baseline ${key}`);
@@ -223,8 +224,11 @@ async function synthetic() {
     } catch (error) {
       check({ name: 'WebSocket reopen', ok: false, detail: error.message });
     }
-    for (const result of await validateBrowser({ ...fixture, previousRoot, baseUrl: `http://127.0.0.1:${port}`, username: 'Browser' })) {
-      check(result);
+    const name = 'Conversation deep link';
+    try {
+      check({ name, ok: await validateBrowser({ ...fixture, marker, baseUrl: `http://127.0.0.1:${port}` }), detail: 'Opened the wrong conversation' });
+    } catch (error) {
+      check({ name, ok: false, detail: error.message });
     }
   });
   const saved = await inventory(false, id);
