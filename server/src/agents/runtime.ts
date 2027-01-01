@@ -15,6 +15,7 @@ import { agentVoice, voicePrompt } from './voice.js';
 import type { AgentVoice, VoiceAuthor } from './voice.js';
 import { configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
+import { requestDoneExtension } from './request-done.js';
 import { AgentRunSettings } from './run-settings.js';
 import { appendPost, humanMessage, queueNotice, submitNotice, voiceGreeting } from './posts.js';
 import { agentSessionId } from './id.js';
@@ -168,6 +169,10 @@ export class AgentChat {
     return lines.reverse();
   }
 
+  get requestDone() {
+    return this.stream.requestDone;
+  }
+
   latestReply() {
     return this.stream.latestReply();
   }
@@ -265,7 +270,7 @@ export class AgentService {
     resources.defer(extras.close);
     const managers = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
     const prompt = voicePrompt();
-    const direct = [prompt.extension, ...(this.options.directExtensions?.(folder, agentSessionId(folder)) ?? [])];
+    const direct = [prompt.extension, requestDoneExtension(this.options.config().sessionDoneCriteria), ...(this.options.directExtensions?.(folder, agentSessionId(folder)) ?? [])];
     const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     // A task-owned conversation inherits its owner's *current* configuration.

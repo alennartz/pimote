@@ -127,7 +127,9 @@ Set [workspace affinity](agents.md#workspace-affinity) in the same file. Merge t
 }
 ```
 
-Add `extensions` (JavaScript or TypeScript files), `skills` (files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
+Every Agent, including Manager, automatically discovers skills at `.agents/skills/<name>/SKILL.md` relative to its own `SOUL.md` directory. No configuration or `trustedExtras` entry is needed for these skills.
+
+Add `extensions` (JavaScript or TypeScript files), `skills` (additional files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
 
 Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. For local extras, review the configuration, files and dependencies before adding the canonical path and digest shown in the approval error to `agents.trustedExtras` in the server config. The digest covers settings, **not** the contents of referenced files.
 

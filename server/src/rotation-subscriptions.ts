@@ -335,7 +335,8 @@ export class RotationSubscriptions {
         return [];
       }
       const slot = this.sessions.getSession(id);
-      const reply = !slot?.sessionState.archiveAfterReplyBy && (phase === 'done' || phase === 'waiting') ? this.facts.settlement(id) : undefined;
+      const settled = phase === 'done' || phase === 'waiting';
+      const reply = !slot?.sessionState.archiveAfterReplyBy && settled ? this.facts.settlement(id) : undefined;
       return [
         {
           sessionId: qualifyId(this.serverId, id),
@@ -345,7 +346,7 @@ export class RotationSubscriptions {
           since,
           parked,
           locked: locks.has(id),
-          message: reply?.message ?? (phase === 'waiting' && isAgentSessionId(id) ? this.sessions.getAgent(id)?.latestReply() : undefined),
+          message: reply?.message ?? (settled && isAgentSessionId(id) ? this.sessions.getAgent(id)?.latestReply() : undefined),
           questions: slot ? questions(slot, username) : [],
         },
       ];

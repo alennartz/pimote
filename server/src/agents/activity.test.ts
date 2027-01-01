@@ -18,6 +18,7 @@ it('lists a pinned conversation when cold and follows the run through continuati
     id,
     folder,
     isStreaming: false,
+    requestDone: false,
     subscribe: vi.fn<AgentChat['subscribe']>(() => vi.fn()),
     onClose: vi.fn<AgentChat['onClose']>(() => vi.fn()),
   };

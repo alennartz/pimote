@@ -151,6 +151,7 @@ it('keeps one independent guest thread per host and restores it without enabling
   expect(prompts[3]).not.toContain('second guest task');
   for (const prompt of prompts.slice(1)) {
     expect(prompt).not.toContain('Resident tools');
+    expect(prompt).not.toContain('pimote_request_done');
     expect(prompt).not.toContain('resident task');
   }
   expect(await reopened.historyPage()).toEqual(history);
@@ -187,6 +188,7 @@ it('enables native delegation on existing direct chats, retains child results an
   await chat.submit('Start');
   await ready;
   expect(rootTools).toContain('subagent');
+  expect(rootTools).toContain('pimote_request_done');
   const phone = fauxProvider({ provider: 'phone', models: [{ id: 'fast' }] });
   models.setProvider(phone.provider);
   const call = new AbortController();
@@ -220,6 +222,7 @@ it('enables native delegation on existing direct chats, retains child results an
     const request = JSON.stringify(await child.promise);
     expect(request).toContain('Manage projects.');
     expect(request).not.toContain('Only the caller');
+    expect(request).not.toContain('pimote_request_done');
     expect(request).not.toContain('Speak to the caller.');
     expect(heard).toEqual(['Working']);
     expect(fake.getPendingResponseCount()).toBe(0);
@@ -481,10 +484,48 @@ it('answers speech received while a stopped tool is still cleaning up', async ()
   expect((await chat.recentConversation()).filter((line) => line.requestId === 'during-stop')).toHaveLength(1);
 });
 
+it('restores a completed request but does not carry a declaration through a new steer', async () => {
+  const chat = await service.open(folder);
+  const declare = () => reply(fauxToolCall('pimote_request_done', {}), { stopReason: 'toolUse' });
+  fake.setResponses([declare(), reply('Ready.')]);
+  const first = settled(chat);
+  await chat.submit('Review the notes.');
+  await first;
+  expect(chat.requestDone).toBe(true);
+  await chat.appendContext('@sam Please review.', human, 'passive');
+  await service.unload(folder);
+  const reopened = await service.open(folder);
+  expect(reopened.requestDone).toBe(true);
+
+  const writing = Promise.withResolvers<void>();
+  const finish = Promise.withResolvers<void>();
+  fake.setResponses([
+    declare(),
+    async () => {
+      writing.resolve();
+      await finish.promise;
+      return reply('Updated.');
+    },
+    reply('Which change?'),
+  ]);
+  const steered = settled(reopened);
+  await reopened.submit('Update the notes.');
+  await writing.promise;
+  try {
+    expect(reopened.requestDone).toBe(false);
+    await reopened.submit('One more change.', 'change', 'steer');
+  } finally {
+    finish.resolve();
+  }
+  await steered;
+  expect(reopened.latestReply()).toBe('Which change?');
+  expect(reopened.requestDone).toBe(false);
+});
+
 it('exposes only the latest settled answer on the live chat and after reopen', async () => {
   const chat = await service.open(folder);
   expect(chat.latestReply()).toBeUndefined();
-  fake.setResponses([reply('Ready.'), reply([fauxText('Checking.'), fauxToolCall('read', { path: 'SOUL.md' })], { stopReason: 'toolUse' }), reply('long '.repeat(2000))]);
+  fake.setResponses([reply('Ready.'), reply([fauxText('Checked.'), fauxToolCall('pimote_request_done', {})], { stopReason: 'toolUse' }), reply('long '.repeat(2000))]);
   const first = settled(chat);
   await chat.submit('Start');
   await first;
@@ -499,8 +540,11 @@ it('exposes only the latest settled answer on the live chat and after reopen', a
   await reopened.cancel();
   await stopped;
   expect(reopened.latestReply()).toBeUndefined();
+  expect(reopened.requestDone).toBe(false);
   await service.unload(folder);
-  expect((await service.open(folder)).latestReply()).toBeUndefined();
+  const restored = await service.open(folder);
+  expect(restored.latestReply()).toBeUndefined();
+  expect(restored.requestDone).toBe(false);
 });
 
 it('prepares by settling the foreground only, then withdraws pending speech and notices without losing observer input', async () => {

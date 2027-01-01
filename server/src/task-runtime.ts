@@ -4,17 +4,12 @@ import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-a
 import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
 import type { TaskResult, TaskWorkspace } from '../../shared/dist/index.js';
+import { DEFAULT_DONE_CRITERIA } from './config.js';
 import type { GoalAssessment } from './rotation-facts.js';
 import { checkedBranch } from './session-change-history/transcript.js';
 import { piConversationMessages } from './conversation-history.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
-
-const DEFAULT_DONE_CRITERIA = [
-  'You’re done when all the work the user asked for is complete and you have no plausible follow-ups to offer, or when the user says you’re done.',
-  'If there’s no clear goal and the user is chatting, exploring ideas, or asking questions, you’re not done.',
-  'If you were done and the user asks for clarification, you’re still done after answering.',
-].join(' ');
 
 function goalVersion(task?: TaskWorkspace) {
   return task?.goal ? (task.goalUpdatedAt ?? 0) : undefined;
