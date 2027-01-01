@@ -712,7 +712,9 @@ describe('conversation mentions', () => {
     expect(target.textContent).not.toContain('@tom');
     expect(target.querySelector('[aria-label="Context and token usage"]')).toBeNull();
     await enter(target, '@sage @tom @iris ');
-    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris']);
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris', '@iris']);
+    expect(target.querySelector('#team-recipients mark svg')).not.toBeNull();
+    expect(field.value).toBe('@sage @tom @iris ');
     await enter(target, 'What changed, @');
     keydown(field, 'Tab');
     await settle();

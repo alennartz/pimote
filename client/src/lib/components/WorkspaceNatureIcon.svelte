@@ -11,7 +11,7 @@
 </script>
 
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   let { kind, workspacePath, class: className = '', strokeWidth = 2 }: { kind: WorkspaceIconKind; workspacePath?: string; class?: string; strokeWidth?: number } = $props();
 </script>
 
@@ -50,7 +50,7 @@
     <path d="M12 12v6h3.5" />
   </svg>
 {:else if workspacePath}
-  <AgentIcon {workspacePath} class={className} />
+  <ParticipantIcon {workspacePath} class={className} />
 {:else}
   <svg
     class={className}

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { conversationEntry, manageEntry } from '#lib/agents/directory.js';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { ArrowLeft } from '@lucide/svelte';
@@ -94,7 +94,7 @@
           aria-label="Manage {entry.name}"
           onclick={() => manageEntry(entry)}
         >
-          {#if !('members' in entry)}<AgentIcon id={entry.id} class="mr-1.5 inline-block size-4 align-text-bottom" />{/if}{entry.name}
+          {#if !('members' in entry)}<ParticipantIcon id={entry.id} class="mr-1.5 inline-block size-4 align-text-bottom" />{/if}{entry.name}
         </button>
       {:else if activeChild || conversation?.durable || conversation?.archived}
         <span class="text-foreground truncate font-semibold" title={conversationDisplayName}>{conversationDisplayName}</span>

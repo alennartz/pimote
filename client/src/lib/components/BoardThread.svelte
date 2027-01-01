@@ -2,6 +2,9 @@
   import { onMount, tick } from 'svelte';
   import { ArrowDown, ArrowRight, MessagesSquare } from '@lucide/svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import InlineMention from './InlineMention.svelte';
   import { boardMention } from '#lib/board-mentions.js';
   import type { AgentPath, SubagentBoardPost } from '@pimote/shared';
   import type { TeamBoard } from '#lib/stores/team-boards.svelte.js';
@@ -58,7 +61,7 @@
 {#snippet message(post: SubagentBoardPost)}
   {#if post.kind === 'post' && post.mentions.length}
     {#each post.message.split(boardMention) as part, index (index)}
-      {#if index % 2 && (part === '@all' || post.mentions.includes(part.slice(1)))}<mark class="bg-transparent font-medium text-(--link)">{part}</mark>{:else}{part}{/if}
+      {#if index % 2 && (part === '@all' || post.mentions.includes(part.slice(1)))}<InlineMention handle={part.slice(1)} />{:else}{part}{/if}
     {/each}
   {:else}
     {post.message}
@@ -78,7 +81,7 @@
     ]}
     aria-hidden="true"
   >
-    {name.charAt(0).toUpperCase()}
+    {#if member === 'user'}<ParticipantIcon kind="human" id={userIdentity.connectionName} />{:else}{name.charAt(0).toUpperCase()}{/if}
   </span>
   <span class="truncate text-[13px] font-semibold">{name}</span>
 {/snippet}
@@ -164,7 +167,9 @@
           {#if post.kind === 'assignment' && post.mentions.length}
             <p class="text-primary mt-1 ml-8 flex items-start gap-1 text-xs">
               <ArrowRight class="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-              <span><span class="sr-only">Mentions: </span>{post.mentions.map((name) => `@${name}`).join(' ')}</span>
+              <span>
+                <span class="sr-only">Mentions: </span>{#each post.mentions as handle, i (i)}{i ? ' ' : ''}<InlineMention {handle} />{/each}
+              </span>
             </p>
           {/if}
           <p class="text-foreground/90 mt-1 ml-8 whitespace-pre-wrap" class:assignment={post.kind === 'assignment'}>{@render message(post)}</p>

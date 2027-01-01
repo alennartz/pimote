@@ -2,7 +2,7 @@
 
 Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings** to return to the list. Use Back again or tap **Done** to close it. On desktop, use the sidebar.
 
-- **User** changes your profile and conversation preferences. A blank username uses the `user` profile. To keep using an older `default` profile, enter `default` explicitly. Preview [themes](themes.md) under **User → Appearance**.
+- **User** changes your profile and conversation preferences. Under **Profile**, choose **Change icon**, select a self-contained SVG up to 64 KiB, then **Save**. Choose **Reset to default** and save to remove it. A blank username uses the `user` profile. To keep using an older `default` profile, enter `default` explicitly. Preview [themes](themes.md) under **User → Appearance**.
 - **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Set **Conversations → Default model** (`defaultModel` in `config.json`) to choose a model from Pi or an installed harness and set its effort. The model selects the harness. New coding conversations start immediately with that selection, including from the launcher and `/new`. Changing a running conversation does not change this setting. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
 - **Agents** sets [shared defaults and per-Agent overrides](#agents), including memory, subagents and tools.
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.

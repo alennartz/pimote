@@ -34,12 +34,16 @@ function isTeam(value: unknown): value is TeamInfo {
     Array.isArray(value.workspaces)
   );
 }
+function isRevisions(value: unknown): value is Record<string, string> {
+  return !!value && typeof value === 'object' && !Array.isArray(value) && Object.values(value).every((revision) => typeof revision === 'string');
+}
+
 function isDirectory(value: unknown): value is ConversationDirectory {
   return (
     !!value &&
     typeof value === 'object' &&
-    (!('agentIcons' in value) ||
-      (!!value.agentIcons && typeof value.agentIcons === 'object' && Object.values(value.agentIcons).every((revision) => typeof revision === 'string'))) &&
+    (!('agentIcons' in value) || isRevisions(value.agentIcons)) &&
+    (!('userIcons' in value) || isRevisions(value.userIcons)) &&
     (!('teamRecipients' in value) || (Array.isArray(value.teamRecipients) && value.teamRecipients.every(isMember))) &&
     'agents' in value &&
     Array.isArray(value.agents) &&
@@ -60,6 +64,7 @@ function isDirectory(value: unknown): value is ConversationDirectory {
 class ConversationDirectoryStore {
   agents = $state.raw<Array<ConversationMember>>([]);
   agentIcons = $state.raw<Record<string, string>>({});
+  userIcons = $state.raw<Record<string, string>>({});
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- icons are invalidated by directory revisions, not cache writes
   private icons = new Map<string, Promise<string | undefined>>();
   humans = $state.raw<Array<ConversationMember>>([]);
@@ -97,7 +102,8 @@ class ConversationDirectoryStore {
       const data = response.data;
       this.agents = data.agents;
       this.agentIcons = data.agentIcons ?? {};
-      const revisions = new Set(Object.values(this.agentIcons));
+      this.userIcons = data.userIcons ?? {};
+      const revisions = new Set([...Object.values(this.agentIcons), ...Object.values(this.userIcons)]);
       for (const revision of this.icons.keys()) {
         if (!revisions.has(revision)) {
           this.icons.delete(revision);
@@ -140,15 +146,20 @@ class ConversationDirectoryStore {
     return result.data;
   }
 
-  agentIcon(agentId: string) {
-    const revision = this.agentIcons[agentId];
+  iconRevision(kind: 'agent' | 'human', id: string) {
+    const revisions = kind === 'human' ? this.userIcons : this.agentIcons;
+    return Object.hasOwn(revisions, id) ? revisions[id] : undefined;
+  }
+
+  icon(kind: 'agent' | 'human', id: string) {
+    const revision = this.iconRevision(kind, id);
     if (!revision) {
       return;
     }
     let request = this.icons.get(revision);
     if (!request) {
       request = connection
-        .send({ type: 'get_agent_icon', agentId, revision })
+        .send(kind === 'human' ? { type: 'get_user_icon', username: id, revision } : { type: 'get_agent_icon', agentId: id, revision })
         .then((result) => {
           if (!result.success || typeof result.data !== 'string') {
             if (this.icons.get(revision) === request) {
@@ -167,6 +178,14 @@ class ConversationDirectoryStore {
       this.icons.set(revision, request);
     }
     return request;
+  }
+
+  async saveUserIcon(svg: string | null): Promise<void> {
+    const result = await connection.send({ type: 'save_user_icon', svg });
+    if (!result.success) {
+      throw new Error(result.error ?? 'Could not save profile icon');
+    }
+    await this.load();
   }
 
   async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {

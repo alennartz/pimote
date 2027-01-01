@@ -481,6 +481,33 @@ describe('durable conversation history', () => {
     expect(container.textContent).toContain('New arrival');
   });
 
+  it('renders Team mentions in Agent Markdown when the roster arrives after the messages', async ({ onTestFinished }) => {
+    const { conversationDirectory } = await import('#lib/stores/conversation-directory.svelte.js');
+    const team = openTail(true);
+    const iris = { kind: 'agent' as const, id: 'iris', name: 'Iris', handle: 'iris' };
+    const sam = { kind: 'human' as const, id: 'Sam', name: 'Sam', handle: 'sam' };
+    team.messages = [
+      {
+        role: 'assistant',
+        author: iris,
+        entryId: 'tail',
+        content: [{ type: 'text', text: '@Sam, ask **@iris**. Not `@sam`, [@sam](https://example.org), or @other.\n\n> @sam' }],
+      },
+    ];
+    flushSync();
+    onTestFinished(() => {
+      conversationDirectory.conversationId = undefined;
+      conversationDirectory.members = [];
+    });
+    conversationDirectory.conversationId = team.conversationId;
+    conversationDirectory.members = [iris, sam];
+    flushSync();
+    const marks = [...container.querySelectorAll('mark')];
+    expect(marks.map((mark) => mark.textContent)).toEqual(['@Sam', '@iris']);
+    expect(marks.every((mark) => mark.querySelector('svg'))).toBe(true);
+    expect(container.querySelector('strong mark')?.textContent).toBe('@iris');
+  });
+
   it('shows the original recipients below a Team follow-up without repeating explicit mentions', () => {
     const team = openTail(true);
     team.messages = [
@@ -490,14 +517,15 @@ describe('durable conversation history', () => {
         entryId: 'first',
         content: [{ type: 'text', text: '@iris @sam Review this' }],
         teamRecipients: [
-          { kind: 'agent', id: 'iris' },
-          { kind: 'human', id: 'sam' },
+          { kind: 'agent', id: 'iris', name: 'Iris', handle: 'iris' },
+          { kind: 'human', id: 'sam', name: 'Sam', handle: 'sam' },
         ],
       },
       { role: 'user', username: 'user', entryId: 'tail', content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: ['iris', 'sam'] },
     ];
     team.messageKeys = ['first', 'tail'];
     flushSync();
+    expect(container.querySelector('mark[title="Sam"]')?.textContent).toBe('@sam');
     expect(container.textContent).toContain('To @iris @sam');
     expect(container.textContent?.match(/@iris/g)).toHaveLength(2);
   });

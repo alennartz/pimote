@@ -3,6 +3,7 @@
   import type { AgentPath } from '@pimote/shared';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { TeamBoard } from '#lib/stores/team-boards.svelte.js';
+  import InlineMention from './InlineMention.svelte';
   import BoardThread from './BoardThread.svelte';
   import { Button } from './ui/button/index.js';
 
@@ -73,7 +74,7 @@
             title={member === 'all' ? 'Notify everyone on this board' : member === 'parent' ? `Notify the owner of ${board.label}` : `Notify ${member}`}
             onclick={() => mention(member)}
           >
-            @{member}
+            <InlineMention handle={member} />
           </button>
         {/each}
       </div>

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InlineUser from './InlineUser.svelte';
   import TeamActivity from './TeamActivity.svelte';
   import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
@@ -1101,6 +1102,7 @@
           <StickyUserPreview
             message={stickyEntry.message}
             {showUsernames}
+            {members}
             conversationId={conversation.conversationId}
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}
@@ -1148,9 +1150,19 @@
           <div class="pointer-events-none min-w-0 flex-1" role="status">
             <div class="text-muted-foreground max-w-full text-left text-[13px] wrap-anywhere">
               {#if manualHeld}
-                <p class="text-warning flex items-center gap-1"><Pause class="size-3 fill-current" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
+                <p class="text-warning flex items-center gap-1">
+                  <Pause class="size-3 fill-current" />{#if kickoff?.heldBy}<span>
+                      Held by <InlineUser username={kickoff.heldBy} conversationId={conversation.conversationId} />
+                    </span>{:else}On hold{/if}
+                </p>
               {/if}
-              {#if typingUsers.length}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+              {#if typingUsers.length}<p>
+                  {#each typingNameFormat.formatToParts(typingUsers) as part, i (i)}{#if part.type === 'element'}<InlineUser
+                        username={part.value}
+                        conversationId={conversation.conversationId}
+                      />{:else}{part.value}{/if}{/each}
+                  {typingUsers.length === 1 ? 'is' : 'are'} typing…
+                </p>{/if}
             </div>
           </div>
         {/if}

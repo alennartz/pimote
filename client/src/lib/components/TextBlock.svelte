@@ -30,7 +30,7 @@
     passageSource?: PassageSource;
     text: string;
     streaming?: boolean;
-    decorate?: (node: HTMLElement) => () => void;
+    decorate?: (node: HTMLElement, text: string) => (() => void) | undefined;
   } = $props();
 
   let container: HTMLDivElement;
@@ -101,7 +101,7 @@
         smd.parser_end(parser);
         renderer.discardPreview();
         ended = true;
-        cleanup = decorateSettled?.(container);
+        cleanup = decorateSettled?.(container, nextText);
       }
     });
 

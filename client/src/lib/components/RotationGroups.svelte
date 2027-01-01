@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import type { AgentPath } from '@pimote/shared';
   import Archive from '@lucide/svelte/icons/archive';
   import AtSign from '@lucide/svelte/icons/at-sign';
@@ -84,7 +84,7 @@
           {#if entry.conversation.team}
             <Users class="size-4 {status.color}" />
           {:else if entry.agentChat}
-            <AgentIcon id={entry.id} class="size-4 {status.color}" />
+            <ParticipantIcon id={entry.id} class="size-4 {status.color}" />
           {:else if entry.conversation.workspace}
             {@const kind = workspaceIconKind(entry.conversation.workspace)}
             <span title={`${workspaceKindLabels[kind]} · ${entry.conversation.workspaceName}`}>

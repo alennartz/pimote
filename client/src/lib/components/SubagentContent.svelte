@@ -21,6 +21,7 @@
     type SubagentLifecycleAgent,
     type SubagentCardReference,
   } from '#lib/subagent-card.js';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import AgentChip from './AgentChip.svelte';
   import SubagentMarkdown from './SubagentMarkdown.svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -259,7 +260,7 @@
 
 {#snippet boardMember(board: 'local' | 'downstream', member: string, appearance: 'chip' | 'mention' = 'chip')}
   {#if member === 'user'}
-    <AgentChip path={[]} leading="user" name="User" title="User" {appearance} />
+    <AgentChip path={[]} leading="user" username={userIdentity.connectionName} name="User" title="User" {appearance} />
   {:else}
     {@const path = boardMemberPath(presentation.path, board, member)}
     {@render agentIdentity({ path, rootConversationId, name: path.length === 0 ? 'Root' : undefined, leading: 'bot', appearance }, canOpenAgentView(path))}

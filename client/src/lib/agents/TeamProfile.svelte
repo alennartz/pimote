@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { ChevronRight, MessageSquare, Pencil } from '@lucide/svelte';
   import { untrack } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
@@ -67,7 +67,7 @@
             disabled={member.kind !== 'agent' || !conversationDirectory.agents.some((agent) => agent.id === member.id)}
             onclick={() => (homeNavigation.dialog = { kind: 'agent', id: member.id })}
           >
-            {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
+            <ParticipantIcon kind={member.kind} id={member.id} />
             <span class="min-w-0 flex-1 truncate">{member.name}</span>
             <span class="text-muted-foreground max-w-1/2 truncate">@{member.handle}</span>
             {#if member.kind === 'agent'}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}

@@ -2,7 +2,7 @@
   import Cpu from '@lucide/svelte/icons/cpu';
   import Folder from '@lucide/svelte/icons/folder';
   import GitBranch from '@lucide/svelte/icons/git-branch';
-  import Users from '@lucide/svelte/icons/users';
+  import InlineUser from './InlineUser.svelte';
   import { watchBranchPreview } from '#lib/change-history/branch-preview.svelte.js';
   import { gitLabel } from '#lib/change-history/git-label.js';
   import { formatTokenCount, getContextTone } from '#lib/conversation-summary.js';
@@ -66,7 +66,11 @@
       </span>
     {/if}
     {#if cwd}<span class="fact" title={cwd}><Folder /><span class="truncate">{cwd}</span></span>{/if}
-    {#if !node && participants.length > 1}<span class="fact"><Users /><span class="truncate">{participants.join(', ')}</span></span>{/if}
+    {#if !node && participants.length > 1}<span class="fact">
+        <span class="truncate">
+          {#each participants as username, i (username)}{i ? ', ' : ''}<InlineUser {username} conversationId={rootId} />{/each}
+        </span>
+      </span>{/if}
     {#if branch || files}
       <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Conversation changes'}</span></span>
       <span title={files ? `Recorded file changes since the conversation baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">

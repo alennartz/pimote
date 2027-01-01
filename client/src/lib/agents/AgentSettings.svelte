@@ -14,7 +14,7 @@
   import { countAgentOverrides } from '@pimote/shared';
   import { policyError } from './agent-policy.js';
   import { AgentDraft, agentSettings } from './agent-settings.svelte.js';
-  import AgentIcon from './AgentIcon.svelte';
+  import ParticipantIcon from './ParticipantIcon.svelte';
   import AgentSettingsForm from './AgentSettingsForm.svelte';
 
   let { agentId, onClose }: { agentId?: string; onClose: () => void } = $props();
@@ -168,13 +168,13 @@
             >
               <span aria-hidden="true" class="grid size-7 shrink-0 place-items-center">
                 {#if id}
-                  <AgentIcon {id} class="size-6">
+                  <ParticipantIcon {id} class="size-6">
                     {#snippet fallback()}
                       <span class="grid size-7 place-items-center rounded-lg bg-current/10 text-xs font-semibold" style:color={`var(--chart-${1 + (index % 5)})`}>
                         {Array.from(name)[0]}
                       </span>
                     {/snippet}
-                  </AgentIcon>
+                  </ParticipantIcon>
                 {:else}
                   <Users class="size-5 text-(--link)" />
                 {/if}

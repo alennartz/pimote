@@ -4,6 +4,8 @@
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import InlineMentions from './InlineMentions.svelte';
   import Message from './Message.svelte';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
 
@@ -100,8 +102,18 @@
     <div class="compact" aria-hidden="true">
       {#if prompt}
         <div class="preview question">
-          {#if labeled}<span class="speaker truncate">{teamPost ? (teamPost.author?.name ?? teamPost.username) : node ? 'Task' : 'You'}</span>{/if}
-          <span class="excerpt">{prompt}</span>
+          {#if labeled}
+            <span class="speaker truncate">
+              {#if teamPost?.author}<ParticipantIcon kind={teamPost.author.kind} id={teamPost.author.id} class="mr-1 inline-block size-[1em] align-[-0.15em]" />{/if}{teamPost
+                ? (teamPost.author?.name ?? teamPost.username)
+                : node
+                  ? 'Task'
+                  : 'You'}
+            </span>
+          {/if}
+          <span class="excerpt">
+            {#if teamPost?.teamRecipients}<InlineMentions text={prompt} members={teamPost.teamRecipients.filter((member) => member.handle)} />{:else}{prompt}{/if}
+          </span>
         </div>
       {/if}
       {#if !teamPost}

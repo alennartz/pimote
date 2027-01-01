@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { conversationEntry, manageEntry } from '#lib/agents/directory.js';
   import { Users } from '@lucide/svelte';
   import Folder from '@lucide/svelte/icons/folder';
@@ -36,7 +36,7 @@
         {#if 'members' in entry}
           <Users class="size-3 shrink-0" />{entry.members.length} {entry.members.length === 1 ? 'member' : 'members'}
         {:else}
-          <AgentIcon id={entry.id} class="size-3.5 shrink-0" /><span class="truncate">{entry.description || '@' + entry.handle}</span>
+          <ParticipantIcon id={entry.id} class="size-3.5 shrink-0" /><span class="truncate">{entry.description || '@' + entry.handle}</span>
         {/if}
       </span>
     </button>

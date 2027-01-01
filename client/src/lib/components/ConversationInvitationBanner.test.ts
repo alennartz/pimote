@@ -8,6 +8,7 @@ const { open, listeners } = vi.hoisted(() => ({ open: vi.fn(), listeners: new Se
 vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: {
     ready: true,
+    isLocalConversation: () => true,
     onEvent: (listener: (event: PimoteEvent) => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);

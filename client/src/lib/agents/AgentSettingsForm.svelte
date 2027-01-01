@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { PolicyLevel } from './agent-policy.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import AgentIconPicker from './AgentIconPicker.svelte';
+  import ParticipantIconPicker from './ParticipantIconPicker.svelte';
   import type { AgentSettingsValues, ConversationMember } from '@pimote/shared';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import AgentPolicy from './AgentPolicy.svelte';
@@ -51,7 +51,7 @@
         Profile{#if agent}<span class="text-muted-foreground truncate text-sm font-normal">@{agent.handle}</span>{/if}
       </h2>
       <div class="group">
-        <AgentIconPicker id={snapshot.agentId} {draft} />
+        <ParticipantIconPicker kind="agent" id={snapshot.agentId} bind:icon={draft.icon} />
         <div class="grid gap-3 border-b py-3.5 @lg:grid-cols-[minmax(120px,30%)_minmax(0,1fr)]">
           <label>Name<input type="text" required readonly={snapshot.manager} bind:value={draft.text.name} /></label>
           <label>Description<input type="text" bind:value={draft.text.description} /></label>

@@ -3,7 +3,7 @@
   import Check from '@lucide/svelte/icons/check';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
-  import User from '@lucide/svelte/icons/user';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import type { QuestionOption } from '#lib/tool-call-rendering.js';
 
   let {
@@ -59,7 +59,7 @@
             <ul class="voters" aria-label="Voters">
               {#each choice.votes as vote, index (index)}
                 <li class:annotated={vote.note}>
-                  <span class="username"><User size={11} class="shrink-0" aria-hidden="true" />{vote.username}</span>
+                  <span class="username"><ParticipantIcon kind="human" id={vote.username} class="size-[11px] shrink-0" />{vote.username}</span>
                   {#if vote.note}<q class="note">{vote.note}</q>{/if}
                 </li>
               {/each}

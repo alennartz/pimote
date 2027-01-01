@@ -1,15 +1,16 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
   import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
-  import User from '@lucide/svelte/icons/user';
+  import InlineMention from './InlineMention.svelte';
 
   let {
     id,
     path,
     agentId,
+    username,
     rootConversationId = '',
     name = undefined,
     persona = undefined,
@@ -22,6 +23,7 @@
     id?: string;
     path: AgentPath;
     agentId?: string;
+    username?: string;
     rootConversationId?: string;
     name?: string;
     persona?: string;
@@ -45,7 +47,7 @@
 </script>
 
 {#if appearance === 'mention'}
-  <span data-agent-path={fullPath} title={title ?? fullPath}>@{label}</span>
+  <span data-agent-path={fullPath} title={title ?? fullPath}><InlineMention handle={label} {username} /></span>
 {:else}
   <span
     {id}
@@ -61,11 +63,11 @@
     {#if leading === 'bot' || leading === 'user'}
       <span class="agent-chip-glyph" aria-hidden="true">
         {#if agentId}
-          <AgentIcon id={agentId} class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
+          <ParticipantIcon id={agentId} class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
         {:else if leading === 'bot'}
           <Bot class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
         {:else}
-          <User class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
+          <ParticipantIcon kind="human" id={username ?? ''} class={appearance === 'avatar' ? 'size-4' : 'size-3'} />
         {/if}
       </span>
     {:else if displayPersona}

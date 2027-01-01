@@ -1,5 +1,8 @@
 <script lang="ts">
-  import type { PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
+  import InlineMentions from './InlineMentions.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { connection } from '#lib/stores/connection.svelte.js';
+  import type { ConversationMember, PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -10,6 +13,7 @@
     message: PimoteAgentMessage | StreamingMessage;
     conversationId: string;
     showUsernames?: boolean;
+    members: ConversationMember[];
     abandonedBranchCount?: number;
     manager?: boolean;
     readOnly?: boolean;
@@ -25,6 +29,7 @@
     message,
     conversationId,
     showUsernames = false,
+    members,
     abandonedBranchCount = 0,
     manager = false,
     readOnly = false,
@@ -65,6 +70,16 @@
   }}
 />
 
+{#snippet speaker()}
+  {@const member = 'author' in message ? message.author : undefined}
+  <ParticipantIcon
+    kind={member?.kind ?? 'human'}
+    id={member?.id ?? author ?? userIdentity.connectionName}
+    defaultOnly={!connection.isLocalConversation(conversationId)}
+    class="mr-1 inline-block size-3.5 align-text-bottom"
+  />{author || 'You'}
+{/snippet}
+
 {#if entryId}
   <div class="sticky-preview">
     <div class="author-anchor" bind:this={anchor}>
@@ -78,7 +93,7 @@
           aria-expanded={menuOpen}
           onclick={() => (menuOpen = !menuOpen)}
         >
-          <span>{author || 'You'}</span>
+          <span>{@render speaker()}</span>
           <ChevronDown size={14} />
         </button>
         <div class="menu-pop" hidden={!menuOpen}>
@@ -98,11 +113,11 @@
           />
         </div>
       {:else}
-        <span class="author">{author || 'You'}</span>
+        <span class="author">{@render speaker()}</span>
       {/if}
     </div>
     <button type="button" class="jump" aria-label="Jump to previous message" title={text || 'Jump to previous message'} onclick={onJump}>
-      <span>{text || 'View message'}</span>
+      <span><InlineMentions text={text || 'View message'} {members} /></span>
       <ArrowUp size={16} />
     </button>
   </div>

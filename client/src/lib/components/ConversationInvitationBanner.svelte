@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InlineUser from './InlineUser.svelte';
   import { onMount } from 'svelte';
   import type { ConversationInvitationEvent } from '@pimote/shared';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -38,7 +39,7 @@
 {#if current}
   <div data-mobile-layout-banner class="border-border bg-muted flex flex-wrap items-center gap-2 border-b px-4 py-2">
     <p role="status" class="text-foreground min-w-32 flex-1 text-sm break-words">
-      <strong>{current.fromUser}</strong> invited you to join <strong>{current.conversationName}</strong>.
+      <strong><InlineUser username={current.fromUser} conversationId={current.conversationId} /></strong> invited you to join <strong>{current.conversationName}</strong>.
     </p>
     <Button size="sm" disabled={joining || !connection.ready} onclick={() => void join()}>{joining ? 'Joining…' : 'Join'}</Button>
     <Button size="sm" variant="outline" disabled={joining} onclick={dismiss}>Dismiss</Button>

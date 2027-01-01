@@ -5,7 +5,7 @@
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Network from '@lucide/svelte/icons/network';
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { recentTurnCost, type LiveGuest, type AgentPath, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
@@ -117,7 +117,7 @@
       {@const post = run.requestId ? root.messages.findLast((message) => message.entryId === run.requestId) : undefined}
       <div class="panel" class:waiting={run.queued}>
         <div class="heading">
-          <AgentIcon id={run.agentId} class="size-6 shrink-0 rounded-full" />
+          <ParticipantIcon id={run.agentId} class="size-6 shrink-0 rounded-full" />
           <strong class="truncate">{run.name}</strong>
           {#if run.since}
             <span class="inline-flex items-center gap-1" title="Time since request">

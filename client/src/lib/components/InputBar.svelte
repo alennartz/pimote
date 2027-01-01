@@ -18,6 +18,7 @@
   import { compactConversation, completionActionId, doneRevision } from './rotation-view.js';
   import ConversationReferences from './ConversationReferences.svelte';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import InlineMentions from './InlineMentions.svelte';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
@@ -124,7 +125,8 @@
   );
   const previousRecipients = $derived(
     team
-      ? (conversation?.messages.findLast((post) => post.teamRecipients && post.username === userIdentity.connectionName)?.teamRecipients ?? conversationDirectory.teamRecipients)
+      ? (conversation?.messages.findLast((post) => post.teamRecipients && !post.implicitTeamHandles && post.username === userIdentity.connectionName)?.teamRecipients ??
+          conversationDirectory.teamRecipients)
       : [],
   );
   const teamAddress = $derived.by(() => {
@@ -367,6 +369,15 @@
     return { destroy: () => observer.disconnect() };
   }
 
+  function syncMirror() {
+    if (!mirror || !messageTextareaEl) return;
+    // Match the editable width even when a desktop scrollbar takes up space.
+    mirror.style.width = isMobileViewport() ? '' : `${messageTextareaEl.clientWidth}px`;
+    mirror.scrollTop = messageTextareaEl.scrollTop;
+  }
+
+  $effect(syncMirror);
+
   function autoResize() {
     if (!textareaEl) return;
     textareaEl.style.overflow = 'hidden';
@@ -375,6 +386,7 @@
     textareaEl.style.height = `${capped}px`;
     // Only allow scrolling when content exceeds the cap
     textareaEl.style.overflow = textareaEl.scrollHeight > 200 ? 'auto' : 'hidden';
+    syncMirror();
   }
 
   function removeImage(index: number) {
@@ -1302,8 +1314,9 @@
         : 'Send to unarchive…'
       : policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }),
   );
+  const showMirror = $derived((editor.hasReferences || editor.mentions.length > 0) && !isBangCommand);
   const textareaClass =
-    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-[border-color,box-shadow] focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -1365,7 +1378,7 @@
       onclick={insertTeamMention}
     >
       {#if teamAddress}
-        To <span id="team-recipients" class="text-foreground truncate">{teamAddress}</span>
+        To <span id="team-recipients" class="text-foreground truncate"><InlineMentions text={teamAddress} {members} /></span>
       {:else}
         <span class="font-semibold">@</span> Mention a member
       {/if}
@@ -1484,12 +1497,13 @@
       {/if}
 
       <div class:relative={!isBangCommand}>
-        {#if (editor.hasReferences || editor.mentions.length) && !isBangCommand}
+        {#if showMirror}
           <div
             bind:this={mirror}
-            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent! [&_mark]:text-transparent!"
+            aria-hidden="true"
+            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap"
           >
-            <ConversationReferences projection={editor} mirror />
+            <ConversationReferences projection={editor} mirror />{editor.text.endsWith('\n') ? '\u200b' : ''}
           </div>
         {/if}
         <textarea
@@ -1499,9 +1513,7 @@
           onbeforeinput={deleteReference}
           oncopy={copyReferences}
           oncut={copyReferences}
-          onscroll={(event) => {
-            if (mirror) mirror.scrollTop = event.currentTarget.scrollTop;
-          }}
+          onscroll={syncMirror}
           oninput={(event) => editMessage(event.currentTarget, event)}
           onkeydown={handleKeydown}
           onclick={updateAutocomplete}
@@ -1516,6 +1528,7 @@
           aria-label="Message"
           aria-describedby={argumentHint ? 'conversation-composer-argument-hint' : undefined}
           class="{textareaClass}
+          {showMirror ? 'caret-foreground text-transparent!' : ''}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
       </div>

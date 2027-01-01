@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import InlineMention from './InlineMention.svelte';
   import { resolve } from '$app/paths';
   import type { projectReferences } from '#lib/conversation-reference.js';
 
@@ -28,7 +28,5 @@
         title={part.id}
       >
         {part.text}
-      </a>{:else if part.mention}<mark class="rounded bg-(--link)/15 text-(--link)" title={part.mention.name}>
-        {#if !mirror && part.mention.kind === 'agent'}<AgentIcon id={part.mention.id} class="mr-0.5 inline-block size-[1em] align-[-0.15em]" />{/if}{part.text}
-      </mark>{:else}{part.text}{/if}{/each}
+      </a>{:else if part.mention}<InlineMention member={part.mention} handle={part.text.slice(1)} {mirror} />{:else}{part.text}{/if}{/each}
 </span>

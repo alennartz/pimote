@@ -402,7 +402,8 @@ export interface ConversationMessageDetails {
 
 export interface PimoteAgentMessage {
   author?: ConversationMember;
-  teamRecipients?: Array<Pick<ConversationMember, 'kind' | 'id'>>;
+  /** Snapshot of the addressed participants, so historical handles cannot resolve to a different person. */
+  teamRecipients?: Array<Pick<ConversationMember, 'kind' | 'id' | 'handle' | 'name'>>;
   /** Handles at the time a Team follow-up was posted, independent of later roster edits. */
   implicitTeamHandles?: Array<string>;
   /** Some content is a preview. Request the complete entry by native ID. */

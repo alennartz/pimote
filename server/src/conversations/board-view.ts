@@ -30,7 +30,7 @@ function message(post: TeamPost): PimoteAgentMessage {
     username: post.author.kind === 'human' ? post.author.id : undefined,
     author: post.author,
     implicitTeamHandles: post.implicit ? post.mentions.map(({ handle }) => handle) : undefined,
-    teamRecipients: post.author.kind === 'human' && !post.implicit && post.mentions.length ? post.mentions.map(({ kind, id }) => ({ kind, id })) : undefined,
+    teamRecipients: post.mentions.length ? post.mentions.map(({ kind, id, handle, name }) => ({ kind, id, handle, name })) : undefined,
     content: [{ type: 'text', text: post.message }],
   };
 }

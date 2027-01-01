@@ -18,7 +18,7 @@ An Agent can coordinate across its direct chat, guest contexts and subagents thr
 
 ## Who replies?
 
-Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
+Type `@` to search by name or handle. In chat, a highlighted mention shows the person’s or Agent’s icon in place of `@`. Copying it keeps the original `@handle`. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
 | Message                                 | Who gets called                                                                                                   |
 | --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |

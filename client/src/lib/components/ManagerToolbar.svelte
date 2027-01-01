@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import Settings from '@lucide/svelte/icons/settings';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import { getAppName } from '#lib/branding.js';
@@ -28,7 +28,7 @@
     onclick={() => void managerDraft.open()}
   >
     {#if connection.managerRoot}
-      <AgentIcon workspacePath={connection.managerRoot} />
+      <ParticipantIcon workspacePath={connection.managerRoot} />
     {:else}
       <Sparkles class="size-4" />
     {/if}Ask Manager

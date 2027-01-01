@@ -1,4 +1,5 @@
 <script lang="ts">
+  import InlineUser from './InlineUser.svelte';
   import { listConversationInvitees } from './conversation-invitees.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -56,7 +57,7 @@
       <ul class="max-h-[50dvh] space-y-1 overflow-y-auto">
         {#each users as user (user)}
           <li class="flex items-center justify-between gap-3">
-            <span class="min-w-0 text-sm break-all">{user}</span>
+            <span class="min-w-0 text-sm break-all"><InlineUser username={user} {conversationId} /></span>
             <Button variant="outline" disabled={sending !== null || sent.includes(user)} aria-label={`Invite ${user}`} onclick={() => void invite(user)}>
               {sent.includes(user) ? 'Invited' : sending === user ? 'Sending…' : 'Invite'}
             </Button>

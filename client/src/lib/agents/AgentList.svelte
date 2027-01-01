@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { Ellipsis, Plus, Settings, Users } from '@lucide/svelte';
   import WorkspaceSearch from '#lib/components/WorkspaceSearch.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
@@ -75,7 +75,7 @@
                 {#if 'members' in entry}
                   <Users class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
                 {:else}
-                  <AgentIcon id={entry.id} class="text-muted-foreground size-5 shrink-0 max-md:size-6" />
+                  <ParticipantIcon id={entry.id} class="text-muted-foreground size-5 shrink-0 max-md:size-6" />
                 {/if}
                 <span class="min-w-0">
                   <span class="flex items-center gap-2">
