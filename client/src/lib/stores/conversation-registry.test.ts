@@ -3664,6 +3664,13 @@ describe('openExistingConversation (deep link without a workspace path)', () => 
     connection.removeSubscribedConversation('s-workspace-patch');
   });
 
+  it('rejects archive links targeting inherited registry properties before subscribing', async () => {
+    const send = vi.spyOn(connection, 'send');
+    expect(await openExistingConversation('__proto__', undefined, { archived: true })).toBe(false);
+    expect(connection.subscribedConversations.has('__proto__')).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it.each([true, false])('selects a deep-linked archive after its read is acknowledged only if the same route is still viewed (%s)', async (stay) => {
     const conversationId = 's-deep';
     const workspacePath = '/repos/proj';

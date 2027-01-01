@@ -3945,6 +3945,9 @@ export async function openTeam(team: TeamInfo): Promise<void> {
 }
 
 function beginArchiveRead(conversationId: string): void {
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId)) {
+    return;
+  }
   const entry = conversationRegistry.conversations[conversationId];
   entry.archived = true;
   entry.features = [];
@@ -3953,10 +3956,10 @@ function beginArchiveRead(conversationId: string): void {
 }
 
 function applyExistingOpen(conversationId: string, data: ValidatedOpenConversationData): void {
-  const entry = conversationRegistry.conversations[conversationId];
-  if (!entry) {
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId)) {
     return;
   }
+  const entry = conversationRegistry.conversations[conversationId];
   if (entry.archived) {
     entry.isRestoring = false;
   }
@@ -4010,6 +4013,9 @@ export async function openExistingConversation(
   const reportFailure = opts?.reportFailure ?? shouldSwitch;
   if (reportFailure) {
     conversationRegistry.openError = null;
+  }
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId) && conversationId in conversationRegistry.conversations) {
+    return false;
   }
   const existing = conversationRegistry.conversations[conversationId];
   const alreadyTracked = !!existing;

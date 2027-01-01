@@ -25,7 +25,7 @@ import type {
   StreamingMessage,
   ConversationChatSnapshot,
 } from '@pimote/shared';
-import { SvelteMap } from 'svelte/reactivity';
+import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 import { JSONParser } from '@streamparser/json';
 import { version } from '$app/env';
 import { clearActiveConversations, getActiveConversations, getClientId, getUser, setClientId } from './persistence.js';
@@ -300,8 +300,8 @@ export class ConnectionStore {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- conversations without a usable replay position
   private conversationsNeedingSnapshot = new Set<string>();
   subscribedConversations: Map<string, string> = $state(new SvelteMap());
-  private archivedSubscriptions = new Set<string>();
-  private resumingArchives = new Set<string>();
+  private archivedSubscriptions = new SvelteSet<string>();
+  private resumingArchives = new SvelteSet<string>();
 
   /** Last root replay cursor observed for a conversation. */
   getRootCursor(conversationId: string): number | undefined {
