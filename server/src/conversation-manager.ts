@@ -1176,6 +1176,10 @@ export class PimoteConversationManager {
     return undefined;
   }
 
+  async archiveGuest(host: string, agentId: string): Promise<void> {
+    await this.agents?.archiveGuest(host, agentId);
+  }
+
   async openAgent(folder: string): Promise<AgentChat | undefined> {
     const canonical = await this.agentFolder(folder);
     if (!canonical) {

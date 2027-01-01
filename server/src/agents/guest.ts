@@ -2,6 +2,7 @@ import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Context } from '@earendil-works/chord/context';
 import { configure, defineDoc } from '@earendil-works/pi-durable';
 import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi } from '@earendil-works/pi-durable';
+import { isTeamConversationId } from '../../../shared/dist/index.js';
 
 const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId }> }>({
   kind: 'pimote.guestThreads',
@@ -21,12 +22,24 @@ export async function guestConversationId(api: Pick<ToolExecutionApi, 'conversat
   return thread.host;
 }
 
-function without(configuration: AgentChange, excluded: Array<Extension>): AgentChange {
+function without(configuration: AgentChange, excluded: Array<Extension>, host?: string): AgentChange {
   const { extensions } = configuration;
   if (!extensions || !('filter' in extensions)) {
     throw new Error('Expected the complete Agent extension list');
   }
-  return { ...configuration, extensions: extensions.filter((extension) => !excluded.includes(extension)) };
+  const team = host && isTeamConversationId(host);
+  return { ...configuration, extensions: extensions.filter((extension) => !excluded.includes(extension) && !(team && extension.name === 'pimote-guest-leave')) };
+}
+
+export async function archiveGuestThread(harness: Harness, host: string) {
+  const { archiveConversation } = await import('p-agents');
+  // A guest may be leaving from within its own tool. Don't wait for its run to abort.
+  await harness.commit(async (tx) => {
+    const thread = (await tx.doc(guests)).threads.find((entry) => entry.host === host);
+    if (thread) {
+      await archiveConversation(tx, thread.id);
+    }
+  }, ctx);
 }
 
 export async function configureThreads(
@@ -35,14 +48,20 @@ export async function configureThreads(
   residentOnly: Array<Extension>,
   guestOnly: Array<Extension>,
   direct?: Pick<AgentChange, 'model' | 'thinkingLevel'>,
+  isMember?: (host: string) => boolean,
 ) {
+  const { archiveConversation, configurePresence } = await import('p-agents');
   const resident = { ...without(configuration, guestOnly), ...direct };
-  const guest = without(configuration, residentOnly);
   const root = await harness.root(ctx, { agent: resident });
   await harness.commit(async (tx) => {
     await configure(tx, root.id, resident);
-    for (const { id } of (await tx.doc(guests)).threads) {
-      await configure(tx, id, guest);
+    await configurePresence(tx, root.id, { name: 'Direct chat' });
+    for (const { id, host } of (await tx.doc(guests)).threads) {
+      await configure(tx, id, without(configuration, residentOnly, host));
+      // The roster can change while this Agent is unloaded. Revoke before recovering any work.
+      if (isMember && !isMember(host)) {
+        await archiveConversation(tx, id);
+      }
     }
   }, ctx);
 }
@@ -56,7 +75,7 @@ export async function guestThread(harness: Harness, configuration: AgentChange, 
       return known.id;
     }
     const created = await tx.createConversation({ ownership: { kind: 'ownerless' } });
-    await configure(tx, created.id, without(configuration, residentOnly));
+    await configure(tx, created.id, without(configuration, residentOnly, host));
     threads.push({ host, id: created.id });
     return created.id;
   }, ctx);

@@ -13,7 +13,8 @@ import { resolveCwdCheckout } from '../conversation-change-history/git.js';
 import { bindResidentVoice } from '../voice/index.js';
 import { agentVoice, voicePrompt } from './voice.js';
 import type { AgentVoice, VoiceAuthor } from './voice.js';
-import { configureThreads, guestThread } from './guest.js';
+import type { ConversationDirectoryStore } from '../conversations/directory.js';
+import { archiveGuestThread, configureThreads, guestThread } from './guest.js';
 import { AgentResources } from './models.js';
 import { requestDoneExtension } from './request-done.js';
 import { AgentRunSettings } from './run-settings.js';
@@ -28,6 +29,7 @@ export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0
   directExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   managerExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
+  directory?: Pick<ConversationDirectoryStore, 'teams' | 'isGuest'>;
 };
 
 async function privateDirectory(folder: string) {
@@ -68,6 +70,7 @@ export class AgentChat {
   readonly voiceBus = createEventBus();
   private readonly closing = new Set<() => void>();
   private participating = 0;
+  private membership = Promise.resolve();
 
   constructor(
     readonly folder: string,
@@ -77,6 +80,7 @@ export class AgentChat {
     private readonly residentOnly: Array<Extension>,
     readonly voice: AgentVoice,
     readonly runSettings: AgentRunSettings,
+    private readonly isMember: (host: string) => boolean,
   ) {
     this.id = agentConversationId(folder);
   }
@@ -125,14 +129,51 @@ export class AgentChat {
     return submitNotice(this.thread, text, signal);
   }
 
-  async participate(conversationId: string, text: string, requestId: string, presence: ConversationPresence = { name: 'Guest chat' }): Promise<string> {
+  // Serialize membership changes, not model runs: leaving must be able to interrupt a turn.
+  private updateMembership<T>(change: () => Promise<T>) {
+    this.participating++;
+    const updated = this.membership.then(change).finally(() => this.participating--);
+    this.membership = updated.then(
+      () => {},
+      () => {},
+    );
+    return updated;
+  }
+
+  archiveGuest(host: string) {
+    return this.updateMembership(() => archiveGuestThread(this.runtime.harness, host));
+  }
+
+  joinGuest(host: string, presence: ConversationPresence, stillCurrent: () => boolean = () => true) {
+    return this.updateMembership(async () => {
+      if (!this.isMember(host) || !stillCurrent()) {
+        return undefined;
+      }
+      const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, host);
+      await this.runtime.setPresence(thread, presence);
+      if (await this.runtime.isArchived(thread)) {
+        await this.runtime.restore(thread);
+      }
+      return thread;
+    });
+  }
+
+  async participate(
+    conversationId: string,
+    text: string,
+    requestId: string,
+    presence: ConversationPresence = { name: 'Guest chat' },
+    stillCurrent: () => boolean = () => true,
+  ): Promise<string> {
     if (!conversationId.trim() || !text.trim()) {
       throw new Error('Expected a conversation and message for the Agent');
     }
     this.participating++;
     try {
-      const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, conversationId);
-      await this.runtime.setPresence(thread, presence);
+      const thread = await this.joinGuest(conversationId, presence, stillCurrent);
+      if (!thread || !this.isMember(conversationId) || !stillCurrent()) {
+        return '';
+      }
       return await this.runtime.send(thread, humanMessage(text, requestId));
     } finally {
       this.participating--;
@@ -272,6 +313,8 @@ export class AgentService {
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
     const conversationId = agentConversationId(folder);
+    const guests = this.options.directory;
+    const isMember = (host: string) => guests?.isGuest(host, conversationId) ?? true;
     const managers = this.options.managerExtensions?.(folder, conversationId) ?? [];
     const prompt = voicePrompt();
     const direct = [prompt.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
@@ -304,7 +347,7 @@ export class AgentService {
       beforeResume: async (harness, configuration, delegation) => {
         runSettings = await AgentRunSettings.load(harness, models, configuration);
         const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
-        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection);
+        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection, isMember);
       },
     });
     resources.defer(() => runtime.close());
@@ -312,7 +355,6 @@ export class AgentService {
       throw new Error('Agent did not initialize its direct chat settings');
     }
     const thread = await runtime.harness.root(ctx);
-    await runtime.setPresence(thread, { name: 'Direct chat', alwaysPresent: true });
     const watch = await watchAgent(thread);
     const stream = new AgentStream(thread, watch);
     void watch.closed
@@ -326,11 +368,26 @@ export class AgentService {
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
     const voice = agentVoice(folder, runtime, thread, stream, prompt, runSettings, this.options.voiceAuthor);
-    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings, isMember);
+    for (const team of guests?.teams() ?? []) {
+      if (isMember(team.id)) {
+        await chat.joinGuest(team.id, { name: `Team: ${team.name}` });
+      }
+    }
     resources.defer(bindResidentVoice(chat.voiceBus, voice));
     resources.defer(() => chat.notifyClosed());
     const live = resources.move();
     return { chat, close: () => live.disposeAsync() };
+  }
+
+  async archiveGuest(host: string, agentId: string) {
+    // Include runtimes still loading. Unloaded runtimes reconcile the roster before resuming.
+    for (const [folder, pending] of this.agents) {
+      if (agentConversationId(folder) === agentId) {
+        await (await pending).chat.archiveGuest(host);
+        return;
+      }
+    }
   }
 
   async unload(path: string): Promise<void> {

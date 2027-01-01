@@ -7,6 +7,7 @@ import { readAgentConfig, workspacePatterns, writeAgentWorkspaces } from '../age
 import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
 import { ConversationRecords } from './records.js';
 
 type Workspace = Pick<WorkspaceInfo, 'path' | 'name' | 'nature' | 'agent'>;
@@ -16,6 +17,7 @@ type DirectoryOptions = {
   workspaces: () => Promise<ReadonlyArray<Workspace>>;
   users: () => ReadonlyArray<string>;
   primary: (path: string) => string;
+  agents?: () => Pick<PimoteConversationManager, 'resolveAgentFolder' | 'openAgent' | 'archiveGuest'>;
 };
 
 function handles(reserved: Array<string> = []) {
@@ -46,6 +48,10 @@ function rosterMember(members: Array<ConversationMember>, requested: Conversatio
     throw new Error('Unknown Team member.');
   }
   return member;
+}
+
+function agentIds(roster: Array<ConversationMember>) {
+  return new Set(roster.flatMap((m) => (m.kind === 'agent' ? [m.id] : [])));
 }
 
 type PostListener = (teamId: string, post: TeamPost) => void;
@@ -136,6 +142,25 @@ export class ConversationDirectoryStore extends ConversationRecords {
     await writeAgentWorkspaces(agent.path, workspaces);
   }
 
+  isGuest(host: string, agentId: string): boolean {
+    return isTeamConversationId(host) ? !!this.team(host)?.members.some((member) => member.kind === 'agent' && member.id === agentId) : this.members(host).includes(agentId);
+  }
+
+  private async syncMember(team: TeamInfo, agentId: string, joined: boolean) {
+    const manager = this.options.agents?.();
+    if (!manager) {
+      return;
+    }
+    if (!joined) {
+      return manager.archiveGuest(team.id, agentId);
+    }
+    const folder = await manager.resolveAgentFolder(agentId);
+    const chat = folder && (await manager.openAgent(folder));
+    if (chat && chat.id === agentId) {
+      await chat.joinGuest(team.id, { name: `Team: ${team.name}` }, () => this.team(team.id)?.name === team.name);
+    }
+  }
+
   async saveTeam(user: string, input: SaveTeamInput): Promise<TeamInfo> {
     if (typeof input.name !== 'string' || !input.name.trim() || !Array.isArray(input.members)) {
       throw new Error('A Team needs a name and a roster.');
@@ -170,6 +195,20 @@ export class ConversationDirectoryStore extends ConversationRecords {
       workspaces: workspacePatterns(input.workspaces),
     };
     this.putTeam(team);
+    const previous = agentIds(existing?.members ?? []);
+    const current = agentIds(members);
+    const changes: Array<Promise<void>> = [];
+    for (const agentId of new Set([...previous, ...current])) {
+      const joined = current.has(agentId);
+      if (!joined) {
+        this.removeGuest(id, agentId);
+      }
+      if (!joined || !previous.has(agentId) || existing?.name !== team.name) {
+        changes.push(this.syncMember(team, agentId, joined));
+      }
+    }
+    // The durable roster is authoritative even when a member is offline. Agent startup reconciles it.
+    await Promise.all(changes.map((change) => change.catch((error: unknown) => console.warn(`[Team] Could not sync membership for ${id}`, error))));
     return team;
   }
 

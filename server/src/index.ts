@@ -19,7 +19,7 @@ import { ConversationDelivery } from './conversation-message.js';
 import { AgentService } from './agents/runtime.js';
 import { Conversations } from './conversations/router.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
-import { guestInspection } from './conversations/inspect.js';
+import { guestInspection, guestLeave } from './conversations/inspect.js';
 import { agentConversationId, isAgentConversationId } from './agents/id.js';
 import { openProviderHost } from './agents/models.js';
 import { createAgentMessagingExtension, createQueueExtension } from './manager/durable.js';
@@ -293,19 +293,25 @@ export async function main(options: StartOptions = {}) {
     WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], clientRegistryRef.current);
   });
   await userProfiles.load();
-  const directory = new ConversationDirectoryStore({
+  const directory: ConversationDirectoryStore = new ConversationDirectoryStore({
     stateDir: PIMOTE_STATE_DIR,
     managerRoot: config.managerRoot,
     workspaces: () => workspaceRegistry.listLazy(),
     users: () => WsHandler.listUsers(userProfiles, clientRegistryRef.current).map(({ username }) => username),
     primary: (path) => taskWorkspaces.getByPath(path)?.primary ?? path,
+    agents: () => conversationManager,
   });
   if (inventory) {
     const external = new ExternalConversationStorage(externalConversationsDirectory);
     const openIds = new Set(userProfiles.summaries().flatMap(({ name }) => userProfiles.get(name).map(({ conversationId }) => conversationId)));
     for (const id of inventory.externalIds) {
-      if (openIds.has(id) && (await external.read(id))?.archived) {
+      if ((openIds.has(id) || directory.members(id).length) && (await external.read(id))?.archived) {
         inventory.archivedConversationIds.add(id);
+      }
+    }
+    for (const id of inventory.archivedConversationIds) {
+      for (const agentId of directory.members(id)) {
+        directory.removeGuest(id, agentId);
       }
     }
     for (const team of directory.teams()) {
@@ -383,7 +389,9 @@ export async function main(options: StartOptions = {}) {
         config: () => configRuntime.snapshot(),
         models: manager.getModelRuntime(),
         openProviders: () => manager.serializeModelRuntimeStartup(() => openProviderHost(manager.getModelRuntime())),
+        directory,
         guestExtensions: (folder) => [
+          guestLeave(folder, () => conversations),
           guestInspection(
             folder,
             () => manager,
@@ -503,6 +511,7 @@ export async function main(options: StartOptions = {}) {
     WsHandler.broadcastSidebarUpdate(id, folder, conversationManager, clientRegistryRef.current);
   };
   const archived = async (conversationId: string, workspacePath: string, transcriptPath?: string) => {
+    await conversations.archiveGuests(conversationId);
     for (const user of await userProfiles.unlinkAll(conversationId, 'archive')) {
       WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user);
       WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_changed' });

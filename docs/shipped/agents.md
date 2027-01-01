@@ -8,6 +8,8 @@ Change the model and thinking level in the desktop composer or under **Conversat
 
 You can [call an Agent](conversations.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
 
+An Agent can coordinate across its direct chat, guest contexts and subagents through inner dialogue, even when they’re idle. Stopping a subagent leaves it available for more work. Tearing it down archives it and its descendants. The parent can resurrect it with its previous history.
+
 ## Who replies?
 
 Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
@@ -19,6 +21,8 @@ Type `@` to search by name or handle. In a desktop coding conversation, you can 
 | `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                          |
 
 Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
+
+In a coding chat, a guest can leave or you can choose **Remove** beside its name in the participant list. The chat records the departure. Archiving the coding chat also ends guest participation. Closing it in your own queue does not. Mention the Agent again to bring it back with its previous context.
 
 While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘+Enter** queues a follow-up. Team boards support immediate posts only.
 
@@ -33,6 +37,8 @@ In Pi chat, `@` also searches files. If a filename matches a handle, choose the 
 ## Create a Team
 
 Choose **+** beside **Teams**, name the Team, select people and Agents and choose **Create team**. You're included automatically. Use **… → Edit members** to change the roster. To address someone outside the Team, add them first. A mention alone cannot add a member.
+
+Each Agent gets its own working context when it joins the Team, before the first mention. Removing it from the roster archives that context and cuts off board access. Adding it back restores the same context.
 
 If someone changes the Team while you’re editing it, reopen the editor to review their changes before saving.
 

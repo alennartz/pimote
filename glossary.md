@@ -31,7 +31,7 @@ _Avoid_: Agent (the persistent participant)
 The default recipient of an unaddressed human message: the coding agent in a coding conversation or the Agent in its own direct chat. A Team has no resident.
 
 **Guest**:
-An Agent participating outside its own direct chat. It replies in the conversation where it was addressed.
+An Agent participating outside its own direct chat. It replies in the conversation where it was addressed. Its working context follows Team membership or participation in a coding conversation, not whether a human has the chat open.
 _Avoid_: subagent
 
 **Team**:
