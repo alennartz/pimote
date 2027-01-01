@@ -9,6 +9,7 @@
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
+  import { roamingDemo } from '#lib/agent-activity.js';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { conversationPrice } from '#lib/conversation-price.js';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
@@ -98,7 +99,11 @@
   <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
     <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
       <div class="heading">
-        <span class="signal"></span>
+        {#if roamingDemo && !node && entry.agentChat}
+          <span data-resident={entry.id} class="size-6 shrink-0"></span>
+        {:else}
+          <span class="signal"></span>
+        {/if}
         <strong class="truncate">
           {name}
         </strong>
@@ -129,6 +134,7 @@
       </div>
       <div class="lineage">
         {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
+        {#if roamingDemo && !node && !entry.agentChat}<span data-presence={entry.id}></span>{/if}
         {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
         <span class="truncate">{task?.name ?? parent}</span>
         {#if node?.persona}<span class="truncate">· {node.persona}</span>
@@ -147,6 +153,9 @@
       </div>
 
       <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} bind:observed />
+      {#if roamingDemo && !node && !entry.agentChat}
+        <div data-visit={entry.id}></div>
+      {/if}
       {#if roomy}
         <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
       {:else if model || context != null || tokens}
@@ -400,6 +409,22 @@
   }
   .roomy {
     --pad: clamp(22px, 4cqmin, 36px);
+  }
+  [data-visit] {
+    height: clamp(64px, 22cqh, 88px);
+    flex-shrink: 0;
+  }
+  .sidebar [data-visit] {
+    grid-area: 3 / 1;
+    align-self: end;
+  }
+  .sidebar:has([data-visit]) :global(.feed) {
+    grid-area: 3 / 1;
+    margin-bottom: 88px;
+  }
+  [data-presence] {
+    width: 25px;
+    flex-shrink: 0;
   }
   .roomy .state {
     color: var(--live);

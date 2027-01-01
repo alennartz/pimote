@@ -11,6 +11,7 @@
   import { conversationRegistry, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
   import { queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
+  import { roamingDemo } from '#lib/agent-activity.js';
   import AgentTile from './AgentTile.svelte';
   import { openAgentChat } from '#lib/open-agent-chat.js';
 
@@ -44,7 +45,7 @@
   const layout = $derived(
     agentGrid(count, width, height, {
       minWidth: width < 560 ? width : height / count >= 96 ? 224 : 168,
-      minHeight: width < 560 ? 150 : 84,
+      minHeight: roamingDemo ? 242 : width < 560 ? 150 : 84,
     }),
   );
 </script>
@@ -93,12 +94,17 @@
     {/if}
   </header>
   {#if count}
-    <section class="agents" aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
+    <section class="agents" class:relative={roamingDemo} aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
       {#each agents as { entry, nodes }, i (entry.id)}
         <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
           <AgentTile {entry} {nodes} onOpenChat={(path) => openChat(entry.id, path)} />
         </div>
       {/each}
+      {#if roamingDemo}
+        {#await import('./RoamingGuests.svelte') then guests}
+          <guests.default />
+        {/await}
+      {/if}
     </section>
   {/if}
 </div>
