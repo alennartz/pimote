@@ -214,8 +214,14 @@ it.each([true, false])('opens agent details from the active title instead of ren
   expect(button('Edit workspace affinity')).toBeDefined();
 });
 
-it('imports an icon once for the directory, guest replies and mentions, and resets it in place', async () => {
-  await browse();
+it.each([true, false])('changes and resets the shared icon from the profile portrait (mobile: %s)', async (isMobile) => {
+  await browse(isMobile);
+  async function chooseIconAction(name: string) {
+    await click('Edit icon');
+    const action = await vi.waitUntil(() => [...document.querySelectorAll<HTMLElement>('[role=menuitem],button')].find((el) => el.textContent?.trim() === name));
+    action.click();
+    await tick();
+  }
   const messages = document.createElement('div');
   document.body.append(messages);
   mounted.push(
@@ -225,6 +231,9 @@ it('imports an icon once for the directory, guest replies and mentions, and rese
   );
   await click('Manage Ada');
   const input = document.querySelector<HTMLInputElement>('[role=dialog] input[type=file]')!;
+  const pick = vi.spyOn(input, 'click');
+  await chooseIconAction('Change icon');
+  expect(pick).toHaveBeenCalledOnce();
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle id="custom-icon" r="10"/></svg>';
   const file = new File([svg], 'icon.svg', { type: 'image/svg+xml' });
   Object.defineProperty(input, 'files', { value: [file] });
@@ -235,7 +244,7 @@ it('imports an icon once for the directory, guest replies and mentions, and rese
   expect(document.querySelector(`[role=dialog] ${icon}`)).toBeTruthy();
   expect(document.querySelector('#custom-icon')).toBeNull();
   expect(vi.mocked(connection.send).mock.calls.filter(([command]) => command.type === 'get_agent_icon')).toHaveLength(1);
-  await click('Reset icon');
+  await chooseIconAction('Reset to default');
   await vi.waitFor(() => expect(document.querySelector(icon)).toBeNull());
   expect(messages.textContent).toContain('@ada check');
 });

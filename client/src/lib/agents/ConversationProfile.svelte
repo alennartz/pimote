@@ -1,7 +1,8 @@
 <script lang="ts">
   import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { MAX_AGENT_ICON_BYTES } from '@pimote/shared';
-  import { ChevronRight, MessageSquare, Pencil, Users, Upload } from '@lucide/svelte';
+  import { ChevronRight, MessageSquare, Pencil, RotateCcw, Users, Upload } from '@lucide/svelte';
+  import ActionMenu from '#lib/home/ActionMenu.svelte';
   import { tick, untrack } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -24,6 +25,10 @@
   const title = $derived(!id ? 'New team' : !entry ? 'Conversation' : !editing ? entry.name : team ? 'Edit team' : 'Edit workspace affinity');
 
   let fileInput = $state<HTMLInputElement>();
+  const iconActions = $derived([
+    { label: 'Change icon', icon: Upload, disabled: busy, run: () => fileInput?.click() },
+    ...(agent && conversationDirectory.agentIcons[agent.id] ? [{ label: 'Reset to default', icon: RotateCcw, disabled: busy, run: () => void saveIcon(null) }] : []),
+  ]);
   async function saveIcon(file: File | null) {
     if (!agent || busy) return;
     busy = true;
@@ -68,14 +73,33 @@
   <Dialog.Content
     class="max-md:top-auto max-md:bottom-0 max-md:max-w-full max-md:translate-y-0 max-md:rounded-b-none max-md:pb-[max(1rem,env(safe-area-inset-bottom))] sm:max-w-md"
   >
-    <Dialog.Header class="pr-10">
-      <Dialog.Title class="flex items-center gap-2 wrap-anywhere">
-        {#if agent && !editing}<AgentIcon id={agent.id} class="size-9 shrink-0" />{/if}
-        {title}
-      </Dialog.Title>
+    <Dialog.Header class="flex-row items-center gap-3 pr-10">
       {#if agent && !editing}
-        <Dialog.Description class="wrap-anywhere">@{agent.handle}{agent.description ? ' · ' + agent.description : ''}</Dialog.Description>
+        <ActionMenu label="Edit icon" items={iconActions} class="relative size-12 rounded-full">
+          {#snippet trigger()}
+            <AgentIcon id={agent.id} class="size-10 rounded-full" />
+            <span class="bg-background text-foreground ring-border absolute right-0 bottom-0 grid size-5 place-items-center rounded-full ring-1"><Pencil class="size-3" /></span>
+          {/snippet}
+        </ActionMenu>
+        <input
+          type="file"
+          class="hidden"
+          accept=".svg,image/svg+xml"
+          aria-label="Choose SVG icon"
+          bind:this={fileInput}
+          onchange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = '';
+            if (file) void saveIcon(file);
+          }}
+        />
       {/if}
+      <div class="flex min-w-0 flex-col gap-1">
+        <Dialog.Title class="wrap-anywhere">{title}</Dialog.Title>
+        {#if agent && !editing}
+          <Dialog.Description class="wrap-anywhere">@{agent.handle}{agent.description ? ' · ' + agent.description : ''}</Dialog.Description>
+        {/if}
+      </div>
     </Dialog.Header>
     {#if id && !entry}
       <p role="alert">{conversationDirectory.error || 'This conversation is unavailable.'}</p>
@@ -89,24 +113,6 @@
         {/if}
         {#if agent?.workspacePath}
           {@const path = agent.workspacePath}
-          <input
-            type="file"
-            class="hidden"
-            accept=".svg,image/svg+xml"
-            aria-label="Choose SVG icon"
-            bind:this={fileInput}
-            onchange={(event) => {
-              const file = event.currentTarget.files?.[0];
-              event.currentTarget.value = '';
-              if (file) void saveIcon(file);
-            }}
-          />
-          <div class="flex items-center">
-            <Button variant="ghost" class="min-h-10 flex-1 justify-start" disabled={busy} onclick={() => fileInput?.click()}><Upload />Import SVG icon</Button>
-            {#if conversationDirectory.agentIcons[agent.id]}
-              <Button variant="ghost" class="min-h-10" disabled={busy} onclick={() => void saveIcon(null)}>Reset icon</Button>
-            {/if}
-          </div>
           <Button variant="ghost" class="min-h-10 w-full justify-start" onclick={() => void editSoul(path, agent.name)}><Pencil />Edit SOUL.md</Button>
         {/if}
       </div>
