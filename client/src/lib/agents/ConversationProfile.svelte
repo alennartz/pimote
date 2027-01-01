@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { ChevronRight, MessageSquare, Pencil, Users } from '@lucide/svelte';
+  import AgentSettings from './AgentSettings.svelte';
+  import { ChevronRight, MessageSquare, Pencil, Settings2, Users } from '@lucide/svelte';
   import { tick, untrack } from 'svelte';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -13,6 +14,7 @@
 
   let { id, onClose }: { id?: string; onClose: () => void } = $props();
   let editing = $state(untrack(() => !id));
+  let showSettings = $state(false);
   let busy = $state(false);
   let error = $state('');
   const team = $derived(conversationDirectory.teams.find((team) => team.id === id));
@@ -67,6 +69,7 @@
         {/if}
         {#if agent?.workspacePath}
           {@const path = agent.workspacePath}
+          <Button variant="ghost" class="min-h-10 w-full justify-start" onclick={() => (showSettings = true)}><Settings2 />Agent settings</Button>
           <Button variant="ghost" class="min-h-10 w-full justify-start" onclick={() => void editSoul(path, agent.name)}><Pencil />Edit SOUL.md</Button>
         {/if}
       </div>
@@ -110,6 +113,9 @@
           <Button variant="ghost" class="text-muted-foreground mt-1" onclick={() => (editing = true)}>Add workspace glob</Button>
         {/each}
       </section>
+    {/if}
+    {#if showSettings && id}
+      <AgentSettings agentId={id} onClose={() => (showSettings = false)} />
     {/if}
   </Dialog.Content>
 </Dialog.Root>

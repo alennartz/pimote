@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
 import { conversationMentions, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
@@ -241,14 +242,12 @@ export class Conversations {
   }
 
   private async appendTeam(team: TeamInfo, author: Member, message: string, entryId?: string) {
-    const mentions = conversationMentions(message, team.members).filter((m) => !isMember([author], m));
-    const post = await this.directory.post(team.id, author, message, mentions, entryId);
+    const post = await this.directory.post(team.id, author, message, undefined, entryId);
     if (author.kind === 'human') {
       this.remaining.delete(team.id);
       await this.options.rotation.messageSent(author.id, team.id);
     }
-    const directory = { members: team.members, agents: [], humans: [], teams: [team], affinity: [] };
-    await this.deliver(team.id, directory, author, mentions, { id: post.id, author: author.handle, message });
+    await this.deliver(team.id, undefined, post.author, post.mentions, { id: post.id, author: post.author.handle, message });
     return post;
   }
 
@@ -259,7 +258,7 @@ export class Conversations {
     return this.externalConversations?.getLive(id)?.workspacePath ?? this.options.manager.getConversation(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
   }
 
-  private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
+  private async deliver(id: string, directory: ConversationDirectory | undefined, author: Member, mentions: Array<Member>, source: Turn) {
     if (!mentions.length) {
       return;
     }
@@ -267,14 +266,16 @@ export class Conversations {
     if (!path) {
       throw new Error('Conversation is no longer available');
     }
-    const invitations = mentions.filter((m) => m.kind === 'agent' && !isMember(directory.members, m));
-    if (invitations.length) {
-      await this.directory.invite(
-        id,
-        invitations.map((m) => m.id),
-      );
-      directory.members.push(...invitations);
-      this.changed();
+    if (directory) {
+      const invitations = mentions.filter((m) => m.kind === 'agent' && !isMember(directory.members, m));
+      if (invitations.length) {
+        await this.directory.invite(
+          id,
+          invitations.map((m) => m.id),
+        );
+        directory.members.push(...invitations);
+        this.changed();
+      }
     }
     for (const member of mentions) {
       if (member.kind === 'human') {
@@ -359,27 +360,30 @@ export class Conversations {
     return (this.externalConversations?.getLive(id) ?? manager.messageRecipient(id))?.recentConversation() ?? [];
   }
 
-  private async audience(id: string, member: Member): Promise<ConversationDirectory> {
+  private async audience(id: string, recipient: Member) {
+    let directory: ConversationDirectory;
     if (isTeamConversationId(id)) {
-      const team = this.directory.team(id);
-      if (!team || !isMember(team.members, member)) {
-        throw new Error('No longer on this Team');
+      const team = await this.directory.liveTeam(id);
+      if (!team) {
+        throw new Error('Team unavailable');
       }
-      return { members: team.members, agents: [], teams: [team], humans: [], affinity: [] };
+      directory = { members: team.members, agents: [], teams: [team], humans: [], affinity: [] };
+    } else {
+      directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
     }
-    const directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
-    if (!isMember(directory.members, member)) {
-      throw new Error('Agent no longer in this conversation');
+    const member = directory.members.find((candidate) => candidate.id === recipient.id && candidate.kind === recipient.kind);
+    if (!member) {
+      throw new Error(isTeamConversationId(id) ? 'No longer on this Team' : 'Agent no longer in this conversation');
     }
-    return directory;
+    return { directory, member };
   }
 
-  private async wake({ conversationId: id, recipient: member, source, id: entryId }: GuestRelay) {
+  private async wake({ conversationId: id, recipient, source, id: entryId }: GuestRelay) {
     if (isTeamConversationId(id) && this.directory.posted(id, entryId)) {
       return;
     }
     const { manager } = this.options;
-    const audience = await this.audience(id, member);
+    const { directory: audience, member } = await this.audience(id, recipient);
     const folder = await manager.resolveAgentFolder(member.id);
     const agent = folder && (await manager.openAgent(folder));
     if (!agent || agent.id !== member.id) {
@@ -391,8 +395,16 @@ export class Conversations {
     const addressed = turns.findIndex((turn) => turn.id === source.id || turn.requestId === source.id);
     const through = addressed < 0 ? turns.length : addressed + 1;
     const latest = turns[through - 1]?.id;
-    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, isTeamConversationId(id) ? undefined : this.path(id));
-    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`);
+    const team = isTeamConversationId(id) ? this.directory.team(id) : undefined;
+    const workspace = team ? undefined : this.path(id);
+    const prompt = guestPrompt(audience, member, turns.slice(start, through), source, workspace);
+    const presence = team
+      ? { name: `Team: ${team.name}` }
+      : {
+          name: workspace ? `Coding chat: ${basename(workspace)}` : 'Coding chat',
+          description: this.externalConversations?.getLive(id)?.summary().name ?? manager.getConversation(id)?.session.sessionName,
+        };
+    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence);
     if (this.stopping || !reply.trim()) {
       return;
     }
@@ -403,7 +415,7 @@ export class Conversations {
       }
       return;
     }
-    const refreshed = await this.audience(id, member);
+    const { directory: refreshed } = await this.audience(id, member);
     const targets = this.targets(refreshed, member, reply);
     const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
     await manager.withConversationOperation(id, async () => {

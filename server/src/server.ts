@@ -846,7 +846,7 @@ export async function createServer(
       if (!userProfiles) {
         throw new Error('The work queue is unavailable.');
       }
-      if (await userProfiles.link(username, { conversationId, workspacePath })) {
+      if (await userProfiles.link(username, { conversationId, workspacePath }, 'start')) {
         WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistry, username);
       }
     },
@@ -865,16 +865,20 @@ export async function createServer(
     createExternalConversationManagement(externalConversations, {
       beginOpen: (path) => globalSettings?.taskWorkspaces?.beginOpen(path),
       prepare: prepareCodingWorkspace,
-      opened: async (slot, username) => {
+      opened: async (slot, username, reason) => {
         if (username === undefined) {
           await WsHandler.announceManagedExternalConversation(slot, conversationManager, workspaceRegistry, clientRegistry, externalWorkspaceActivity(slot.workspacePath).length);
-        } else if (userProfiles && (await userProfiles.link(username, { conversationId: slot.id, workspacePath: slot.workspacePath }))) {
+        } else if (userProfiles && (await userProfiles.link(username, { conversationId: slot.id, workspacePath: slot.workspacePath }, reason))) {
           WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistry, username);
         }
       },
       archived: async (conversationId, workspacePath, archived) => {
         if (archived) {
           await WsHandler.unlinkExternalConversationForObservers(conversationId, clientRegistry, userProfiles, 'archived');
+        } else if (userProfiles) {
+          for (const user of await userProfiles.resumeArchived(conversationId)) {
+            WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistry, user);
+          }
         }
         globalSettings?.refreshRotation?.(conversationId, workspacePath);
         workspaceListing?.invalidateConversationMetadata([workspacePath]);
@@ -1022,6 +1026,11 @@ export async function createServer(
     }
   });
 
+  const archiveTimer = userProfiles
+    ? setInterval(() => {
+        void WsHandler.expireArchiveViews(userProfiles, clientRegistry).catch((error: unknown) => console.error('[archive] Could not expire views', error));
+      }, 15_000).unref()
+    : undefined;
   const gitRefreshTimer =
     externalConversations && globalSettings?.changeHistoryRecorder
       ? setInterval(() => {
@@ -1029,6 +1038,7 @@ export async function createServer(
         }, 3000).unref()
       : undefined;
   const closeExternalConversations = async (): Promise<void> => {
+    clearInterval(archiveTimer);
     clearInterval(gitRefreshTimer);
     await externalConversations?.shutdown();
   };

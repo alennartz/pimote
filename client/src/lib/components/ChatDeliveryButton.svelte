@@ -15,6 +15,7 @@
 
   let {
     disabled,
+    archived,
     streaming,
     deliveries = ['steer'],
     draft,
@@ -22,6 +23,7 @@
     onsubmit,
   }: {
     disabled: boolean;
+    archived?: boolean;
     streaming: boolean;
     deliveries?: ChatDelivery[];
     draft: string;
@@ -35,6 +37,7 @@
   const options = $derived(deliveries.slice(1));
   const menuWidth = $derived(options.length > 1 ? 190 : 100);
   const deliveryLabel = (delivery: ChatDelivery): string => {
+    if (archived) return 'Unarchive & send';
     if (delivery === 'steer') return streaming ? 'Steer' : 'Send';
     return delivery === 'followUp' ? 'Follow up' : 'With next message';
   };

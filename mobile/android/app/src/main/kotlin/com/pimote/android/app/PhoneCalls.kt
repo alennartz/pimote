@@ -23,6 +23,7 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
+import java.util.UUID
 import kotlin.coroutines.resume
 import org.json.JSONArray
 import org.json.JSONObject
@@ -39,11 +40,14 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
     private val dialer = app.dialer
 
     // A fresh tab should reattach to a live call, not replay the last failed attempt.
-    private class Attempt(val before: CallState, val error: String? = null)
+    private class Failure(val reason: String, val id: String)
+    private class Attempt(val before: CallState, error: String? = null) {
+        val failure = error?.let { Failure(it, UUID.randomUUID().toString()) }
+    }
     private val attempt = MutableStateFlow(Attempt(signals.state.value))
 
     val state: Flow<JSONObject> = combine(
-        signals.state, signals.isMicMuted, signals.isHeld, signals.audioRoute, signals.abortFailed, attempt,
+        signals.state, signals.isMicMuted, signals.isHeld, signals.audioRoute, signals.failedAbortId, attempt,
     ) { snapshot() }.filterNotNull().distinctUntilChangedBy { it.toString() }
 
     private fun snapshot(): JSONObject? {
@@ -57,12 +61,12 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
             is CallState.Active -> phase.conversationId
             else -> null
         }
-        val error = when {
-            live -> "call_abort_failed".takeIf { signals.abortFailed.value }
-            phase === attempt.value.before -> attempt.value.error
-            phase is CallState.Ended && phase.serverId == config.id -> when (phase.reason) {
+        val failure = when {
+            live -> signals.failedAbortId.value?.let { Failure("call_abort_failed", it) }
+            phase === attempt.value.before -> attempt.value.failure
+            phase is CallState.Ended && phase.serverId == config.id && phase.webCallId != null -> when (phase.reason) {
                 CallEndReason.USER_HANGUP, CallEndReason.REMOTE_HANGUP, CallEndReason.SERVER_ENDED -> null
-                else -> phase.reason.name.lowercase()
+                else -> Failure(phase.reason.name.lowercase(), phase.webCallId)
             }
             else -> null
         }
@@ -83,7 +87,8 @@ internal class PhoneCalls(private val app: AppContainer, private val config: Set
             .put("held", live && signals.isHeld.value)
             .put("route", audio?.route?.name?.lowercase() ?: JSONObject.NULL)
             .put("routes", JSONArray(audio?.supportedRoutes.orEmpty().map { it.name.lowercase() }))
-            .put("lastError", error ?: JSONObject.NULL)
+            .put("lastError", failure?.reason ?: JSONObject.NULL)
+            .put("errorId", failure?.id)
         // Signals are process-wide. Never pair the next admission's state with the previous call's ID.
         return result.takeUnless { live && dialer.currentCall !== call }
     }

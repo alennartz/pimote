@@ -3,6 +3,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { DEFAULT_CROSS_HARNESS_COMPACTION_PROMPT, HARNESS_DEFAULT_MODEL_ID, LEGACY_CONVERSATION_FEATURES } from '@pimote/shared';
 import type { GlobalSettingsFile, PimoteCommand, PimoteResponse, ConversationHarnessDescriptor, ConversationState } from '@pimote/shared';
+import piLogo from '#lib/assets/harnesses/pi.svg';
+import claudeLogo from '#lib/assets/harnesses/claude.svg';
+import antigravityLogo from '#lib/assets/harnesses/antigravity.svg';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
@@ -136,7 +139,7 @@ async function submitComposer(target: HTMLElement, text: string): Promise<HTMLTe
 }
 
 describe('flattened multi-harness ModelPicker and SwitchHarnessDialog', () => {
-  it('renders Pi, Claude, and Antigravity models with HarnessIcon SVGs in one searchable dropdown and filters across all harnesses', async () => {
+  it('renders Pi, Claude, and Antigravity models with their logos in one searchable dropdown and filters across all harnesses', async () => {
     const conversation = conversationRegistry.viewed!;
     conversation.harnessId = 'pi';
     conversation.harnessLabel = 'Pi';
@@ -151,8 +154,7 @@ describe('flattened multi-harness ModelPicker and SwitchHarnessDialog', () => {
     const target = await mountInputBar();
     const trigger = findButtonByText(target, 'Claude Sonnet 4');
     expect(trigger).toBeDefined();
-    // Pi trigger mark (π glyph path).
-    expect(trigger!.querySelector('svg path[d="M5 7h14"]')).not.toBeNull();
+    expect(trigger!.querySelector('img')?.getAttribute('src')).toBe(piLogo);
 
     trigger!.click();
     await vi.waitFor(() => expect(findMenuItem('Gemini 2.5 Pro')).toBeDefined());
@@ -160,11 +162,9 @@ describe('flattened multi-harness ModelPicker and SwitchHarnessDialog', () => {
     const visibleNames = () => menuItems().map((item) => item.textContent?.trim());
     expect(visibleNames()).toEqual(['Claude Sonnet 4', 'GPT-4.1', 'Claude Opus 4.6', 'Claude Sonnet 4.6', 'Gemini 2.5 Pro', 'Claude Sonnet 4.5']);
 
-    // Verify all three harness group headings carry distinct HarnessIcon SVGs.
     const menu = document.body.querySelector('[role="menu"]')!;
-    expect(menu.querySelector('svg path[d="M5 7h14"]')).not.toBeNull();
-    expect(menu.querySelector('svg[stroke="var(--harness-claude)"]')).not.toBeNull();
-    expect(menu.querySelector('svg[stroke="var(--harness-antigravity, var(--primary))"]')).not.toBeNull();
+    const logos = Array.from(menu.querySelectorAll('img'), (img) => img.getAttribute('src'));
+    expect(new Set(logos)).toEqual(new Set([piLogo, claudeLogo, antigravityLogo]));
 
     // Filtering narrows across all three harnesses simultaneously.
     const filterInput = document.body.querySelector<HTMLInputElement>('input[aria-label="Filter models"]')!;
@@ -377,7 +377,6 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     for (const expected of ['compact', 'handoff', 'tree']) {
       const button = byName.get(expected);
       expect(button, `expected /${expected} in Pi autocomplete`).toBeDefined();
-      expect(button!.querySelector('svg')).toBeNull();
       expect(button!.querySelector('[aria-label$="command"]')).toBeNull();
     }
 
@@ -386,7 +385,7 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     await vi.waitFor(() => expect(sent).toContainEqual(expect.objectContaining({ type: 'open_conversation', workspacePath: '/workspace/root' })));
   });
 
-  it('shows native Pimote commands without badges and external Claude commands with the Claude HarnessIcon SVG (no text badge)', async () => {
+  it('shows native Pimote commands without badges and external Claude commands with the Claude logo (no text badge)', async () => {
     const conversation = conversationRegistry.viewed!;
     conversation.harnessId = 'claude';
     conversation.harnessLabel = 'Claude';
@@ -408,7 +407,6 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
     for (const nativeName of ['compact', 'handoff', 'new']) {
       const button = byName.get(nativeName);
       expect(button, `expected native /${nativeName} in Claude autocomplete`).toBeDefined();
-      expect(button!.querySelector('svg')).toBeNull();
       expect(button!.querySelector('[aria-label$="command"]')).toBeNull();
     }
 
@@ -417,7 +415,7 @@ describe('slash commands (/compact, /handoff) and external harness logo badges',
       expect(button, `expected external /${externalName} in Claude autocomplete`).toBeDefined();
       const badge = button!.querySelector('[aria-label="Claude command"]');
       expect(badge).not.toBeNull();
-      expect(badge!.querySelector('svg[stroke="var(--harness-claude)"]')).not.toBeNull();
+      expect(badge!.querySelector('img')?.getAttribute('src')).toBe(claudeLogo);
       expect(badge!.textContent?.trim()).toBe('');
       expect(button!.textContent).not.toContain('Claude');
     }
@@ -587,7 +585,7 @@ describe('Global Settings hoisted defaultModel', () => {
     findMenuItem('Claude Opus 4.6')!.click();
     await tick();
     expect(trigger.textContent?.trim()).toBe('Claude · Claude Opus 4.6');
-    expect(trigger.querySelector('svg[stroke="var(--harness-claude)"]')).not.toBeNull();
+    expect(trigger.querySelector('img')?.getAttribute('src')).toBe(claudeLogo);
 
     const configFile = store.files.find((file) => file.path === configPath)!;
     expect(configFile.dirty).toBe(true);
@@ -653,7 +651,7 @@ describe('Global Settings hoisted defaultModel', () => {
 
     const trigger = target.querySelector<HTMLButtonElement>('button[aria-label="Default model"]')!;
     expect(trigger.textContent?.trim()).toBe('Antigravity · Gemini 2.5 Pro');
-    expect(trigger.querySelector('svg[stroke="var(--harness-antigravity, var(--primary))"]')).not.toBeNull();
+    expect(trigger.querySelector('img')?.getAttribute('src')).toBe(antigravityLogo);
 
     expect(target.querySelector('[aria-label="Reset Default model to default"]')).toBeNull();
     expect(target.querySelector('[aria-label="Default effort"]')?.textContent?.trim()).toBe('High');

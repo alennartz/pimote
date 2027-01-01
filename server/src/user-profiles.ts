@@ -158,10 +158,24 @@ function pruneHistory<T>(entries: Record<string, T> | undefined, keep: (id: stri
   return changed;
 }
 
+const archiveGrace = 5 * 60_000;
+// A permanently lost offline tab cannot release its session-scoped draft. Connected
+// devices protect drafts independently of this limit on orphaned references.
+const offlineDraftGrace = 7 * 24 * 60 * 60_000;
+
+interface ProfileConversation extends ConversationRef {
+  archiveUntil?: number;
+  draftClients?: Array<string>;
+}
+
+function expiredArchive(ref: ProfileConversation, now: number): boolean {
+  return !!ref.archived && ref.archiveUntil !== undefined && ref.archiveUntil + (ref.draftClients?.length ? offlineDraftGrace : 0) <= now;
+}
+
 /** One user's persisted profile. `order` is always the same members as
  *  `conversations`; `selectedConversationId` is always one of them or null. */
 interface UserProfile {
-  conversations: Array<ConversationRef>;
+  conversations: Array<ProfileConversation>;
   /** Open child views. Chip order and selection stay root-only. */
   views: Array<ViewRef>;
   /** Conversation ids in chip order — the client owns the order, this stores it. */
@@ -176,7 +190,8 @@ interface UserProfile {
   transcriptWidth?: TranscriptWidth;
   costBands?: CostBands;
   schedule?: Array<ConversationSchedule>;
-  participation?: Record<string, string>;
+  /** Null retains authorship for Mine without keeping a recap cursor. */
+  participation?: Record<string, string | null>;
   attention?: Record<string, ConversationAttention>;
   /** Only idle notifications outlive the runtime. */
   pending: Array<PendingNotification>;
@@ -321,7 +336,18 @@ function parseDocument(raw: string): ProfileDocument {
         document.notificationClock = Math.max(document.notificationClock, item.notificationId);
       }
       document.users[name] = {
-        conversations: rawConversations,
+        conversations: rawConversations.map(({ conversationId, workspacePath, archived, archiveUntil, draftClients }): ProfileConversation => {
+          if (archived !== true) {
+            return { conversationId, workspacePath };
+          }
+          return {
+            conversationId,
+            workspacePath,
+            archived,
+            archiveUntil: typeof archiveUntil === 'number' ? archiveUntil : Date.now() + archiveGrace,
+            draftClients: isStringArray(draftClients) ? draftClients : undefined,
+          };
+        }),
         pending,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
         parkMinutes: isParkMinutes(parkMinutes) ? parkMinutes : defaultParkMinutes,
@@ -386,11 +412,11 @@ function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
   return views;
 }
 
-function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, string> {
+function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, string | null> {
   if (!isProfileJsonObject(raw)) {
     return {};
   }
-  return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' ? [[id, entry]] : [])));
+  return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' || entry === null ? [[id, entry]] : [])));
 }
 
 /** Selection is either an open conversation or nothing — never a stale id. */
@@ -440,7 +466,7 @@ export class UserProfiles {
     }
   }
 
-  /** Prune missing and archived conversations at boot.
+  /** Prune missing records and stale runtime links, not intentional archive views.
    *  Throws on persist failure — a boot sweep that cannot be written aborts
    *  coherently; runtime mutators use persistOrLog instead. */
   async gc(validConversationIds: Set<string>, archivedConversationIds: ReadonlySet<string> = new Set()): Promise<void> {
@@ -453,9 +479,6 @@ export class UserProfiles {
         }
       }
     }
-    for (const id of archivedConversationIds) {
-      validConversationIds.delete(id);
-    }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       // A legacy transcript can still exist on disk but no longer be openable in a pinned workspace.
@@ -466,11 +489,14 @@ export class UserProfiles {
           retired.add(ref.conversationId);
         }
       }
-      const canOpen = (id: string) => validConversationIds.has(id) && !retired.has(id);
-      const kept = profile.conversations.filter((ref) => canOpen(ref.conversationId));
+      const exists = (id: string) => validConversationIds.has(id) && !retired.has(id);
+      const canOpen = (id: string) => exists(id) && !archivedConversationIds.has(id);
+      const kept = profile.conversations.filter(
+        (ref) => exists(ref.conversationId) && !!ref.archived === archivedConversationIds.has(ref.conversationId) && !expiredArchive(ref, Date.now()),
+      );
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
-      const views = profile.views.filter((view) => kept.some((ref) => ref.conversationId === view.rootConversationId));
+      const views = profile.views.filter((view) => kept.some((ref) => !ref.archived && ref.conversationId === view.rootConversationId));
       const participationChanged = pruneHistory(profile.participation, (id) => validConversationIds.has(id));
       const attentionChanged = pruneHistory(profile.attention, canOpen);
       const released = releaseDependencies(profile, canOpen);
@@ -513,7 +539,11 @@ export class UserProfiles {
 
   /** The user's full open-conversation set; empty for an unknown user. */
   get(user: string): Array<ConversationRef> {
-    return (this.document.users[user]?.conversations ?? []).map((s) => ({ ...s }));
+    return (this.document.users[user]?.conversations ?? []).map(({ conversationId, workspacePath, archived }) => ({
+      conversationId,
+      workspacePath,
+      ...(archived && { archived }),
+    }));
   }
 
   /** A listing uses one snapshot. Connections and borrowed child views never
@@ -791,11 +821,13 @@ export class UserProfiles {
       throw new Error('The original conversation is no longer open.');
     }
     profile.conversations.push(ref);
+    profile.participation = { ...profile.participation, [ref.conversationId]: null };
     profile.order = normalizeOrder(profile.conversations, profile.order);
     try {
       await this.scheduleConversation(user, { conversationId: ref.conversationId, park: { kind: 'conversations', conversationIds: [source] }, followUp: message });
     } catch (error) {
       this.removeConversation(user, profile, ref.conversationId);
+      delete profile.participation[ref.conversationId];
       throw error;
     }
     this.openSetsChanged?.([ref.workspacePath]);
@@ -838,8 +870,12 @@ export class UserProfiles {
   }
 
   /** Link and mark a mention in one mutation, before any other post can arrive. Returns whether membership changed. */
-  async link(user: string, ref: ConversationRef, mentioned = false): Promise<boolean> {
+  async link(user: string, ref: ConversationRef, reason: boolean | 'start' = false): Promise<boolean> {
     const profile = this.ensureProfile(user);
+    const mentioned = reason === true;
+    if (reason === 'start' && !this.contributed(user, ref.conversationId)) {
+      profile.participation = { ...profile.participation, [ref.conversationId]: null };
+    }
     if (mentioned || (isTeamConversationId(ref.conversationId) && !this.attention(user, ref.conversationId))) {
       profile.attention = { ...profile.attention, [ref.conversationId]: { since: Date.now(), mentioned } };
     }
@@ -849,15 +885,15 @@ export class UserProfiles {
     const existing = profile.conversations.find((s) => s.conversationId === ref.conversationId);
     const previous = existing?.workspacePath;
     if (existing) {
-      if (existing.workspacePath === ref.workspacePath) {
-        if (mentioned) {
+      if (existing.workspacePath === ref.workspacePath && existing.archived === ref.archived) {
+        if (reason) {
           await this.persistOrLog();
         }
         return false;
       }
-      existing.workspacePath = ref.workspacePath;
+      profile.conversations[profile.conversations.indexOf(existing)] = { ...ref, ...(ref.archived && { archiveUntil: Date.now() + archiveGrace }) };
     } else {
-      profile.conversations.push({ ...ref });
+      profile.conversations.push({ ...ref, ...(ref.archived && { archiveUntil: Date.now() + archiveGrace }) });
     }
     // A new conversation appends to the persisted order; the order is never re-sorted.
     profile.order = normalizeOrder(profile.conversations, profile.order);
@@ -865,6 +901,63 @@ export class UserProfiles {
     await this.persistOrLog();
     this.openSetsChanged?.(previous ? [previous, ref.workspacePath] : [ref.workspacePath]);
     return true;
+  }
+
+  async archiveActivity(user: string, id: string, clientId: string, released: boolean, draft?: boolean): Promise<void> {
+    const ref = this.document.users[user]?.conversations.find((row) => row.conversationId === id && row.archived);
+    if (!ref) {
+      return;
+    }
+    const changed = draft !== undefined && draft !== !!ref.draftClients?.includes(clientId);
+    if (!released && !changed) {
+      return;
+    }
+    if (changed) {
+      ref.draftClients = draft ? [...(ref.draftClients ?? []), clientId] : ref.draftClients?.filter((client) => client !== clientId);
+    }
+    ref.archiveUntil = Date.now() + archiveGrace;
+    await this.persistOrLog();
+  }
+
+  async expireArchiveViews(viewed: (user: string, id: string) => boolean): Promise<Set<string>> {
+    const users = new Set<string>();
+    const paths = new Set<string>();
+    const now = Date.now();
+    for (const [user, profile] of Object.entries(this.document.users)) {
+      for (const ref of profile.conversations) {
+        if (!expiredArchive(ref, now) || viewed(user, ref.conversationId)) {
+          continue;
+        }
+        this.removeConversation(user, profile, ref.conversationId);
+        users.add(user);
+        paths.add(ref.workspacePath);
+      }
+    }
+    if (users.size) {
+      await this.persistOrLog();
+      this.openSetsChanged?.([...paths]);
+    }
+    return users;
+  }
+
+  /** Promote existing readers without changing selection or adding new readers. */
+  async resumeArchived(conversationId: string): Promise<Array<string>> {
+    const users: Array<string> = [];
+    for (const [user, profile] of Object.entries(this.document.users)) {
+      const ref = profile.conversations.find((row) => row.conversationId === conversationId && row.archived);
+      if (!ref) {
+        continue;
+      }
+      delete ref.archived;
+      delete ref.archiveUntil;
+      delete ref.draftClients;
+      users.push(user);
+      this.onOpenConversationsChange?.(user);
+    }
+    if (users.length) {
+      await this.persistOrLog();
+    }
+    return users;
   }
 
   private removeConversation(user: string, profile: UserProfile, conversationId: string): boolean {
@@ -904,8 +997,11 @@ export class UserProfiles {
     let historyPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       if (profile.participation && Object.hasOwn(profile.participation, conversationId)) {
-        const { [conversationId]: _removed, ...rest } = profile.participation;
-        profile.participation = rest;
+        if (reason === 'delete') {
+          delete profile.participation[conversationId];
+        } else {
+          profile.participation[conversationId] = null;
+        }
         historyPruned = true;
       }
       if (reason !== 'close' && profile.attention && Object.hasOwn(profile.attention, conversationId)) {
@@ -979,6 +1075,11 @@ export class UserProfiles {
     profile.selectedConversationId = conversationId;
     await this.persistOrLog();
     return true;
+  }
+
+  contributed(user: string, conversationId: string): boolean {
+    const anchors = this.document.users[user]?.participation;
+    return !!anchors && Object.hasOwn(anchors, conversationId);
   }
 
   participationAnchor(user: string, conversationId: string): string | null {

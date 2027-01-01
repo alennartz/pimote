@@ -11,7 +11,7 @@
   import { appsStore } from '#lib/stores/apps-store.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import HomeTasks from '#lib/workspaces/HomeTasks.svelte';
+  import HomeTasks, { type HomeTaskState } from '#lib/workspaces/HomeTasks.svelte';
   import { closeOpenSwipeCard } from './SwipeableCard.svelte';
   import WorkspaceSearch from './WorkspaceSearch.svelte';
   import WorkspaceList from './WorkspaceList.svelte';
@@ -22,6 +22,8 @@
   import { dismissShare, shareTarget } from '#lib/stores/share-target.svelte.js';
 
   let search = $state('');
+  let tab = $state<HomeTaskState['tab']>('all');
+  const archived = $derived(tab === 'archived');
   let scrollElement = $state<HTMLDivElement | null>(null);
   let toolbar: WorkspaceSearch;
   let agentToolbar = $state<AgentList>();
@@ -37,9 +39,9 @@
   const managers = $derived(connection.managers);
   const term = $derived(search.trim().toLowerCase());
   const searching = $derived(!!term);
-  const apps = $derived(searching && serverCapabilities.apps && appsStore.loaded ? matchingApps(appsStore.apps, term) : []);
+  const apps = $derived(!archived && searching && serverCapabilities.apps && appsStore.loaded ? matchingApps(appsStore.apps, term) : []);
   const managerConversations = $derived.by(() => {
-    if (!term) return [];
+    if (archived || !term) return [];
     return managers.flatMap(({ label, managerRoot }) => {
       const rows = workspaceStore.conversations.get(managerRoot) ?? [];
       const conversations = rows.filter(
@@ -52,7 +54,7 @@
   const empty = $derived(!taskState.count && !directoryState.count && !managerConversations.length && !apps.length);
 
   $effect(() => {
-    if (!searching || !connection.ready || !managers.length) return;
+    if (archived || !searching || !connection.ready || !managers.length) return;
     managerLoading = true;
     let active = true;
     untrack(
@@ -94,9 +96,13 @@
     homeNavigation.agents = false;
     if (next.kind === 'workspace') creating = true;
     else if (next.kind === 'search') {
-      if (next.query !== undefined) search = next.query;
+      if (next.query !== undefined) {
+        tab = 'all';
+        search = next.query;
+      }
       void tick().then(() => toolbar?.focus());
     } else {
+      if (next.kind === 'directory') tab = 'all';
       search = '';
       target = next;
     }
@@ -134,7 +140,7 @@
     <AgentList bind:this={agentToolbar} />
   {/if}
   <div class={homeNavigation.agents ? 'hidden' : 'contents'}>
-    <WorkspaceSearch bind:this={toolbar} bind:search results={scrollElement} />
+    <WorkspaceSearch bind:this={toolbar} bind:search {archived} results={scrollElement} />
     <div
       class="min-h-0 flex-1 scroll-py-3 [scrollbar-width:thin] overflow-y-auto overscroll-contain"
       bind:this={scrollElement}
@@ -142,7 +148,7 @@
       inert={shareTarget.loading}
     >
       <div class="flex w-full min-w-0 flex-col gap-4 px-2 pb-8">
-        <HomeTasks {search} {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
+        <HomeTasks bind:search bind:tab {target} {expandedIds} onHandled={() => (target = undefined)} onSearchState={(value) => (taskState = value)}>
           {#snippet children(tasks)}
             <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
           {/snippet}
@@ -159,7 +165,7 @@
             <AppTiles {search} />
           </section>
         {/if}
-        {#if searching && empty && connection.ready}
+        {#if !archived && searching && empty && connection.ready}
           <div class="text-muted-foreground flex flex-col items-center gap-3 py-6 text-center text-sm">
             {#if waiting}
               <p role="status">Searching…</p>

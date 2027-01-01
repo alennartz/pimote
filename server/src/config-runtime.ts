@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import { basename, dirname } from 'node:path';
 import type { ServerCapabilitiesEvent } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
+import { validateAgentConfig } from './agents/config.js';
 import type { PimoteConfig } from './config.js';
 import { resolveFilePath, writeEditableFile } from './file-edit.js';
 import { DEFAULT_THEME_ID } from './theme-ids.js';
@@ -272,18 +273,36 @@ export class ConfigRuntime {
     this.stopWatchers = [];
   }
 
+  /** Read and patch the original JSON under the same lock as file_put. A snapshot has expanded paths and defaults. */
+  updateAgents(edit: (current: NonNullable<PimoteConfig['agents']>, write: (agents: NonNullable<PimoteConfig['agents']>) => Promise<void>) => Promise<void>): Promise<void> {
+    return this.serializeFileEdit(async () => {
+      const content = await this.reader.read(this.configPath);
+      this.validate(content);
+      const raw: unknown = JSON.parse(content);
+      if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+        throw new Error('Expected a config object.');
+      }
+      const current = 'agents' in raw ? validateAgentConfig(raw.agents, this.configPath) : undefined;
+      await edit(current ?? {}, async (agents) => {
+        await this.writeNative(this.configPath, `${JSON.stringify({ ...raw, agents }, null, 2)}\n`);
+      });
+    });
+  }
+
+  private async writeNative(path: string, content: string) {
+    const candidate = this.validate(content);
+    const result = await writeEditableFile(path, content);
+    await this.applyAndNotify(candidate);
+    return result;
+  }
+
   /** Validate before writing, then apply and notify listeners. Ordinary files retain generic writes. */
   putFile(path: string, content: string): Promise<{ path: string }> {
-    const operation = this.writeQueue.then(async () => {
-      if (await this.isNativeConfig(path)) {
-        const candidate = this.validate(content);
-        const result = await writeEditableFile(path, content);
-        await this.applyAndNotify(candidate);
-        return result;
-      }
+    return this.serializeFileEdit(async () => ((await this.isNativeConfig(path)) ? this.writeNative(path, content) : writeEditableFile(path, content)));
+  }
 
-      return writeEditableFile(path, content);
-    });
+  serializeFileEdit<T>(write: () => Promise<T>): Promise<T> {
+    const operation = this.writeQueue.then(write);
     this.writeQueue = operation.then(
       () => undefined,
       () => undefined,

@@ -5,7 +5,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { elapsed, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
+  import { elapsed, groupColor, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
   import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
@@ -69,7 +69,7 @@
     >
       <span class="sr-only" id="{id}-gesture">Swipe up or press Arrow Up to open the queue</span>
       {#if next?.row}
-        <span id="{id}-summary" class="text-status-reconnecting max-w-full truncate text-xs">Next · {elapsed(next.row.since, $rotationClock)} · {queue?.label}</span>
+        <span id="{id}-summary" class="max-w-full truncate text-xs {groupColor[next.row.phase]}">Next · {elapsed(next.row.since, $rotationClock)} · {queue?.label}</span>
         <strong class="max-w-full truncate">{next.name}</strong>
       {:else}<strong>New…</strong>{/if}
     </button>

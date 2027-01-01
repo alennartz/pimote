@@ -11,8 +11,7 @@ import type { ConversationStore } from './conversation-store.js';
 import { matchesSessionFile } from './session-file.js';
 
 /**
- * One on-disk conversation's list metadata — exactly the fields `list_conversations`
- * puts on the wire, derived by streaming each session file once and keeping
+ * One on-disk conversation's list metadata, derived by streaming each session file once and keeping
  * only what the list needs. Deliberately not pi's `SessionInfo`: that type
  * also materializes `allMessagesText` (every message's full text joined),
  * which no consumer of this listing reads.
@@ -27,6 +26,7 @@ export interface ConversationSummary {
   modified: Date;
   messageCount: number;
   firstMessage: string;
+  contributors?: ReadonlyArray<string>;
 }
 
 /**
@@ -66,6 +66,7 @@ interface ParsedEntry {
   parentSession?: unknown;
   name?: unknown;
   message?: unknown;
+  submission?: unknown;
 }
 
 /** A parsed `message` entry's loosely-read fields. */
@@ -124,6 +125,15 @@ function isMessageWithContent(message: unknown): message is ParsedMessage {
   return typeof message.role === 'string';
 }
 
+function collectContributor(entry: ParsedEntry, contributors: Set<string>): void {
+  if (entry.type !== 'message' || !isObject(entry.submission) || !('username' in entry.submission) || typeof entry.submission.username !== 'string') {
+    return;
+  }
+  if (isMessageWithContent(entry.message) && entry.message.role === 'user') {
+    contributors.add(entry.submission.username);
+  }
+}
+
 function extractTextContent(message: { content?: unknown }): string {
   const content = message.content;
   if (typeof content === 'string') {
@@ -154,7 +164,7 @@ function activityTime(message: ParsedMessage, entryTimestamp: unknown): number |
 /**
  * Stream one session file and derive its summary — the SDK's `buildSessionInfo`
  * without `allMessagesText`, so one pass reads/parses each line once and keeps
- * only scalars.
+ * scalars and distinct contributors.
  *
  * Three outcomes, deliberately not conflated: `null` means "not a Pi session
  * file" (no session header); a thrown error means the file could not be read
@@ -173,6 +183,7 @@ interface SummaryScanResult {
 }
 
 async function summarize(filePath: string, stats: Stats): Promise<SummaryScanResult> {
+  const contributors = new Set<string>();
   let header: ParsedSessionHeader | null = null;
   let name: string | undefined;
   let messageCount = 0;
@@ -202,6 +213,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SummaryScanRes
         header = entry;
         continue;
       }
+      collectContributor(entry, contributors);
       // Conversation name: latest session_info wins, including explicit clears.
       if (entry.type === 'session_info') {
         name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
@@ -237,6 +249,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SummaryScanRes
     summary: {
       path: filePath,
       id: header.id,
+      ...(contributors.size && { contributors: [...contributors] }),
       cwd: typeof header.cwd === 'string' ? header.cwd : '',
       name,
       parentSessionPath: typeof header.parentSession === 'string' ? header.parentSession : undefined,
@@ -253,6 +266,7 @@ async function summarize(filePath: string, stats: Stats): Promise<SummaryScanRes
 
 /** Incrementally parse newly appended JSONL lines from `previous.size` to EOF. */
 async function summarizeTail(filePath: string, previous: CacheEntry & { summary: ConversationSummary }): Promise<SummaryScanResult> {
+  const contributors = new Set(previous.summary.contributors);
   let name = previous.summary.name;
   let messageCount = previous.summary.messageCount;
   let firstMessage = previous.hasFirstMessage ? previous.summary.firstMessage : '';
@@ -272,6 +286,7 @@ async function summarizeTail(filePath: string, previous: CacheEntry & { summary:
       if (!entry) {
         continue;
       }
+      collectContributor(entry, contributors);
       if (entry.type === 'session_info') {
         name = typeof entry.name === 'string' ? entry.name.trim() || undefined : undefined;
       }
@@ -301,6 +316,7 @@ async function summarizeTail(filePath: string, previous: CacheEntry & { summary:
   return {
     summary: {
       ...previous.summary,
+      ...(contributors.size && { contributors: [...contributors] }),
       name,
       modified,
       messageCount,

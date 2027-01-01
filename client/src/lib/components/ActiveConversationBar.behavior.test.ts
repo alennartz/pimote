@@ -601,6 +601,33 @@ describe('conversation rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
+  it('offers dismissal but no work actions on an archived view', async () => {
+    add('Transcript', 'active', 2, { archived: true });
+    conversationRegistry.conversations.Transcript.archived = true;
+    conversationRegistry.switchTo('Transcript');
+    await render();
+    await render(ConversationRotationControls);
+    await swipe('New conversation', 0, -50);
+    await click('Current conversation actions');
+    expect(document.body.textContent).not.toMatch(/Archive conversation|Park conversation|Invite to chat|Schedule follow-up|New conversation here|Delete conversation/);
+    expect(document.querySelector('[aria-label="Lock conversation"]')).toBeNull();
+    await click('Close conversation');
+    expect(rotation.close).toHaveBeenCalledWith('Transcript');
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
+  it('marks archived views in the desktop queue and closes them without switching', async () => {
+    mobile.mockReturnValue(false);
+    add('Current', 'waiting', 1);
+    add('Transcript', 'active', 2, { archived: true });
+    conversationRegistry.switchTo('Current');
+    await render();
+    expect(button('Archived: Transcript')).toBeTruthy();
+    await click('Close conversation: Transcript');
+    expect(rotation.close).toHaveBeenCalledWith('Transcript');
+    expect(rotation.select).not.toHaveBeenCalled();
+  });
+
   it('offers Close and Park without destructive conversation actions for an Agent', async () => {
     add('Ada', 'working', 2, { durable: true });
     conversationRegistry.switchTo('Ada');

@@ -5,6 +5,8 @@ import { chatReference, reference } from '../model-reference.js';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import type { AgentSettings } from 'p-agents';
 import type { Embedder } from 'p-agents/embedded';
+import { agentPolicyDefaults as defaults } from '../../../shared/dist/index.js';
+import type { AgentPolicySettings } from '../../../shared/dist/index.js';
 import type { PimoteConfig } from '../config.js';
 import { readAgentConfig } from './config.js';
 import { SharedEmbeddings } from './embeddings.js';
@@ -46,10 +48,7 @@ export async function openProviderHost(modelRuntime: ModelRuntime) {
   }
 }
 
-const defaultModel = 'openai/gpt-6-luna:high';
-const defaultDecision = 'typesafe/jev-latest';
-
-async function resolveModels(models: Models, config: NonNullable<PimoteConfig['agents']>) {
+async function resolveModels(models: Models, config: AgentPolicySettings) {
   const catalogs = new Map<string, ReturnType<Models['getAllAvailable']>>();
   async function requireModel(provider: string, modelId: string, kind: 'chat' | 'classifier', field: string) {
     const name = `${provider}/${modelId}`;
@@ -82,12 +81,16 @@ async function resolveModels(models: Models, config: NonNullable<PimoteConfig['a
     }
     return { provider, model: id, thinkingLevel: clampThinkingLevel(model, effort ?? 'high') };
   }
-  const selected = await chat(config.model ?? defaultModel, 'model');
-  const memory = await chat(config.memoryModel ?? defaultModel, 'memoryModel');
-  const dream = config.dreamModel ? await chat(config.dreamModel, 'dreamModel') : memory;
-  const decision = reference(config.decision ?? defaultDecision);
+  const selected = await chat(config.model ?? defaults.model, 'model');
+  const decision = reference(config.decision ?? defaults.decision);
   await requireModel(decision.provider, decision.modelId, 'classifier', 'decision');
-  return { selected, memory, dream, decision };
+  if (config.memory?.enabled === false) {
+    return { selected, decision };
+  }
+  const model = await chat(config.memoryModel ?? defaults.memoryModel, 'memoryModel');
+  const dream = config.dreamModel ?? defaults.dreamModel;
+  const dreamModel = config.memory?.dreamEnabled !== false && dream !== 'memoryModel' ? await chat(dream, 'dreamModel') : model;
+  return { selected, decision, workflows: { model, dreamModel } };
 }
 
 interface AgentResourceOptions {
@@ -108,9 +111,10 @@ export class AgentResources {
   async prepare(folder: string) {
     const global = this.options.config().agents ?? {};
     const local = await readAgentConfig(folder);
-    if (!global.embedding) {
+    const memory = { ...defaults.memory, ...global.memory, ...local.memory };
+    if (memory.enabled && !global.embedding) {
       throw new Error(
-        'Agents require embeddings. Configure agents.embedding in Pimote config.json, e.g. {"model":"local","dimensions":384} for on-demand Granite, or set up an external service.',
+        'Agent memory requires embeddings. Configure agents.embedding in Pimote config.json, e.g. {"model":"local","dimensions":384} for on-demand Granite, or disable memory.',
       );
     }
     if (this.options.openProviders) {
@@ -124,14 +128,26 @@ export class AgentResources {
     if (!models) {
       throw new Error('Agents require the authenticated Pi model runtime.');
     }
-    const { selected, memory, dream, decision } = await resolveModels(models, { ...global, ...local });
-    const embedder = await this.embeddings.get(folder, global.embedding);
+    const { selected, decision, workflows } = await resolveModels(models, { ...global, ...local, memory });
+    const { maxHints, ...recall } = { ...defaults.recall, ...global.recall, ...local.recall };
     const settings: AgentSettings = {
       model: { provider: selected.provider, modelId: selected.model },
       thinkingLevel: selected.thinkingLevel,
       decision,
-      brain: { model: memory, dreamModel: dream, embedder, embedderOwnership: 'host', embeddingDimensions: global.embedding.dimensions },
+      context: { ...defaults.context, ...global.context, ...local.context },
+      recall: maxHints === 'auto' ? recall : { ...recall, maxHints },
+      brain: false,
     };
+    if (workflows && global.embedding) {
+      settings.capture = { idleFlushMs: memory.idleFlushMs };
+      settings.brain = {
+        ...workflows,
+        dream: { enabled: memory.dreamEnabled, idleTimeoutMinutes: memory.dreamIdleMinutes },
+        embedder: await this.embeddings.get(folder, global.embedding),
+        embedderOwnership: 'host',
+        embeddingDimensions: global.embedding.dimensions,
+      };
+    }
     return { models, settings, global, local };
   }
 

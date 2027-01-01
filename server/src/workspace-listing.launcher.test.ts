@@ -74,7 +74,7 @@ async function warm(service: WorkspaceListing): Promise<void> {
 
 describe('WorkspaceListing.taskIndex', () => {
   const tasks: Array<TaskWorkspace> = [
-    { id: 'a', path: '/tasks/a', primary: '/w/api', name: 'Sync', state: 'ready', createdAt: 10, checkouts: [] },
+    { id: 'a', path: '/tasks/a', primary: '/w/api', name: 'Sync', state: 'active', createdAt: 10, checkouts: [] },
     { id: 'b', path: '/tasks/b', primary: '/w/api', name: 'Offline', state: 'active', createdAt: 20, basedOn: 'a', checkouts: [] },
     { id: 'c', path: '/tasks/c', primary: '/w/ui', name: 'Themes', state: 'active', createdAt: 30, checkouts: [] },
     { id: 'd', path: '/tasks/d', primary: '/w/ui', name: 'Colors', state: 'archived', createdAt: 40, checkouts: [] },
@@ -103,13 +103,13 @@ describe('WorkspaceListing.taskIndex', () => {
     expect(first).toMatchObject({
       rows: [{ id: 'a', lastActivity: Date.parse('2026-03-11') }],
       primaries: [{ path: '/w/api' }, { path: '/w/empty' }, { path: '/w/ui' }],
-      counts: { active: 3, ready: 1, archived: 1 },
+      counts: { active: 3, archived: 1 },
       total: 3,
     });
     const rest = await service.taskIndex({ op: 'index', tab: 'active', offset: 1 });
     expect(rest.rows).toMatchObject([{ id: 'c' }, { id: 'b', basedOnName: 'Sync' }]);
-    const filtered = await service.taskIndex({ op: 'index', tab: 'ready', primary: '/w/api' });
-    expect(filtered).toMatchObject({ rows: [{ id: 'a' }], counts: { active: 2, ready: 1, archived: 0 }, total: 1, primaries: first.primaries });
+    const filtered = await service.taskIndex({ op: 'index', tab: 'active', primary: '/w/api' });
+    expect(filtered).toMatchObject({ rows: [{ id: 'a' }, { id: 'b' }], counts: { active: 2, archived: 0 }, total: 2, primaries: first.primaries });
     expect((await service.taskIndex({ op: 'index', tab: 'archived' })).rows).toMatchObject([{ id: 'd' }]);
   });
 
@@ -321,18 +321,18 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(hits).toMatchObject({ workspaces: [{ path: '/w/repo' }], tasks: [], conversations: [] });
   });
 
-  it('matches named primaries through to ready tasks and conversations without offering retired checkouts as destinations', async () => {
+  it('matches named primaries through to active tasks and conversations without offering retired checkouts as destinations', async () => {
     const primary = '/w/a';
-    const ready: TaskWorkspace = { id: 'ready', primary, path: '/tasks/1', name: 'Isolate', state: 'ready', createdAt: 1, checkouts: [] };
+    const active: TaskWorkspace = { id: 'current', primary, path: '/tasks/1', name: 'Isolate', state: 'active', createdAt: 1, checkouts: [] };
     const service = new WorkspaceListing({
       ...fakeDeps({
         rows: [row(primary, { name: 'Project' })],
         summaries: { '/tasks/1': [summary('live', '2026-03-10')], '/tasks/2': [summary('history', '2026-03-11')] },
       }),
-      listTasks: () => [ready, { ...ready, id: 'old', path: '/tasks/2', state: 'archived' }],
+      listTasks: () => [active, { ...active, id: 'old', path: '/tasks/2', state: 'archived' }],
     });
     const hits = await service.searchLauncher({ query: 'project' });
-    expect(hits).toMatchObject({ tasks: [{ id: 'ready', ready: true }], conversations: [{ conversationId: 'live', taskId: 'ready', primary }] });
+    expect(hits).toMatchObject({ tasks: [{ id: 'current' }], conversations: [{ conversationId: 'live', taskId: 'current', primary }] });
     expect((await service.searchLauncher({ query: 'Isolate', scope: 'conversations' })).conversations).toEqual(hits.conversations);
     const all = await service.searchLauncher({ query: 'project', includeArchived: true });
     expect(all.tasks).toEqual(hits.tasks);

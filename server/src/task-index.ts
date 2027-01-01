@@ -22,14 +22,7 @@ export function taskConversation(record: TaskConversationSummary, archived: bool
 }
 
 function inTab(task: TaskWorkspace, request: TaskIndexRequest): boolean {
-  switch (request.tab) {
-    case 'active':
-      return task.state !== 'archived';
-    case 'all':
-      return task.state !== 'archived' || request.includeArchived === true;
-    default:
-      return task.state === request.tab;
-  }
+  return request.tab === 'all' ? task.state !== 'archived' || request.includeArchived === true : task.state === request.tab;
 }
 
 export function buildTaskIndex(...args: Parameters<typeof rankTaskIndex>): TaskIndex {
@@ -50,7 +43,7 @@ export function rankTaskIndex(
   const primaries = new Map(eligible.map((row) => [row.path, row]));
   const matchedPrimaries = new Set<string>();
   const byId = new Map(tasks.map((task) => [task.id, task]));
-  const counts = { active: 0, ready: 0, archived: 0 };
+  const counts = { active: 0, archived: 0 };
   const matches = [];
   for (const task of tasks) {
     const owner = primaries.get(task.primary);
@@ -69,9 +62,6 @@ export function rankTaskIndex(
       continue;
     }
     counts[task.state]++;
-    if (task.state === 'ready') {
-      counts.active++;
-    }
     if (inTab(task, request)) {
       const activity = Math.max(task.createdAt, meta?.lastActivity ?? 0);
       matches.push({ task, conversations, key: { rank, activity, favorite: 0, name: '', id: task.id } });

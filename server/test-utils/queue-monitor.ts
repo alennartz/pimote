@@ -205,7 +205,7 @@ export async function setup() {
     models,
     global: {},
     local: {},
-    settings: { model: { provider, modelId }, brain: false },
+    settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false },
   });
   onTestFinished(async () => {
     await local.manager.dispose();

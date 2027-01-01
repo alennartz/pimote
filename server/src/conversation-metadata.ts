@@ -4,6 +4,7 @@ import { dirname, resolve } from 'node:path';
 export interface ConversationMetadataEntry {
   archived: boolean;
   archivedAt?: string;
+  archivedBy?: string;
 }
 
 interface ConversationMetadataFile {
@@ -19,7 +20,12 @@ function isMetadataEntry(value: unknown): value is ConversationMetadataEntry {
   if (!isObject(value)) {
     return false;
   }
-  return 'archived' in value && typeof value.archived === 'boolean' && (!('archivedAt' in value) || typeof value.archivedAt === 'string');
+  return (
+    'archived' in value &&
+    typeof value.archived === 'boolean' &&
+    (!('archivedAt' in value) || typeof value.archivedAt === 'string') &&
+    (!('archivedBy' in value) || typeof value.archivedBy === 'string')
+  );
 }
 
 function parseMetadataEntries(value: unknown): Map<string, ConversationMetadataEntry> {
@@ -30,7 +36,7 @@ function parseMetadataEntries(value: unknown): Map<string, ConversationMetadataE
   for (const path of Object.keys(value)) {
     const entry: unknown = Object.getOwnPropertyDescriptor(value, path)?.value;
     if (isMetadataEntry(entry)) {
-      conversations.set(resolve(path), { archived: entry.archived, archivedAt: entry.archivedAt });
+      conversations.set(resolve(path), { archived: entry.archived, archivedAt: entry.archivedAt, archivedBy: entry.archivedBy });
     }
   }
   return conversations;
@@ -85,19 +91,22 @@ export class FileConversationMetadataStore {
     return new Map(paths.map((path) => [path, this.isArchived(path)]));
   }
 
-  setArchived(path: string, archived: boolean): Promise<void> {
-    return this.setArchivedMany([path], archived);
+  setArchived(path: string, archived: boolean, actor?: string): Promise<void> {
+    return this.setArchivedMany([path], archived, actor);
   }
 
   /** A task's archive flags move together in one metadata-file replacement. */
-  setArchivedMany(paths: ReadonlyArray<string>, archived: boolean): Promise<void> {
+  setArchivedMany(paths: ReadonlyArray<string>, archived: boolean, actor?: string): Promise<void> {
     const keys = paths.map((path) => resolve(path));
     return this.enqueueMutation((conversations) => {
       const now = new Date().toISOString();
       let dirty = false;
       for (const key of keys) {
         if (archived) {
-          conversations.set(key, { archived: true, archivedAt: conversations.get(key)?.archivedAt ?? now });
+          if (conversations.get(key)?.archived) {
+            continue;
+          }
+          conversations.set(key, { archived: true, archivedAt: now, archivedBy: actor });
           dirty = true;
         } else if (conversations.delete(key)) {
           dirty = true;

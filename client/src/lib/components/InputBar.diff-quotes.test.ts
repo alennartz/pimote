@@ -61,6 +61,25 @@ async function typeInto(field: HTMLTextAreaElement, value: string) {
   await tick();
 }
 
+it.each([fresh, stale])('checks quoted changes only after resuming the archive and keeps stale feedback ($data.stale)', async (result) => {
+  const conversation = conversationRegistry.conversations.root;
+  conversation.archived = true;
+  conversation.transcriptLoaded = true;
+  const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => (command.type === 'check_change_quotes' ? result : { id: 'ok', success: true }));
+  const field = await render();
+  expect(send).not.toHaveBeenCalled();
+  enter(field);
+  await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'check_change_quotes', conversationId: 'root', quotes: [ref] }));
+  expect(send.mock.calls.slice(0, 2).map(([command]) => command.type)).toEqual(['archive_conversation', 'open_conversation']);
+  if (result === stale) {
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Review latest'));
+    expect(conversation.draftText).toBe(draft);
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
+  } else {
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: draft })));
+  }
+});
+
 it('edits only the comment, reorders mixed chips, and discloses the original lines and comment read-only in the optimistic message', async () => {
   const submit = Promise.withResolvers<PimoteResponse>();
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => (command.type === 'submit_chat_message' ? submit.promise : fresh));

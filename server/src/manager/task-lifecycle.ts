@@ -9,7 +9,7 @@ import { taskFields } from './task-tools.js';
 import type { ManagerToolContext } from './types.js';
 
 type TaskPort = NonNullable<ManagerToolContext['taskWorkspaces']>;
-type Change = Extract<TaskRequest, { op: 'isolate' | 'ready' | 'reopen' | 'archive' | 'restore' }>;
+type Change = Extract<TaskRequest, { op: 'isolate' | 'archive' | 'restore' }>;
 const taskId = str({ minLength: 1, description: 'Task ID from pimote_find_tasks.' });
 const name = str({ minLength: 1, description: 'Exact checkout name in this task.' });
 const landed = obj({ name, commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full landed commit ID.' }) });
@@ -64,47 +64,28 @@ export function registerTaskLifecycle(pi: ToolRegistry, tasks: TaskPort): void {
     execute: (_id, { taskId, name, branch }, signal) => change(() => ({ op: 'isolate', id: taskId, name, branch }), signal),
   });
   pi.registerTool({
-    name: 'pimote_mark_task_ready',
-    label: 'Mark task ready',
-    annotations: { destructiveHint: false },
-    exposure: 'direct',
-    executionMode: 'sequential',
-    promptSnippet: 'Flag finished work for later cleanup without removing checkouts.',
-    description: 'Returns the ready task without verifying or merging commits. Archive checks each checkout tip or reported squash against its repository’s default branch.',
-    parameters: toolObject({
-      taskId,
-      landed: opt(arr(landed, { description: 'One entry per worktree whose changes landed under a different commit; defaults to no new entries.' })),
-    }),
-    outputSchema: taskOutput,
-    execute: (_id, { taskId, landed }, signal) => change(() => ({ op: 'ready', id: taskId, landed: revisions((landed ?? []).map(({ name, commit }) => [name, commit])) }), signal),
-  });
-  pi.registerTool({
-    name: 'pimote_reopen_task',
-    label: 'Reopen task',
-    annotations: { destructiveHint: true },
-    exposure: 'direct',
-    executionMode: 'sequential',
-    promptSnippet: 'Return a ready task to active work before archival.',
-    description: 'Clears recorded landed and final commits and returns the active task. Archived tasks require restoration.',
-    parameters: toolObject({ taskId }),
-    outputSchema: taskOutput,
-    execute: (_id, { taskId }, signal) => change(() => ({ op: 'reopen', id: taskId }), signal),
-  });
-  pi.registerTool({
     name: 'pimote_archive_tasks',
     label: 'Archive task workspaces',
     exposure: 'direct',
     executionMode: 'sequential',
     annotations: { destructiveHint: true },
-    promptSnippet: 'Retire ready task checkouts while retaining their Conversation history.',
+    promptSnippet: 'Retire active task checkouts while retaining their Conversation history.',
     description:
       'Removes dedicated worktrees including ignored files after idle, checkout identity and cleanliness checks, skipping tasks whose tips or verified squashes are missing from the default branches. Shared files and Conversation archive flags are unchanged. Returns results per distinct ID and skippedCount; skips flag an error with a reason per skipped task and do not roll back successes.',
     parameters: toolObject({
       primary: str({ minLength: 1, description: 'Canonical path of the primary repository or hub owning these tasks.' }),
-      taskIds: arr(taskId, { minItems: 1, description: 'Ready tasks to archive under this primary.' }),
+      taskIds: arr(taskId, { minItems: 1, description: 'Active tasks to archive under this primary.' }),
+      landed: opt(arr(landed, { description: 'For a single task, squash commits to verify per worktree, default none.' })),
     }),
     outputSchema: obj({ results: arr(obj({ id: str(), outcome: oneOf(['archived', 'skipped']), reason: opt(str()) })), skippedCount: int() }),
-    execute: (_id, { primary, taskIds }, signal) => change(() => ({ op: 'archive', primary, ids: [...new Set(taskIds)] }), signal),
+    execute: (_id, { primary, taskIds, landed }, signal) =>
+      change(() => {
+        const ids = [...new Set(taskIds)];
+        if (landed?.length && ids.length !== 1) {
+          throw new Error('Supply landed commits for one task at a time.');
+        }
+        return { op: 'archive', primary, ids, ...(landed?.length && { landed: revisions(landed.map(({ name, commit }) => [name, commit])) }) };
+      }, signal),
   });
   pi.registerTool({
     name: 'pimote_restore_task',

@@ -22,7 +22,11 @@ For an upgrade, ask Manager to [check and run migrations](migrations.md) before 
 
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
-**Open** counts distinct conversations in this checkout across all users, including parked conversations. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Choose **… → Show archived** and select an archived conversation to unarchive and open it. If the whole [task was archived](tasks.md#ready-archive-and-restore), confirm the checkout restore first. Primary counts exclude task checkouts. Your work queue is personal.
+**Open** counts distinct conversations in this checkout across all users, including parked conversations. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Primary counts exclude task checkouts. Your work queue is personal.
+
+Choose **Archived** to browse conversations and tasks across workspaces, newest archive first. **Mine** includes work you started, contributed to or archived. Switch to **All** for everyone’s work, including older records without attribution. Search covers the full selected archive, regardless of **… → Show archived** in the tree. Expand a task to see its conversations.
+
+Opening an archived conversation lets you read and copy the transcript without unarchiving it. Send a message to resume, or choose **Unarchive conversation** from its menu. If the [task is archived](tasks.md#archive-and-restore), confirm restoration before sending.
 
 **Mod+K** opens the launcher with the first suggestion selected. From a conversation, your current workspace comes first, followed by its primary if you’re in a task. With the search empty, all available primary and task workspaces appear before conversations. Favorites and your work queue affect the order. Each conversation boosts its workspace based on when it was last modified. Its weight halves every six hours. Archived conversations carry half the weight of unarchived conversations of the same age and don’t appear in the count beside a workspace. Parked work gets a smaller boost than work in progress. In the conversation list, Done comes before Waiting, and both come before recent history.
 

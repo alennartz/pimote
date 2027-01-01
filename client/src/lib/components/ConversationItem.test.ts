@@ -2,6 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { ConversationInfo } from '@pimote/shared';
+import { archivedSnapshot } from '../../test/workspace-fixtures.js';
 
 // bits-ui popper layers expect browser APIs jsdom doesn't ship.
 class TestResizeObserver {
@@ -335,26 +336,28 @@ describe('conversation change history action', () => {
 });
 
 describe('conversation row click', () => {
+  beforeEach(() => {
+    vi.mocked(connection.send).mockImplementation(async (cmd) => {
+      if (cmd.type === 'open_conversation' && cmd.archived) {
+        conversationRegistry.handleEvent(archivedSnapshot(archivedConversation.id));
+        return { id: 'ack', success: true, data: { conversationId: archivedConversation.id, workspacePath, archived: true } };
+      }
+      return { id: 'ack', success: true };
+    });
+  });
   it('uses the first body tap to close an open tray, then activates on the next tap', async () => {
     render(archivedConversation);
     await tick();
     await openRightTray();
 
-    const order: Array<string> = [];
-    (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
-      order.push(cmd.type);
-      return { success: true, data: {} };
-    });
-
     tapRow();
     await tick();
 
-    expect(order).toEqual([]);
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
     expect(surface().style.transform).toBe('translateX(0px)');
 
     tapRow();
-    await vi.waitFor(() => expect(order).toContain('open_conversation'));
-    expect(order.slice(0, 2)).toEqual(['archive_conversation', 'open_conversation']);
+    await vi.waitFor(() => expect(conversationRegistry.viewed?.conversationId).toBe(archivedConversation.id));
   });
 
   it('does not steal the next tap when a tray-closing gesture produced no click', async () => {
@@ -368,16 +371,8 @@ describe('conversation row click', () => {
     dispatchPointer('pointerup', 150);
     await tick();
 
-    const order: Array<string> = [];
-    (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
-      order.push(cmd.type);
-      return { success: true, data: {} };
-    });
-
     tapRow();
-
-    await vi.waitFor(() => expect(order).toContain('open_conversation'));
-    expect(order.slice(0, 2)).toEqual(['archive_conversation', 'open_conversation']);
+    await vi.waitFor(() => expect(conversationRegistry.viewed?.conversationId).toBe(archivedConversation.id));
   });
 
   it('fires a tray action immediately when its button is tapped', async () => {
@@ -414,26 +409,19 @@ describe('conversation row click', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
-  it('unarchives an archived conversation, then opens it', async () => {
+  it('reads an archived conversation without unarchiving it', async () => {
     render(archivedConversation);
     await tick();
-
-    const order: Array<string> = [];
-    (connection.send as ReturnType<typeof vi.fn>).mockImplementation(async (cmd: { type: string }) => {
-      order.push(cmd.type);
-      return { success: true, data: {} };
-    });
-
     rowButton().click();
-
-    await vi.waitFor(() => expect(order).toContain('open_conversation'));
-    expect(order.slice(0, 2)).toEqual(['archive_conversation', 'open_conversation']);
-    expect(connection.send).toHaveBeenCalledWith({
-      type: 'archive_conversation',
-      workspacePath,
-      conversationIds: [archivedConversation.id],
-      archived: false,
-    });
+    await vi.waitFor(() =>
+      expect(connection.send).toHaveBeenCalledWith({
+        type: 'open_conversation',
+        workspacePath,
+        conversationId: archivedConversation.id,
+        archived: true,
+      }),
+    );
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
   });
 
   it('opens a non-archived conversation directly', async () => {

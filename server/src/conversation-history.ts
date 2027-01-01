@@ -6,7 +6,7 @@ import type { AgentSession, FileEntry, SessionEntry } from '@earendil-works/pi-c
 import { attachmentPreview } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, ConversationInfo, TaskResult } from '../../shared/dist/index.js';
 import type { ManagedSlot } from './conversation-manager.js';
-import { projectChatEntries } from './conversation-chat-posts.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, projectChatEntries } from './conversation-chat-posts.js';
 import type { ConversationRecords } from './conversation-records.js';
 import { checkedBranch } from './conversation-change-history/transcript.js';
 
@@ -108,25 +108,27 @@ export function recentConversationMessages(newestFirst: Iterable<ConversationMes
   return { messages, truncated: false };
 }
 
-const MAX_CONVERSATION_BYTES = 64 * 1024 * 1024;
-const MAX_CONVERSATION_LINES = 100_000;
+const transcriptLimits = {
+  task: { bytes: 64 * 1024 * 1024, lines: 100_000 },
+  archive: { bytes: 128 * 1024 * 1024, lines: 200_000 },
+};
 const MAX_TRANSCRIPT_TEXT_BYTES = 8 * 1024 * 1024;
 
-async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
+async function transcriptEntries(path: string, limits: { bytes: number; lines: number }): Promise<Array<FileEntry>> {
   const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
   try {
     const info = await file.stat();
     if (!info.isFile() || !info.size) {
       throw new Error('Invalid session file');
     }
-    if (info.size > MAX_CONVERSATION_BYTES) {
+    if (info.size > limits.bytes) {
       throw new Error('Conversation file is too large to read as a transcript');
     }
     const entries: Array<FileEntry> = [];
     const ids = new Set<string>();
     let lines = 0;
     for await (const line of file.readLines({ end: info.size - 1, autoClose: false })) {
-      if (++lines > MAX_CONVERSATION_LINES) {
+      if (++lines > limits.lines) {
         throw new Error('Conversation file is too large to read as a transcript');
       }
       if (!line.trim()) {
@@ -138,6 +140,10 @@ async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
         throw new Error('Invalid session entry');
       }
       ids.add(entry.id);
+      // Static transcripts need the links through extension state, not its potentially large payload.
+      if (entry.type === 'custom' && ![CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND].includes(entry.customType)) {
+        entry.data = undefined;
+      }
       entries.push(entry);
     }
     return entries;
@@ -146,17 +152,22 @@ async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
   }
 }
 
-export async function readTaskTranscript(path: string, cwd: string, id: string): Promise<NonNullable<TaskResult['transcript']>> {
-  const entries = await transcriptEntries(path);
+export async function readPiTranscript(path: string, cwd: string, id: string, mode: keyof typeof transcriptLimits) {
+  const entries = await transcriptEntries(path, transcriptLimits[mode]);
   const header = entries[0];
   if (header?.type !== 'session' || header.id !== id || header.cwd !== cwd) {
-    throw new Error('Conversation does not belong to this task');
+    throw new Error('Session file does not match the requested conversation and workspace');
   }
   const manager = SessionManager.inMemory(undefined, undefined, entries);
   const branch = checkedBranch(manager, manager.getLeafId());
   if (!branch) {
     throw new Error('Invalid session branch');
   }
+  return { name: manager.getSessionName(), branch };
+}
+
+export async function readTaskTranscript(path: string, cwd: string, id: string): Promise<NonNullable<TaskResult['transcript']>> {
+  const { branch } = await readPiTranscript(path, cwd, id, 'task');
   return taskTranscript(piConversationMessages(branch, 'oldestFirst'), (message) => message.text);
 }
 

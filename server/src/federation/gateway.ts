@@ -13,13 +13,15 @@ import type { Topology } from './topology.js';
 import type { Read, Reply, Request, Send } from './wire.js';
 import { Workspaces } from './workspaces.js';
 
+type Attachment = 'full' | 'windowed' | 'protected';
+
 /** One browser's effective context. The native handler keeps local commands,
  * responses and conversation events unless composition or delegation is needed. */
 export class Gateway {
   private readonly workspaces: Workspaces;
   private readonly profile: Profile;
   private readonly peers = new Map<string, Observer>();
-  private readonly attachments = new Map<string, Map<string, boolean>>();
+  private readonly attachments = new Map<string, Map<string, Attachment>>();
   private readonly retries = new Map<string, NodeJS.Timeout>();
   private readonly peerClientId: string;
   private readonly unsubscribe: () => void;
@@ -83,14 +85,30 @@ export class Gateway {
       if (!route) {
         continue;
       }
-      const attached = this.attachments.get(origin) ?? new Map<string, boolean>();
+      const attached = this.attachments.get(origin) ?? new Map<string, Attachment>();
       this.attachments.set(origin, attached);
-      const resume = Array.from(attached, ([conversationId, windowed]) => ({ conversationId, windowed }));
+      const resume = [];
+      const protectedArchives = [];
+      for (const [conversationId, mode] of attached) {
+        if (mode === 'protected') {
+          protectedArchives.push(conversationId);
+        } else {
+          resume.push({ conversationId, windowed: mode === 'windowed' });
+        }
+      }
       const peer = new Observer(
         route,
         this.topology,
         this.control,
-        { origin, clientId: this.peerClientId, user: this.user, invites: this.invites, resume, shareManager: this.topology.sharesManager(origin) },
+        {
+          origin,
+          clientId: this.peerClientId,
+          user: this.user,
+          invites: this.invites,
+          resume,
+          ...(protectedArchives.length && { protectedArchives }),
+          shareManager: this.topology.sharesManager(origin),
+        },
         (event) => this.receive(origin, event),
         () => {
           if (this.peers.get(origin) !== peer) {
@@ -133,27 +151,29 @@ export class Gateway {
         case 'conversation_deleted':
           attached.delete(message.conversationId);
           break;
-        case 'conversation_replaced':
-          if (attached.has(message.oldConversationId)) {
-            attached.set(message.newConversationId, !!attached.get(message.oldConversationId));
+        case 'conversation_replaced': {
+          const mode = attached.get(message.oldConversationId);
+          if (mode) {
+            attached.set(message.newConversationId, mode);
             attached.delete(message.oldConversationId);
           }
           break;
+        }
         case 'user_conversations_changed': {
-          const held = new Set(message.conversations.map((conversation) => conversation.conversationId));
-          for (const id of attached.keys()) {
-            if (!held.has(id)) {
+          const held = new Map(message.conversations.map(({ conversationId, archived }) => [conversationId, !!archived]));
+          for (const [id, mode] of attached) {
+            if (held.get(id) !== (mode === 'protected')) {
               attached.delete(id);
             }
           }
           break;
         }
         case 'transcript_sync':
-          attached.set(message.conversationId, true);
+          attached.set(message.conversationId, 'windowed');
           break;
         case 'full_resync':
         case 'full_resync_start':
-          attached.set(message.conversationId, false);
+          attached.set(message.conversationId, 'full');
           break;
         default:
           break;
@@ -202,8 +222,18 @@ export class Gateway {
     await this.surfaces.upload(origin, native);
     const reply = await peer.send(native, command.id);
     const data = 'data' in reply ? reply.data : undefined;
-    if (native.type === 'open_conversation' && reply.success && data && typeof data === 'object' && 'conversationId' in data && typeof data.conversationId === 'string') {
-      this.attachments.get(origin)?.set(data.conversationId, !!native.transcript);
+    const attached = this.attachments.get(origin);
+    if (reply.success && attached) {
+      if (native.type === 'open_conversation' && !native.archived && data && typeof data === 'object' && 'conversationId' in data && typeof data.conversationId === 'string') {
+        attached.set(data.conversationId, native.transcript ? 'windowed' : 'full');
+      }
+      if (native.type === 'archive_view_state') {
+        if (native.protected) {
+          attached.set(native.conversationId, 'protected');
+        } else if (attached.get(native.conversationId) === 'protected') {
+          attached.delete(native.conversationId);
+        }
+      }
     }
     return projectReply(origin, command, reply);
   };

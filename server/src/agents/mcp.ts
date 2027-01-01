@@ -33,17 +33,22 @@ function variables(values: Record<string, string> = {}) {
   );
 }
 
-export async function loadMcp(server: string, raw: unknown, base: string, resources: AsyncDisposableStack) {
+export function checkMcp(server: string, raw: unknown) {
   const entry = validateMcpServerConfig(server, raw);
   if (entry.kind === 'invalid') {
     throw new Error(`Invalid MCP server ${server}: ${entry.error}`);
   }
+  if (entry.config.enabled !== false && entry.kind === 'http' && entry.config.oauth) {
+    throw new Error(`Agent MCP server ${server} requires headers instead of OAuth`);
+  }
+  return entry;
+}
+
+export async function loadMcp(server: string, raw: unknown, base: string, resources: AsyncDisposableStack) {
+  const entry = checkMcp(server, raw);
   const { enabled, timeout, protocol, description } = entry.config;
   if (enabled === false) {
     return;
-  }
-  if (entry.kind === 'http' && entry.config.oauth) {
-    throw new Error(`Agent MCP server ${server} requires headers instead of OAuth`);
   }
   const transport =
     entry.kind === 'stdio'

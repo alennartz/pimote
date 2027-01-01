@@ -39,6 +39,7 @@ vi.mock('#lib/phone.svelte.js', async () => {
       set call(value: PhoneCall | null) {
         snapshot.current = value;
       },
+      dismissCallError: vi.fn(),
       open: vi.fn(() => true),
       send: vi.fn(() => true),
     },

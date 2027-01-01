@@ -53,6 +53,7 @@ import type { ConversationStore } from './conversation-store.js';
 import type { HarnessModelCatalog } from './harness-model-catalog.js';
 import { ConversationAbortError, getConversationCommands, makeConversationSettingsEvent } from './conversation-surface.js';
 import type { ConversationSurfaceCommand, ConversationSurfaceCommandResult, ConversationSurfaceSnapshot } from './conversation-surface.js';
+import { archivedConversationSnapshot } from './archived-conversation.js';
 import { validateTranscriptRequest } from './transcript-request.js';
 import { sendFullResync, ConversationEventGate } from './conversation-resync.js';
 import type { SnapshotProjection } from './conversation-resync.js';
@@ -694,6 +695,7 @@ interface OpenConversationResponsePayload {
 
 export class WsHandler {
   private subscribedConversations = new Set<string>();
+  private readonly archiveProtection = new Set<string>();
   private windowedConversations = new Set<string>();
   private readonly agentObservers = new Map<string, AgentObserver>();
   private readonly boardObservers = new Map<string, () => void>();
@@ -967,7 +969,9 @@ export class WsHandler {
             conversations.changed();
             this.sendResponse(id, true, team);
           } else {
-            await conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            const save = () => conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            const runtime = this.globalSettings?.configRuntime;
+            await (runtime ? runtime.serializeFileEdit(save) : save());
             conversations.changed();
             this.sendResponse(id, true);
           }
@@ -998,10 +1002,17 @@ export class WsHandler {
             throw new Error('Task workspaces are unavailable on this connection');
           }
           const { request } = command;
-          if (request.op === 'index' && !this.workspaceListing) {
+          if ((request.op === 'index' || request.op === 'archives') && !this.workspaceListing) {
             throw new Error('Task listing is unavailable on this connection');
           }
-          const result = request.op === 'index' ? { index: await this.workspaceListing?.taskIndex(request) } : await tasks.request(request);
+          const result =
+            request.op === 'index'
+              ? { index: await this.workspaceListing?.taskIndex(request) }
+              : request.op === 'archives'
+                ? { archives: await this.workspaceListing?.archiveIndex(request, this.user, this.hiddenManager?.listed) }
+                : request.op === 'archive' || request.op === 'create'
+                  ? await tasks.request(request, this.user)
+                  : await tasks.request(request);
           if (result.tasks && this.userProfiles) {
             const open = this.userProfiles.openConversations();
             for (const task of result.tasks) {
@@ -1277,6 +1288,13 @@ export class WsHandler {
 
           // Existing conversation: attach this observer to the live runtime when present.
           const requestedConversationId = command.conversationId;
+          if (command.archived) {
+            await this.conversationManager.withConversationOperation(requestedConversationId, async () => {
+              const response = await this.readArchive(requestedConversationId, command.workspacePath, command.restoreArchive);
+              this.sendResponse(id, true, response);
+            });
+            break;
+          }
           if (command.transcript) {
             this.windowedConversations.add(requestedConversationId);
           } else {
@@ -1303,6 +1321,12 @@ export class WsHandler {
               return;
             }
             if (this.externalConversations?.has(requestedConversationId)) {
+              const summary = this.externalConversations.getSummary(requestedConversationId);
+              if (summary?.cwd && (summary.archived || this.globalSettings?.taskWorkspaces?.getByPath(summary.cwd)?.state === 'archived')) {
+                this.hiddenManager?.assertPath(summary.cwd);
+                this.sendResponse(id, false, undefined, 'conversation_archived');
+                return;
+              }
               await this.openExternalConversation(id, command);
               return;
             }
@@ -1342,7 +1366,7 @@ export class WsHandler {
                 this.sendResponse(id, false, undefined, 'conversation_not_found');
                 return;
               }
-              if (this.conversationMetadataStore.isArchived(record.sessionFilePath)) {
+              if (this.conversationMetadataStore.isArchived(record.sessionFilePath) || this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)?.state === 'archived') {
                 this.sendResponse(id, false, undefined, 'conversation_archived');
                 return;
               }
@@ -1375,6 +1399,13 @@ export class WsHandler {
               await this.sendConflictEventIfNeeded(conversationId, slot.workspacePath);
             }
           });
+          break;
+        }
+
+        case 'archive_view_state': {
+          this.assertCurrentConnection();
+          await this.conversationManager.withConversationOperation(command.conversationId, () => this.protectArchive(command.conversationId, command.protected, !!command.draft));
+          this.sendResponse(id, true);
           break;
         }
 
@@ -1558,6 +1589,8 @@ export class WsHandler {
                 if (found) {
                   if (command.archived) {
                     await this.unlinkExternalConversation(archiveConversationId, 'archived');
+                  } else {
+                    await this.resumeReaders(archiveConversationId);
                   }
                   this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);
                   this.broadcastConversationArchived(archiveConversationId, archiveWorkspacePath, command.archived);
@@ -1591,17 +1624,16 @@ export class WsHandler {
                     archiveConversationPath,
                     this.conversationMetadataStore,
                     archiveSlot && { slot: archiveSlot, abort: command.abort, close: () => this.closeConversationForObservers(archiveConversationId, archiveSlot, 'archived') },
+                    this.user,
                   )
                 : undefined;
-              if (!command.archived) {
-                await this.conversationMetadataStore.setArchived(archiveConversationPath, false);
-              }
-              // Archived conversations leave every user's profile; each affected
-              // user's connections (including any that archived) are told —
-              // no exclusion, the archiving connection can belong to another
-              // user. Unarchive does not relink; reopening links (open_conversation).
               if (command.archived) {
                 await WsHandler.unlinkConversationProfiles(archiveConversationId, this.clientRegistry, this.userProfiles, 'archived');
+              } else {
+                await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, () =>
+                  this.conversationMetadataStore.setArchived(archiveConversationPath, false),
+                );
+                await this.resumeReaders(archiveConversationId);
               }
               this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);
               this.broadcastConversationArchived(archiveConversationId, archiveWorkspacePath, command.archived);
@@ -1936,6 +1968,28 @@ export class WsHandler {
               ? 'missing'
               : 'unknown';
           this.sendResponse(id, true, { browser, subagents } satisfies GetIntegrationsResponseData);
+          break;
+        }
+
+        case 'get_agent_settings':
+        case 'save_agent_settings': {
+          const runtime = this.globalSettings?.configRuntime;
+          const models = this.conversationManager.getModelRuntime?.();
+          if (this.peer || !runtime || !models) {
+            throw new Error('Agent settings unavailable');
+          }
+          if (command.agentId !== undefined && (typeof command.agentId !== 'string' || !isAgentConversationId(command.agentId))) {
+            throw new Error('Invalid Agent');
+          }
+          const folder = command.agentId ? await this.conversationManager.resolveAgentFolder?.(command.agentId) : undefined;
+          const { agentSettings } = await import('./agents/settings.js');
+          const data = await agentSettings(runtime, models, command, folder);
+          if (command.type === 'save_agent_settings' && folder) {
+            this.repoIndex?.invalidateListing();
+            WsHandler.broadcastWorkspacesChanged(this.workspaceListing, [folder], [], this.clientRegistry);
+            this.conversations?.changed();
+          }
+          this.sendResponse(id, true, data);
           break;
         }
 
@@ -2816,7 +2870,7 @@ export class WsHandler {
       this.windowedConversations.delete(conversationId);
     }
     const workspace = await this.resolveWorkspaceInfo(workspacePath);
-    await this.linkConversationForUser(conversationId, workspacePath);
+    await this.linkConversationForUser(conversationId, workspacePath, existing ? undefined : 'start');
     this.attachExternalSlot(slot);
     const restoreMode = existing || command.transcript ? this.syncExternalSlot(slot, wasLive, command) : undefined;
     const snapshot = restoreMode ? undefined : slot.sync().snapshot;
@@ -3004,6 +3058,9 @@ export class WsHandler {
       return;
     }
     const archived = reason === 'archived';
+    for (const handler of clients.values()) {
+      handler.archiveProtection.delete(conversationId);
+    }
     for (const user of await profiles.unlinkAll(conversationId, archived ? 'archive' : undefined)) {
       WsHandler.broadcastUserConversationsChanged(profiles, clients, user);
       if (archived) {
@@ -3630,6 +3687,80 @@ export class WsHandler {
     }
   }
 
+  static async expireArchiveViews(profiles: UserProfiles, registry: ClientRegistry): Promise<void> {
+    const affected = await profiles.expireArchiveViews((user, id) => {
+      for (const handler of registry.values()) {
+        if (handler.user === user && handler.archiveProtection.has(id)) {
+          return true;
+        }
+      }
+      return false;
+    });
+    for (const user of affected) {
+      WsHandler.broadcastUserConversationsChanged(profiles, registry, user);
+      WsHandler.sendToUser(registry, user, { type: 'rotation_changed' });
+    }
+  }
+
+  private async protectArchive(id: string, active: boolean, draft?: boolean): Promise<void> {
+    const ref = this.userProfiles?.get(this.user).find((row) => row.conversationId === id && row.archived);
+    if (!ref || (this.hiddenManager && !this.hiddenManager.allows(ref.workspacePath))) {
+      return;
+    }
+    const released = !active && this.archiveProtection.delete(id);
+    if (active) {
+      this.archiveProtection.add(id);
+    }
+    await this.userProfiles?.archiveActivity(this.user, id, this.clientId, released, draft);
+  }
+
+  private async resumeReaders(conversationId: string): Promise<void> {
+    if (!this.userProfiles) {
+      return;
+    }
+    for (const handler of this.clientRegistry.values()) {
+      handler.archiveProtection.delete(conversationId);
+    }
+    for (const user of await this.userProfiles.resumeArchived(conversationId)) {
+      WsHandler.broadcastUserConversationsChanged(this.userProfiles, this.clientRegistry, user);
+      WsHandler.sendToUser(this.clientRegistry, user, { type: 'rotation_changed' });
+    }
+  }
+
+  private async readArchive(conversationId: string, requestedPath?: string, restore?: true) {
+    const held = () =>
+      this.userProfiles?.get(this.user).some((row) => row.conversationId === conversationId && row.archived && (!requestedPath || requestedPath === row.workspacePath));
+    if (restore && !held()) {
+      throw new Error('conversation_not_found');
+    }
+    const external = this.externalConversations?.getRecord(conversationId);
+    const record = external ?? (await this.findConversationRecord(conversationId, requestedPath));
+    if (!record || (requestedPath !== undefined && requestedPath !== record.workspacePath)) {
+      throw new Error('conversation_not_found');
+    }
+    const { workspacePath } = record;
+    await this.assertCodingTarget(conversationId, workspacePath);
+    const task = this.globalSettings?.taskWorkspaces?.getByPath(workspacePath);
+    const archivedTask = task?.state === 'archived' ? { id: task.id, primary: task.primary, name: task.name } : undefined;
+    const archived = 'sessionFilePath' in record ? this.conversationMetadataStore.isArchived(record.sessionFilePath) : record.archived;
+    if (!archived && !archivedTask) {
+      throw new Error('conversation_not_archived');
+    }
+    const initialSnapshot = await archivedConversationSnapshot({ ...record, id: conversationId }, !!this.globalSettings?.changeHistoryRecorder);
+    this.assertCurrentConnection();
+    if (restore) {
+      if (!held()) {
+        throw new Error('conversation_not_found');
+      }
+    } else {
+      await this.linkConversationForUser(conversationId, workspacePath, 'archive');
+    }
+    if (!sendFullResync(initialSnapshot, (event) => this.sendEvent(event), this.projectSnapshot)) {
+      throw new Error('Could not deliver archived transcript');
+    }
+    return { conversationId, workspacePath, archived: true, archivedTask };
+  }
+
   private async reopenConversationRecord(conversationId: string, record: ConversationRecordLocation): Promise<string> {
     await this.runOpenHooks(record.workspacePath);
     if (await this.conversationManager.agentFolder?.(record.workspacePath)) {
@@ -3693,11 +3824,11 @@ export class WsHandler {
     }
   }
 
-  private async linkConversationForUser(conversationId: string, workspacePath: string): Promise<void> {
+  private async linkConversationForUser(conversationId: string, workspacePath: string, mode?: 'start' | 'archive'): Promise<void> {
     if (!this.userProfiles) {
       return;
     }
-    if (await this.userProfiles.link(this.user, { conversationId, workspacePath })) {
+    if (await this.userProfiles.link(this.user, { conversationId, workspacePath, ...(mode === 'archive' && { archived: true }) }, mode === 'start' ? 'start' : false)) {
       if (this.globalSettings?.rotation) {
         this.sendToClient({ type: 'rotation_changed' });
       }
@@ -3715,16 +3846,25 @@ export class WsHandler {
       return;
     }
     let changed = false;
-    const held = this.userProfiles.get(this.user).some((ref) => ref.conversationId === conversationId);
-    if (!held) {
+    const profiles = this.userProfiles;
+    if (!profiles.hasOpenConversation(this.user, conversationId)) {
       if (isTeamConversationId(conversationId)) {
         return;
       }
-      const record = workspacePath ? await this.findConversationRecord(conversationId, workspacePath) : await this.findConversationRecord(conversationId);
-      if (!record || this.conversationMetadataStore.isArchived(record.sessionFilePath)) {
-        return;
-      }
-      changed = await this.userProfiles.link(this.user, { conversationId, workspacePath: record.workspacePath });
+      changed = await this.conversationManager.withConversationOperation(conversationId, async () => {
+        if (profiles.hasOpenConversation(this.user, conversationId)) {
+          return false;
+        }
+        const record = await this.findConversationRecord(conversationId, workspacePath);
+        if (
+          !record ||
+          this.conversationMetadataStore.isArchived(record.sessionFilePath) ||
+          this.globalSettings?.taskWorkspaces?.getByPath(record.workspacePath)?.state === 'archived'
+        ) {
+          return false;
+        }
+        return profiles.link(this.user, { conversationId, workspacePath: record.workspacePath });
+      });
     }
     if (!this.gateway && !this.peer && (await this.userProfiles.select(this.user, conversationId))) {
       changed = true;
@@ -3909,7 +4049,7 @@ export class WsHandler {
       { user: this.user, excludeClientId: this.clientId },
       this.globalSettings?.taskWorkspaces,
     );
-    await this.linkConversationForUser(conversationId, newSlot.workspacePath);
+    await this.linkConversationForUser(conversationId, newSlot.workspacePath, 'start');
     this.broadcastNativeSidebar(conversationId, newSlot.workspacePath);
     return {
       conversationId,
@@ -3945,10 +4085,12 @@ export class WsHandler {
       const detachSlot = manager.getConversation(conversationId);
       if (expiringTab) {
         expiringTab.assertCurrentConnection();
-        if (!expiringTab.globalSettings?.rotation?.canExpireDraft?.(user, conversationId)) {
+        if (
+          profiles?.get(user).some((ref) => ref.conversationId === conversationId && ref.archived) ||
+          !expiringTab.globalSettings?.rotation?.canExpireDraft?.(user, conversationId)
+        ) {
           return false;
-        }
-        if (detachSlot) {
+        } else if (detachSlot) {
           // Other observers may have private composer text. A lazy conversation path
           // alone proves neither persistence nor idleness (notably during !!).
           if (
@@ -3967,6 +4109,7 @@ export class WsHandler {
         if (handler.user !== user) {
           continue;
         }
+        handler.archiveProtection.delete(conversationId);
         handler.externalConversations?.getLive(conversationId)?.detach(handler);
         if (detachSlot?.observers.has(handler.clientId)) {
           manager.detachObserver(conversationId, handler.clientId, handler.ws);
@@ -4003,9 +4146,12 @@ export class WsHandler {
 
   /** Recover only live observations that still belong to this profile. A new
    * route must not create a runtime, relink membership or replay a command. */
-  async resumePeerConversations(conversations: ReadonlyArray<{ conversationId: string; windowed: boolean }>) {
+  async resumePeerConversations(conversations: ReadonlyArray<{ conversationId: string; windowed: boolean }>, protectedArchives?: ReadonlyArray<string>) {
     if (!this.peer) {
       throw new Error('Expected a federation observer');
+    }
+    for (const id of protectedArchives ?? []) {
+      await this.protectArchive(id, true);
     }
     for (const { conversationId, windowed } of conversations) {
       await this.conversationManager.withConversationOperation(conversationId, async () => {
@@ -4562,6 +4708,10 @@ export class WsHandler {
   }
 
   cleanup(): void {
+    for (const id of this.archiveProtection) {
+      void this.userProfiles?.archiveActivity(this.user, id, this.clientId, true);
+    }
+    this.archiveProtection.clear();
     this.gateway?.close();
     const voice = this.resolveVoiceOrchestrator();
     if (voice) {

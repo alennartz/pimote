@@ -27,7 +27,7 @@ function register() {
     favorite: false,
   }));
   const tasks: Array<TaskWorkspace> = primaries.flatMap(({ path }) =>
-    (['active', 'ready', 'archived'] as const).map((state, index) => ({
+    (['active', 'archived'] as const).map((state, index) => ({
       primary: path,
       name: `Fix ${state}`,
       id: `${path}-${state}`,
@@ -51,10 +51,10 @@ function register() {
 it('pages through matching tasks across primaries and narrows by primary and state', async () => {
   const { call } = register();
   const search = async (args: Partial<TaskIndexRequest>) => (await call('pimote_search_tasks', args)).structuredContent;
-  expect(await search({ query: ' FIX ', limit: 1 })).toMatchObject({ rows: [{ primary: '/client', state: 'ready' }], total: 4, truncated: true, nextOffset: 1 });
-  expect(await search({ query: 'fix', offset: 1, limit: 1 })).toMatchObject({ rows: [{ primary: '/server', state: 'ready' }], nextOffset: 2 });
+  expect(await search({ query: ' FIX ', limit: 1 })).toMatchObject({ rows: [{ primary: '/client', state: 'active' }], total: 2, truncated: true, nextOffset: 1 });
+  expect(await search({ query: 'fix', offset: 1, limit: 1 })).toMatchObject({ rows: [{ primary: '/server', state: 'active' }], truncated: false });
   expect(await search({ tab: 'archived', primary: '/server' })).toMatchObject({ rows: [{ primary: '/server', state: 'archived' }], total: 1, truncated: false });
-  expect(await search({ includeArchived: true, offset: 6 })).toMatchObject({ total: 6, rows: [], truncated: false, message: expect.any(String) });
+  expect(await search({ includeArchived: true, offset: 4 })).toMatchObject({ total: 4, rows: [], truncated: false, message: expect.any(String) });
 });
 
 it('previews an oversized first message without reopening the task and preserves the complete transcript', async () => {

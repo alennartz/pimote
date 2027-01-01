@@ -34,7 +34,7 @@ export class AgentRunSettings {
   ) {}
 
   static async load(harness: Harness, models: Models, configuration: AgentRuntime['configuration']) {
-    const defaults = { model: configuration.model, thinkingLevel: configuration.thinkingLevel ?? 'off' };
+    const defaults = { model: configuration.model, thinkingLevel: configuration.thinkingLevel };
     const saved = (await harness.snapshot(preferences, ctx))?.selection;
     if (saved) {
       const model = await available(models, saved.model).catch(() => undefined);

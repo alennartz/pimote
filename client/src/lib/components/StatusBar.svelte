@@ -29,7 +29,13 @@
   const directoryName = $derived(
     connection.managerLabel(conversation?.workspacePath) ?? getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name),
   );
-  const task = $derived(activeChild ? undefined : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath));
+  const task = $derived(
+    activeChild
+      ? undefined
+      : conversation?.archivedTask
+        ? { ...conversation.archivedTask, path: conversation.workspacePath }
+        : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath),
+  );
   const primaryName = $derived(getWorkingDirectoryName(task?.primary));
   const { totalCostUsd, breakdown, tokenBreakdown, tokenTotal } = $derived(conversationUsage(conversation, conversationRegistry.viewedSubagentNode));
   const price = $derived(conversationPrice(totalCostUsd, rotation.snapshot.costBands));
@@ -89,7 +95,7 @@
         >
           {entry.name}
         </button>
-      {:else if activeChild || conversation?.durable}
+      {:else if activeChild || conversation?.durable || conversation?.archived}
         <span class="text-foreground truncate font-semibold" title={conversationDisplayName}>{conversationDisplayName}</span>
       {:else if conversation}
         {#key conversation.conversationId}
@@ -103,11 +109,14 @@
       {/if}
     </div>
     {#if conversation && !conversation.durable}
+      {#if conversation.archived}<span class="mx-1 text-xs">Archived</span>{/if}
       <span class="mx-1 max-w-32 truncate text-xs">{getHarnessLabel(conversation)}</span>
     {/if}
-    {#key rootId}
-      <ConversationRotationControls />
-    {/key}
+    {#if !conversation?.archived}
+      {#key rootId}
+        <ConversationRotationControls />
+      {/key}
+    {/if}
     <div class="flex-1"></div>
     {#if activity}
       <span role="status" class="flex shrink-0 items-center gap-1.5" title={activity}>
@@ -146,7 +155,9 @@
         <ConversationChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
       {/key}
     {/if}
-    {#if !browserPreview}<BrowserLink />{/if}
-    {#key rootId}<ConversationControls />{/key}
+    {#if !conversation?.archived}
+      {#if !browserPreview}<BrowserLink />{/if}
+      {#key rootId}<ConversationControls />{/key}
+    {/if}
   </div>
 </div>

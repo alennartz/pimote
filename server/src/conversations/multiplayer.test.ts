@@ -40,7 +40,12 @@ async function collaboration() {
   const models = createModels();
   models.setProvider(fake.provider);
   const { provider, id: modelId } = fake.getModel();
-  vi.spyOn(AgentResources.prototype, 'prepare').mockResolvedValue({ models, global: {}, local: {}, settings: { model: { provider, modelId }, brain: false } });
+  vi.spyOn(AgentResources.prototype, 'prepare').mockResolvedValue({
+    models,
+    global: {},
+    local: {},
+    settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false },
+  });
   const runtime = await ModelRuntime.create({ authPath: join(root, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
   runtime.registerNativeProvider(fake.provider);
   vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
@@ -170,6 +175,7 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(rotation.workRows('bob')).toHaveLength(0);
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain(project);
+  expect(prompts[1]).toContain('Coding chat: project');
   expect(prompts[1]).toContain('Suggest a design reviewer');
   expect(prompts[1].match(/what would you change/g)).toHaveLength(1);
   expect(slot.conversationSurface!.recentConversation().at(-1)).toMatchObject({ author: 'designer', message: 'Try a darker border, @alice.' });

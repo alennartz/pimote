@@ -11,6 +11,7 @@ declare global {
       mobileConversationHistory?: MobileConversationHistory;
       phoneWorkspaces?: boolean;
       mobileSettings?: 'list' | 'detail';
+      agentSettings?: boolean;
       changeHistoryReturn?: boolean;
     }
     // interface Platform {}

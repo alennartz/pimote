@@ -43,6 +43,7 @@ export interface Entry {
   subtitle: string;
   conversation: PerConversationState;
   agentChat: boolean;
+  archived: boolean;
   row?: RotationRow;
   archives: Array<{ label: string; menuOnly?: boolean; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
@@ -52,7 +53,7 @@ export function completionActionId(conversationId: string) {
 }
 
 export function doneRevision(conversation: PerConversationState | null) {
-  if (!conversation || conversation.isStreaming || conversation.isCompacting) {
+  if (!conversation || conversation.archived || conversation.isStreaming || conversation.isCompacting) {
     return undefined;
   }
   const row = rotation.snapshot.rows.find((row) => row.conversationId === conversation.conversationId);
@@ -100,7 +101,7 @@ function needsAbort(row: RotationRow, conversation: PerConversationState) {
 }
 
 export function archiveChoices(row: RotationRow, conversation: PerConversationState): Entry['archives'] {
-  if (conversation.durable || row.durable) {
+  if (conversation.archived || row.archived || conversation.durable || row.durable) {
     return [];
   }
   const { conversationId, revision, task } = row;
@@ -130,7 +131,8 @@ export function rotationView() {
   const entries = new Map<string, Entry>();
   function add(conversation: PerConversationState, row?: RotationRow) {
     const id = conversation.conversationId;
-    const park = row?.park;
+    const archived = !!(conversation.archived || row?.archived);
+    const park = archived ? undefined : row?.park;
     const team = isTeamConversationId(id);
     const workspace = connection.managerLabel(conversation.workspacePath) ?? conversation.workspaceName;
     const teamName = team ? conversationDirectory.teams.find((item) => item.id === id || item.workspacePath === conversation.workspacePath)?.name : undefined;
@@ -153,13 +155,14 @@ export function rotationView() {
     const entry: Entry = {
       id,
       conversation,
+      archived,
       agentChat: !!(conversation.durable || row?.durable) && !conversation.team,
       name: row?.followUp ?? teamName ?? row?.teamName ?? getConversationDisplayName(conversation) ?? (team ? 'Team' : workspace),
       subtitle: team || conversation.durable || row?.durable ? subtitle : `${subtitle} · ${getHarnessLabel(conversation)}`,
-      row,
+      row: archived ? undefined : row,
       archives: row && !pending.has(id) ? archiveChoices(row, conversation) : [],
     };
-    groups[park ? 'parked' : (row?.phase ?? (team ? 'active' : 'draft'))].push(entry);
+    groups[archived ? 'active' : park ? 'parked' : (row?.phase ?? (team ? 'active' : 'draft'))].push(entry);
     entries.set(id, entry);
   }
   for (const row of rows) {

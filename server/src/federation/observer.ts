@@ -27,8 +27,8 @@ export class OriginObserver implements Subscription, EventSocket {
     private readonly remove: () => void,
   ) {
     this.handler = register(this, spec);
-    if (spec.resume.length) {
-      void this.handler.resumePeerConversations(spec.resume).then(() => {
+    if (spec.resume.length || spec.protectedArchives?.length) {
+      void this.handler.resumePeerConversations(spec.resume, spec.protectedArchives).then(() => {
         if (!this.closed) {
           notify({ status: 'ready' });
         }

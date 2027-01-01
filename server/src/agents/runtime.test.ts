@@ -2,7 +2,7 @@ import { cp, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/pr
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
-import { contentText, createModels, fauxAssistantMessage as reply, fauxProvider, fauxText, fauxToolCall } from '@earendil-works/pi-ai';
+import { contentText, createModels, fauxAssistantMessage as reply, fauxProvider, fauxText, fauxToolCall, getCurrentTools } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { openAgent } from 'p-agents';
 import { defineExtension, defineTool, section } from '@earendil-works/pi-durable';
@@ -38,7 +38,7 @@ beforeEach(async () => {
     models,
     global: {},
     local: {},
-    settings: { model: { provider, modelId }, brain: false },
+    settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false },
   });
   service = new AgentService({ config: () => ({}) });
 });
@@ -142,6 +142,7 @@ it('keeps one independent guest thread per host and restores it without enabling
   expect(await reopened.participate('host-a', 'continue', 'two')).toBe('red');
   expect(prompts).toHaveLength(4);
   expect(prompts[0]).toContain('Resident tools');
+  expect(prompts[0]).toContain('Direct chat');
   expect(prompts[0]).not.toContain('guest-host');
   expect(prompts[1]).toContain('host-a');
   expect(prompts[2]).toContain('host-b');
@@ -161,12 +162,40 @@ const human = { kind: 'human', id: 'Sam', handle: 'sam', name: 'Sam' } as const;
 const guest = { kind: 'agent', id: 'agent-editor', handle: 'editor', name: 'Editor' } as const;
 
 function offered({ messages }: TranscriptContext) {
-  return messages.flatMap((message) => (message.role === 'system' ? (message.toolsAdded ?? []).map((tool) => tool.name) : []));
+  return getCurrentTools(messages).map((tool) => tool.name);
 }
+
+it('offers web fetch without credentials and adds search when the server has a Brave key', async () => {
+  const tools = async () => {
+    const chat = await service.open(folder);
+    let names: Array<string> = [];
+    fake.setResponses([
+      (context) => {
+        names = offered(context);
+        return reply('Ready.');
+      },
+    ]);
+    const done = settled(chat);
+    await chat.submit('Start');
+    await done;
+    await service.unload(folder);
+    return names;
+  };
+  try {
+    vi.stubEnv('BRAVE_API_KEY', undefined);
+    const withoutKey = await tools();
+    expect(withoutKey).toContain('web_fetch');
+    expect(withoutKey).not.toContain('web_search');
+    vi.stubEnv('BRAVE_API_KEY', 'test-key');
+    expect(await tools()).toContain('web_search');
+  } finally {
+    vi.unstubAllEnvs();
+  }
+});
 
 it('enables native delegation on existing direct chats, retains child results and isolates direct-only instructions', async () => {
   const { provider, id: modelId } = fake.getModel();
-  const legacy = await openAgent({ directory: join(folder, '.pimote', 'agent'), models, settings: { model: { provider, modelId }, brain: false } });
+  const legacy = await openAgent({ directory: join(folder, '.pimote', 'agent'), models, settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false } });
   const prior = await legacy.root(ctx);
   expect((await prior.agent(ctx)).tools.map(({ name }) => name)).not.toContain('subagent');
   await legacy.close();
@@ -205,7 +234,11 @@ it('enables native delegation on existing direct chats, retains child results an
     return reply(JSON.stringify(context).includes('Child-only findings') ? 'Shared result' : 'Working');
   };
   fake.setResponses([route]);
-  phone.setResponses([reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', message: 'Check spelling' }), { stopReason: 'toolUse' }), route, route]);
+  phone.setResponses([
+    reply(fauxToolCall('subagent', { action: 'spawn', name: 'editor', description: 'Editorial review', message: 'Check spelling' }), { stopReason: 'toolUse' }),
+    route,
+    route,
+  ]);
   const heard: Array<string> = [];
   chat.voice.subscribe((event) => {
     if (event.type === 'message_end' && event.message.role === 'assistant') {
@@ -219,7 +252,9 @@ it('enables native delegation on existing direct chats, retains child results an
   await chat.submit('Delegate');
   try {
     await dispatched;
-    const request = JSON.stringify(await child.promise);
+    const childRequest = await child.promise;
+    expect(offered(childRequest)).toContain('subagent');
+    const request = JSON.stringify(childRequest);
     expect(request).toContain('Manage projects.');
     expect(request).not.toContain('Only the caller');
     expect(request).not.toContain('pimote_request_done');
@@ -245,6 +280,56 @@ it('enables native delegation on existing direct chats, retains child results an
   await reopened.submit('List');
   await listed;
   expect(JSON.parse(listing)).toMatchObject([{ name: 'editor', status: 'idle' }]);
+});
+
+it('applies depth and shared capacity to delegation, then removes it from an existing chat', async () => {
+  const { provider, id: modelId } = fake.getModel();
+  const local = { subagents: { enabled: true, maxConcurrent: 1 } };
+  vi.mocked(AgentResources.prototype.prepare).mockResolvedValue({
+    models,
+    global: { subagents: { enabled: false, maxDepth: 1 } },
+    local,
+    settings: { model: { provider, modelId }, thinkingLevel: 'high', brain: false },
+  });
+  const chat = await service.open(folder);
+  const release = Promise.withResolvers<void>();
+  const child = Promise.withResolvers<Array<string>>();
+  const run = async (request: TranscriptContext) => {
+    if (offered(request).includes('message_parent')) {
+      child.resolve(offered(request));
+      await release.promise;
+      return reply('Child result');
+    }
+    return reply('Done');
+  };
+  const spawn = (name: string) => fauxToolCall('subagent', { action: 'spawn', name, description: 'Check', message: 'Review.' });
+  fake.setResponses([reply([spawn('one'), spawn('two')], { stopReason: 'toolUse' }), run, run, run]);
+  try {
+    const done = settled(chat);
+    await chat.submit('Delegate twice');
+    await done;
+    expect(await child.promise).not.toContain('subagent');
+    const results = (await chat.historyPage()).entries.filter(({ message }) => message.role === 'toolResult');
+    expect(results).toMatchObject([{ message: { isError: false } }, { message: { isError: true } }]);
+  } finally {
+    release.resolve();
+  }
+  await settled(chat);
+  await service.unload(folder);
+  local.subagents.enabled = false;
+  const reopened = await service.open(folder);
+  let tools: Array<string> = [];
+  fake.setResponses([
+    (request) => {
+      tools = offered(request);
+      return reply('Done');
+    },
+  ]);
+  const done = settled(reopened);
+  await reopened.submit('Continue');
+  await done;
+  expect(tools).toContain('codemode');
+  expect(tools).not.toContain('subagent');
 });
 
 it('switches the direct chat model and effort for all observers and restores them independently of guests and calls', async () => {

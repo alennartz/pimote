@@ -102,6 +102,27 @@ it('round trips local and remote rotation rows without changing task, archive or
   expect(() => fromClient(local.localId, { type: 'open_conversation', conversationId: `${local.localId}~${other}` }, true)).toThrow();
 });
 
+it('round trips an archived preview and its task restore address through the gateway and client boundary', () => {
+  const localId = 'f39cde76-e39d-4416-989c-404666c8dcef';
+  const command = fromClient(localId, { type: 'open_conversation', conversationId: id('root'), workspacePath: path('/task'), archived: true }, true);
+  const peer = destination(command);
+  expect(toOrigin(peer, command)).toMatchObject({ conversationId: 'root', workspacePath: '/task', archived: true });
+  const data = {
+    conversationId: 'root',
+    archived: true,
+    archivedTask: { id: 't', primary: '/repo', name: 'fix' },
+    initialSnapshot: { type: 'full_resync', conversationId: 'root', state: { conversationId: 'root', cwd: '/task' }, messages: [message] },
+  };
+  const reply = projectReply(peer, command, { success: true, data });
+  expect(projectData({ localId }, command.type, reply.data)).toMatchObject({
+    archived: true,
+    conversationId: id('root'),
+    archivedTask: { id: id('t'), primary: path('/repo'), name: 'fix' },
+    initialSnapshot: { conversationId: id('root'), state: { conversationId: id('root'), cwd: path('/task') }, messages: [expected] },
+  });
+  expect(projectData({ localId }, command.type, data)).toMatchObject({ conversationId: `${localId}~root`, archivedTask: data.archivedTask });
+});
+
 it('routes quote checks by root and keeps history and file references opaque', () => {
   const quote = { historyId: 'checkout', revision: { through: 4, digest: 'a'.repeat(64) }, from: 2, to: 4, repoId: 'repository', fileKey: 'file' };
   const command = { type: 'check_change_quotes' as const, conversationId: id('root'), quotes: [quote] };

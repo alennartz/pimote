@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Context } from '@earendil-works/chord/context';
 import { configure, defineDoc } from '@earendil-works/pi-durable';
-import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi } from '@earendil-works/pi-durable';
+import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi, Tx } from '@earendil-works/pi-durable';
 
 const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId }> }>({
   kind: 'pimote.guestThreads',
@@ -35,12 +35,14 @@ export async function configureThreads(
   residentOnly: Array<Extension>,
   guestOnly: Array<Extension>,
   direct?: Pick<AgentChange, 'model' | 'thinkingLevel'>,
+  configureRoot?: (tx: Tx, id: ConversationId) => Promise<void>,
 ) {
   const resident = { ...without(configuration, guestOnly), ...direct };
   const guest = without(configuration, residentOnly);
   const root = await harness.root(ctx, { agent: resident });
   await harness.commit(async (tx) => {
     await configure(tx, root.id, resident);
+    await configureRoot?.(tx, root.id);
     for (const { id } of (await tx.doc(guests)).threads) {
       await configure(tx, id, guest);
     }

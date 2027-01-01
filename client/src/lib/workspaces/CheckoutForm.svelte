@@ -42,7 +42,7 @@
 
 {#if member}
   <p class="mb-4 leading-relaxed">
-    Create a dedicated worktree for {member} in {task.name}. Edits in the shared checkout stay there.{task.state === 'ready' ? ' This clears the Ready mark.' : ''}
+    Create a dedicated worktree for {member} in {task.name}. Edits in the shared checkout stay there.
   </p>
 {:else}
   <p class="mb-4 leading-relaxed">

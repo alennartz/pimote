@@ -2,7 +2,7 @@ import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent';
 import type { PimoteAgentMessage, TranscriptAttachment, TranscriptEntry, TranscriptQuery, TranscriptWindow } from '../../shared/dist/index.js';
 import { extractHarnessSwitchDetails, mapAgentMessage, mapCustomEntry } from './message-mapper.js';
-import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './conversation-chat-posts.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, projectChatEntries, readChatPost, rewoundPostIds, userMessageForPost } from './conversation-chat-posts.js';
 import type { ConversationSurfaceSync } from './conversation-surface.js';
 import { lightMessage } from './transcript-light.js';
 import { transcriptWindow } from './transcript-window.js';
@@ -134,7 +134,7 @@ function groupBranch(branch: ReadonlyArray<SessionEntry>, visible: Visible) {
   return { path, latestAssistant };
 }
 
-function nativeMessage({ entry, role }: Item<SessionEntry>): PimoteAgentMessage {
+function nativeMessage({ entry, role }: Pick<Item<SessionEntry>, 'entry' | 'role'>): PimoteAgentMessage {
   if (entry.type === 'custom') {
     const post = readChatPost(entry);
     if (!post) {
@@ -159,6 +159,19 @@ function nativeMessage({ entry, role }: Item<SessionEntry>): PimoteAgentMessage 
     }
   }
   return mapped;
+}
+
+/** A full snapshot needs neither row groups nor a second index for windowed access. */
+export function savedTranscriptMessages(branch: ReadonlyArray<SessionEntry>): Array<PimoteAgentMessage> {
+  const basePrompt = branch.find((entry) => entry.type === 'message' && entry.message.role === 'system');
+  const messages: Array<PimoteAgentMessage> = [];
+  for (const entry of projectChatEntries(branch, branch)) {
+    const role = visibleRole(entry, () => false, basePrompt);
+    if (role) {
+      messages.push(nativeMessage({ entry, role }));
+    }
+  }
+  return messages;
 }
 
 function transcriptReader<T>(

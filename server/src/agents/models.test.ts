@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { parseConfig } from '../config.js';
+import { parseLocalAgentConfig } from './config.js';
 import { AgentResources, openProviderHost } from './models.js';
 
 let root: string;
@@ -75,6 +76,76 @@ it('starts the shared Pi provider hooks once, then resolves folder chat and inde
   }
   expect(options.embedder.close).toHaveBeenCalledOnce();
   expect(runtime.getProvider('private')).toBeUndefined();
+});
+
+it('inherits each working context, capture and recall option independently, including automatic overrides', async () => {
+  await runtime.setRuntimeApiKey('typesafe', 'offline');
+  const options = fixture();
+  const config = options.config();
+  config.agents = {
+    ...config.agents,
+    context: { limit: 32_000, strict: true, verbatimExchanges: 4 },
+    memory: { enabled: true, idleFlushMs: 120_000, dreamIdleMinutes: 15 },
+    recall: { timeoutMs: 1200, maxDepth: 3, maxHints: 1 },
+    memoryModel: 'openai/gpt-6-luna:low',
+    dreamModel: 'unavailable/override',
+  };
+  const resources = new AgentResources(options);
+  try {
+    await writeFile(
+      join(root, '.pimote', 'agent.json'),
+      JSON.stringify({
+        context: { limit: 'firstTier', strict: false, compactedExchanges: 0 },
+        memory: { idleFlushMs: 0 },
+        recall: { maxDepth: 0, maxHints: 'auto' },
+        dreamModel: 'memoryModel',
+      }),
+    );
+    const { settings } = await resources.prepare(root);
+    expect(settings.context).toEqual({ limit: 'firstTier', strict: false, verbatimExchanges: 4, compactedExchanges: 0 });
+    expect(settings.recall).toEqual({ timeoutMs: 1200, maxDepth: 0 });
+    expect(settings.capture).toMatchObject({ idleFlushMs: 0 });
+    expect(settings.brain).toMatchObject({ dream: { enabled: true, idleTimeoutMinutes: 15 }, dreamModel: { thinkingLevel: 'low' } });
+    await writeFile(join(root, '.pimote', 'agent.json'), JSON.stringify({ memory: { dreamEnabled: false } }));
+    expect((await resources.prepare(root)).settings).toMatchObject({ brain: { dream: { enabled: false } }, recall: { maxHints: 1 } });
+  } finally {
+    await resources.close();
+  }
+});
+
+it('needs no embeddings or memory providers when disabled but still resolves the commitment classifier', async () => {
+  const config = parseConfig(JSON.stringify({ roots: [root], agents: { memoryModel: 'unavailable/model', memory: { enabled: false } } }));
+  const resources = new AgentResources({ config: () => config, models: runtime });
+  try {
+    await expect(resources.prepare(root)).rejects.toThrow(/Sign in to typesafe/);
+    await runtime.setRuntimeApiKey('typesafe', 'offline');
+    expect((await resources.prepare(root)).settings.brain).toBe(false);
+    await writeFile(join(root, '.pimote', 'agent.json'), JSON.stringify({ memory: { enabled: true } }));
+    await expect(resources.prepare(root)).rejects.toThrow(/embedding/);
+  } finally {
+    await resources.close();
+  }
+});
+
+it('rejects unsupported or out-of-range policies in server and folder settings', () => {
+  for (const agents of [
+    { subagents: { maxDepth: 0 } },
+    { subagents: { maxConcurrent: 1.5 } },
+    { context: { limit: 0 } },
+    { context: { compactedExchanges: -1 } },
+    { context: { verbatimExchanges: 0 } },
+    { memory: { idleFlushMs: -1 } },
+    { memory: { dreamIdleMinutes: 0 } },
+    { memory: { embedding: {} } },
+    { recall: { maxHints: 0 } },
+    { recall: { timeoutMs: 2_147_483_648 } },
+    { recall: { maxDepth: -1 } },
+    { web: 'on' },
+    { codemode: false },
+  ]) {
+    expect(() => parseConfig(JSON.stringify({ roots: [root], agents }))).toThrow(/Invalid config agents/);
+    expect(() => parseLocalAgentConfig(agents)).toThrow(/Invalid Agent settings/);
+  }
 });
 
 it('fails closed on missing classifier auth, allows retry, and refuses mismatched vector spaces on reopen', async () => {

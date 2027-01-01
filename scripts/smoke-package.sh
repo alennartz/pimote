@@ -33,15 +33,21 @@ for (const optional of ['onnxruntime-node', '@huggingface/tokenizers']) {
   }
 }
 const { openAgent } = await import(pathToFileURL(resolve('p-agents')));
+const { createWebExtension } = await import(pathToFileURL(resolve('p-agents/web')));
 const runtime = await openAgent({
   directory: join(root, 'agent'),
-  settings: { brain: {
-    embeddingDimensions: 2,
-    embedder: {
-      async embed() { return [1, 0]; },
-      async embedBatch(texts) { return texts.map(() => [1, 0]); },
+  extensions: [createWebExtension({ cacheDirectory: join(root, 'web-cache') })],
+  settings: {
+    model: { provider: 'openai', modelId: 'gpt-6-luna' },
+    thinkingLevel: 'high',
+    brain: {
+      embeddingDimensions: 2,
+      embedder: {
+        async embed() { return [1, 0]; },
+        async embedBatch(texts) { return texts.map(() => [1, 0]); },
+      },
     },
-  } },
+  },
 });
 try {
   await runtime.createConversation();

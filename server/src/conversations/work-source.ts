@@ -29,14 +29,18 @@ export class ConversationWorkSource implements WorkSource<ConversationWork> {
 
   *items(user: string) {
     for (const ref of this.users.get(user)) {
-      if (!isTeamConversationId(ref.conversationId) || this.users.attention(user, ref.conversationId)?.mentioned) {
+      if (!ref.archived && (!isTeamConversationId(ref.conversationId) || this.users.attention(user, ref.conversationId)?.mentioned)) {
         yield this.item(user, ref);
       }
     }
   }
 
-  *idleBoards(user: string): Iterable<RotationRow> {
+  *navigationOnly(user: string): Iterable<RotationRow> {
     for (const ref of this.users.get(user)) {
+      if (ref.archived) {
+        yield { ...ref, phase: 'active', since: 0, revision: '' };
+        continue;
+      }
       if (!isTeamConversationId(ref.conversationId)) {
         continue;
       }

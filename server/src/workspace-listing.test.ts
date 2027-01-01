@@ -1,5 +1,12 @@
 import { describe, it, expect, vi } from 'vitest';
-import { basename } from 'node:path';
+import { basename, join } from 'node:path';
+import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { ConversationSummaryIndex, sessionDirFor } from './conversation-summaries.js';
+import { isTaskResult } from '../../shared/dist/index.js';
+import { FileConversationMetadataStore } from './conversation-metadata.js';
+import { archiveConversationRecord } from './conversation-archive.js';
+import { UserProfiles } from './user-profiles.js';
 import type { WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import type { WorkspaceListingDeps, WorkspaceQueryResult, LiveConversationRef } from './workspace-listing.js';
@@ -91,6 +98,112 @@ async function warm(service: WorkspaceListing): Promise<void> {
   await service.pin();
   await flushMicrotasks();
 }
+
+describe('Archive index', () => {
+  it('groups a retired task once and filters the complete archive before slicing a page', async () => {
+    const primary = '/work/code';
+    const retired = {
+      primary,
+      id: 'done',
+      path: '/tasks/done',
+      name: 'Migration',
+      createdAt: 1,
+      checkouts: [],
+      state: 'archived' as const,
+      archivedAt: Date.parse('2026-01-02'),
+      archivedBy: 'ana',
+    };
+    const active = { primary, id: 'live', path: '/tasks/live', name: 'Feature', createdAt: 2, checkouts: [], state: 'active' as const };
+    const { deps } = fakeWorld({
+      rows: [row(primary, { archived: true, name: 'Product' }), row('/private')],
+      summaries: {
+        [primary]: [summary('old', '2026-01-01', { name: 'Release plan' }), summary('working', '2026-01-06')],
+        [retired.path]: [summary('child', '2026-01-05', { firstMessage: 'Release notes' }), summary('sibling', '2026-01-01')],
+        [active.path]: [summary('standalone', '2026-01-03')],
+        '/private': [summary('secret', '2026-01-07')],
+      },
+      archived: ['old', 'child', 'standalone', 'secret'].map((id) => `/conversations/${id}.jsonl`),
+    });
+    const listing = new WorkspaceListing({ ...deps, listTasks: () => [active, retired], contributed: (user, id) => user === 'sam' && id === 'sibling' });
+    const all = { op: 'archives', scope: 'all' } as const;
+    const visible = (path: string) => path !== '/private';
+    const archives = await listing.archiveIndex(all, 'sam', visible);
+    expect(archives).toMatchObject({
+      total: 3,
+      rows: [
+        { kind: 'conversation', primaryName: 'Product', task: { id: active.id }, conversation: { id: 'standalone', cwd: active.path } },
+        {
+          kind: 'task',
+          task: { id: retired.id },
+          archivedAt: retired.archivedAt,
+          conversations: expect.arrayContaining([expect.objectContaining({ id: 'child' }), expect.objectContaining({ id: 'sibling' })]),
+        },
+        { kind: 'conversation', primary, conversation: { id: 'old', cwd: primary } },
+      ],
+    });
+    expect(isTaskResult('archives', { archives })).toBe(true);
+    for (const viewer of ['sam', 'ana']) {
+      expect(await listing.archiveIndex({ ...all, scope: 'mine' }, viewer, visible)).toMatchObject({ total: 1, rows: [{ task: { id: retired.id } }] });
+    }
+    expect(await listing.archiveIndex({ ...all, query: ' RELEASE ', limit: 1 }, 'sam', visible)).toMatchObject({ total: 2, rows: [{ task: { id: retired.id } }] });
+    expect(await listing.archiveIndex({ ...all, query: 'release', limit: 1, offset: 1 }, 'sam', visible)).toMatchObject({ total: 2, rows: [{ conversation: { id: 'old' } }] });
+  });
+
+  it('finds older conversations by saved submission without returning contributor metadata', async ({ onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'archive-index-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const cwd = '/legacy';
+    const sessions = sessionDirFor(cwd, directory);
+    await mkdir(sessions, { recursive: true });
+    const file = join(sessions, 'old.jsonl');
+    const header = { type: 'session', id: 'old', cwd };
+    const entry = { type: 'message', submission: { id: 'msg', username: 'sam' }, message: { role: 'user', content: 'Old prompt' } };
+    await writeFile(file, JSON.stringify(header) + '\n' + JSON.stringify(entry) + '\n');
+    const { deps } = fakeWorld({ rows: [row(cwd)], archived: [file] });
+    const listing = new WorkspaceListing({ ...deps, conversationSummaries: new ConversationSummaryIndex(directory) });
+    const archives = await listing.archiveIndex({ op: 'archives', scope: 'mine' }, 'sam');
+    expect(archives).toMatchObject({ total: 1, rows: [{ conversation: { id: 'old' } }] });
+    expect(isTaskResult('archives', { archives })).toBe(true);
+  });
+
+  it('keeps the archiver and contributor in Mine after profile unlink and restart, without crediting observers', async ({ onTestFinished }) => {
+    const directory = await mkdtemp(join(tmpdir(), 'archive-index-'));
+    onTestFinished(() => rm(directory, { recursive: true, force: true }));
+    const store = () => new FileConversationMetadataStore(join(directory, 'metadata.json'));
+    const profiles = () => new UserProfiles(join(directory, 'profiles.json'));
+    const original = profiles();
+    const old = summary('id', '2001-01-01');
+    const workspacePath = '/work';
+    await original.link('starter', { conversationId: old.id, workspacePath }, 'start');
+    await original.link('reader', { conversationId: old.id, workspacePath });
+    await original.recordParticipation('author', old.id, 'entry');
+    const before = Date.now();
+    await archiveConversationRecord(old.path, store(), undefined, 'archiver');
+    await original.unlinkAll(old.id, 'archive');
+    const saved = store();
+    const users = profiles();
+    await saved.initialize();
+    await users.load();
+    await users.gc(new Set([old.id]), new Set([old.id]));
+    const { deps } = fakeWorld({ rows: [row(workspacePath)], summaries: { [workspacePath]: [old] } });
+    const listing = new WorkspaceListing({
+      ...deps,
+      archivedLookup: (paths) => saved.getArchivedLookup(paths),
+      archiveMetadata: (path) => saved.get(path),
+      contributed: (user, id) => users.contributed(user, id),
+    });
+    const mine = { op: 'archives', scope: 'mine' } as const;
+    for (const viewer of ['archiver', 'author', 'starter']) {
+      const result = await listing.archiveIndex(mine, viewer);
+      expect(result).toMatchObject({ total: 1, rows: [{ conversation: { id: old.id } }] });
+      expect(result.rows[0].archivedAt).toBeGreaterThanOrEqual(before);
+    }
+    expect(await listing.archiveIndex(mine, 'reader')).toEqual({ total: 0, rows: [] });
+    await saved.setArchived(old.path, false);
+    listing.invalidateConversationMetadata([workspacePath]);
+    expect(await listing.archiveIndex(mine, 'archiver')).toEqual({ total: 0, rows: [] });
+  });
+});
 
 describe('lazy git status enrichment (window path)', () => {
   it('query enriches git status for exactly the served window rows', async () => {

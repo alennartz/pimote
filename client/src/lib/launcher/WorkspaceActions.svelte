@@ -1,14 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import Check from '@lucide/svelte/icons/check';
+  import Archive from '@lucide/svelte/icons/archive';
   import GitFork from '@lucide/svelte/icons/git-fork';
   import Layers from '@lucide/svelte/icons/layers';
   import List from '@lucide/svelte/icons/list';
   import MessageSquare from '@lucide/svelte/icons/message-square';
   import Settings from '@lucide/svelte/icons/settings';
-  import Trash from '@lucide/svelte/icons/trash-2';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
-  import { taskWorkspace } from '#lib/task-workspaces.js';
   import { launchWorkspace } from './rotation-launcher.js';
   import type { WorkspaceHit } from './results.js';
 
@@ -16,13 +14,13 @@
     hit,
     onBack,
     onStart,
-    onCleanup,
+    onArchive,
     perform,
   }: {
     hit: WorkspaceHit;
     onBack: () => void;
     onStart: (path: string) => void;
-    onCleanup: (primary: string, id: string) => void;
+    onArchive: (primary: string, id: string) => void;
     perform: (run: () => void | Promise<void>) => void;
   } = $props();
 
@@ -46,7 +44,7 @@
   }
 </script>
 
-{#snippet choice(label: string, icon: typeof Check, run: () => void, detail?: string)}
+{#snippet choice(label: string, icon: typeof Archive, run: () => void, detail?: string)}
   {@const Icon = icon}
   <button
     type="button"
@@ -67,16 +65,9 @@
   </p>
   <div bind:this={list}>
     {#if hit.kind === 'task'}
-      {@const { id, primary, ready } = hit.task}
+      {@const { id, primary } = hit.task}
       {@render choice('Stack task…', GitFork, () => launchWorkspace({ view: 'create', primary, stack: id }), 'Start from this task’s commits')}
-      {#if ready}
-        {@render choice('Cleanup…', Trash, () => onCleanup(primary, id), 'Archive this task and remove dedicated worktrees')}
-      {/if}
-      {@render choice(ready ? 'Undo ready' : 'Mark ready for cleanup', Check, () =>
-        perform(async () => {
-          await taskWorkspace({ op: ready ? 'reopen' : 'ready', id });
-        }),
-      )}
+      {@render choice('Archive task…', Archive, () => onArchive(primary, id), 'Remove dedicated worktrees')}
       {@render choice('New conversation', MessageSquare, () => onStart(hit.task.path), 'Use this task’s checkout')}
       {@render choice('Show in Workspaces', List, () => perform(() => showWorkspaces({ kind: 'task', primary, id })), 'View conversations and details')}
     {:else if hit.kind === 'manager'}

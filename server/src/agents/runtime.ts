@@ -4,9 +4,10 @@ import { join } from 'node:path';
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import { contentText } from '@earendil-works/pi-ai';
 import { createEventBus } from '@earendil-works/pi-coding-agent';
-import type { AgentRuntime } from 'p-agents';
+import type { AgentRuntime, ConversationPresence } from 'p-agents';
 import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import type { Conversation, Extension, HarnessOptions } from '@earendil-works/pi-durable';
+import { agentPolicyDefaults as defaults } from '../../../shared/dist/index.js';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../conversation-change-history/git.js';
@@ -125,13 +126,14 @@ export class AgentChat {
     return submitNotice(this.thread, text, signal);
   }
 
-  async participate(conversationId: string, text: string, requestId: string): Promise<string> {
+  async participate(conversationId: string, text: string, requestId: string, presence: ConversationPresence = { name: 'Guest chat' }): Promise<string> {
     if (!conversationId.trim() || !text.trim()) {
       throw new Error('Expected a conversation and message for the Agent');
     }
     this.participating++;
     try {
       const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, conversationId);
+      await this.runtime.setPresence(thread, presence);
       return await this.runtime.send(thread, humanMessage(text, requestId));
     } finally {
       this.participating--;
@@ -199,7 +201,9 @@ export class AgentChat {
       return false;
     }
     const { tasks, submissions } = await this.runtime.harness.inspect(ctx);
-    return !this.participating && !this.isStreaming && tasks.length === 0 && submissions.length === 0;
+    // A disabled extension (notably memory) can leave durable work that only a future open can resume.
+    const dormant = tasks.every(({ state }) => state.kind === 'blocked' && state.reason === 'missing_task');
+    return !this.participating && !this.isStreaming && dormant && submissions.length === 0;
   }
 
   onClose(callback: () => void) {
@@ -261,11 +265,16 @@ export class AgentService {
     await using resources = new AsyncDisposableStack();
     const directory = await privateDirectory(folder);
     const { models, settings, global, local } = await this.resources.prepare(folder);
-    const [{ openAgent }, { NodeExecutionEnv }, { loadAgentExtensions }] = await Promise.all([
+    const { enabled, maxDepth, maxConcurrent } = { ...defaults.subagents, ...global.subagents, ...local.subagents };
+    const web = local.web ?? global.web ?? defaults.web;
+    const [{ openAgent }, { createWebExtension }, { NodeExecutionEnv }, { loadAgentExtensions }] = await Promise.all([
       import('p-agents'),
+      import('p-agents/web'),
       import('@earendil-works/pi-durable/env/node'),
       import('./extensions.js'),
     ]);
+    const webTools =
+      web === 'off' ? [] : [createWebExtension({ cacheDirectory: join(directory, 'web-cache'), braveApiKey: web === 'search' ? process.env.BRAVE_API_KEY : undefined })];
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
     const conversationId = agentConversationId(folder);
@@ -279,7 +288,7 @@ export class AgentService {
     const host: Pick<HarnessOptions, 'conversationCreated'> = {
       async conversationCreated(tx, child) {
         if (child.owner?.conversationId === ROOT_CONVERSATION_ID) {
-          await configure(tx, child.id, { model: settings.model, thinkingLevel: settings.thinkingLevel ?? null });
+          await configure(tx, child.id, { model: settings.model, thinkingLevel: settings.thinkingLevel });
         }
       },
     };
@@ -295,13 +304,17 @@ export class AgentService {
         instructions,
         ignoredMemoryKinds: [...(settings.ignoredMemoryKinds ?? []), voiceGreeting.kind, queueNotice.kind],
       },
-      extensions: [...extras.extensions, ...managers, ...guestOnly],
+      extensions: [...webTools, ...extras.extensions, ...managers, ...guestOnly],
+      maxConcurrentSubagents: maxConcurrent,
       nonDelegatedExtensions: direct,
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: async (harness, configuration, delegation) => {
+      beforeResume: async (harness, configuration, delegation, restoreDelegation) => {
         runSettings = await AgentRunSettings.load(harness, models, configuration);
-        const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
-        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection);
+        const policy = enabled ? { ...configuration, extensions: [...configuration.extensions, delegation] } : configuration;
+        const children = { ...configuration, extensions: configuration.extensions.filter((entry) => !guestOnly.includes(entry)) };
+        return configureThreads(harness, policy, [...residentOnly, delegation], guestOnly, runSettings.selection, (tx, id) =>
+          restoreDelegation(tx, id, enabled ? maxDepth : 0, children),
+        );
       },
     });
     resources.defer(() => runtime.close());
@@ -309,6 +322,7 @@ export class AgentService {
       throw new Error('Agent did not initialize its direct chat settings');
     }
     const thread = await runtime.harness.root(ctx);
+    await runtime.setPresence(thread, { name: 'Direct chat' });
     const watch = await watchAgent(thread);
     const stream = new AgentStream(thread, watch);
     void watch.closed

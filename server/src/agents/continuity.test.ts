@@ -3,14 +3,15 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { contentText } from '@earendil-works/pi-ai';
+import { contentText, getCurrentTools } from '@earendil-works/pi-ai';
 import type { ClassifierModel, ClassifierResult, Message } from '@earendil-works/pi-ai';
 import { createModels } from '@earendil-works/pi-ai/models';
 import { fauxAssistantMessage as reply, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai/providers/faux';
 import type { FauxResponseFactory } from '@earendil-works/pi-ai/providers/faux';
 import { expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import type { PimoteCommand } from '../../../shared/dist/index.js';
+import type { AgentPolicySettings, PimoteCommand } from '../../../shared/dist/index.js';
+import { parseConfig } from '../config.js';
 import { AgentResources } from './models.js';
 import { AgentService } from './runtime.js';
 
@@ -60,6 +61,64 @@ function provider() {
   return { models, faux };
 }
 
+it('reopens the same guest thread with memory and web access disabled, then restores them', async ({ onTestFinished }) => {
+  const folder = await mkdtemp(join(tmpdir(), 'pimote-policy-'));
+  const { models, faux } = provider();
+  const config = parseConfig(
+    JSON.stringify({
+      roots: [folder],
+      agents: {
+        model: 'fixture/chat',
+        memoryModel: 'fixture/chat',
+        decision: 'fixture/decision',
+        embedding: { model: 'fixture', dimensions: 3 },
+        web: 'fetch',
+        memory: { dreamEnabled: false },
+      },
+    }),
+  );
+  const service = new AgentService({ config: () => config, models, embedder: { embed: async (input) => vector(input), embedBatch: async (inputs) => inputs.map(vector) } });
+  onTestFinished(async () => {
+    vi.unstubAllEnvs();
+    vi.useRealTimers();
+    await service.close();
+    await rm(folder, { recursive: true, force: true });
+  });
+  vi.stubEnv('BRAVE_API_KEY', 'fixture');
+  await writeFile(join(folder, 'SOUL.md'), soul);
+  await mkdir(join(folder, '.pimote'));
+  const ask = async (text: string, settings: AgentPolicySettings) => {
+    await writeFile(join(folder, '.pimote', 'agent.json'), JSON.stringify(settings));
+    const chat = await service.open(folder);
+    if (settings.memory?.enabled === false) {
+      await vi.waitFor(async () => expect(await chat.canUnload()).toBe(true));
+    }
+    let tools: Array<string> = [];
+    faux.setResponses([
+      ({ messages }) => {
+        tools = getCurrentTools(messages).map(({ name }) => name);
+        return reply(messages.some((m) => m.role === 'user' && contentText(m.content).includes('first exchange')) ? 'Known' : 'New');
+      },
+    ]);
+    expect(await chat.participate('host', text, randomUUID())).toBe('Known');
+    await service.unload(folder);
+    expect(tools).not.toContain('subagent');
+    expect(tools).toEqual(expect.arrayContaining(['codemode', 'create_commitment']));
+    return tools;
+  };
+  const initial = await ask('first exchange', {});
+  expect(initial).toEqual(expect.arrayContaining(['memory_search', 'web_fetch']));
+  expect(initial).not.toContain('web_search');
+  // Both the Capture deadline and the prompt-cache idle timer expire while the Agent is closed.
+  vi.setSystemTime(Date.now() + 60 * 60_000);
+  const restricted = await ask('second exchange', { memory: { enabled: false }, web: 'off' });
+  expect(restricted).not.toContain('memory_search');
+  expect(restricted).not.toContain('web_fetch');
+  expect(restricted).not.toContain('web_search');
+  const restored = await ask('third exchange', { web: 'search' });
+  expect(restored).toEqual(expect.arrayContaining(['memory_search', 'web_fetch', 'web_search']));
+}, 20_000);
+
 async function start(directory: string, folder: string) {
   const { createServer } = await import('../server.js');
   const { PimoteConversationManager } = await import('../conversation-manager.js');
@@ -72,7 +131,14 @@ async function start(directory: string, folder: string) {
     idleTimeout: 60_000,
     bufferSize: 10,
     port: 0,
-    agents: { model: 'fixture/chat', memoryModel: 'fixture/chat', decision: 'fixture/decision', embedding: { model: 'fixture', dimensions: 3 } },
+    agents: {
+      model: 'fixture/chat',
+      memoryModel: 'fixture/chat',
+      decision: 'fixture/decision',
+      embedding: { model: 'fixture', dimensions: 3 },
+      memory: { idleFlushMs: 0, dreamEnabled: false },
+      recall: { timeoutMs: 30_000, maxDepth: 0 },
+    },
   };
   const agents = new AgentService({
     config: () => config,
@@ -160,9 +226,8 @@ it('recalls an evicted source through Second Brain after reconnecting to a resta
     const result = await prepare.call(this, path);
     result.settings = {
       ...result.settings,
-      brain: { ...result.settings.brain, intake: { workerConcurrency: 0 }, dream: { enabled: false } },
-      capture: { idleFlushMs: 0 },
-      recall: { dialogueTokens: 500, maxDepth: 0, timeoutMs: 30_000 },
+      brain: { ...result.settings.brain, intake: { workerConcurrency: 0 } },
+      recall: { ...result.settings.recall, dialogueTokens: 500 },
       context: { lowerTokens: 500, upperTokens: 3600, keepRecentTokens: 128 },
     };
     return result;

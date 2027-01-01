@@ -1297,6 +1297,23 @@ describe('external conversations', () => {
     expect(pushes.some((push) => push.reason === 'interaction')).toBe(false);
   });
 
+  it('preserves queue archive attribution after reload and replaces it on a later manual archive', async () => {
+    const adapter = harness(async () => session());
+    const service = await load(adapter);
+    const slot = await service.create(folder, harnessId);
+    const { id } = slot;
+    const settled = expectEvent(slot, 'agent_settled');
+    await slot.prompt({ text: 'A previous contribution', username: 'pat' });
+    await settled;
+    await service.archiveForRotation(id, folder, undefined, () => {}, 'ana');
+    await service.shutdown();
+    const loaded = await load(adapter);
+    expect(loaded.summaries()).toMatchObject([{ id, archived: true, archivedBy: 'ana', archivedAt: expect.any(String), contributors: ['pat'] }]);
+    await loaded.archive(id, folder, false);
+    await loaded.archive(id, folder, true, 'sam');
+    expect(loaded.summaries()).toMatchObject([{ id, archived: true, archivedBy: 'sam' }]);
+  });
+
   it('holds one opener per ID and makes concurrent archive and reopen respect archive', async () => {
     const entered = Promise.withResolvers<void>();
     const releaseOpen = Promise.withResolvers<void>();

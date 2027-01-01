@@ -48,6 +48,9 @@ export class VoiceCallControls {
 
   dismissError(): void {
     if ((phone.connected || phone.requiresNativeCall) && this.browser.state.phase === 'idle') {
+      if (this.phoneCall?.lastError) {
+        phone.dismissCallError();
+      }
       this.state = { ...this.state, lastError: null };
     } else {
       this.browser.takeOver = undefined;

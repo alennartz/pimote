@@ -11,6 +11,7 @@ import com.pimote.android.protocol.CallBindCommand
 import com.pimote.android.conversation.NativeAccount
 import com.pimote.android.settings.Settings
 import com.pimote.android.ui.call.InCallActivity
+import com.pimote.android.voice.PeerState
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -137,16 +138,43 @@ class PhoneCallsTest {
     }
 
     @Test
+    fun `a failed car call stays out of the phone tab even on resume`() = runTest {
+        val calls = CallDialerTest.Calls(backgroundScope)
+        val tab = PhoneCalls(container(calls), config)
+        calls.ready.complete(Unit)
+        assertTrue(calls.dialer.placeCall(calls.account, "pimote:conversation:s1", fromCar = true))
+        runCurrent()
+        calls.bind()
+        runCurrent()
+        assertEquals("idle", tab.state.first().getString("phase"))
+        calls.peer.state.value = PeerState.Failed("ice_disconnected")
+        runCurrent()
+        assertTrue(calls.peer.disconnected)
+        assertNull(calls.dialer.currentCall)
+        assertTrue(tab.state.first().isNull("lastError"))
+    }
+
+    @Test
     fun `projected web calls leave the screen and audio controls to the car`() = runTest {
         val calls = CallDialerTest.Calls(backgroundScope)
         calls.projected = true
         calls.ready.complete(Unit)
-        PhoneCalls(container(calls), config).open(activity, "call.start", JSONObject().put("conversationId", "s1"))
+        val tab = PhoneCalls(container(calls), config)
+        tab.open(activity, "call.start", JSONObject().put("conversationId", "s1"))
         runCurrent()
         assertEquals(1, calls.foregroundStarts)
         assertTrue(calls.dialer.currentCall!!.handsFree)
         assertFalse(calls.dialer.currentCall!!.launchScreenFromService)
         assertNull(shadowOf(activity).nextStartedActivity)
+        val id = tab.state.first().getString("id")
+        calls.bind()
+        runCurrent()
+        calls.peer.state.value = PeerState.Failed("ice_disconnected")
+        runCurrent()
+        val ended = tab.state.first()
+        assertEquals("peer_failed", ended.getString("lastError"))
+        assertEquals(id, ended.getString("errorId"))
+        assertEquals(id, tab.state.first().getString("errorId"))
     }
 
     @Test

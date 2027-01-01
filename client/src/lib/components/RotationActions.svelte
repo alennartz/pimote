@@ -65,7 +65,7 @@
     <Archive />{choice.label}
   </Button>
 {/each}
-{#if !durable && hasConversationFeature(entry.conversation, 'sharedChat')}
+{#if !entry.archived && !durable && hasConversationFeature(entry.conversation, 'sharedChat')}
   {#await listConversationInvitees(id).catch(() => []) then users}
     {#if users.length}
       <Button variant="ghost" class={itemClass} onclick={() => invite(users)}><UserPlus /> Invite to chat</Button>

@@ -91,7 +91,7 @@ A conversation can be a coding chat, an Agent’s direct chat or a Team board. I
 - **[Review your work queue](docs/shipped/conversations.md#work-queue)** — **Done** means the coding agent thinks it has finished. Archive to accept the work or reply to continue.
 - **Resume existing conversations** — the list shows past conversations with creation date, message count, and a preview of the first message
 - **Rename conversations** for easier identification
-- **Archive conversations** to hide them from the default list without deleting them (toggle "show archived" to see them again); archiving closes the live conversation for all observers, and unarchiving does not reopen it
+- **Archived** shows recently archived conversations and tasks across workspaces. Search your own history or switch to All. Read transcripts without starting a runtime or restoring a checkout.
 - **Resume an archived conversation** through the manager by its conversation ID; the operation reopens the original record and never creates a replacement
 - **Delete conversations** permanently
 - **Redo from a message** to move the active branch within the same conversation; abandoned continuations remain available in the branch explorer
@@ -103,7 +103,7 @@ When my-pi's subagents extension runs, use [subagent boards](docs/shipped/conver
 
 Use [Conversation actions](docs/shipped/conversations.md#conversation-actions) (…) in the chat header for outputs and conversation details. Change run settings in the desktop composer or in **Conversation actions** on mobile. Choose **Subagent board** → **Subagents** for the full subagent tree.
 
-Unarchived conversation state persists across browser restarts — reopening Pimote restores your open conversations and reconnects automatically. Archived conversations leave the restore set; the dashboard unarchives them, then opens them explicitly, while the manager can resume the original record by conversation ID.
+Archiving closes the conversation for everyone. Opening it for reference syncs across your devices. Send a message to resume the original conversation.
 
 ### Prompts and replies
 

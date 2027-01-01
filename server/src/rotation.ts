@@ -20,7 +20,7 @@ interface RotationPorts {
   cleanup: {
     summary(path: string): Promise<RotationRow['task']>;
     affected(path: string, request: Archive): Promise<Array<string>>;
-    commit(path: string, request: Archive, admit: () => void): Promise<void>;
+    commit(path: string, request: Archive, admit: () => void, by?: string): Promise<void>;
   };
   participants(ids: Array<string>): Array<string>;
   emit(user: string, event: RotationEvent): void;
@@ -188,9 +188,11 @@ export class Rotation {
         summaries.set(path, undefined);
       }
     });
-    // Navigation includes open boards even when there is nothing in the queue for them.
     const work = this.queue.items(user).map(conversationRow);
-    const rows = [...work, ...this.conversations.idleBoards(user)].map((row): RotationRow => {
+    const rows = [...work, ...this.conversations.navigationOnly(user)].map((row): RotationRow => {
+      if (row.archived) {
+        return row;
+      }
       const { conversationId, workspacePath } = row;
       const pref = preferences.get(conversationId);
       return {
@@ -309,7 +311,7 @@ export class Rotation {
 
   private openPath(user: string, conversationId: string) {
     const ref = this.users.get(user).find((r) => r.conversationId === conversationId);
-    if (!ref) {
+    if (!ref || ref.archived) {
       throw new Error('Open this conversation first');
     }
     return ref.workspacePath;
@@ -522,15 +524,20 @@ export class Rotation {
   private async commit(item: Pending) {
     item.committing = true;
     try {
-      await this.ports.cleanup.commit(item.path, item.request, () => {
-        if (!this.pending.has(item.state.id)) {
-          throw new Error('Archive cancelled');
-        }
-        if (!item.shared && this.ports.participants(item.state.conversationIds).some((name) => name !== item.state.by)) {
-          throw new Error('Another user joined. Retry to allow coordination.');
-        }
-        item.admitted = true;
-      });
+      await this.ports.cleanup.commit(
+        item.path,
+        item.request,
+        () => {
+          if (!this.pending.has(item.state.id)) {
+            throw new Error('Archive cancelled');
+          }
+          if (!item.shared && this.ports.participants(item.state.conversationIds).some((name) => name !== item.state.by)) {
+            throw new Error('Another user joined. Retry to allow coordination.');
+          }
+          item.admitted = true;
+        },
+        item.state.by,
+      );
       this.advance(item.state.by, item.request.conversationId, 'archive');
     } catch (error) {
       if (!(error instanceof TaskPreservationRequiredError)) {
