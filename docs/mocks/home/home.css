@@ -593,7 +593,7 @@ kbd {
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.activity .session {
+.activity .conversation {
   width: 13px;
   height: 13px;
   color: var(--muted);
@@ -876,7 +876,7 @@ kbd {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.history .go .session {
+.history .go .conversation {
   color: var(--muted);
 }
 #actionMenu:has(.copy) button {
@@ -1174,29 +1174,29 @@ details {
   z-index: 4;
   pointer-events: none;
 }
-.conversation {
+.conversationView {
   display: flex;
   flex-direction: column;
   height: 100%;
   margin: auto;
 }
-.conversation > .line:first-child {
+.conversationView > .line:first-child {
   border-bottom: 1px solid var(--line);
   background: var(--side);
 }
-.sessionControls {
+.conversationControls {
   align-self: flex-end;
   margin: 8px 12px;
   border: 1px solid var(--line);
   border-radius: 22px;
   padding: 2px;
 }
-.sessionControls .glyph {
+.conversationControls .glyph {
   width: 32px;
   min-height: 32px;
   border-radius: 50%;
 }
-.conversation form {
+.conversationView form {
   align-self: center;
   width: min(768px, 96%);
   margin: 8px auto;
@@ -1205,7 +1205,7 @@ details {
   background: var(--secondary);
   border: 1px solid var(--line);
 }
-.conversation input {
+.conversationView input {
   border: 0;
   padding: 0 10px;
   margin: 0;
@@ -1365,7 +1365,7 @@ article ol {
     font-size: 11px;
     white-space: nowrap;
   }
-  .activity .session {
+  .activity .conversation {
     display: none;
   }
   .entry:not(.selected) .chips .workspaceTag {

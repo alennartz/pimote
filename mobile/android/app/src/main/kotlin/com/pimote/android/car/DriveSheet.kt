@@ -54,14 +54,14 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.pimote.android.R
 import com.pimote.android.call.CallState
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.net.WsState
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.DriveDestination
-import com.pimote.android.session.driveBlocker
-import com.pimote.android.session.driveWorkQueue
-import com.pimote.android.session.driveWorkspaces
-import com.pimote.android.session.driveSessions
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.DriveDestination
+import com.pimote.android.conversation.driveBlocker
+import com.pimote.android.conversation.driveWorkQueue
+import com.pimote.android.conversation.driveWorkspaces
+import com.pimote.android.conversation.driveConversations
 import com.pimote.android.app.AppContainer
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.pimote.android.ui.theme.PimoteTheme
@@ -192,14 +192,15 @@ internal fun DrivePicker(
     val space = PimoteTheme.spacing
     val scope = rememberCoroutineScope()
     var selection by remember { mutableStateOf<DriveSelection?>(null) }
-    var newSession by remember { mutableStateOf(false) }
+    val canChooseWorkspace = status.book.canStartNewCall || status.book.managerToOpen != null
+    var newConversation by remember(canChooseWorkspace) { mutableStateOf(false) }
     var placing by remember { mutableStateOf(false) }
     var callFailed by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     val review = selection
     val account = status.account
     val book = status.book
-    val options = remember(book, newSession) { if (newSession) book.driveWorkspaces() else book.driveSessions() }
+    val options = remember(book, newConversation) { if (newConversation) book.driveWorkspaces() else book.driveConversations() }
     val duplicateNames = remember(options) { options.groupingBy { it.destination.title }.eachCount() }
     val projection = when (status.projection) {
         CarConnection.CONNECTION_TYPE_PROJECTION -> "Android Auto connected"
@@ -268,11 +269,11 @@ internal fun DrivePicker(
                         if (destination == driveWorkQueue) {
                             Text("Manage your work queue by voice", style = fonts.labelMedium)
                         } else {
-                            Text(if (destination.sessionId == null) "Start a new session in" else "Resume session", style = fonts.labelMedium)
+                            Text(if (destination.conversationId == null && destination.workspacePath != book.managerRoot) "Start a new conversation in" else "Resume conversation", style = fonts.labelMedium)
                         }
                         Text(destination.title, style = fonts.titleMedium)
                         destination.workspacePath?.let { Text(it, style = fonts.bodyMedium, color = colors.inkSecondary) }
-                        destination.sessionId?.let { Text("Session ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
+                        destination.conversationId?.let { Text("Conversation ID: $it", style = fonts.bodyMedium, color = colors.inkSecondary) }
                         Text("Voice requests can edit files or interrupt running work.", style = fonts.bodyMedium)
                         if (placing) {
                             Text("Starting call…", style = fonts.bodyMedium)
@@ -296,40 +297,45 @@ internal fun DrivePicker(
                 if (account != null && status.voiceBlocker == null) item {
                     val choice = DriveSelection(account, driveWorkQueue)
                     val blocker = status.callBlocker(choice)
-                    PimoteButton(SessionTarget.WorkQueue.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
+                    PimoteButton(ConversationTarget.WorkQueue.ACTION, { dial(choice) }, Modifier.fillMaxWidth(),
                         enabled = blocker == null, leadingIcon = painterResource(R.drawable.lu_phone_call))
                     if (blocker != null) Hint(blocker)
                     if (status.permission != null) TextButton(onClick = openPermissions) { Text("Open app permissions") }
                     Spacer(Modifier.height(20.dp))
                 }
                 item { Text("Choose a destination", Modifier.padding(bottom = 8.dp), style = fonts.bodyMedium) }
-                val blocker = status.voiceBlocker ?: "Loading open sessions…".takeUnless { book.profileLoaded }
+                val blocker = status.voiceBlocker ?: "Loading open conversations…".takeUnless { book.profileLoaded }
                 if (blocker != null || account == null) {
                     item { Text(blocker.orEmpty(), style = fonts.bodyMedium, color = colors.inkSecondary) }
                 } else {
-                    item {
-                        ChoiceBar("Open sessions", "New session", newSession) { newSession = it }
+                    if (canChooseWorkspace) item {
+                        ChoiceBar("Open conversations", "New conversation", newConversation) { newConversation = it }
                         Spacer(Modifier.height(14.dp))
                     }
                     when {
-                        newSession && (book.workspaceLoadFailed || refreshing) -> item {
+                        newConversation && (book.workspaceLoadFailed || refreshing) -> item {
                             Text(if (refreshing) "Loading workspaces…" else "Couldn’t load workspaces.", style = fonts.bodyMedium)
                             TextButton(enabled = !refreshing, onClick = retry) { Text("Retry") }
                         }
-                        newSession && !book.workspacesLoaded -> item { Text("Loading workspaces…", style = fonts.bodyMedium) }
+                        newConversation && !book.workspacesLoaded -> item { Text("Loading workspaces…", style = fonts.bodyMedium) }
                         options.isEmpty() -> item {
-                            Text(if (newSession) "No workspaces available." else "No open sessions. Choose New session to call a workspace.", style = fonts.bodyMedium)
+                            val message = when {
+                                newConversation -> "No workspaces available."
+                                !canChooseWorkspace -> "No open conversations support voice calls."
+                                else -> "No open conversations. Choose New conversation to call a workspace."
+                            }
+                            Text(message, style = fonts.bodyMedium)
                         }
                         else -> itemsIndexed(options, key = { _, item -> item.destination.dialUri }) { index, option ->
                             val destination = option.destination
                             val duplicate = duplicateNames.getValue(destination.title) > 1
                             val detail = buildList {
                                 destination.workspacePath?.let { add(it) }
-                                if (duplicate && destination.sessionId != null) add("Session ID: ${destination.sessionId}")
+                                if (duplicate && destination.conversationId != null) add("Conversation ID: ${destination.conversationId}")
                                 option.blocker?.let { add(it) }
                             }.joinToString("\n")
                             InsetRow(index, options.size) {
-                                SettingRow(destination.title, if (newSession) R.drawable.lu_folder else R.drawable.lu_message_square,
+                                SettingRow(destination.title, if (newConversation) R.drawable.lu_folder else R.drawable.lu_message_square,
                                     detail, Modifier.clickable(enabled = option.blocker == null, role = Role.Button) {
                                         selection = DriveSelection(account, destination)
                                     }, enabled = option.blocker == null) {

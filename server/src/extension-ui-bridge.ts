@@ -3,9 +3,9 @@ import type { QuestionOutcome, QuestionSelectOptions } from '@pimote/sdk';
 import type { ExtensionUIContext, ExtensionUIDialogOptions, ExtensionWidgetOptions } from '@earendil-works/pi-coding-agent';
 import type { ExtensionUiRequestEvent, ExtensionUiResponseValue } from '../../shared/dist/index.js';
 import { UI_BRIDGE_DISABLED_IN_VOICE_MODE } from '../../shared/dist/index.js';
-import type { ManagedSlot } from './session-manager.js';
-import { dismissSlotUi, sendSlotEvent, waitForSlotUiResponse } from './session-slot.js';
-import type { PendingQuestionOptions } from './session-slot.js';
+import type { ManagedSlot } from './conversation-manager.js';
+import { dismissSlotUi, sendSlotEvent, waitForSlotUiResponse } from './conversation-slot.js';
+import type { PendingQuestionOptions } from './conversation-slot.js';
 import type { PushNotificationService } from './push-notification.js';
 
 type SelectDialogOptions = ExtensionUIDialogOptions & Omit<Partial<QuestionSelectOptions>, 'collectVotes'> & { collectVotes?: boolean };
@@ -46,7 +46,7 @@ function isStringArray(value: unknown): value is Array<string> {
 }
 
 export interface ExtensionUIBridgeOptions {
-  /** Returns true while a voice call owns this session. Dialog methods then
+  /** Returns true while a voice call owns this conversation. Dialog methods then
    *  reject with `ui_bridge_disabled_in_voice_mode`, fire-and-forget methods
    *  become no-ops. Omit for non-voice tests / callers. */
   isVoiceModeActive?: () => boolean;
@@ -83,9 +83,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
       .notify({
         workspaceName,
         workspacePath: slot.workspacePath,
-        sessionId: event.sessionId,
+        conversationId: event.conversationId,
         requestId: event.requestId,
-        sessionName: slot.session?.sessionName,
+        conversationName: slot.session?.sessionName,
         reason: 'interaction',
         ...(opts?.timeout && { expiresAt: Date.now() + opts.timeout }),
         interaction: {
@@ -101,7 +101,7 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
   function sendRequest(requestId: string, fields: ExtensionUiRequestFields): ExtensionUiRequestEvent {
     const event: ExtensionUiRequestEvent = {
       type: 'extension_ui_request',
-      sessionId: slot.sessionState.id,
+      conversationId: slot.slotState.id,
       requestId,
       ...fields,
     };
@@ -114,9 +114,9 @@ export function createExtensionUIBridge(slot: ManagedSlot, pushNotificationServi
     accepts: (value: ExtensionUiResponseValue) => value is T,
     questionOptions?: PendingQuestionOptions,
   ): Promise<T> {
-    const { sessionId, requestId } = requestEvent;
+    const { conversationId, requestId } = requestEvent;
     return waitForSlotUiResponse(slot, requestId, requestEvent, questionOptions).then((value) => {
-      pushNotificationService?.resolveInteraction?.(sessionId, requestId);
+      pushNotificationService?.resolveInteraction?.(conversationId, requestId);
       if (!accepts(value)) {
         throw new Error(`Invalid response for extension UI request ${requestId}`);
       }

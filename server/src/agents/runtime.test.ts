@@ -251,7 +251,7 @@ it('switches the direct chat model and effort for all observers and restores the
   const alternate = fauxProvider({ provider: 'alternate', models: [{ id: 'smart', reasoning: true }] });
   models.setProvider(alternate.provider);
   const chat = await service.open(folder);
-  const sessionId = chat.id;
+  const conversationId = chat.id;
   const projection = await agentProjection(chat);
   const observer = new AgentObserver(
     chat,
@@ -261,18 +261,19 @@ it('switches the direct chat model and effort for all observers and restores the
     () => {},
   );
   const updates = vi.fn();
-  projection.subscribe(updates);
+  const other = new AgentObserver(chat, projection, {}, updates, () => {});
   const model = { provider: 'alternate', id: 'smart' };
-  const catalog = await observer.dispatch({ type: 'get_available_models', sessionId, catalog: 'refresh' });
+  const catalog = await observer.dispatch({ type: 'get_available_models', conversationId, catalog: 'refresh' });
   expect(catalog).toMatchObject({ models: expect.arrayContaining([expect.objectContaining(model)]) });
-  await observer.dispatch({ type: 'set_model', sessionId, provider: 'alternate', modelId: 'smart' });
+  await observer.dispatch({ type: 'set_model', conversationId, provider: 'alternate', modelId: 'smart' });
   const chosen = { model: expect.objectContaining(model), availableThinkingLevels: expect.arrayContaining(['low', 'high']) };
-  expect(projection.state()).toMatchObject(chosen);
-  await observer.dispatch({ type: 'set_thinking_level', sessionId, level: 'low' });
-  expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'session_settings_changed', sessionId, ...chosen, thinkingLevel: 'low' }));
-  await expect(observer.dispatch({ type: 'set_thinking_level', sessionId, level: 'invalid' })).rejects.toThrow(/thinking level/);
-  await expect(observer.dispatch({ type: 'set_model', sessionId, provider: 'alternate', modelId: 'missing' })).rejects.toThrow(/unavailable/);
+  expect(projection.state()).toMatchObject({ ...chosen, features: expect.arrayContaining(['modelSelection', 'thinkingLevel', 'voice']) });
+  await observer.dispatch({ type: 'set_thinking_level', conversationId, level: 'low' });
+  expect(updates).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'conversation_settings_changed', conversationId, ...chosen, thinkingLevel: 'low' }));
+  await expect(observer.dispatch({ type: 'set_thinking_level', conversationId, level: 'invalid' })).rejects.toThrow(/thinking level/);
+  await expect(observer.dispatch({ type: 'set_model', conversationId, provider: 'alternate', modelId: 'missing' })).rejects.toThrow(/unavailable/);
   observer.detach();
+  other.detach();
   await service.unload(folder);
   const reopened = await service.open(folder);
   expect((await agentProjection(reopened)).state()).toMatchObject({ ...chosen, thinkingLevel: 'low' });
@@ -338,7 +339,7 @@ it('uses the bound voice model for a queue call, isolates guests and restores th
       close() {},
     }),
   });
-  const binding = { sessionId: chat.id, clientId: 'client', bindId: 'bind', username: 'Sam' };
+  const binding = { conversationId: chat.id, clientId: 'client', bindId: 'bind', username: 'Sam' };
   try {
     await calls.bindCall({ ...binding, queue: true, force: false });
     config.defaultVoiceModel = 'phone/fast:high';

@@ -7,9 +7,9 @@
   import ArrowRight from '@lucide/svelte/icons/arrow-right';
   import X from '@lucide/svelte/icons/x';
   import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
-  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
+  import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { openNewSession } from '#lib/stores/session-registry.svelte.js';
+  import { openNewConversation } from '#lib/stores/conversation-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import CreateTask from './CreateTask.svelte';
@@ -37,7 +37,7 @@
   let error = $state('');
   let busy = $state(false);
   let created = $state.raw<TaskWorkspace>();
-  const startingSession = $derived(busy && !!created);
+  const startingConversation = $derived(busy && !!created);
   let sheet: HTMLDivElement | null = $state(null);
 
   function focusName() {
@@ -68,12 +68,12 @@
     try {
       if (!created && request) created = (await taskWorkspace(request)).task;
       if (!created) throw new Error('The new task was not returned.');
-      const response = await openNewSession(created.path);
-      if (isSessionOpenCancelledResponse(response)) throw new Error('Session start cancelled.');
-      if (!response.success) throw new Error(response.error || 'Could not start a session.');
+      const response = await openNewConversation(created.path);
+      if (isConversationOpenCancelledResponse(response)) throw new Error('Conversation start cancelled.');
+      if (!response.success) throw new Error(response.error || 'Could not start a conversation.');
       onClose();
     } catch (reason) {
-      error = reason instanceof Error ? reason.message : created ? 'Could not start a session.' : 'Could not create the task.';
+      error = reason instanceof Error ? reason.message : created ? 'Could not start a conversation.' : 'Could not create the task.';
     } finally {
       busy = false;
     }
@@ -81,7 +81,7 @@
 </script>
 
 <Dialog.Root
-  open={!startingSession}
+  open={!startingConversation}
   onOpenChange={(open) => {
     if (!open) onClose();
   }}
@@ -91,7 +91,7 @@
     <Dialog.Content
       bind:ref={sheet}
       onCloseAutoFocus={(event) => {
-        if (startingSession) event.preventDefault();
+        if (startingConversation) event.preventDefault();
       }}
       onOpenAutoFocus={(event) => {
         if (isMobileViewport()) {
@@ -138,7 +138,7 @@
             {#if error}
               <p role="alert">{error}</p>
               {#if created}
-                <button type="button" onclick={() => start()}>Retry session <ArrowRight /></button>
+                <button type="button" onclick={() => start()}>Retry conversation <ArrowRight /></button>
               {:else if needsList && !listed}
                 <button type="button" onclick={() => retry++}>Retry</button>
               {/if}

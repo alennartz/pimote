@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { editorTextRequest, setEditorText } from '#lib/stores/input-bar.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
@@ -34,11 +34,11 @@ beforeAll(async () => {
   ({ default: InputBar } = await import('./InputBar.svelte'));
 });
 
-function setupSession(sessionId = 's1') {
-  sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
-  sessionRegistry.switchTo(sessionId);
+function setupConversation(conversationId = 's1') {
+  conversationRegistry.addConversation(conversationId, `/workspace/${conversationId}`, conversationId);
+  conversationRegistry.switchTo(conversationId);
   connection.ready = true;
-  return sessionRegistry.sessions[sessionId];
+  return conversationRegistry.conversations[conversationId];
 }
 
 function render() {
@@ -57,14 +57,14 @@ function messageTextarea(target: HTMLElement): HTMLTextAreaElement {
 }
 
 function goHome() {
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.viewedConversationId = null;
 }
 
 function selectChild() {
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_view_snapshot',
-    sessionId: 's1',
-    childSessionId: 'child-s1',
+    conversationId: 's1',
+    childConversationId: 'child-s1',
     path: ['worker'],
     incarnation: 'inc-1',
     viewCursor: 1,
@@ -75,21 +75,21 @@ function selectChild() {
       isStreaming: false,
       isCompacting: false,
       sessionFile: undefined,
-      sessionId: 'child-s1',
+      conversationId: 'child-s1',
       autoCompactionEnabled: true,
       messageCount: 0,
     },
     messages: [],
   } as any);
-  sessionRegistry.selectSubagentView('s1', ['worker']);
+  conversationRegistry.selectSubagentView('s1', ['worker']);
 }
 
 afterEach(() => {
-  sessionRegistry.clearSubagentRoot('s1');
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.clearSubagentRoot('s1');
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
-  editorTextRequest.sessionId = '';
+  editorTextRequest.conversationId = '';
   editorTextRequest.text = '';
   editorTextRequest.seq = 0;
 });
@@ -99,38 +99,38 @@ afterAll(() => {
 });
 
 describe('InputBar editor text request replay', () => {
-  it('does not replay a stale editor text request when remounting the same session', async () => {
-    const session = setupSession();
+  it('does not replay a stale editor text request when remounting the same conversation', async () => {
+    const conversation = setupConversation();
     const first = render();
     await tick();
     first.destroy();
 
-    // Simulate a past setEditorText for this session (tree navigation,
+    // Simulate a past setEditorText for this conversation (tree navigation,
     // dequeue-steering, fork, extension) delivered while previously mounted.
     setEditorText('s1', 'old message from history');
 
-    // Navigate home, then reopen the same session (fresh InputBar mount).
+    // Navigate home, then reopen the same conversation (fresh InputBar mount).
     goHome();
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     const second = render();
     await tick();
 
     expect(messageTextarea(second.target).value).toBe('');
-    expect(session.draftText).toBe('');
+    expect(conversation.draftText).toBe('');
     second.destroy();
   });
 
   it('restores the persisted draft, not a stale request, on remount', async () => {
-    const session = setupSession();
+    const conversation = setupConversation();
     const first = render();
     await tick();
     first.destroy();
 
     setEditorText('s1', 'old message from history');
-    session.draftText = 'saved draft';
+    conversation.draftText = 'saved draft';
 
     goHome();
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     const second = render();
     await tick();
 
@@ -138,8 +138,8 @@ describe('InputBar editor text request replay', () => {
     second.destroy();
   });
 
-  it('still applies a request that arrives while the session is mounted', async () => {
-    setupSession();
+  it('still applies a request that arrives while the conversation is mounted', async () => {
+    setupConversation();
     const { target, destroy } = render();
     await tick();
 
@@ -151,21 +151,21 @@ describe('InputBar editor text request replay', () => {
   });
 
   it('does not apply a root request while a child surface is selected', async () => {
-    const session = setupSession();
+    const conversation = setupConversation();
     selectChild();
     const { target, destroy } = render();
     await tick();
 
-    sessionRegistry.setDraftText('s1', 'restored root draft');
+    conversationRegistry.setDraftText('s1', 'restored root draft');
     await tick();
 
-    expect(session.draftText).toBe('restored root draft');
+    expect(conversation.draftText).toBe('restored root draft');
     expect(messageTextarea(target).value).toBe('');
     destroy();
   });
 
-  it('persists ordinary typing in the viewed session draft', async () => {
-    const session = setupSession();
+  it('persists ordinary typing in the viewed conversation draft', async () => {
+    const conversation = setupConversation();
     const { target, destroy } = render();
     await tick();
 
@@ -174,56 +174,56 @@ describe('InputBar editor text request replay', () => {
     textarea.dispatchEvent(new Event('input', { bubbles: true }));
     await tick();
 
-    expect(session.draftText).toBe('typed text');
+    expect(conversation.draftText).toBe('typed text');
     destroy();
   });
 
-  it('restores each session draft when switching views', async () => {
-    const first = setupSession('s1');
+  it('restores each conversation draft when switching views', async () => {
+    const first = setupConversation('s1');
     first.draftText = 'first draft';
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    sessionRegistry.sessions.s2.draftText = 'second draft';
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
+    conversationRegistry.conversations.s2.draftText = 'second draft';
     const { target, destroy } = render();
     await tick();
 
     expect(messageTextarea(target).value).toBe('first draft');
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await tick();
     expect(messageTextarea(target).value).toBe('second draft');
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await tick();
     expect(messageTextarea(target).value).toBe('first draft');
     destroy();
   });
 
   it('keeps injected text in the target draft while switching away and back', async () => {
-    const session = setupSession('s1');
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
+    const conversation = setupConversation('s1');
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
     const { target, destroy } = render();
     await tick();
 
-    sessionRegistry.setDraftText('s1', 'injected text');
+    conversationRegistry.setDraftText('s1', 'injected text');
     await tick();
     expect(messageTextarea(target).value).toBe('injected text');
 
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await tick();
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await tick();
 
-    expect(session.draftText).toBe('injected text');
+    expect(conversation.draftText).toBe('injected text');
     expect(messageTextarea(target).value).toBe('injected text');
     destroy();
   });
 
   it('restores injected text when the composer mounts after the injection', async () => {
-    const session = setupSession('s1');
-    sessionRegistry.setDraftText('s1', 'injected while unmounted');
+    const conversation = setupConversation('s1');
+    conversationRegistry.setDraftText('s1', 'injected while unmounted');
 
     const { target, destroy } = render();
     await tick();
 
-    expect(session.draftText).toBe('injected while unmounted');
+    expect(conversation.draftText).toBe('injected while unmounted');
     expect(messageTextarea(target).value).toBe('injected while unmounted');
     destroy();
   });

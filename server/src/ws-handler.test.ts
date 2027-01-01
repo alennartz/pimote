@@ -1,19 +1,28 @@
-import { describe, it, expect, vi } from 'vitest';
+import { describe, it, expect, vi, onTestFinished } from 'vitest';
+import { ExternalConversations } from './external-conversations.js';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
 import type { AgentChat } from './agents/runtime.js';
 import { AgentActivity } from './agents/activity.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
 import { Conversations } from './conversations/router.js';
-import { agentSessionId } from './agents/id.js';
+import { agentConversationId } from './agents/id.js';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { mapTreeNodes, serializeTreeResponse, takeOverClientSlot, WsHandler } from './ws-handler.js';
-import type { ClientRegistry, WsWorkspaceRegistry, WsRepoIndex, WsServerDependencies, WsSessionManager, WsSessionMetadataStore, WsSessionRecords } from './ws-handler.js';
-import { PimoteSessionManager, createCommandContextActions, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './session-manager.js';
+import type {
+  ClientRegistry,
+  WsWorkspaceRegistry,
+  WsRepoIndex,
+  WsServerDependencies,
+  WsConversationManager,
+  WsConversationMetadataStore,
+  WsConversationRecords,
+} from './ws-handler.js';
+import { PimoteConversationManager, createCommandContextActions, sendSlotEvent, resolveAllSlotPendingUi, waitForSlotUiResponse } from './conversation-manager.js';
 import { findExternalPiProcesses } from './takeover.js';
-import { publishSubagentEvent, sendObserverEvent } from './session-slot.js';
-import type { ManagedSlot, SessionState, SessionObserver } from './session-manager.js';
+import { publishSubagentEvent, sendObserverEvent } from './conversation-slot.js';
+import type { ManagedSlot, SlotState, ConversationObserver } from './conversation-manager.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import type { WorkspaceListingService } from './workspace-listing.js';
 import type { PimoteConfig } from './config.js';
@@ -21,7 +30,7 @@ import { PushNotificationService } from './push-notification.js';
 import { EventBuffer } from './event-buffer.js';
 import { createExtensionUIBridge } from './extension-ui-bridge.js';
 import type { IncomingSdkEvent } from './event-buffer.js';
-import { createSessionSurface, createSessionInteractionState, createSessionCapabilities } from './session-surface.js';
+import { createConversationSurface, createConversationInteractionState, createConversationCapabilities } from './conversation-surface.js';
 import { UserProfiles } from './user-profiles.js';
 import { createSubagentHost, SubagentViewError } from './subagent-host.js';
 import type { BorrowedAgentSession, SubagentBoard, SubagentBoardEvent, SubagentBoardPost, SubagentPresentationProvider } from '@pimote/sdk/subagents';
@@ -34,7 +43,7 @@ import type {
   PimoteCommand,
   PimoteEvent,
   PimoteResponse,
-  PimoteSessionEvent,
+  PimoteConversationEvent,
   PimoteTreeNode,
   TaskRequest,
   TaskResult,
@@ -43,7 +52,7 @@ import type {
 
 vi.mock(import('./takeover.js'), { spy: true });
 
-type TestSessionTreeNode = Parameters<typeof mapTreeNodes>[0][number];
+type TestConversationTreeNode = Parameters<typeof mapTreeNodes>[0][number];
 
 describe('extension command context actions', () => {
   it('delegates waitForIdle to the SDK settle-aware primitive', async () => {
@@ -55,8 +64,8 @@ describe('extension command context actions', () => {
         }),
     );
     const slot = createMockSlot();
-    mockSessionFixture(slot).waitForIdle = waitForIdle;
-    const actions = createCommandContextActions(slot, createMockSessionManager());
+    mockConversationFixture(slot).waitForIdle = waitForIdle;
+    const actions = createCommandContextActions(slot, createMockConversationManager());
 
     let resolved = false;
     const waiting = actions.waitForIdle().then(() => {
@@ -75,10 +84,10 @@ describe('extension command context actions', () => {
 // Mock factories
 
 class MockEventBuffer extends EventBuffer {
-  private readonly replayResult: Array<PimoteSessionEvent> | null | undefined;
+  private readonly replayResult: Array<PimoteConversationEvent> | null | undefined;
   readonly invalidateReplay = vi.fn();
 
-  constructor(replayResult?: Array<PimoteSessionEvent> | null) {
+  constructor(replayResult?: Array<PimoteConversationEvent> | null) {
     super(32);
     this.replayResult = replayResult;
   }
@@ -92,7 +101,7 @@ class MockEventBuffer extends EventBuffer {
 
   override expectPromptEcho(): void {}
 
-  override replay(fromCursor: number): Array<PimoteSessionEvent> | null {
+  override replay(fromCursor: number): Array<PimoteConversationEvent> | null {
     if (this.replayResult === null) {
       return null;
     }
@@ -103,40 +112,42 @@ class MockEventBuffer extends EventBuffer {
   }
 }
 
-function createMockEventBuffer(opts?: { replayResult?: Array<PimoteSessionEvent> | null }): EventBuffer {
+function createMockEventBuffer(opts?: { replayResult?: Array<PimoteConversationEvent> | null }): EventBuffer {
   return new MockEventBuffer(opts?.replayResult);
 }
 
-type SessionContract = ManagedSlot['session'];
+type ConversationContract = ManagedSlot['session'];
 type Mutable<T> = { -readonly [K in keyof T]: T[K] };
-type MockSessionFixture = Mutable<Omit<Partial<Pick<SessionContract, keyof SessionContract>>, 'model' | 'sessionManager' | 'modelRuntime' | 'resourceLoader' | 'state'>> & {
-  model?: SessionContract['model'] | null;
-  sessionManager?: Partial<SessionContract['sessionManager']>;
-  modelRuntime?: Pick<SessionContract['modelRuntime'], 'getAvailable'> & Partial<Pick<SessionContract['modelRuntime'], 'getAvailableSnapshot' | 'refresh'>>;
-  resourceLoader?: Pick<SessionContract['resourceLoader'], 'getSkills'>;
-  state?: Partial<SessionContract['state']>;
+type MockConversationFixture = Mutable<
+  Omit<Partial<Pick<ConversationContract, keyof ConversationContract>>, 'model' | 'sessionManager' | 'modelRuntime' | 'resourceLoader' | 'state'>
+> & {
+  model?: ConversationContract['model'] | null;
+  sessionManager?: Partial<ConversationContract['sessionManager']>;
+  modelRuntime?: Pick<ConversationContract['modelRuntime'], 'getAvailable'> & Partial<Pick<ConversationContract['modelRuntime'], 'getAvailableSnapshot' | 'refresh'>>;
+  resourceLoader?: Pick<ConversationContract['resourceLoader'], 'getSkills'>;
+  state?: Partial<ConversationContract['state']>;
 };
 
-interface MockSessionManagerFixture {
-  openSession: WsSessionManager['openSession'];
-  rebuildSessionState: WsSessionManager['rebuildSessionState'];
-  getLastKnownGitBranch: WsSessionManager['getLastKnownGitBranch'];
-  getLoginOrchestrator: () => Partial<ReturnType<WsSessionManager['getLoginOrchestrator']>>;
+interface MockConversationManagerFixture {
+  openConversation: WsConversationManager['openConversation'];
+  rebuildSlotState: WsConversationManager['rebuildSlotState'];
+  getLastKnownGitBranch: WsConversationManager['getLastKnownGitBranch'];
+  getLoginOrchestrator: () => Partial<ReturnType<WsConversationManager['getLoginOrchestrator']>>;
 }
 
-function mockSessionManagerFixture(manager: WsSessionManager): MockSessionManagerFixture {
+function mockConversationManagerFixture(manager: WsConversationManager): MockConversationManagerFixture {
   return {
-    get openSession() {
-      return manager.openSession;
+    get openConversation() {
+      return manager.openConversation;
     },
-    set openSession(value) {
-      manager.openSession = value;
+    set openConversation(value) {
+      manager.openConversation = value;
     },
-    get rebuildSessionState() {
-      return manager.rebuildSessionState;
+    get rebuildSlotState() {
+      return manager.rebuildSlotState;
     },
-    set rebuildSessionState(value) {
-      manager.rebuildSessionState = value;
+    set rebuildSlotState(value) {
+      manager.rebuildSlotState = value;
     },
     get getLastKnownGitBranch() {
       return manager.getLastKnownGitBranch;
@@ -166,10 +177,10 @@ function mockRuntimeFixture(slot: ManagedSlot): MockRuntimeFixture {
   return fixture;
 }
 
-const mockSessionFixtures = new WeakMap<ManagedSlot, MockSessionFixture>();
+const mockConversationFixtures = new WeakMap<ManagedSlot, MockConversationFixture>();
 
-function mockSessionFixture(slot: ManagedSlot): MockSessionFixture {
-  const fixture = mockSessionFixtures.get(slot);
+function mockConversationFixture(slot: ManagedSlot): MockConversationFixture {
+  const fixture = mockConversationFixtures.get(slot);
   if (!fixture) {
     throw new Error('Mock session fixture not found');
   }
@@ -187,14 +198,14 @@ function createMockSlot(
     unsubscribe: () => void;
     eventBuffer: EventBuffer;
     extensionsBound: boolean;
-    session: MockSessionFixture;
+    session: MockConversationFixture;
     panelState: Map<string, any>;
     downloads: Array<DownloadItem>;
     eventBus: EventBusController | null;
   }> = {},
 ): ManagedSlot {
   const id = overrides.id ?? 'session-1';
-  const defaults: MockSessionFixture = {
+  const defaults: MockConversationFixture = {
     subscribe: () => () => {},
     dispose: () => {},
     messages: [],
@@ -223,19 +234,19 @@ function createMockSlot(
     },
   };
 
-  const mockSession: MockSessionFixture = overrides.session ?? defaults;
+  const mockConversation: MockConversationFixture = overrides.session ?? defaults;
   for (const property of Object.keys(defaults)) {
-    if (!(property in mockSession)) {
-      Object.defineProperty(mockSession, property, Object.getOwnPropertyDescriptor(defaults, property)!);
+    if (!(property in mockConversation)) {
+      Object.defineProperty(mockConversation, property, Object.getOwnPropertyDescriptor(defaults, property)!);
     }
   }
 
-  const runtime: any = { session: mockSession, rebind: undefined };
+  const runtime: any = { session: mockConversation, rebind: undefined };
   runtime.setRebindSession = (callback: () => Promise<void>) => {
     runtime.rebind = callback;
   };
 
-  const sessionState: SessionState = {
+  const slotState: SlotState = {
     id,
     eventBuffer: overrides.eventBuffer ?? createMockEventBuffer(),
     status: overrides.status ?? 'idle',
@@ -250,27 +261,27 @@ function createMockSlot(
     panelListenerUnsubs: [],
     panelThrottleTimer: null,
     treeNavigationInProgress: false,
-    interaction: createSessionInteractionState(),
+    interaction: createConversationInteractionState(),
   };
 
-  const observer: SessionObserver | null =
+  const observer: ConversationObserver | null =
     overrides.connectedClientId !== null && overrides.connectedClientId !== undefined
-      ? { ws: { readyState: 1, send: () => {} }, clientId: overrides.connectedClientId, cursor: 0, onSessionReset: null }
+      ? { ws: { readyState: 1, send: () => {} }, clientId: overrides.connectedClientId, cursor: 0, onConversationReset: null }
       : null;
   const slot: ManagedSlot = {
     runtime,
     workspacePath: overrides.workspacePath ?? '/home/user/project',
     eventBusRef: { current: overrides.eventBus ?? null },
     observers: observer ? new Map([[observer.clientId, observer]]) : new Map(),
-    sessionState,
+    slotState,
     get session() {
       return this.runtime.session;
     },
   };
 
-  mockSessionFixtures.set(slot, mockSession);
+  mockConversationFixtures.set(slot, mockConversation);
   mockRuntimeFixtures.set(slot, runtime);
-  slot.sessionState.sessionIdentity = slot.session;
+  slot.slotState.sessionIdentity = slot.session;
   return slot;
 }
 
@@ -305,16 +316,16 @@ const mockSurfaceBindings = new WeakMap<ManagedSlot, { session: unknown; buffer:
 function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null = () => null): void {
   slot.session.sessionManager.getCwd ??= () => slot.workspacePath;
   const previous = mockSurfaceBindings.get(slot);
-  if (slot.sessionSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.sessionState.eventBuffer))) {
+  if (slot.conversationSurface && (!previous || (previous.session === slot.session && previous.buffer === slot.slotState.eventBuffer))) {
     return;
   }
-  slot.sessionSurface?.close();
-  slot.sessionSurface = createSessionSurface({
-    sessionId: slot.sessionState.id,
+  slot.conversationSurface?.close();
+  slot.conversationSurface = createConversationSurface({
+    conversationId: slot.slotState.id,
     session: slot.session,
     kind: 'root',
-    eventBuffer: slot.sessionState.eventBuffer,
-    interaction: slot.sessionState.interaction,
+    eventBuffer: slot.slotState.eventBuffer,
+    interaction: slot.slotState.interaction,
     connectedUsers: () => [...slot.observers.values()].flatMap((observer) => (observer.ws.readyState === 1 && observer.username ? [observer.username] : [])),
     getGitBranch,
     beforeAbort: () => {
@@ -326,19 +337,19 @@ function ensureMockSurface(slot: ManagedSlot, getGitBranch: () => string | null 
       return observer ? sendObserverEvent(slot, observer, event) : false;
     },
   });
-  mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.sessionState.eventBuffer });
-  slot.sessionSurface.subscribe((event) => sendSlotEvent(slot, event));
-  void slot.sessionSurface.ensureInitialized();
+  mockSurfaceBindings.set(slot, { session: slot.session, buffer: slot.slotState.eventBuffer });
+  slot.conversationSurface.subscribe((event) => sendSlotEvent(slot, event));
+  void slot.conversationSurface.ensureInitialized();
 }
 
-class MockSessionManagerRef {
-  private manager: WsSessionManager | undefined;
+class MockConversationManagerRef {
+  private manager: WsConversationManager | undefined;
 
-  set(manager: WsSessionManager): void {
+  set(manager: WsConversationManager): void {
     this.manager = manager;
   }
 
-  get(): WsSessionManager {
+  get(): WsConversationManager {
     if (!this.manager) {
       throw new Error('Mock session manager is not ready');
     }
@@ -346,45 +357,45 @@ class MockSessionManagerRef {
   }
 }
 
-function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()): WsSessionManager {
-  const managerRef = new MockSessionManagerRef();
-  const requireManager = (): WsSessionManager => managerRef.get();
+function createMockConversationManager(conversations: Map<string, ManagedSlot> = new Map()): WsConversationManager {
+  const managerRef = new MockConversationManagerRef();
+  const requireManager = (): WsConversationManager => managerRef.get();
   const bindStartup = async (slot: ManagedSlot): Promise<void> => {
-    if (slot.sessionState.extensionsBound) {
+    if (slot.slotState.extensionsBound) {
       return;
     }
     await slot.session.bindExtensions({ commandContextActions: createCommandContextActions(slot, requireManager()) });
-    slot.sessionState.extensionsBound = true;
-    slot.runtime.setRebindSession(async () => mockManager.applySessionReset(slot));
+    slot.slotState.extensionsBound = true;
+    slot.runtime.setRebindSession(async () => mockManager.applyConversationReset(slot));
   };
   const mockManager = {
-    getSession: (id: string) => {
-      const slot = sessions.get(id);
+    getConversation: (id: string) => {
+      const slot = conversations.get(id);
       if (slot) {
-        ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.sessionState.id));
+        ensureMockSurface(slot, () => mockManager.getLastKnownGitBranch(slot.slotState.id));
       }
       if (slot && !mockRuntimeFixture(slot).rebind) {
-        slot.runtime.setRebindSession(async () => mockManager.applySessionReset(slot));
+        slot.runtime.setRebindSession(async () => mockManager.applyConversationReset(slot));
       }
       return slot;
     },
-    getSlot: (id: string) => sessions.get(id) ?? null,
-    getAllSessions: () => Array.from(sessions.values()),
-    openSession: async () => 'new-session-id',
-    forkSession: async (): ReturnType<WsSessionManager['forkSession']> => ({ cancelled: true }),
-    withSessionOperation: async <T>(_id: string, operation: () => Promise<T>): Promise<T> => operation(),
-    closeSession: async (id: string) => {
-      sessions.delete(id);
+    getSlot: (id: string) => conversations.get(id) ?? null,
+    getAllConversations: () => Array.from(conversations.values()),
+    openConversation: async () => 'new-conversation-id',
+    forkConversation: async (): ReturnType<WsConversationManager['forkConversation']> => ({ cancelled: true }),
+    withConversationOperation: async <T>(_id: string, operation: () => Promise<T>): Promise<T> => operation(),
+    closeConversation: async (id: string) => {
+      conversations.delete(id);
     },
     startIdleCheck: () => {},
     stopIdleCheck: () => {},
     dispose: async () => {},
-    rebuildSessionState: () => {},
-    reKeySession: (slot: ManagedSlot, oldId: string, newId: string) => {
-      sessions.delete(oldId);
-      sessions.set(newId, slot);
+    rebuildSlotState: () => {},
+    reKeyConversation: (slot: ManagedSlot, oldId: string, newId: string) => {
+      conversations.delete(oldId);
+      conversations.set(newId, slot);
     },
-    getLastKnownGitBranch: (_sessionId: string) => null,
+    getLastKnownGitBranch: (_conversationId: string) => null,
     getLoginOrchestrator: () => ({
       listProviders: async () => [],
       logout: async () => {},
@@ -393,62 +404,62 @@ function createMockSessionManager(sessions: Map<string, ManagedSlot> = new Map()
         throw new Error('Unexpected mock login call');
       },
     }),
-    onSlotEvicted: undefined as undefined | ((sessionId: string) => void),
-    attachObserver: async (id: string, observer: SessionObserver) => {
-      const slot = sessions.get(id);
+    onSlotEvicted: undefined as undefined | ((conversationId: string) => void),
+    attachObserver: async (id: string, observer: ConversationObserver) => {
+      const slot = conversations.get(id);
       slot?.observers.set(observer.clientId, observer);
       if (slot) {
         await bindStartup(slot);
       }
     },
-    detachObserver: (id: string, clientId: string, ws?: SessionObserver['ws']) => {
-      const observer = sessions.get(id)?.observers.get(clientId);
+    detachObserver: (id: string, clientId: string, ws?: ConversationObserver['ws']) => {
+      const observer = conversations.get(id)?.observers.get(clientId);
       if (!observer || (ws !== undefined && observer.ws !== ws)) {
         return;
       }
-      sessions.get(id)?.observers.delete(clientId);
+      conversations.get(id)?.observers.delete(clientId);
     },
-    applySessionReset: async (slot: ManagedSlot) => {
+    applyConversationReset: async (slot: ManagedSlot) => {
       const newId = slot.runtime.session.sessionId;
-      const oldId = slot.sessionState.id;
+      const oldId = slot.slotState.id;
       const observers = [...slot.observers.values()];
       if (newId === oldId) {
-        slot.sessionState.eventBuffer.invalidateReplay?.();
+        slot.slotState.eventBuffer.invalidateReplay?.();
         for (const observer of observers) {
-          await observer.onSessionReset?.(slot, { kind: 'unchanged' });
+          await observer.onConversationReset?.(slot, { kind: 'unchanged' });
         }
         return;
       }
       const manager = requireManager();
-      manager.rebuildSessionState(slot);
-      const occupant = sessions.get(newId);
+      manager.rebuildSlotState(slot);
+      const occupant = conversations.get(newId);
       if (occupant && occupant !== slot) {
         manager.onSlotEvicted?.(newId);
-        await manager.closeSession(newId);
+        await manager.closeConversation(newId);
       }
-      manager.reKeySession(slot, oldId, newId);
+      manager.reKeyConversation(slot, oldId, newId);
       for (const observer of observers) {
-        await observer.onSessionReset?.(slot, { kind: 'rekeyed', oldId, newId, workspacePath: slot.workspacePath });
+        await observer.onConversationReset?.(slot, { kind: 'rekeyed', oldId, newId, workspacePath: slot.workspacePath });
       }
     },
   };
-  const typedManager: WsSessionManager = mockManager;
+  const typedManager: WsConversationManager = mockManager;
   managerRef.set(typedManager);
   return typedManager;
 }
 
-function mockSessionRecords<T extends Partial<WsSessionRecords>>(fixture: T): WsSessionRecords {
+function mockConversationRecords<T extends Partial<WsConversationRecords>>(fixture: T): WsConversationRecords {
   return {
-    listSessionRecords: async () => [],
-    resolveSessionPath: async () => undefined,
-    renameSession: async () => false,
-    deleteSession: async () => false,
+    listConversationRecords: async () => [],
+    resolveConversationPath: async () => undefined,
+    renameConversation: async () => false,
+    deleteConversation: async () => false,
     ...fixture,
   };
 }
 
-function createMockSessionRecords(overrides: Partial<WsSessionRecords> = {}): WsSessionRecords {
-  return mockSessionRecords(overrides);
+function createMockConversationRecords(overrides: Partial<WsConversationRecords> = {}): WsConversationRecords {
+  return mockConversationRecords(overrides);
 }
 
 function createMockWs() {
@@ -515,7 +526,7 @@ function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>)
     searchLauncher: unimplemented,
     taskIndex: unimplemented,
     buildDelta: unimplemented,
-    invalidateSessionMetadata: () => {},
+    invalidateConversationMetadata: () => {},
     ...overrides,
   };
 }
@@ -525,7 +536,7 @@ function createMockPushService(): PushNotificationService {
     { sendNotification: async () => ({ statusCode: 200 }) },
     { load: async () => [], save: async () => {} },
     {
-      hasOpenSession: () => false,
+      hasOpenConversation: () => false,
       recordNotification: () => 1,
       notificationState: (user) => ({ type: 'notification_state', user, version: 1, pending: [] }),
       invalidateIdle() {},
@@ -535,7 +546,7 @@ function createMockPushService(): PushNotificationService {
   );
 }
 
-function createMockSessionMetadataStore(initialArchived: Array<string> = []): WsSessionMetadataStore {
+function createMockConversationMetadataStore(initialArchived: Array<string> = []): WsConversationMetadataStore {
   const archived = new Set(initialArchived);
   return {
     get: (path: string) => (archived.has(path) ? { archived: true, archivedAt: '2026-04-05T00:00:00.000Z' } : undefined),
@@ -561,7 +572,7 @@ interface ManagedSlotRef {
 interface DeepTreeCommand {
   type: string;
   message?: string;
-  sessionId?: string;
+  conversationId?: string;
   path?: Array<string>;
   incarnation?: string;
   attachmentGeneration?: string;
@@ -572,37 +583,38 @@ interface TestContext {
   handler: WsHandler;
   ws: any;
   sent: Array<PimoteEvent | PimoteResponse>;
-  sessions: Map<string, ManagedSlot>;
-  sessionManager: WsSessionManager;
+  conversations: Map<string, ManagedSlot>;
+  conversationManager: WsConversationManager;
   clientRegistry: ClientRegistry;
-  sessionMetadataStore: ReturnType<typeof createMockSessionMetadataStore>;
+  conversationMetadataStore: ReturnType<typeof createMockConversationMetadataStore>;
 }
 
 function createTestHandler(
   clientId: string,
   opts?: {
-    sessions?: Map<string, ManagedSlot>;
+    conversations?: Map<string, ManagedSlot>;
     clientRegistry?: ClientRegistry;
-    sessionRecords?: WsSessionRecords;
-    sessionMetadataStore?: ReturnType<typeof createMockSessionMetadataStore>;
+    conversationRecords?: WsConversationRecords;
+    conversationMetadataStore?: ReturnType<typeof createMockConversationMetadataStore>;
     repoIndex?: WsRepoIndex;
     workspaceRegistry?: WsWorkspaceRegistry;
     workspaceListing?: WorkspaceListingService;
     reloadPimoteExtensions?: () => Promise<void>;
     taskWorkspaces?: WsServerDependencies['taskWorkspaces'];
     rotation?: WsServerDependencies['rotation'];
-    conversations?: Conversations;
+    collaboration?: Conversations;
+    externalConversations?: ExternalConversations;
     userProfiles?: UserProfiles;
     user?: string;
   },
 ): TestContext {
-  const sessions = opts?.sessions ?? new Map();
-  const sessionManager = createMockSessionManager(sessions);
+  const conversations = opts?.conversations ?? new Map();
+  const conversationManager = createMockConversationManager(conversations);
   const clientRegistry = opts?.clientRegistry ?? new Map();
   const { ws, sent } = createMockWs();
-  const sessionRecords = opts?.sessionRecords ?? createMockSessionRecords();
+  const conversationRecords = opts?.conversationRecords ?? createMockConversationRecords();
   const pushService = createMockPushService();
-  const sessionMetadataStore = opts?.sessionMetadataStore ?? createMockSessionMetadataStore();
+  const conversationMetadataStore = opts?.conversationMetadataStore ?? createMockConversationMetadataStore();
   const workspaceRegistry = opts?.workspaceRegistry;
   if (workspaceRegistry) {
     workspaceRegistry.listLazy ??= workspaceRegistry.list;
@@ -611,11 +623,11 @@ function createTestHandler(
 
   const handler = new WsHandler(
     '/srv/manager-home',
-    sessionManager,
-    sessionRecords,
+    conversationManager,
+    conversationRecords,
     ws,
     pushService,
-    sessionMetadataStore,
+    conversationMetadataStore,
     clientId,
     clientRegistry,
     undefined,
@@ -623,20 +635,26 @@ function createTestHandler(
     opts?.workspaceRegistry,
     opts?.workspaceListing,
     opts?.reloadPimoteExtensions,
-    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation, conversations: opts?.conversations },
+    { taskWorkspaces: opts?.taskWorkspaces, rotation: opts?.rotation, conversations: opts?.collaboration },
     opts?.userProfiles,
     opts?.user,
+    undefined,
+    undefined,
+    false,
+    undefined,
+    undefined,
+    opts?.externalConversations,
   );
 
   clientRegistry.set(clientId, handler);
-  for (const slot of sessions.values()) {
+  for (const slot of conversations.values()) {
     const observer = slot.observers.get(clientId);
     if (observer) {
       observer.ws = ws;
     }
   }
 
-  return { handler, ws, sent, sessions, sessionManager, clientRegistry, sessionMetadataStore };
+  return { handler, ws, sent, conversations, conversationManager, clientRegistry, conversationMetadataStore };
 }
 
 function taskService(path = '/tasks/change') {
@@ -662,28 +680,28 @@ function taskService(path = '/tasks/change') {
 }
 
 describe('task workspace transport', () => {
-  it('counts shared and offline open sessions once per checkout and reports everyone holding each session', async ({ onTestFinished }) => {
-    const dir = mkdtempSync(join(tmpdir(), 'pimote-open-sessions-'));
+  it('counts shared and offline open conversations once per checkout and reports everyone holding each conversation', async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pimote-open-conversations-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
     const changed = vi.fn();
     const userProfiles = new UserProfiles(join(dir, 'profiles.json'), changed);
     const taskWorkspaces = taskService();
     const task = taskWorkspaces.getByPath('/tasks/change')!;
     const primary = workspaceRow(task.primary);
-    const shared = { workspacePath: task.path, sessionId: 'shared' };
+    const shared = { workspacePath: task.path, conversationId: 'shared' };
     await userProfiles.link('bob', shared);
     await userProfiles.link('alice', shared);
-    await userProfiles.link('bob', { ...shared, sessionId: 'another' });
-    await userProfiles.linkView('bob', { ...shared, sessionId: 'child', rootSessionId: 'shared', path: ['child'] });
-    await userProfiles.link('jan', { workspacePath: primary.path, sessionId: 'direct' });
+    await userProfiles.link('bob', { ...shared, conversationId: 'another' });
+    await userProfiles.linkView('bob', { ...shared, conversationId: 'child', rootConversationId: 'shared', path: ['child'] });
+    await userProfiles.link('jan', { workspacePath: primary.path, conversationId: 'direct' });
     const record = { id: 'direct', path: '/disk/direct', cwd: primary.path, created: new Date(1), modified: new Date(2), messageCount: 2, firstMessage: 'Overview' };
     const workspaceListing = new WorkspaceListing({
       listRows: async () => [primary],
       listTasks: () => [task],
-      openSessions: () => userProfiles.openSessions(),
-      listLiveSessions: () => [],
+      openConversations: () => userProfiles.openConversations(),
+      listLiveConversations: () => [],
       enrichRows: async () => {},
-      sessionSummaries: { listMany: async () => new Map([[task.path, [{ ...record, cwd: task.path, id: 'shared', path: '/disk/shared' }]]]) },
+      conversationSummaries: { listMany: async () => new Map([[task.path, [{ ...record, cwd: task.path, id: 'shared', path: '/disk/shared' }]]]) },
       archivedLookup: () => new Map(),
     });
     const { handler, sent } = createTestHandler('viewer', {
@@ -692,38 +710,38 @@ describe('task workspace transport', () => {
       workspaceListing,
       workspaceRegistry: mockWorkspaceRegistry({ list: async () => [primary] }),
       repoIndex: mockRepoIndex({ roots: ['/'] }),
-      sessionRecords: mockSessionRecords({ listSessionRecords: async () => [record] }),
+      conversationRecords: mockConversationRecords({ listConversationRecords: async () => [record] }),
     });
     const index = { type: 'task_workspace', request: { op: 'index', tab: 'active', query: 'Overview' } };
     await handler.handleMessage(JSON.stringify({ id: 'index', ...index }));
     expect(findResponse(sent, 'index')?.data).toMatchObject({
-      index: { rows: [{ id: task.id, openSessionCount: 2, openUsers: ['alice', 'bob'], matchedSessions: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] },
+      index: { rows: [{ id: task.id, openConversationCount: 2, openUsers: ['alice', 'bob'], matchedConversations: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] },
     });
-    taskWorkspaces.request.mockResolvedValueOnce({ tasks: [{ ...task, sessions: [{ id: 'shared', name: 'Overview', updatedAt: 2, archived: false }] }] });
+    taskWorkspaces.request.mockResolvedValueOnce({ tasks: [{ ...task, conversations: [{ id: 'shared', name: 'Overview', updatedAt: 2, archived: false }] }] });
     await handler.handleMessage(JSON.stringify({ id: 'expanded', type: 'task_workspace', request: { op: 'list', primary: task.primary, id: task.id } }));
-    expect(findResponse(sent, 'expanded')?.data).toMatchObject({ tasks: [{ sessions: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] });
+    expect(findResponse(sent, 'expanded')?.data).toMatchObject({ tasks: [{ conversations: [{ id: 'shared', openUsers: ['alice', 'bob'] }] }] });
     await handler.handleMessage(JSON.stringify({ id: 'primaries', type: 'list_workspaces' }));
-    expect(findResponse(sent, 'primaries')?.data).toMatchObject({ workspaces: [{ activeSessionCount: 0, openSessionCount: 1, openUsers: ['jan'] }] });
-    await handler.handleMessage(JSON.stringify({ id: 'details', type: 'list_sessions', workspacePath: primary.path }));
-    expect(findResponse(sent, 'details')?.data).toMatchObject({ sessions: [{ id: 'direct', openUsers: ['jan'], liveStatus: null }] });
+    expect(findResponse(sent, 'primaries')?.data).toMatchObject({ workspaces: [{ activeConversationCount: 0, openConversationCount: 1, openUsers: ['jan'] }] });
+    await handler.handleMessage(JSON.stringify({ id: 'details', type: 'list_conversations', workspacePath: primary.path }));
+    expect(findResponse(sent, 'details')?.data).toMatchObject({ conversations: [{ id: 'direct', openUsers: ['jan'], liveStatus: null }] });
     await userProfiles.unlink('alice', 'shared');
     expect(changed).toHaveBeenLastCalledWith([task.path]);
     await handler.handleMessage(JSON.stringify({ id: 'updated', ...index }));
-    expect(findResponse(sent, 'updated')?.data).toMatchObject({ index: { rows: [{ openSessionCount: 2, openUsers: ['bob'] }] } });
+    expect(findResponse(sent, 'updated')?.data).toMatchObject({ index: { rows: [{ openConversationCount: 2, openUsers: ['bob'] }] } });
     await userProfiles.unlinkAll('direct');
-    expect((await workspaceListing.buildDelta([primary.path], [])).changed).toMatchObject([{ openSessionCount: 0, openUsers: [] }]);
+    expect((await workspaceListing.buildDelta([primary.path], [])).changed).toMatchObject([{ openConversationCount: 0, openUsers: [] }]);
   });
 
-  it('keeps task history even on an explicit session delete', async () => {
+  it('keeps task history even on an explicit conversation delete', async () => {
     const { handler, sent } = createTestHandler('tab', { taskWorkspaces: taskService() });
-    await handler.handleMessage(JSON.stringify({ type: 'delete_session', id: 'delete', sessionId: 'history', workspacePath: '/tasks/change' }));
+    await handler.handleMessage(JSON.stringify({ type: 'delete_conversation', id: 'delete', conversationId: 'history', workspacePath: '/tasks/change' }));
     expect(sent[0]).toMatchObject({ success: false, error: expect.stringMatching(/task.*archive/i) });
   });
   it('routes task requests and errors only to the requesting connection', async () => {
     const taskWorkspaces = taskService();
     const { handler, sent, clientRegistry } = createTestHandler('requester', { taskWorkspaces });
     const other = createTestHandler('other', { clientRegistry });
-    const request: TaskRequest = { op: 'transcript', id: 'task', sessionId: 'session' };
+    const request: TaskRequest = { op: 'transcript', id: 'task', conversationId: 'session' };
     const result: TaskResult = { transcript: [{ role: 'user', text: 'Notes' }] };
     taskWorkspaces.request.mockResolvedValueOnce(result).mockRejectedValueOnce(new Error('Task no longer available'));
     await handler.handleMessage(JSON.stringify({ type: 'task_workspace', id: 'history', request }));
@@ -736,14 +754,14 @@ describe('task workspace transport', () => {
     expect(other.sent).toEqual([]);
   });
 
-  it('refuses malformed, session-scoped, subagent and stale connection requests before dispatch', async () => {
+  it('refuses malformed, conversation-scoped, subagent and stale connection requests before dispatch', async () => {
     const taskWorkspaces = taskService();
     const { handler, sent, clientRegistry } = createTestHandler('tab', { taskWorkspaces });
     const request = { op: 'create', primary: '/repo', name: 'Change', overrides: [] };
     const command = { type: 'task_workspace', request };
     const invalid = [
-      { ...command, sessionId: 'root' },
-      { ...command, type: 'subagent_task_workspace', sessionId: 'root' },
+      { ...command, conversationId: 'root' },
+      { ...command, type: 'subagent_task_workspace', conversationId: 'root' },
       { ...command, user: 'someone-else' },
       ...[
         null,
@@ -756,7 +774,7 @@ describe('task workspace transport', () => {
         { op: 'archive', primary: '/repo', ids: [null] },
         { op: 'restore', id: 'a', replacements: [] },
         { op: 'isolate', id: 'a', name: 'api', branch: '' },
-        { op: 'transcript', id: 'a', sessionId: ' ' },
+        { op: 'transcript', id: 'a', conversationId: ' ' },
       ].map((bad) => ({ ...command, request: bad })),
     ];
     for (const [index, bad] of invalid.entries()) {
@@ -772,23 +790,23 @@ describe('task workspace transport', () => {
     const workspacePath = '/tasks/change';
     const slot = createMockSlot({ id: 'live', workspacePath });
     const taskWorkspaces = taskService(workspacePath);
-    const { handler, sent } = createTestHandler('tab', { taskWorkspaces, sessions: new Map([['live', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'live', workspacePath: '/repo', id: 'wrong-path' }));
+    const { handler, sent } = createTestHandler('tab', { taskWorkspaces, conversations: new Map([['live', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'live', workspacePath: '/repo', id: 'wrong-path' }));
     taskWorkspaces.beginOpen = () => {
       throw new Error('Task busy');
     };
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'live', id: 'busy' }));
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'live', id: 'busy' }));
     expect(findResponse(sent, 'wrong-path')).toMatchObject({ success: false });
     expect(findResponse(sent, 'busy')).toMatchObject({ success: false });
     expect(slot.observers.size).toBe(0);
   });
 });
 
-describe('persistent Team conversation transport', () => {
-  it('shares authored history and live posts without a session runtime, and only detaches the leaving member', async ({ onTestFinished }) => {
+describe('persistent conversation transport', () => {
+  async function setup() {
     const stateDir = mkdtempSync(join(tmpdir(), 'pimote-board-'));
     const managerRoot = join(stateDir, 'manager');
-    const manager = await PimoteSessionManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const manager = await PimoteConversationManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
     const directory = new ConversationDirectoryStore({ stateDir, managerRoot, workspaces: async () => [], users: () => ['bob'], primary: (path) => path });
     onTestFinished(async () => {
       await manager.dispose();
@@ -798,13 +816,49 @@ describe('persistent Team conversation transport', () => {
     const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
     const rotation = { mention: vi.fn(), messageSent: vi.fn() };
     const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed: vi.fn(), error: vi.fn() });
+    return { stateDir, directory, userProfiles, rotation, conversations };
+  }
+
+  it('publishes passive mentions without prompting an external harness and wakes it when addressed', async () => {
+    const { stateDir, conversations, rotation } = await setup();
+    const prompt = vi.fn(async () => 'Ready.');
+    const externalConversations = await ExternalConversations.load({
+      directory: join(stateDir, 'external'),
+      conversations,
+      harnesses: () => [{ id: 'fixture', label: 'Fixture', open: async () => ({ externalId: 'example', prompt, cancel: async () => {}, dispose: async () => {} }) }],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    onTestFinished(() => externalConversations.shutdown());
+    const { id: conversationId } = await externalConversations.create(stateDir, 'fixture');
+    const { handler, sent } = createTestHandler('alice', { collaboration: conversations, externalConversations, user: 'alice' });
+    const send = async (id: string, command: Record<string, unknown>) => {
+      await handler.handleMessage(JSON.stringify({ id, conversationId, ...command }));
+      return findResponse(sent, id);
+    };
+    expect(await send('open', { type: 'open_conversation' })).toMatchObject({ success: true });
+    const post = { type: 'submit_chat_message', delivery: 'steer', message: '@bob Please review.' };
+    expect(await send('invalid', { ...post, archiveAfterReplyRevision: 'done' })).toMatchObject({ success: false });
+    expect(await send('image', { ...post, message: '@manager Please review.', images: ['image'] })).toMatchObject({ success: false, error: expect.stringMatching(/Guest Agents/) });
+    expect(rotation.mention).not.toHaveBeenCalled();
+    expect(await send('post', post)).toMatchObject({ success: true });
+    expect(rotation.mention).toHaveBeenCalledWith('bob', conversationId, stateDir);
+    expect(await send('history', { type: 'get_messages' })).toMatchObject({
+      data: { messages: [{ author: { kind: 'human', id: 'alice' }, content: [{ text: post.message }] }] },
+    });
+    expect(prompt).not.toHaveBeenCalled();
+    expect(await send('wake', { type: 'prompt', message: '@coding Prepare the patch.' })).toMatchObject({ success: true });
+    await vi.waitFor(() => expect(prompt).toHaveBeenCalledOnce());
+  });
+
+  it('shares authored history and live posts without a conversation runtime, and only detaches the leaving member', async () => {
+    const { directory, userProfiles, rotation, conversations } = await setup();
     const { humans, agents } = await directory.list('alice');
     const team = await directory.saveTeam('alice', { name: 'Release', members: [...humans, ...agents], workspaces: [] });
     const clientRegistry: ClientRegistry = new Map();
     const connect = (user: string) => {
-      const tab = createTestHandler(user, { clientRegistry, userProfiles, conversations, user });
+      const tab = createTestHandler(user, { clientRegistry, userProfiles, collaboration: conversations, user });
       const send = async (id: string, command: Record<string, unknown>) => {
-        await tab.handler.handleMessage(JSON.stringify({ id, sessionId: team.id, ...command }));
+        await tab.handler.handleMessage(JSON.stringify({ id, conversationId: team.id, ...command }));
         return findResponse(tab.sent, id);
       };
       return { ...tab, send };
@@ -812,10 +866,13 @@ describe('persistent Team conversation transport', () => {
     const alice = connect('alice');
     const bob = connect('bob');
     const stranger = connect('charlie');
-    const open = { type: 'open_session' };
+    const open = { type: 'open_conversation' };
     expect(await stranger.send('forbidden', open)).toMatchObject({ success: false });
-    expect(await alice.send('open', open)).toMatchObject({ success: true, data: { sessionId: team.id, workspacePath: team.workspacePath, meta: { durable: true, team: true } } });
-    expect(findEvents(alice.sent, 'full_resync')).toMatchObject([{ state: { sessionName: team.name, model: null }, messages: [] }]);
+    expect(await alice.send('open', open)).toMatchObject({
+      success: true,
+      data: { conversationId: team.id, workspacePath: team.workspacePath, meta: { durable: true, team: true } },
+    });
+    expect(findEvents(alice.sent, 'full_resync')).toMatchObject([{ state: { conversationName: team.name, model: null }, messages: [] }]);
     expect(await alice.send('submit', { type: 'submit_chat_message', delivery: 'steer', message: 'Release today?' })).toMatchObject({ success: true });
     expect(rotation.messageSent).toHaveBeenCalledWith('alice', team.id);
     const first = directory.posts(team.id)[0];
@@ -829,12 +886,12 @@ describe('persistent Team conversation transport', () => {
       data: { entries: [{ id: first.id, message: { content: [{ text: 'Release today?' }] } }] },
     });
     expect(await bob.send('content', read)).toMatchObject({ success: true, data: { entries: [{ id: first.id }] } });
-    expect(await bob.send('archive', { type: 'archive_session', workspacePath: team.workspacePath })).toMatchObject({ success: false });
-    expect(await bob.send('close', { type: 'detach_session' })).toMatchObject({ success: true });
+    expect(await bob.send('archive', { type: 'archive_conversation', workspacePath: team.workspacePath })).toMatchObject({ success: false });
+    expect(await bob.send('close', { type: 'detach_conversation' })).toMatchObject({ success: true });
     expect(await bob.send('detached', read)).toMatchObject({ success: false });
     await alice.send('again', { type: 'prompt', message: 'Ship it.' });
-    expect(userProfiles.hasOpenSession('alice', team.id)).toBe(true);
-    expect(userProfiles.hasOpenSession('bob', team.id)).toBe(false);
+    expect(userProfiles.hasOpenConversation('alice', team.id)).toBe(true);
+    expect(userProfiles.hasOpenConversation('bob', team.id)).toBe(false);
     expect(findEvents(bob.sent, 'message_end')).toHaveLength(1);
     expect(findEvents(alice.sent, 'message_end')).toHaveLength(3);
     expect(findEvents(stranger.sent, 'message_end')).toHaveLength(0);
@@ -842,7 +899,7 @@ describe('persistent Team conversation transport', () => {
     const reconnected = connect('alice');
     await reconnected.send('restore', open);
     expect(findEvents(reconnected.sent, 'full_resync')[0].messages.map((message) => message.author?.id)).toEqual(['alice', agents[0].id, 'alice']);
-    expect(reconnected.sessions.size).toBe(0);
+    expect(reconnected.conversations.size).toBe(0);
   });
 });
 
@@ -864,10 +921,10 @@ describe('windowed transcript attachment', () => {
         throw new Error('unexpected full projection');
       },
     });
-    const sessions = new Map([['history', slot]]);
-    const tab = createTestHandler('reader', { sessions });
+    const conversations = new Map([['history', slot]]);
+    const tab = createTestHandler('reader', { conversations });
     const send = async (id: string, command: Record<string, unknown>) => {
-      await tab.handler.handleMessage(JSON.stringify({ id, sessionId: 'history', ...command }));
+      await tab.handler.handleMessage(JSON.stringify({ id, conversationId: 'history', ...command }));
       return findResponse(tab.sent, id);
     };
     return { ...tab, slot, send };
@@ -877,7 +934,7 @@ describe('windowed transcript attachment', () => {
     const { sent, send, slot } = conversation();
     const lookup = { type: 'get_transcript_window', query: { anchor: { kind: 'around', entryId: '5' }, count: 1 } };
     expect(await send('early', lookup)).toMatchObject({ success: false });
-    expect(await send('open', { type: 'open_session', transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } })).toMatchObject({ success: true });
+    expect(await send('open', { type: 'open_conversation', transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } })).toMatchObject({ success: true });
     expect(findEvents(sent, 'transcript_sync')).toMatchObject([{ leafId: '99', window: { entries: [{ id: '99' }] } }]);
     expect(JSON.stringify(sent)).not.toContain('body-98');
     expect(await send('jump', lookup)).toMatchObject({ success: true, data: { entries: [{ id: '5' }] } });
@@ -888,7 +945,7 @@ describe('windowed transcript attachment', () => {
     expect(await send('invalid', { ...lookup, query: { anchor: { kind: 'tail' }, count: -1 } })).toMatchObject({ success: false });
     sendSlotEvent(slot, {
       type: 'message_end',
-      sessionId: 'history',
+      conversationId: 'history',
       cursor: 5,
       timestamp: new Date().toISOString(),
       message: { role: 'assistant', entryId: '100', content: [{ type: 'thinking', text: 'hidden'.repeat(10_000) }] },
@@ -898,18 +955,18 @@ describe('windowed transcript attachment', () => {
   });
 
   it('keeps a streaming baseline and finalized previews separate from a simultaneous full observer', async () => {
-    const { slot, sent, send, sessions, clientRegistry } = conversation();
-    const legacy = createTestHandler('desktop', { sessions, clientRegistry });
-    const session = mockSessionFixture(slot);
+    const { slot, sent, send, conversations, clientRegistry } = conversation();
+    const legacy = createTestHandler('desktop', { conversations, clientRegistry });
+    const session = mockConversationFixture(slot);
     session.isStreaming = true;
     const pending = { role: 'assistant' as const, content: [{ type: 'text' as const, text: 'In flight' }] };
     Object.assign(session.state!, { streamingMessage: pending, pendingToolCalls: new Set(['read-1']) });
-    await send('attach', { type: 'open_session', transcript: {} });
+    await send('attach', { type: 'open_conversation', transcript: {} });
     expect(findEvents(sent, 'transcript_sync')[0]).toMatchObject({ streamingMessage: { content: [{ text: 'In flight' }] }, runningToolCallIds: ['read-1'] });
     slot.session.sessionManager.buildContextEntries = () => slot.session.sessionManager.getBranch();
-    await legacy.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'history', id: 'desktop' }));
+    await legacy.handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'history', id: 'desktop' }));
     const text = 'wide output'.repeat(10_000);
-    const base = { sessionId: 'history', timestamp: new Date().toISOString() };
+    const base = { conversationId: 'history', timestamp: new Date().toISOString() };
     sendSlotEvent(slot, { ...base, type: 'tool_execution_start', cursor: 11, toolCallId: 'w', toolName: 'write', args: { content: text } });
     sendSlotEvent(slot, { ...base, type: 'presentation_update', toolCallId: 'w', final: true, ops: [{ op: 'append', path: ['output'], text }] });
     sendSlotEvent(slot, { ...base, type: 'agent_end', cursor: 12, messageEntryIds: ['a', 'b'] });
@@ -922,9 +979,9 @@ describe('windowed transcript attachment', () => {
 
   it('replays lightweight finals, pending UI and the requested window independently', async () => {
     const { sent, send, slot } = conversation();
-    const buffer = slot.sessionState.eventBuffer;
+    const buffer = slot.slotState.eventBuffer;
     const position = { lastReplayId: buffer.replayId, lastCursor: buffer.currentCursor };
-    const question = { type: 'extension_ui_request', sessionId: 'history', requestId: 'confirm', method: 'confirm', title: 'Proceed?' } as const;
+    const question = { type: 'extension_ui_request', conversationId: 'history', requestId: 'confirm', method: 'confirm', title: 'Proceed?' } as const;
     const answer = waitForSlotUiResponse(slot, question.requestId, question);
     const text = 'tool details'.repeat(30_000);
     buffer.onEvent({ type: 'tool_execution_end', toolCallId: 'call', toolName: 'read', result: text, isError: false }, 'history', () => {});
@@ -933,7 +990,7 @@ describe('windowed transcript attachment', () => {
       'history',
       () => {},
     );
-    expect(await send('resume', { type: 'open_session', ...position, transcript: { initial: { anchor: { kind: 'previous', role: 'user' }, count: 1 } } })).toMatchObject({
+    expect(await send('resume', { type: 'open_conversation', ...position, transcript: { initial: { anchor: { kind: 'previous', role: 'user' }, count: 1 } } })).toMatchObject({
       success: true,
     });
     expect(findEvents(sent, 'buffered_events')[0].events).toContainEqual(expect.objectContaining({ type: 'message_end', message: expect.objectContaining({ deferred: true }) }));
@@ -950,10 +1007,10 @@ describe('windowed transcript attachment', () => {
     const pending = new Promise<void>((resolve) => {
       release = resolve;
     });
-    mockSessionFixture(slot).reload = () => pending;
-    await send('open', { type: 'open_session', transcript: {} });
+    mockConversationFixture(slot).reload = () => pending;
+    await send('open', { type: 'open_conversation', transcript: {} });
     const reload = send('reload', { type: 'prompt', message: '/reload' });
-    await send('detach', { type: 'detach_session' });
+    await send('detach', { type: 'detach_conversation' });
     expect(slot.observers.has('reader')).toBe(false);
     release();
     expect(await reload).toMatchObject({ success: true });
@@ -963,8 +1020,8 @@ describe('windowed transcript attachment', () => {
 
   it('recovers without history on stale replay and after navigation', async () => {
     const { sent, send, slot } = conversation();
-    expect(await send('open', { type: 'open_session', transcript: {}, lastReplayId: 'expired', lastCursor: 42 })).toMatchObject({ success: true });
-    await slot.observers.get('reader')!.onSessionReset!(slot, { kind: 'unchanged' }, true, {});
+    expect(await send('open', { type: 'open_conversation', transcript: {}, lastReplayId: 'expired', lastCursor: 42 })).toMatchObject({ success: true });
+    await slot.observers.get('reader')!.onConversationReset!(slot, { kind: 'unchanged' }, true, {});
     expect(findEvents(sent, 'transcript_sync')).toHaveLength(2);
     expect(findEvents(sent, 'connection_restored')).toHaveLength(1);
     expect(findEvents(sent, 'full_resync')).toHaveLength(0);
@@ -981,8 +1038,8 @@ describe('native branch snapshot wire fields', () => {
     ];
     slot.session.sessionManager.getBranch = () => entries;
     slot.session.sessionManager.buildContextEntries = () => entries;
-    const { handler, sent } = createTestHandler('branch-client', { sessions: new Map([['branch-root', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-branch', sessionId: 'branch-root', workspacePath: '/home/user/project' }));
+    const { handler, sent } = createTestHandler('branch-client', { conversations: new Map([['branch-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'open-branch', conversationId: 'branch-root', workspacePath: '/home/user/project' }));
 
     expect(findEvents(sent, 'full_resync')[0]).toMatchObject({ branchEntryIds: ['visible-root', 'hidden-root'] });
   });
@@ -993,7 +1050,7 @@ describe('native branch snapshot wire fields', () => {
       cursor: 1,
       replayId: 'child-buffer',
       state: {
-        sessionId: 'child-branch',
+        conversationId: 'child-branch',
         sessionFile: undefined,
         model: null,
         thinkingLevel: 'off',
@@ -1012,10 +1069,11 @@ describe('native branch snapshot wire fields', () => {
         observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc-1', snapshot.cursor, 'generation-1');
         return { path: ['worker'], incarnation: 'inc-1', viewCursor: snapshot.cursor, mode: 'snapshot' };
       },
-      snapshot: () => ({ sequence: 1, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-branch' }] }) as ReturnType<MockSubagentHost['snapshot']>,
+      snapshot: () =>
+        ({ sequence: 1, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', conversationId: 'child-branch' }] }) as ReturnType<MockSubagentHost['snapshot']>,
     });
-    const { handler, sent } = createTestHandler('branch-client', { sessions: new Map([['branch-root', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-child-branch', sessionId: 'branch-root', path: ['worker'] }));
+    const { handler, sent } = createTestHandler('branch-client', { conversations: new Map([['branch-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-child-branch', conversationId: 'branch-root', path: ['worker'] }));
 
     const snapshotFrameIndex = sent.findIndex((event) => event.type === 'subagent_view_snapshot');
     const responseIndex = sent.findIndex((event) => 'id' in event && event.id === 'open-child-branch');
@@ -1038,7 +1096,7 @@ describe('native branch snapshot wire fields', () => {
       cursor: 3,
       replayId: 'child-buffer',
       state: {
-        sessionId: 'child',
+        conversationId: 'child',
         cwd: '/actual/child',
         model: null,
         thinkingLevel: 'off',
@@ -1052,15 +1110,15 @@ describe('native branch snapshot wire fields', () => {
     };
     slot.subagentHost = createMockSubagentHost({
       openView: async (observer) => {
-        observer.deliver({ type: 'generation', childSessionId: 'child' }, ['worker'], 'inc', 3, 'generation-2');
+        observer.deliver({ type: 'generation', childConversationId: 'child' }, ['worker'], 'inc', 3, 'generation-2');
         observer.deliver({ type: 'snapshot', snapshot }, ['worker'], 'inc', 3, 'generation-2');
         return { path: ['worker'], incarnation: 'inc', viewCursor: 3, mode: 'snapshot' };
       },
     });
-    const { handler, sent } = createTestHandler('generation-client', { sessions: new Map([['generation-root', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-generation', sessionId: 'generation-root', path: ['worker'] }));
+    const { handler, sent } = createTestHandler('generation-client', { conversations: new Map([['generation-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-generation', conversationId: 'generation-root', path: ['worker'] }));
 
-    expect(findEvents(sent, 'subagent_view_generation')).toContainEqual(expect.objectContaining({ childSessionId: 'child', viewGeneration: 'generation-2' }));
+    expect(findEvents(sent, 'subagent_view_generation')).toContainEqual(expect.objectContaining({ childConversationId: 'child', viewGeneration: 'generation-2' }));
     const frames = findEvents(sent, 'subagent_view_event');
     expect(frames).toContainEqual(
       expect.objectContaining({
@@ -1088,22 +1146,22 @@ describe('child view open set', () => {
         closeView: async (_observer, _path, onDetach) => {
           await onDetach?.();
         },
-        snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
+        snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', conversationId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
       });
-      const options = { sessions: new Map([['view-root', slot]]), clientRegistry: new Map(), userProfiles, user: 'alice' };
+      const options = { conversations: new Map([['view-root', slot]]), clientRegistry: new Map(), userProfiles, user: 'alice' };
       const opener = createTestHandler('view-client', options);
       const other = createTestHandler('other-client', options);
-      const view = { sessionId: 'child-1', rootSessionId: 'view-root', path: ['worker'], workspacePath: '/home/user/project' };
+      const view = { conversationId: 'child-1', rootConversationId: 'view-root', path: ['worker'], workspacePath: '/home/user/project' };
 
-      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-view', sessionId: 'view-root', path: ['worker'] }));
+      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open-view', conversationId: 'view-root', path: ['worker'] }));
       expect(userProfiles.views('alice')).toEqual([view]);
       for (const connection of [opener, other]) {
-        expect(findEvents(connection.sent, 'user_sessions_changed').at(-1)).toMatchObject({ views: [view] });
+        expect(findEvents(connection.sent, 'user_conversations_changed').at(-1)).toMatchObject({ views: [view] });
       }
 
-      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_close_view', id: 'close-view', sessionId: 'view-root', path: ['worker'] }));
+      await opener.handler.handleMessage(JSON.stringify({ type: 'subagent_close_view', id: 'close-view', conversationId: 'view-root', path: ['worker'] }));
       expect(userProfiles.views('alice')).toEqual([]);
-      expect(findEvents(other.sent, 'user_sessions_changed').at(-1)).toMatchObject({ views: [] });
+      expect(findEvents(other.sent, 'user_conversations_changed').at(-1)).toMatchObject({ views: [] });
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
@@ -1122,14 +1180,23 @@ describe('root-scoped subagent commands', () => {
       snapshot: () => ({ sequence: 1, ready: true, nodes: [] }),
     });
     slot.subagentHost = host;
-    const { handler, sent } = createTestHandler('monitor', { sessions: new Map([['root', slot]]) });
+    const { handler, sent } = createTestHandler('monitor', { conversations: new Map([['root', slot]]) });
     const watch = (watchId: string, enabled = true) =>
       handler.handleMessage(
-        JSON.stringify({ type: 'subagent_watch_step', id: watchId, sessionId: 'root', path: ['worker'], incarnation: 'one', expectedSessionId: 'child', watchId, enabled }),
+        JSON.stringify({
+          type: 'subagent_watch_step',
+          id: watchId,
+          conversationId: 'root',
+          path: ['worker'],
+          incarnation: 'one',
+          expectedConversationId: 'child',
+          watchId,
+          enabled,
+        }),
       );
     await watch('before');
     expect(findResponse(sent, 'before')).toMatchObject({ success: false });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId: 'root', workspacePath: '/home/user/project' }));
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'open', conversationId: 'root', workspacePath: '/home/user/project' }));
     await watch('a');
     expect(findEvents(sent, 'subagent_step')).toContainEqual(expect.objectContaining({ watchId: 'a', step: { block: { type: 'text', text: 'Testing changes' } } }));
     expect(findEvents(sent, 'subagent_view_snapshot')).toHaveLength(0);
@@ -1143,13 +1210,13 @@ describe('root-scoped subagent commands', () => {
   it('routes commands only to the observed child incarnation and runtime', async () => {
     const slot = createMockSlot({ id: 'root' });
     const child = createMockSlot({ id: 'child' });
-    mockSessionFixture(child).prompt = async (_text, options) => {
+    mockConversationFixture(child).prompt = async (_text, options) => {
       options?.preflightResult?.('started');
     };
     const node = {
       path: ['worker'],
       incarnation: 'inc',
-      sessionId: 'child',
+      conversationId: 'child',
       state: 'idle' as const,
       usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
       channels: [],
@@ -1182,25 +1249,25 @@ describe('root-scoped subagent commands', () => {
     const host = createSubagentHost({ provider, emitParentEvent: () => undefined });
     slot.subagentHost = host;
     await host.start();
-    const sessions = new Map([['root', slot]]);
+    const conversations = new Map([['root', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('first', { sessions, clientRegistry });
-    const second = createTestHandler('second', { sessions, clientRegistry });
-    const address = { sessionId: 'root', path: ['worker'], incarnation: 'inc', expectedSessionId: 'child' };
+    const first = createTestHandler('first', { conversations, clientRegistry });
+    const second = createTestHandler('second', { conversations, clientRegistry });
+    const address = { conversationId: 'root', path: ['worker'], incarnation: 'inc', expectedConversationId: 'child' };
     const send = (ctx: TestContext, command: PimoteCommand) => ctx.handler.handleMessage(JSON.stringify(command));
 
     try {
-      await send(first, { type: 'subagent_open_view', id: 'open', sessionId: 'root', path: ['worker'] });
+      await send(first, { type: 'subagent_open_view', id: 'open', conversationId: 'root', path: ['worker'] });
       await send(first, { ...address, type: 'subagent_get_state', id: 'state' });
       await send(first, { ...address, type: 'subagent_submit_chat_message', id: 'chat', delivery: 'steer', message: 'Check the build.' });
       await send(first, { ...address, type: 'subagent_complete_args', id: 'complete', commandName: 'tree', prefix: 'src' });
       await send(first, { ...address, type: 'subagent_complete_args', id: 'unsafe', commandName: 'search', prefix: 'src' });
       await send(first, { ...address, type: 'subagent_get_state', id: 'stale-inc', incarnation: 'old' });
-      await send(first, { ...address, type: 'subagent_get_state', id: 'stale-child', expectedSessionId: 'old-child' });
+      await send(first, { ...address, type: 'subagent_get_state', id: 'stale-child', expectedConversationId: 'old-child' });
       await send(second, { ...address, type: 'subagent_get_state', id: 'not-observed' });
 
       expect(findResponse(first.sent, 'open')).toMatchObject({ success: true });
-      expect(findResponse(first.sent, 'state')).toMatchObject({ success: true, data: { state: { sessionId: 'child' } } });
+      expect(findResponse(first.sent, 'state')).toMatchObject({ success: true, data: { state: { conversationId: 'child' } } });
       expect(findResponse(first.sent, 'chat')).toMatchObject({ success: true, data: { outcome: 'started' } });
       expect(findResponse(first.sent, 'complete')).toMatchObject({ success: true, data: { items: [{ value: 'tree:src' }] } });
       expect(findResponse(first.sent, 'unsafe')).toMatchObject({ success: false, error: 'command search is not available on a child surface' });
@@ -1209,11 +1276,11 @@ describe('root-scoped subagent commands', () => {
       expect(findResponse(second.sent, 'not-observed')).toMatchObject({ success: false, error: 'subagent view is not open' });
 
       const snapshot = findEvents(first.sent, 'subagent_view_snapshot')[0];
-      await send(first, { type: 'subagent_close_view', id: 'close', sessionId: 'root', path: ['worker'] });
+      await send(first, { type: 'subagent_close_view', id: 'close', conversationId: 'root', path: ['worker'] });
       await send(first, {
         type: 'subagent_open_view',
         id: 'reopen',
-        sessionId: 'root',
+        conversationId: 'root',
         path: ['worker'],
         viewCursor: snapshot.viewCursor,
         viewGeneration: snapshot.viewGeneration,
@@ -1224,35 +1291,43 @@ describe('root-scoped subagent commands', () => {
     }
   });
 
-  it('rejects child session rename commands', async () => {
+  it('rejects child conversation rename commands', async () => {
     const slot = createMockSlot({ id: 'root' });
-    const { handler, sent } = createTestHandler('client', { sessions: new Map([['root', slot]]) });
+    const { handler, sent } = createTestHandler('client', { conversations: new Map([['root', slot]]) });
 
     await handler.handleMessage(
-      JSON.stringify({ type: 'subagent_set_session_name', id: 'rename', sessionId: 'root', path: ['worker'], incarnation: 'inc', expectedSessionId: 'child', name: 'New name' }),
+      JSON.stringify({
+        type: 'subagent_set_conversation_name',
+        id: 'rename',
+        conversationId: 'root',
+        path: ['worker'],
+        incarnation: 'inc',
+        expectedConversationId: 'child',
+        name: 'New name',
+      }),
     );
 
-    expect(findResponse(sent, 'rename')).toMatchObject({ success: false, error: 'Unknown command type: subagent_set_session_name' });
+    expect(findResponse(sent, 'rename')).toMatchObject({ success: false, error: 'Unknown command type: subagent_set_conversation_name' });
   });
 
   it('stops a hierarchy node without opening its child view', async () => {
     const slot = createMockSlot({ id: 'stop-root' });
     const stop = vi.fn(async () => {});
     slot.subagentHost = createMockSubagentHost({ stop });
-    const { handler, sent } = createTestHandler('stop-client', { sessions: new Map([['stop-root', slot]]) });
+    const { handler, sent } = createTestHandler('stop-client', { conversations: new Map([['stop-root', slot]]) });
 
     await handler.handleMessage(
       JSON.stringify({
         type: 'subagent_stop',
         id: 'stop-worker',
-        sessionId: 'stop-root',
+        conversationId: 'stop-root',
         path: ['worker'],
         incarnation: 'worker-incarnation',
-        expectedSessionId: 'worker-session',
+        expectedConversationId: 'worker-session',
       }),
     );
 
-    expect(stop).toHaveBeenCalledWith({ path: ['worker'], incarnation: 'worker-incarnation', expectedSessionId: 'worker-session' });
+    expect(stop).toHaveBeenCalledWith({ path: ['worker'], incarnation: 'worker-incarnation', expectedConversationId: 'worker-session' });
     expect(findResponse(sent, 'stop-worker')).toMatchObject({ success: true });
   });
 });
@@ -1274,15 +1349,15 @@ function subagentProvider(overrides: Partial<SubagentPresentationProvider>): Sub
 }
 
 describe('team boards', () => {
-  const sessionId = 'board-root';
+  const conversationId = 'board-root';
   const root: SubagentBoard = { boardId: 'team-a', parentPath: [], members: ['parent', 'worker'], latest: 5 };
   const nested: SubagentBoard = { boardId: 'team-b', parentPath: ['worker'], members: ['parent', 'scout'], latest: 1 };
   const { boardId } = nested;
   const assignment: SubagentBoardPost = { boardId, sequence: 1, timestamp: 100, author: 'parent', message: 'Review.', kind: 'assignment', mentions: ['scout'] };
 
   async function team() {
-    const slot = createMockSlot({ id: sessionId, eventBuffer: new EventBuffer(20) });
-    const connections = { sessions: new Map([[sessionId, slot]]), clientRegistry: new Map() };
+    const slot = createMockSlot({ id: conversationId, eventBuffer: new EventBuffer(20) });
+    const connections = { conversations: new Map([[conversationId, slot]]), clientRegistry: new Map() };
     const listeners = new Set<(event: SubagentBoardEvent) => void>();
     const publish = (event: SubagentBoardEvent) => listeners.forEach((notify) => notify(event));
     const directory = [root, nested];
@@ -1313,30 +1388,30 @@ describe('team boards', () => {
     const { connect, read, post, host, publish } = await team();
     const tab = connect('tab');
     const other = connect('other');
-    const open = { type: 'open_session', id: 'open', sessionId };
+    const open = { type: 'open_conversation', id: 'open', conversationId };
     for (const client of [tab, other]) {
       await client.handler.handleMessage(JSON.stringify(open));
-      expect(findEvents(client.sent, 'subagent_boards')).toEqual([{ type: 'subagent_boards', sessionId, boards: [root, nested] }]);
+      expect(findEvents(client.sent, 'subagent_boards')).toEqual([{ type: 'subagent_boards', conversationId, boards: [root, nested] }]);
     }
     expect(read).not.toHaveBeenCalled();
     const { cursor, replayId } = findEvents(other.sent, 'connection_restored')[0];
     other.handler.cleanup();
 
-    await tab.handler.handleMessage(JSON.stringify({ type: 'subagent_board_read', id: 'read', sessionId, boardId, before: 2, limit: 1 }));
+    await tab.handler.handleMessage(JSON.stringify({ type: 'subagent_board_read', id: 'read', conversationId, boardId, before: 2, limit: 1 }));
     expect(read).toHaveBeenCalledWith({ boardId, before: 2, limit: 1 });
     expect(findResponse(tab.sent, 'read')).toMatchObject({ success: true, data: { posts: [assignment] } });
 
     const message = '@scout Any blockers?';
     await tab.handler.handleMessage(
-      JSON.stringify({ type: 'subagent_board_post', id: 'post', sessionId, boardId, message, author: 'parent', kind: 'assignment', mentions: ['parent'] }),
+      JSON.stringify({ type: 'subagent_board_post', id: 'post', conversationId, boardId, message, author: 'parent', kind: 'assignment', mentions: ['parent'] }),
     );
     expect(post).toHaveBeenCalledWith({ boardId, message });
     const reply: SubagentBoardPost = { ...assignment, author: 'scout', message: 'None.', kind: 'post', sequence: 3, timestamp: 300, mentions: [] };
     publish({ kind: 'post', post: reply });
     const live = findEvents(tab.sent, 'subagent_board_post');
     expect(live).toMatchObject([
-      { sessionId, post: { boardId, author: 'user', message, kind: 'post' } },
-      { sessionId, post: reply },
+      { conversationId, post: { boardId, author: 'user', message, kind: 'post' } },
+      { conversationId, post: reply },
     ]);
     expect(findResponse(tab.sent, 'post')).toMatchObject({ success: true, data: { post: live[0].post } });
     expect(findEvents(tab.sent, 'subagent_boards')).toHaveLength(1);
@@ -1353,12 +1428,12 @@ describe('team boards', () => {
     const { connect, read, post, host, directory, publish, listeners } = await team();
     const tab = connect('tab');
     const reject = async (id: string, type: 'subagent_board_read' | 'subagent_board_post', fields: { message?: unknown; before?: number; limit?: number } = {}) => {
-      await tab.handler.handleMessage(JSON.stringify({ id, type, sessionId, boardId, ...fields }));
+      await tab.handler.handleMessage(JSON.stringify({ id, type, conversationId, boardId, ...fields }));
       expect(findResponse(tab.sent, id)).toMatchObject({ success: false });
     };
     await reject('unattached-read', 'subagent_board_read');
     await reject('unattached-post', 'subagent_board_post', { message: 'Hi' });
-    await tab.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId }));
+    await tab.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'open', conversationId }));
     await reject('limit', 'subagent_board_read', { limit: 101 });
     await reject('before', 'subagent_board_read', { before: 1.5 });
     await reject('empty', 'subagent_board_post', { message: '   ' });
@@ -1383,9 +1458,9 @@ describe('subagent hold and view lifecycle', () => {
     const provider = subagentProvider({ setHold });
     slot.subagentHost = createSubagentHost({ provider, emitParentEvent: () => undefined });
     await slot.subagentHost.start();
-    const { handler, sent } = createTestHandler('hold-client', { sessions: new Map([['hold-root', slot]]) });
+    const { handler, sent } = createTestHandler('hold-client', { conversations: new Map([['hold-root', slot]]) });
 
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_set_hold', id: 'hold', sessionId: 'hold-root', path: ['worker'], incarnation: 'inc-1', held: true }));
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_set_hold', id: 'hold', conversationId: 'hold-root', path: ['worker'], incarnation: 'inc-1', held: true }));
 
     expect(setHold).toHaveBeenCalledWith({ path: ['worker'], incarnation: 'inc-1', held: true });
     expect(findResponse(sent, 'hold')).toMatchObject({ success: true });
@@ -1393,44 +1468,44 @@ describe('subagent hold and view lifecycle', () => {
 
   it('answers retry when a root has no subagent host', async () => {
     const slot = createMockSlot({ id: 'hostless-root' });
-    const { handler, sent } = createTestHandler('hostless-client', { sessions: new Map([['hostless-root', slot]]) });
+    const { handler, sent } = createTestHandler('hostless-client', { conversations: new Map([['hostless-root', slot]]) });
 
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'hostless-root', path: ['worker'] }));
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', conversationId: 'hostless-root', path: ['worker'] }));
 
     expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'subagent_view_retry' });
   });
 
   it('identifies a compaction snapshot to attached sockets', async () => {
-    const sessionId = 'compaction-root';
-    const slot = createMockSlot({ id: sessionId });
-    const { handler, sent } = createTestHandler('attached', { sessions: new Map([[sessionId, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, workspacePath: '/home/user/project' }));
+    const conversationId = 'compaction-root';
+    const slot = createMockSlot({ id: conversationId });
+    const { handler, sent } = createTestHandler('attached', { conversations: new Map([[conversationId, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'open-root', conversationId, workspacePath: '/home/user/project' }));
 
-    await slot.observers.get('attached')?.onSessionReset?.(slot, { kind: 'compacted' });
+    await slot.observers.get('attached')?.onConversationReset?.(slot, { kind: 'compacted' });
 
-    expect(findEvents(sent, 'full_resync').at(-1)).toMatchObject({ sessionId, reason: 'compaction' });
+    expect(findEvents(sent, 'full_resync').at(-1)).toMatchObject({ conversationId, reason: 'compaction' });
   });
 
   it('clears the root hierarchy for attached and reconnecting sockets after provider removal', async () => {
-    const sessionId = 'provider-root';
-    const slot = createMockSlot({ id: sessionId });
+    const conversationId = 'provider-root';
+    const slot = createMockSlot({ id: conversationId });
     slot.subagentHost = createMockSubagentHost({
       snapshot: () => ({ sequence: 5, ready: true, nodes: [{ path: ['worker'] }] }) as ReturnType<MockSubagentHost['snapshot']>,
     });
-    const sessions = new Map([[sessionId, slot]]);
-    const attached = createTestHandler('attached', { sessions });
-    const open = JSON.stringify({ type: 'open_session', id: 'open-root', sessionId, workspacePath: '/home/user/project' });
+    const conversations = new Map([[conversationId, slot]]);
+    const attached = createTestHandler('attached', { conversations });
+    const open = JSON.stringify({ type: 'open_conversation', id: 'open-root', conversationId, workspacePath: '/home/user/project' });
     await attached.handler.handleMessage(open);
     expect(findEvents(attached.sent, 'subagent_snapshot').at(-1)).toMatchObject({ ready: true, nodes: [{ path: ['worker'] }] });
 
     slot.subagentHost = undefined;
-    await slot.observers.get('attached')?.onSessionReset?.(slot, { kind: 'unchanged' });
-    const reconnecting = createTestHandler('reconnecting', { sessions });
+    await slot.observers.get('attached')?.onConversationReset?.(slot, { kind: 'unchanged' });
+    const reconnecting = createTestHandler('reconnecting', { conversations });
     await reconnecting.handler.handleMessage(open);
 
     for (const socket of [attached, reconnecting]) {
-      expect(findEvents(socket.sent, 'subagent_snapshot').at(-1)).toMatchObject({ sessionId, ready: false, nodes: [] });
-      expect(findEvents(socket.sent, 'subagent_boards').at(-1)).toMatchObject({ sessionId, boards: [] });
+      expect(findEvents(socket.sent, 'subagent_snapshot').at(-1)).toMatchObject({ conversationId, ready: false, nodes: [] });
+      expect(findEvents(socket.sent, 'subagent_boards').at(-1)).toMatchObject({ conversationId, boards: [] });
     }
   });
 
@@ -1441,10 +1516,10 @@ describe('subagent hold and view lifecycle', () => {
         throw new SubagentViewError(code, 'not now');
       },
     });
-    const { handler, sent } = createTestHandler('answer-client', { sessions: new Map([['answer-root', slot]]) });
+    const { handler, sent } = createTestHandler('answer-client', { conversations: new Map([['answer-root', slot]]) });
     const quiet = vi.spyOn(console, 'error').mockImplementation(() => undefined);
 
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'answer-root', path: ['worker'] }));
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', conversationId: 'answer-root', path: ['worker'] }));
     quiet.mockRestore();
 
     expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: code });
@@ -1462,10 +1537,10 @@ describe('subagent hold and view lifecycle', () => {
       detachObserver: async (observer) => {
         detached.push(observer);
       },
-      snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', sessionId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
+      snapshot: () => ({ sequence: 0, ready: true, nodes: [{ path: ['worker'], incarnation: 'inc-1', conversationId: 'child-1' }] }) as ReturnType<MockSubagentHost['snapshot']>,
     });
-    const { handler } = createTestHandler('view-only-client', { sessions: new Map([['unsubscribed-root', slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', sessionId: 'unsubscribed-root', path: ['worker'] }));
+    const { handler } = createTestHandler('view-only-client', { conversations: new Map([['unsubscribed-root', slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'subagent_open_view', id: 'open', conversationId: 'unsubscribed-root', path: ['worker'] }));
 
     handler.cleanup();
 
@@ -1474,40 +1549,40 @@ describe('subagent hold and view lifecycle', () => {
   });
 });
 
-describe('session browser discovery', () => {
+describe('conversation browser discovery', () => {
   it('limits discovery and live access to the attached observer for the lifetime of its socket', async () => {
     const runtime = await import('./browser/runtime.js');
     const nested = runtime.browserSessionName(['team', 'review']);
     const names = ['review', 'root', nested, 'other'];
     const list = vi.spyOn(runtime, 'listBrowsers').mockResolvedValue(names);
-    const sessionId = 'browser-owner';
-    const slot = createMockSlot({ id: sessionId });
+    const conversationId = 'browser-owner';
+    const slot = createMockSlot({ id: conversationId });
     slot.subagentHost = createMockSubagentHost({
       snapshot: () => ({ sequence: 1, ready: true, nodes: [{ path: ['review'] }, { path: ['team'] }, { path: ['team', 'review'] }] }) as ReturnType<MockSubagentHost['snapshot']>,
     });
-    const sessions = new Map([[sessionId, slot]]);
-    const tab = createTestHandler('viewer', { sessions });
-    const other = createTestHandler('other', { sessions, clientRegistry: tab.clientRegistry });
-    const query = JSON.stringify({ type: 'get_session_browsers', id: 'query', sessionId });
+    const conversations = new Map([[conversationId, slot]]);
+    const tab = createTestHandler('viewer', { conversations });
+    const other = createTestHandler('other', { conversations, clientRegistry: tab.clientRegistry });
+    const query = JSON.stringify({ type: 'get_conversation_browsers', id: 'query', conversationId });
     try {
       await other.handler.handleMessage(query);
       expect(findResponse(other.sent, 'query')?.success).toBe(false);
       expect(list).not.toHaveBeenCalled();
-      await tab.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'open', sessionId }));
+      await tab.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'open', conversationId }));
       await tab.handler.handleMessage(query);
       const result = findResponse(tab.sent, 'query');
       expect(nested).not.toBe('review');
       expect(result).toMatchObject({ success: true, data: { names, children: { '["review"]': 'review', '["team","review"]': nested } } });
-      expect(list).toHaveBeenCalledWith(runtime.browserNamespace(sessionId));
+      expect(list).toHaveBeenCalledWith(runtime.browserNamespace(conversationId));
       const data = result?.data;
       if (!data || typeof data !== 'object' || !('key' in data) || typeof data.key !== 'string') {
         throw new Error('Missing browser key');
       }
-      expect(tab.handler.canViewBrowser(sessionId, data.key)).toBe(true);
-      expect(other.handler.canViewBrowser(sessionId, data.key)).toBe(false);
-      expect(tab.handler.canViewBrowser(sessionId, 'wrong')).toBe(false);
+      expect(tab.handler.canViewBrowser(conversationId, data.key)).toBe(true);
+      expect(other.handler.canViewBrowser(conversationId, data.key)).toBe(false);
+      expect(tab.handler.canViewBrowser(conversationId, 'wrong')).toBe(false);
       tab.handler.cleanup();
-      expect(tab.handler.canViewBrowser(sessionId, data.key)).toBe(false);
+      expect(tab.handler.canViewBrowser(conversationId, data.key)).toBe(false);
     } finally {
       list.mockRestore();
     }
@@ -1519,14 +1594,14 @@ describe('global settings wire command', () => {
     const browser = { status: 'incompatible', version: '0.1.0' } as const;
     const probe = vi.spyOn(await import('./browser/runtime.js'), 'browserCapability').mockResolvedValue(browser);
     const slot = createMockSlot({ id: 'root' });
-    const { handler, sent } = createTestHandler('settings-client', { sessions: new Map([['root', slot]]) });
+    const { handler, sent } = createTestHandler('settings-client', { conversations: new Map([['root', slot]]) });
     const check = async (subagents: string) => {
       await handler.handleMessage(JSON.stringify({ type: 'get_integrations', id: subagents }));
       expect(findResponse(sent, subagents)).toMatchObject({ success: true, data: { browser, subagents } });
     };
     try {
       await check('unknown');
-      slot.sessionState.extensionsBound = true;
+      slot.slotState.extensionsBound = true;
       await check('missing');
       slot.subagentProvider = subagentProvider({});
       await check('available');
@@ -1535,7 +1610,7 @@ describe('global settings wire command', () => {
     }
   });
 
-  it('returns a session-independent manifest using the request response envelope', async () => {
+  it('returns a conversation-independent manifest using the request response envelope', async () => {
     const { handler, sent } = createTestHandler('settings-client');
     await handler.handleMessage(JSON.stringify({ type: 'get_global_settings', id: 'settings-request' }));
     const response = findResponse(sent, 'settings-request');
@@ -1548,8 +1623,8 @@ describe('observer-targeted push', () => {
   it('rejects stale and closed sockets', () => {
     const { handler, ws, sent } = createTestHandler('observer');
     const event = {
-      type: 'session_opened' as const,
-      sessionId: 'target',
+      type: 'conversation_opened' as const,
+      conversationId: 'target',
       workspace: {
         path: '/target',
         name: 'target',
@@ -1559,7 +1634,7 @@ describe('observer-targeted push', () => {
         archived: false,
         tags: [],
         missing: false,
-        activeSessionCount: 0,
+        activeConversationCount: 0,
         externalProcessCount: 0,
       },
     };
@@ -1649,11 +1724,11 @@ function readTreeNode(value: unknown): TestTreeNode {
   return { id, conversationText: value.conversationText, children };
 }
 
-function sessionListFromResponseData(data: unknown): Array<Record<string, unknown>> {
-  if (!isRecord(data) || !Array.isArray(data.sessions) || !data.sessions.every(isRecord)) {
-    throw new Error('Expected session-list response data');
+function conversationListFromResponseData(data: unknown): Array<Record<string, unknown>> {
+  if (!isRecord(data) || !Array.isArray(data.conversations) || !data.conversations.every(isRecord)) {
+    throw new Error('Expected conversation-list response data');
   }
-  return data.sessions;
+  return data.conversations;
 }
 
 function readChunkPayload(event: PimoteEvent): TestChunkPayload {
@@ -1677,7 +1752,7 @@ function workspaceRow(path: string, overrides: Partial<WorkspaceInfo> = {}): Wor
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -1687,9 +1762,9 @@ function createRealWorkspaceListing(rows: Array<WorkspaceInfo>, listRows: () => 
   return new WorkspaceListing({
     listRows,
     enrichRows: async () => {},
-    sessionSummaries: { listMany: async () => new Map() },
+    conversationSummaries: { listMany: async () => new Map() },
     archivedLookup: () => new Map(),
-    listLiveSessions: () => [],
+    listLiveConversations: () => [],
   });
 }
 
@@ -1703,49 +1778,51 @@ function flushPromises(): Promise<void> {
 describe('observer command boundary', () => {
   function pair(firstUser?: string, secondUser?: string, rotation?: WsServerDependencies['rotation']) {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('a', { sessions, clientRegistry, user: firstUser, rotation });
-    const second = createTestHandler('b', { sessions, clientRegistry, user: secondUser, rotation });
+    const first = createTestHandler('a', { conversations, clientRegistry, user: firstUser, rotation });
+    const second = createTestHandler('b', { conversations, clientRegistry, user: secondUser, rotation });
     for (const ctx of [first, second]) {
-      ctx.sessionManager.attachObserver = async (id, observer) => {
-        sessions.get(id)!.observers.set(observer.clientId, observer);
+      ctx.conversationManager.attachObserver = async (id, observer) => {
+        conversations.get(id)!.observers.set(observer.clientId, observer);
       };
-      ctx.sessionManager.detachObserver = (id, clientId, ws) => {
-        const observer = sessions.get(id)?.observers.get(clientId);
+      ctx.conversationManager.detachObserver = (id, clientId, ws) => {
+        const observer = conversations.get(id)?.observers.get(clientId);
         if (!observer || (ws !== undefined && observer.ws !== ws)) {
           return;
         }
-        sessions.get(id)?.observers.delete(clientId);
+        conversations.get(id)?.observers.delete(clientId);
       };
     }
-    return { slot, sessions, first, second };
+    return { slot, conversations, first, second };
   }
   async function open(ctx: TestContext, lastCursor = 0) {
-    const lastReplayId = ctx.sessions.get('session-1')?.sessionState.eventBuffer.replayId;
-    await ctx.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }));
+    const lastReplayId = ctx.conversations.get('session-1')?.slotState.eventBuffer.replayId;
+    await ctx.handler.handleMessage(
+      JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: '/home/user/project', lastCursor, lastReplayId, id: 'open' }),
+    );
     expect(findResponse(ctx.sent, 'open')).toMatchObject({ success: true });
   }
 
   it('requires a current observer and attributes chat posts to the connection user', async () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
-    Object.assign(mockSessionFixture(slot), {
+    Object.assign(mockConversationFixture(slot), {
       sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
       clearQueuedUserMessages: () => ({ steering: [], followUp: [] }),
     });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
     const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(async () => {}) };
-    const alice = createTestHandler('tab', { sessions, clientRegistry, user: 'alice', rotation });
+    const alice = createTestHandler('tab', { conversations, clientRegistry, user: 'alice', rotation });
     const post = async (ctx: TestContext, id: string, delivery = 'nextTurn') => {
-      await ctx.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'session-1', id, delivery, message: id, username: 'spoofed' }));
+      await ctx.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', conversationId: 'session-1', id, delivery, message: id, username: 'spoofed' }));
       return findResponse(ctx.sent, id);
     };
 
     const typing = async (ctx: TestContext, id: string, value: unknown) => {
-      await ctx.handler.handleMessage(JSON.stringify({ type: 'set_chat_typing', sessionId: 'session-1', id, typing: value, username: 'spoofed' }));
+      await ctx.handler.handleMessage(JSON.stringify({ type: 'set_chat_typing', conversationId: 'session-1', id, typing: value, username: 'spoofed' }));
       return findResponse(ctx.sent, id);
     };
     expect(await post(alice, 'unattached')).toMatchObject({ success: false });
@@ -1754,23 +1831,23 @@ describe('observer command boundary', () => {
     expect(await post(alice, 'invalid', 'unsupported')).toMatchObject({ success: false });
     expect(await typing(alice, 'invalid-typing', 'true')).toMatchObject({ success: false });
     expect(await typing(alice, 'typing', true)).toMatchObject({ success: true });
-    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['alice']);
+    expect(slot.conversationSurface?.snapshot().chat?.typingUsers).toEqual(['alice']);
     expect(rotation.messageSent).not.toHaveBeenCalled();
     expect(await post(alice, 'first')).toMatchObject({ success: true });
     expect(rotation.messageSent).toHaveBeenCalledExactlyOnceWith('alice', 'session-1');
-    expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
+    expect(slot.conversationSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
     expect(findEvents(alice.sent, 'message_end')).toContainEqual(expect.objectContaining({ message: expect.objectContaining({ username: 'alice' }) }));
 
-    const replacement = createTestHandler('tab', { sessions, clientRegistry, user: 'bob' });
+    const replacement = createTestHandler('tab', { conversations, clientRegistry, user: 'bob' });
     await open(replacement);
     expect(await post(alice, 'stale')).toMatchObject({ success: false });
     expect(await typing(alice, 'stale-typing', true)).toMatchObject({ success: false });
     expect(await typing(replacement, 'replacement-typing', true)).toMatchObject({ success: true });
-    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
+    expect(slot.conversationSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
     expect(await typing(replacement, 'clear-typing', false)).toMatchObject({ success: true });
-    expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
+    expect(slot.conversationSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
     expect(await post(replacement, 'second')).toMatchObject({ success: true });
-    const rows = slot.sessionSurface?.snapshot().messages.filter((message) => message.role === 'user');
+    const rows = slot.conversationSurface?.snapshot().messages.filter((message) => message.role === 'user');
     expect(rows?.map((row) => ({ username: row.username, content: row.content }))).toEqual([
       { username: 'alice', content: [{ type: 'text', text: 'first' }] },
       { username: 'bob', content: [{ type: 'text', text: 'second' }] },
@@ -1781,7 +1858,7 @@ describe('observer command boundary', () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
     const requests: Array<ReadonlyArray<NextTurnUserMessage['content']>> = [];
     const handled: Array<string> = [];
-    Object.assign(mockSessionFixture(slot), {
+    Object.assign(mockConversationFixture(slot), {
       sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
@@ -1799,12 +1876,12 @@ describe('observer command boundary', () => {
         opts.preflightResult?.('started');
       },
     });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const alice = createTestHandler('alice-tab', { sessions, clientRegistry, user: 'alice' });
-    const bob = createTestHandler('bob-tab', { sessions, clientRegistry, user: 'bob' });
+    const alice = createTestHandler('alice-tab', { conversations, clientRegistry, user: 'alice' });
+    const bob = createTestHandler('bob-tab', { conversations, clientRegistry, user: 'bob' });
     const send = (ctx: TestContext, command: { id: string; type: string; message?: string; delivery?: string }) =>
-      ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...command }));
+      ctx.handler.handleMessage(JSON.stringify({ conversationId: 'session-1', ...command }));
     try {
       await open(alice);
       await open(bob);
@@ -1816,20 +1893,20 @@ describe('observer command boundary', () => {
       expect(findResponse(bob.sent, 'tree')).toMatchObject({ success: true, data: { tree: expect.any(Array) } });
       expect(handled).toEqual(['/real-command']);
       expect(requests).toEqual([]);
-      expect(slot.sessionSurface?.snapshot().messages).toContainEqual(expect.objectContaining({ username: 'bob', content: [{ type: 'text', text: '/fix-bug issue' }] }));
+      expect(slot.conversationSurface?.snapshot().messages).toContainEqual(expect.objectContaining({ username: 'bob', content: [{ type: 'text', text: '/fix-bug issue' }] }));
       await send(bob, { id: 'run', type: 'run_chat_now' });
       expect(requests).toEqual([['Start the run.', 'Expanded model instructions', '/etc/hosts needs a check']]);
     } finally {
-      slot.sessionSurface?.close();
+      slot.conversationSurface?.close();
     }
   });
 
   it('bounds legacy and chat admissions together without blocking hold or typing', async () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(80) });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const alice = createTestHandler('alice-tab', { sessions, clientRegistry, user: 'alice' });
-    const bob = createTestHandler('bob-tab', { sessions, clientRegistry, user: 'bob' });
+    const alice = createTestHandler('alice-tab', { conversations, clientRegistry, user: 'alice' });
+    const bob = createTestHandler('bob-tab', { conversations, clientRegistry, user: 'bob' });
     let release!: () => void;
     let entered!: () => void;
     const blocked = new Promise<void>((resolve) => {
@@ -1838,7 +1915,7 @@ describe('observer command boundary', () => {
     const started = new Promise<void>((resolve) => {
       entered = resolve;
     });
-    Object.assign(mockSessionFixture(slot), {
+    Object.assign(mockConversationFixture(slot), {
       sessionManager: PiSessionManager.inMemory(slot.workspacePath),
       getQueuedUserMessageIds: () => [],
       recallUserMessage: () => false,
@@ -1854,7 +1931,7 @@ describe('observer command boundary', () => {
     const send = (
       ctx: TestContext,
       fields: { id: string; type: string; message?: string; delivery?: string; held?: boolean; typing?: boolean; username?: string; ignored?: string },
-    ) => ctx.handler.handleMessage(JSON.stringify({ sessionId: 'session-1', ...fields }));
+    ) => ctx.handler.handleMessage(JSON.stringify({ conversationId: 'session-1', ...fields }));
     const tasks: Array<Promise<void>> = [];
     try {
       await open(alice);
@@ -1867,37 +1944,37 @@ describe('observer command boundary', () => {
         tasks.push(send(alice, { type: 'follow_up', id: `legacy-${i}`, message: 'Wait.' }));
       }
       await send(bob, { type: 'submit_chat_message', id: 'chat-at-capacity', message: 'Too many.', delivery: 'nextTurn' });
-      expect(findResponse(bob.sent, 'chat-at-capacity')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+      expect(findResponse(bob.sent, 'chat-at-capacity')).toMatchObject({ success: false, error: 'Conversation is busy admitting prompts' });
       await send(bob, { type: 'steer', id: 'oversize', message: 'Hi.', ignored: 'x'.repeat(9 * 1024 * 1024) });
       expect(findResponse(bob.sent, 'oversize')).toMatchObject({ success: false, error: 'Prompt command is too large' });
       await send(bob, { type: 'set_chat_hold', id: 'hold', held: true, username: 'spoofed' });
       expect(findResponse(bob.sent, 'hold')).toMatchObject({ success: true });
-      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, heldBy: 'bob' });
+      expect(slot.conversationSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, heldBy: 'bob' });
       await send(bob, { type: 'set_chat_typing', id: 'typing', typing: true, username: 'spoofed' });
       expect(findResponse(bob.sent, 'typing')).toMatchObject({ success: true });
-      expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
-      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, autoHeld: true, heldBy: 'bob' });
+      expect(slot.conversationSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
+      expect(slot.conversationSurface?.snapshot().chat?.kickoff).toMatchObject({ held: true, manualHeld: true, autoHeld: true, heldBy: 'bob' });
       await send(bob, { type: 'submit_chat_message', id: 'submit-at-capacity', message: 'Still full.', delivery: 'nextTurn' });
-      expect(findResponse(bob.sent, 'submit-at-capacity')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
-      expect(slot.sessionSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
+      expect(findResponse(bob.sent, 'submit-at-capacity')).toMatchObject({ success: false, error: 'Conversation is busy admitting prompts' });
+      expect(slot.conversationSurface?.snapshot().chat?.typingUsers ?? []).toEqual([]);
       await send(bob, { type: 'set_chat_typing', id: 'new-draft', typing: true });
     } finally {
       release();
       await Promise.all(tasks);
-      slot.sessionSurface?.close();
+      slot.conversationSurface?.close();
     }
     expect(findResponse(alice.sent, 'legacy-0')).toMatchObject({ success: true });
-    expect(findResponse(alice.sent, 'legacy-23')).toMatchObject({ success: false, error: 'Session is busy admitting prompts' });
+    expect(findResponse(alice.sent, 'legacy-23')).toMatchObject({ success: false, error: 'Conversation is busy admitting prompts' });
     expect(findResponse(bob.sent, 'queued-post')).toMatchObject({ success: true });
-    expect(slot.sessionSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
+    expect(slot.conversationSurface?.snapshot().chat?.typingUsers).toEqual(['bob']);
   });
 
   it.each(['closed', 'replaced'] as const)('rejects an attach when the connection is %s while waiting', async (reason) => {
     const slot = createMockSlot({ id: 'session-1' });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('client-1', { sessions, clientRegistry });
-    const replacement = reason === 'replaced' ? createTestHandler('client-1', { sessions, clientRegistry }) : undefined;
+    const first = createTestHandler('client-1', { conversations, clientRegistry });
+    const replacement = reason === 'replaced' ? createTestHandler('client-1', { conversations, clientRegistry }) : undefined;
     clientRegistry.set('client-1', first.handler);
     let release!: () => void;
     const waiting = new Promise<void>((resolve) => {
@@ -1907,17 +1984,17 @@ describe('observer command boundary', () => {
     const attached = new Promise<void>((resolve) => {
       signalAttached = resolve;
     });
-    first.sessionManager.attachObserver = async (_id, observer) => {
+    first.conversationManager.attachObserver = async (_id, observer) => {
       slot.observers.set(observer.clientId, observer);
       signalAttached();
       await waiting;
     };
 
-    const rejected = expect(first.handler.claimSession('session-1', slot, false)).rejects.toThrow('WebSocket is no longer connected');
+    const rejected = expect(first.handler.claimConversation('session-1', slot, false)).rejects.toThrow('WebSocket is no longer connected');
     await attached;
     if (replacement) {
       clientRegistry.set('client-1', replacement.handler);
-      await replacement.handler.claimSession('session-1', slot, false);
+      await replacement.handler.claimConversation('session-1', slot, false);
     } else {
       first.ws.readyState = 3;
     }
@@ -1933,11 +2010,11 @@ describe('observer command boundary', () => {
 
   it('does not restore an old observer over a replacement during a failed open', async () => {
     const slot = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('client-1', { sessions, clientRegistry });
+    const first = createTestHandler('client-1', { conversations, clientRegistry });
     const previous = slot.observers.get('client-1')!;
-    const replacement = createTestHandler('client-1', { sessions, clientRegistry });
+    const replacement = createTestHandler('client-1', { conversations, clientRegistry });
     previous.ws = first.ws;
     clientRegistry.set('client-1', first.handler);
     let release!: () => void;
@@ -1948,19 +2025,19 @@ describe('observer command boundary', () => {
     const attachedSignal = new Promise<void>((resolve) => {
       attached = resolve;
     });
-    first.sessionManager.attachObserver = async (_id, observer) => {
+    first.conversationManager.attachObserver = async (_id, observer) => {
       slot.observers.set(observer.clientId, observer);
       attached();
       await waiting;
     };
 
-    const opening = first.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open' }));
+    const opening = first.handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', id: 'open' }));
     await attachedSignal;
     clientRegistry.set('client-1', replacement.handler);
-    await replacement.handler.claimSession('session-1', slot, false);
+    await replacement.handler.claimConversation('session-1', slot, false);
     release();
     await opening;
-    sendSlotEvent(slot, { type: 'extension_error', sessionId: 'session-1', cursor: 1, error: 'replacement event' });
+    sendSlotEvent(slot, { type: 'extension_error', conversationId: 'session-1', cursor: 1, error: 'replacement event' });
 
     expect(findResponse(first.sent, 'open')).toMatchObject({ success: false });
     expect(findEvents(first.sent, 'extension_error')).toEqual([]);
@@ -1972,16 +2049,16 @@ describe('observer command boundary', () => {
     await open(first);
     await open(second);
     expect([...slot.observers.keys()].sort()).toEqual(['a', 'b']);
-    expect(findEvents(first.sent, 'session_closed')).toEqual([]);
-    expect(findEvents(second.sent, 'session_closed')).toEqual([]);
+    expect(findEvents(first.sent, 'conversation_closed')).toEqual([]);
+    expect(findEvents(second.sent, 'conversation_closed')).toEqual([]);
     first.handler.cleanup();
     expect([...slot.observers.keys()]).toEqual(['b']);
   });
 
   it('detaches an expired draft only after bash dispatch and execution finish, without closing its runtime', async () => {
-    const manager = await PimoteSessionManager.create({ roots: [], managerRoot: '/tmp/manager', port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
+    const manager = await PimoteConversationManager.create({ roots: [], managerRoot: '/tmp/manager', port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
     const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     let finish!: () => void;
     const running = new Promise<void>((resolve) => {
       finish = resolve;
@@ -1990,14 +2067,14 @@ describe('observer command boundary', () => {
       await running;
       return { output: 'finished', exitCode: 0, cancelled: false, truncated: false };
     });
-    mockSessionFixture(slot).executeBash = execute;
+    mockConversationFixture(slot).executeBash = execute;
     const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(), canExpireDraft: () => true };
-    const ctx = createTestHandler('a', { sessions, rotation });
-    ctx.sessionManager.canArchive = manager.canArchive.bind(manager);
+    const ctx = createTestHandler('a', { conversations, rotation });
+    ctx.conversationManager.canArchive = manager.canArchive.bind(manager);
     await open(ctx);
-    const expire = () => ctx.handler.handleMessage(JSON.stringify({ type: 'expire_draft', sessionId: 'session-1', id: 'expire' }));
+    const expire = () => ctx.handler.handleMessage(JSON.stringify({ type: 'expire_draft', conversationId: 'session-1', id: 'expire' }));
     try {
-      const bash = ctx.handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bang', sessionId: 'session-1', command: 'sleep 1', excludeFromContext: true }));
+      const bash = ctx.handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bang', conversationId: 'session-1', command: 'sleep 1', excludeFromContext: true }));
       await vi.waitFor(() => expect(execute).toHaveBeenCalled());
       await expire();
       expect(slot.observers.has('a')).toBe(true);
@@ -2006,49 +2083,49 @@ describe('observer command boundary', () => {
       expect(findResponse(ctx.sent, 'bang')).toMatchObject({ success: true, data: { result: { output: 'finished' } } });
       await expire();
       expect(slot.observers.has('a')).toBe(false);
-      expect(sessions.get('session-1')).toBe(slot);
+      expect(conversations.get('session-1')).toBe(slot);
     } finally {
       await manager.dispose();
     }
   });
 
-  it('treats detach_session as a pre-attach no-op', async () => {
+  it('treats detach_conversation as a pre-attach no-op', async () => {
     const { slot, first } = pair();
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-before-attach' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'detach_conversation', conversationId: 'session-1', id: 'detach-before-attach' }));
 
     expect(findResponse(first.sent, 'detach-before-attach')).toMatchObject({ success: true });
     expect(slot.observers.size).toBe(0);
   });
 
   it('detaches every connection of the user without closing the shared runtime', async () => {
-    const { slot, sessions, first, second } = pair();
+    const { slot, conversations, first, second } = pair();
     await open(first);
     await open(second);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-after-attach' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'detach_conversation', conversationId: 'session-1', id: 'detach-after-attach' }));
 
     expect(findResponse(first.sent, 'detach-after-attach')).toMatchObject({ success: true });
     expect(slot.observers.has('a')).toBe(false);
     expect(slot.observers.has('b')).toBe(false);
-    expect(sessions.get('session-1')).toBe(slot);
-    expect(findEvents(first.sent, 'session_closed')).toEqual([]);
-    expect(findEvents(second.sent, 'session_closed')).toEqual([]);
+    expect(conversations.get('session-1')).toBe(slot);
+    expect(findEvents(first.sent, 'conversation_closed')).toEqual([]);
+    expect(findEvents(second.sent, 'conversation_closed')).toEqual([]);
   });
 
-  it('unlinks the user everywhere when a stale socket sends detach_session', async () => {
+  it('unlinks the user everywhere when a stale socket sends detach_conversation', async () => {
     const slot = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-    const sessions = new Map([['session-1', slot]]);
+    const conversations = new Map([['session-1', slot]]);
     const clientRegistry: ClientRegistry = new Map();
-    const first = createTestHandler('same-client', { sessions, clientRegistry });
+    const first = createTestHandler('same-client', { conversations, clientRegistry });
     await open(first);
-    const replacement = createTestHandler('same-client', { sessions, clientRegistry });
+    const replacement = createTestHandler('same-client', { conversations, clientRegistry });
     await open(replacement);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'stale-detach' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'detach_conversation', conversationId: 'session-1', id: 'stale-detach' }));
 
     expect(findResponse(first.sent, 'stale-detach')).toMatchObject({ success: true });
-    // detach_session is a user-level unlink — the stale socket's user loses the
+    // detach_conversation is a user-level unlink — the stale socket's user loses the
     // link everywhere, including the replacement's observer (ref-free removal).
     expect(slot.observers.has('same-client')).toBe(false);
   });
@@ -2064,15 +2141,15 @@ describe('observer command boundary', () => {
       send(raw);
     };
 
-    await expect(first.handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-socket-fails' }))).resolves.toBeUndefined();
+    await expect(first.handler.handleMessage(JSON.stringify({ type: 'detach_conversation', conversationId: 'session-1', id: 'detach-socket-fails' }))).resolves.toBeUndefined();
 
     expect(slot.observers.has('a')).toBe(false);
   });
 
   it('replays independently and resyncs only the observer past buffer eviction', async () => {
     const { slot, first, second } = pair();
-    const events: Array<PimoteSessionEvent> = [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }];
-    slot.sessionState.eventBuffer.replay = (cursor: number) => (cursor === 4 ? events : null);
+    const events: Array<PimoteConversationEvent> = [{ type: 'agent_start', conversationId: 'session-1', cursor: 5 }];
+    slot.slotState.eventBuffer.replay = (cursor: number) => (cursor === 4 ? events : null);
     await open(first, 4);
     await open(second, 0);
     expect(findEvents(first.sent, 'buffered_events')).toContainEqual(expect.objectContaining({ events }));
@@ -2084,14 +2161,14 @@ describe('observer command boundary', () => {
   it('admits sends from either observer into the same prompt path', async () => {
     const { slot, first, second } = pair();
     const prompt = vi.fn(async () => {});
-    mockSessionFixture(slot).prompt = prompt;
+    mockConversationFixture(slot).prompt = prompt;
     await open(first);
     await open(second);
     for (const [ctx, message] of [
       [first, 'first'],
       [second, 'second'],
     ] as const) {
-      await ctx.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message, id: message }));
+      await ctx.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message, id: message }));
       expect(findResponse(ctx.sent, message)).toMatchObject({ success: true });
     }
     expect(prompt.mock.calls.map((args: Array<any>) => args[0])).toEqual(['first', 'second']);
@@ -2109,11 +2186,11 @@ describe('observer command boundary', () => {
     const { slot, first } = pair();
     const prompt = promptWith('started');
     const expectPromptEcho = vi.fn();
-    mockSessionFixture(slot).prompt = prompt;
-    slot.sessionState.eventBuffer.expectPromptEcho = expectPromptEcho;
+    mockConversationFixture(slot).prompt = prompt;
+    slot.slotState.eventBuffer.expectPromptEcho = expectPromptEcho;
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: 'hello', clientMessageId: 'c1', id: 'p' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: 'hello', clientMessageId: 'c1', id: 'p' }));
 
     expect(findResponse(first.sent, 'p')).toMatchObject({ success: true, data: { outcome: 'started' } });
     expect(expectPromptEcho).toHaveBeenCalledWith('c1');
@@ -2127,14 +2204,14 @@ describe('observer command boundary', () => {
     const { slot, second } = pair();
     const prompt = promptWith('queued');
     const expectPromptEcho = vi.fn();
-    const ownership = slot.sessionState.interaction.queueOwnership;
-    mockSessionFixture(slot).isStreaming = true;
-    mockSessionFixture(slot).prompt = prompt;
-    slot.sessionState.eventBuffer.expectPromptEcho = expectPromptEcho;
+    const ownership = slot.slotState.interaction.queueOwnership;
+    mockConversationFixture(slot).isStreaming = true;
+    mockConversationFixture(slot).prompt = prompt;
+    slot.slotState.eventBuffer.expectPromptEcho = expectPromptEcho;
     await open(second);
 
     await second.handler.handleMessage(
-      JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: 'raced the run start', images: ['data:image/png;base64,AAA'], clientMessageId: 'c1', id: 'race' }),
+      JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: 'raced the run start', images: ['data:image/png;base64,AAA'], clientMessageId: 'c1', id: 'race' }),
     );
 
     expect(findResponse(second.sent, 'race')).toMatchObject({ success: true, data: { outcome: 'queued' } });
@@ -2149,10 +2226,10 @@ describe('observer command boundary', () => {
 
   it('a prompt an input handler consumes reports `handled`', async () => {
     const { slot, first } = pair();
-    mockSessionFixture(slot).prompt = promptWith('handled');
+    mockConversationFixture(slot).prompt = promptWith('handled');
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: 'consumed', clientMessageId: 'c1', id: 'p' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: 'consumed', clientMessageId: 'c1', id: 'p' }));
 
     expect(findResponse(first.sent, 'p')).toMatchObject({ success: true, data: { outcome: 'handled' } });
   });
@@ -2161,10 +2238,10 @@ describe('observer command boundary', () => {
     // An extension command handler can wait on a dialog; the composer must
     // not wait with it.
     const { slot, first } = pair();
-    mockSessionFixture(slot).prompt = vi.fn(() => new Promise<void>(() => {}));
+    mockConversationFixture(slot).prompt = vi.fn(() => new Promise<void>(() => {}));
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: '/ask-me', id: 'slash' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: '/ask-me', id: 'slash' }));
 
     expect(findResponse(first.sent, 'slash')).toEqual(expect.objectContaining({ success: true }));
     expect(findResponse(first.sent, 'slash')).not.toHaveProperty('data');
@@ -2173,12 +2250,14 @@ describe('observer command boundary', () => {
   it('steer reports pi\u2019s outcome and releases its queue intent when pi does not queue it', async () => {
     const { slot, first } = pair();
     const prompt = promptWith('handled');
-    const cancel = vi.spyOn(slot.sessionState.interaction.queueOwnership, 'cancel');
-    mockSessionFixture(slot).isStreaming = true;
-    mockSessionFixture(slot).prompt = prompt;
+    const cancel = vi.spyOn(slot.slotState.interaction.queueOwnership, 'cancel');
+    mockConversationFixture(slot).isStreaming = true;
+    mockConversationFixture(slot).prompt = prompt;
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'steer', sessionId: 'session-1', message: 'consumed by a handler', images: ['data:image/png;base64,AAA'], id: 's' }));
+    await first.handler.handleMessage(
+      JSON.stringify({ type: 'steer', conversationId: 'session-1', message: 'consumed by a handler', images: ['data:image/png;base64,AAA'], id: 's' }),
+    );
 
     expect(findResponse(first.sent, 's')).toMatchObject({ success: true, data: { outcome: 'handled' } });
     expect(prompt).toHaveBeenCalledWith(
@@ -2191,16 +2270,16 @@ describe('observer command boundary', () => {
   it('steer routes Pimote slash commands through command handling', async () => {
     const { slot, first } = pair();
     const prompt = vi.fn(async () => {});
-    mockSessionFixture(slot).isStreaming = true;
-    mockSessionFixture(slot).prompt = prompt;
-    mockSessionFixture(slot).sessionManager = {
+    mockConversationFixture(slot).isStreaming = true;
+    mockConversationFixture(slot).prompt = prompt;
+    mockConversationFixture(slot).sessionManager = {
       getTree: () => [],
       getLeafId: () => null,
       getEntries: () => [],
     };
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'steer', sessionId: 'session-1', message: '/tree', id: 'tree-steer' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'steer', conversationId: 'session-1', message: '/tree', id: 'tree-steer' }));
 
     expect(findResponse(first.sent, 'tree-steer')).toMatchObject({
       success: true,
@@ -2214,11 +2293,11 @@ describe('observer command boundary', () => {
     const prompt = vi.fn(async () => {
       throw new Error('Cannot submit a prompt while compaction is in progress.');
     });
-    mockSessionFixture(slot).isStreaming = true;
-    mockSessionFixture(slot).prompt = prompt;
+    mockConversationFixture(slot).isStreaming = true;
+    mockConversationFixture(slot).prompt = prompt;
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'follow_up', sessionId: 'session-1', message: 'later', id: 'f' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'follow_up', conversationId: 'session-1', message: 'later', id: 'f' }));
 
     expect(prompt).toHaveBeenCalledWith('later', expect.objectContaining({ streamingBehavior: 'followUp' }));
     expect(findResponse(first.sent, 'f')).toMatchObject({ success: false });
@@ -2226,12 +2305,12 @@ describe('observer command boundary', () => {
 
   it('a mid-run full_resync carries the in-flight message and running tool calls', async () => {
     const { slot, first } = pair();
-    mockSessionFixture(slot).isStreaming = true;
-    mockSessionFixture(slot).state = {
+    mockConversationFixture(slot).isStreaming = true;
+    mockConversationFixture(slot).state = {
       streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'half a sent' }] },
       pendingToolCalls: new Set(['tc-1']),
     };
-    await first.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: '/home/user/project', id: 'open' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: '/home/user/project', id: 'open' }));
 
     expect(findEvents(first.sent, 'full_resync')[0]).toMatchObject({
       streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'half a sent' }] },
@@ -2241,41 +2320,41 @@ describe('observer command boundary', () => {
 
   it('a prompt pi rejects before dispatch fails the response', async () => {
     const { slot, first } = pair();
-    mockSessionFixture(slot).prompt = vi.fn(async () => {
+    mockConversationFixture(slot).prompt = vi.fn(async () => {
       throw new Error('Cannot submit a prompt while compaction is in progress.');
     });
     await open(first);
 
-    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-1', message: 'hello', clientMessageId: 'c1', id: 'p' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'session-1', message: 'hello', clientMessageId: 'c1', id: 'p' }));
 
     expect(findResponse(first.sent, 'p')).toMatchObject({ success: false, error: 'Cannot submit a prompt while compaction is in progress.' });
   });
 
   it('archives every live slot and closes every observer before setting the flag', async () => {
-    const { slot, sessions, first, second } = pair();
-    mockSessionFixture(slot).sessionFile = '/tmp/shared.jsonl';
+    const { slot, conversations, first, second } = pair();
+    mockConversationFixture(slot).sessionFile = '/tmp/shared.jsonl';
     const other = createMockSlot({ id: 'other' });
-    mockSessionFixture(other).sessionFile = '/tmp/shared.jsonl';
-    sessions.set('other', other);
+    mockConversationFixture(other).sessionFile = '/tmp/shared.jsonl';
+    conversations.set('other', other);
     await open(first);
     await open(second);
     other.observers.set('b', slot.observers.get('b')!);
     const close = vi.fn(async (id: string) => {
-      sessions.delete(id);
+      conversations.delete(id);
     });
-    first.sessionManager.closeSession = close;
+    first.conversationManager.closeConversation = close;
     await first.handler.handleMessage(
-      JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['session-1', 'other'], archived: true, id: 'archive' }),
+      JSON.stringify({ type: 'archive_conversation', workspacePath: '/home/user/project', conversationIds: ['session-1', 'other'], archived: true, id: 'archive' }),
     );
     expect(close.mock.calls.map(([id]) => id).sort()).toEqual(['other', 'session-1']);
     for (const ctx of [first, second]) {
-      expect(findEvents(ctx.sent, 'session_closed')).toContainEqual(expect.objectContaining({ sessionId: 'session-1', reason: 'archived' }));
+      expect(findEvents(ctx.sent, 'conversation_closed')).toContainEqual(expect.objectContaining({ conversationId: 'session-1', reason: 'archived' }));
     }
-    expect(first.sessionMetadataStore.isArchived('/tmp/shared.jsonl')).toBe(true);
+    expect(first.conversationMetadataStore.isArchived('/tmp/shared.jsonl')).toBe(true);
     await first.handler.handleMessage(
-      JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['session-1'], archived: false, id: 'unarchive' }),
+      JSON.stringify({ type: 'archive_conversation', workspacePath: '/home/user/project', conversationIds: ['session-1'], archived: false, id: 'unarchive' }),
     );
-    expect(sessions.size).toBe(0);
+    expect(conversations.size).toBe(0);
     expect(close).toHaveBeenCalledTimes(2);
   });
 
@@ -2283,21 +2362,21 @@ describe('observer command boundary', () => {
     const { slot, first, second } = pair();
     await open(first);
     await open(second);
-    const request = { type: 'extension_ui_request', sessionId: 'session-1', requestId: 'dialog', method: 'confirm', title: 'Continue?' } as const;
+    const request = { type: 'extension_ui_request', conversationId: 'session-1', requestId: 'dialog', method: 'confirm', title: 'Continue?' } as const;
     const result = waitForSlotUiResponse(slot, 'dialog', request);
     sendSlotEvent(slot, request);
     expect(findEvents(first.sent, 'extension_ui_request')).toContainEqual(request);
     expect(findEvents(second.sent, 'extension_ui_request')).toContainEqual(request);
-    await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId: 'dialog', confirmed: true, id: 'answer-a' }));
+    await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId: 'dialog', confirmed: true, id: 'answer-a' }));
     await expect(result).resolves.toBe(true);
-    expect(slot.sessionState.pendingUiResponses.has('dialog')).toBe(false);
-    expect(findEvents(second.sent, 'extension_ui_resolved')).toEqual([{ type: 'extension_ui_resolved', sessionId: 'session-1', requestId: 'dialog' }]);
+    expect(slot.slotState.pendingUiResponses.has('dialog')).toBe(false);
+    expect(findEvents(second.sent, 'extension_ui_resolved')).toEqual([{ type: 'extension_ui_resolved', conversationId: 'session-1', requestId: 'dialog' }]);
     expect(findEvents(first.sent, 'extension_ui_resolved')).toEqual([]);
-    await second.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId: 'dialog', confirmed: false, id: 'answer-b' }));
+    await second.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId: 'dialog', confirmed: false, id: 'answer-b' }));
     expect(findEvents(second.sent, 'extension_ui_resolved')).toHaveLength(1);
   });
 
-  it('returns the session to rotation only for an accepted answer, not a dismissal or stale reply', async () => {
+  it('returns the conversation to rotation only for an accepted answer, not a dismissal or stale reply', async () => {
     const rotation = { snapshot: vi.fn(), action: vi.fn(), messageSent: vi.fn(async () => {}) };
     const { slot, first } = pair('alex', 'jo', rotation);
     await open(first);
@@ -2305,7 +2384,7 @@ describe('observer command boundary', () => {
     const ask = () => createExtensionUIBridge(slot).select('Pick a route', ['North'], options);
     const respond = (data: Partial<ExtensionUiResponseCommand>) => {
       const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
-      return first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+      return first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId, ...data }));
     };
 
     const dismissed = ask();
@@ -2323,8 +2402,8 @@ describe('observer command boundary', () => {
   it('returns choices by descending vote count with each voter and note nested under their final choice', async () => {
     vi.useFakeTimers();
     try {
-      const { slot, sessions, first, second } = pair('alex', 'jo');
-      const third = createTestHandler('c', { sessions, clientRegistry: first.clientRegistry, user: 'sam' });
+      const { slot, conversations, first, second } = pair('alex', 'jo');
+      const third = createTestHandler('c', { conversations, clientRegistry: first.clientRegistry, user: 'sam' });
       await open(first);
       await open(second);
       await open(third);
@@ -2334,7 +2413,7 @@ describe('observer command boundary', () => {
       const question = () => findEvents(first.sent, 'extension_ui_request').at(-1);
       const requestId = question()?.requestId;
       const respond = (observer: TestContext, data: Partial<ExtensionUiResponseCommand>) =>
-        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId, ...data }));
 
       await respond(second, { cancelled: true });
       expect(findEvents(first.sent, 'extension_ui_resolved')).toHaveLength(0);
@@ -2398,7 +2477,7 @@ describe('observer command boundary', () => {
       const result = createExtensionUIBridge(slot).select('Pick a route', ['North'], selectOptions);
       const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
       const respond = (observer: TestContext, data: Partial<ExtensionUiResponseCommand>) =>
-        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, ...data }));
+        observer.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId, ...data }));
       await respond(second, { vote: { optionIndex: 0 } });
       await respond(first, { vote: { customAnswer: 'Take the ferry' } });
       await respond(first, { questionControl: 'hold' });
@@ -2423,7 +2502,9 @@ describe('observer command boundary', () => {
     const selectOptions = { allowCustomAnswer: true, collectVotes: true, onQuestionResult };
     const result = createExtensionUIBridge(slot).select('Pick a route', ['North'], selectOptions);
     const requestId = findEvents(first.sent, 'extension_ui_request').at(-1)?.requestId;
-    await first.handler.handleMessage(JSON.stringify({ type: 'extension_ui_response', sessionId: 'session-1', requestId, vote: { optionIndex: 0, annotation: 'Less traffic' } }));
+    await first.handler.handleMessage(
+      JSON.stringify({ type: 'extension_ui_response', conversationId: 'session-1', requestId, vote: { optionIndex: 0, annotation: 'Less traffic' } }),
+    );
     await expect(result).resolves.toBe('North\nAnnotation: Less traffic');
     expect(onQuestionResult).toHaveBeenCalledExactlyOnceWith({ kind: 'solo', answer: 'North', optionIndex: 0, note: 'Less traffic' });
     expect(findEvents(first.sent, 'extension_ui_resolved')).toContainEqual(expect.objectContaining({ requestId }));
@@ -2444,8 +2525,8 @@ describe('WsHandler', () => {
       const providersGate = new Promise<Array<{ id: string; name: string; loggedIn: boolean }>>((resolve) => {
         release = () => resolve([{ id: 'anthropic', name: 'Claude', loggedIn: true }]);
       });
-      const { handler, sent, sessionManager } = createTestHandler('client-1');
-      mockSessionManagerFixture(sessionManager).getLoginOrchestrator = () => ({ listProviders: () => providersGate });
+      const { handler, sent, conversationManager } = createTestHandler('client-1');
+      mockConversationManagerFixture(conversationManager).getLoginOrchestrator = () => ({ listProviders: () => providersGate });
 
       const handling = handler.handleMessage(JSON.stringify({ type: 'login_list', id: 'req-login-list' }));
       await Promise.resolve();
@@ -2462,8 +2543,8 @@ describe('WsHandler', () => {
         release = resolve;
       });
       const logout = vi.fn(() => logoutGate);
-      const { handler, sent, sessionManager } = createTestHandler('client-1');
-      mockSessionManagerFixture(sessionManager).getLoginOrchestrator = () => ({ logout });
+      const { handler, sent, conversationManager } = createTestHandler('client-1');
+      mockConversationManagerFixture(conversationManager).getLoginOrchestrator = () => ({ logout });
 
       const handling = handler.handleMessage(JSON.stringify({ type: 'logout', providerId: 'anthropic', id: 'req-logout' }));
       await Promise.resolve();
@@ -2476,7 +2557,7 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('session model runtime controls', () => {
+  describe('conversation model runtime controls', () => {
     it('waits for session.modelRuntime before listing available models', async () => {
       let release!: () => void;
       const modelsGate = new Promise<Array<{ provider: string; id: string; name: string }>>((resolve) => {
@@ -2484,10 +2565,10 @@ describe('WsHandler', () => {
       });
       const slot = createMockSlot();
       const getAvailable = vi.fn(() => modelsGate);
-      mockSessionFixture(slot).modelRuntime = { getAvailable };
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).modelRuntime = { getAvailable };
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      const handling = handler.handleMessage(JSON.stringify({ type: 'get_available_models', sessionId: slot.sessionState.id, id: 'req-model-list' }));
+      const handling = handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.slotState.id, id: 'req-model-list' }));
       await Promise.resolve();
       expect(getAvailable).toHaveBeenCalledOnce();
       expect(findResponse(sent, 'req-model-list')).toBeUndefined();
@@ -2509,9 +2590,9 @@ describe('WsHandler', () => {
         models.push({ provider: 'anthropic', id: 'new', name: 'New' });
         return { aborted: false, errors: new Map<string, Error>() };
       });
-      mockSessionFixture(slot).modelRuntime = { getAvailable: async () => [], getAvailableSnapshot: () => models, refresh };
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
-      const list = (id: string, catalog: string) => handler.handleMessage(JSON.stringify({ type: 'get_available_models', sessionId: slot.sessionState.id, id, catalog }));
+      mockConversationFixture(slot).modelRuntime = { getAvailable: async () => [], getAvailableSnapshot: () => models, refresh };
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+      const list = (id: string, catalog: string) => handler.handleMessage(JSON.stringify({ type: 'get_available_models', conversationId: slot.slotState.id, id, catalog }));
 
       const first = list('first', 'refresh');
       const second = list('second', 'refresh');
@@ -2534,11 +2615,11 @@ describe('WsHandler', () => {
         slot.session.thinkingLevel = 'off';
         slot.session.getAvailableThinkingLevels = () => ['off', 'minimal', 'low'];
       });
-      mockSessionFixture(slot).modelRuntime = { getAvailable: vi.fn(async () => [model]) };
-      mockSessionFixture(slot).setModel = setModel;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).modelRuntime = { getAvailable: vi.fn(async () => [model]) };
+      mockConversationFixture(slot).setModel = setModel;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'set_model', sessionId: slot.sessionState.id, provider: 'anthropic', modelId: 'claude', id: 'req-set-model' }));
+      await handler.handleMessage(JSON.stringify({ type: 'set_model', conversationId: slot.slotState.id, provider: 'anthropic', modelId: 'claude', id: 'req-set-model' }));
 
       expect(setModel).toHaveBeenCalledWith(model);
       expect(findResponse(sent, 'req-set-model')).toMatchObject({
@@ -2556,31 +2637,41 @@ describe('WsHandler', () => {
     const folder = mkdtempSync(join(tmpdir(), 'pimote-agent-listing-'));
     onTestFinished(() => rmSync(folder, { recursive: true, force: true }));
     writeFileSync(join(folder, 'SOUL.md'), 'Research');
-    const { sessionManager, handler, sent } = createTestHandler('agent');
-    sessionManager.agentFolder = async (path) => path;
-    sessionManager.agentActivity = new AgentActivity();
-    sessionManager.openAgent = vi.fn();
-    const sessionId = agentSessionId(folder);
-    await handler.handleMessage(JSON.stringify({ id: 'list', type: 'list_sessions', workspacePath: folder }));
-    expect(findResponse(sent, 'list')).toMatchObject({ success: true, data: { sessions: [{ id: sessionId, durable: true, liveStatus: null }] } });
-    for (const type of ['archive_session', 'delete_session', 'rename_session']) {
-      await handler.handleMessage(JSON.stringify({ id: type, type, workspacePath: folder, sessionId, archived: true, name: 'Other' }));
-      expect(findResponse(sent, type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
+    const { conversationManager, handler, sent } = createTestHandler('agent');
+    conversationManager.agentFolder = async (path) => (path === folder ? folder : undefined);
+    conversationManager.agentActivity = new AgentActivity();
+    conversationManager.openAgent = vi.fn();
+    const conversationId = agentConversationId(folder);
+    await handler.handleMessage(JSON.stringify({ id: 'list', type: 'list_conversations', workspacePath: folder }));
+    expect(findResponse(sent, 'list')).toMatchObject({ success: true, data: { conversations: [{ id: conversationId, durable: true, liveStatus: null }] } });
+    for (const command of [
+      { type: 'archive_conversation', conversationIds: [conversationId], archived: true },
+      { type: 'delete_conversation', conversationId },
+      { type: 'rename_conversation', conversationId, name: 'Other' },
+      { type: 'handoff', conversationId, prompt: 'Continue' },
+      { type: 'switch_harness', conversationId, harnessId: 'external' },
+    ]) {
+      await handler.handleMessage(JSON.stringify({ id: command.type, workspacePath: folder, ...command }));
+      expect(findResponse(sent, command.type)).toMatchObject({ success: false, error: expect.stringMatching(/pinned Agent/) });
     }
-    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_session', workspacePath: folder, sessionId: agentSessionId('/other') }));
-    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'session_not_found' });
-    expect(sessionManager.openAgent).not.toHaveBeenCalled();
+    for (const workspacePath of [folder, '/srv/manager-home']) {
+      await handler.handleMessage(JSON.stringify({ id: workspacePath, type: 'open_conversation', workspacePath, harnessId: 'external' }));
+      expect(findResponse(sent, workspacePath)).toMatchObject({ success: false, error: expect.stringMatching(/pinned conversation/) });
+    }
+    await handler.handleMessage(JSON.stringify({ id: 'open', type: 'open_conversation', workspacePath: folder, conversationId: agentConversationId('/other') }));
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'conversation_not_found' });
+    expect(conversationManager.openAgent).not.toHaveBeenCalled();
   });
 
-  describe('open_session — existing session missing', () => {
-    it('responds with session_not_found when session does not exist in memory or on disk', async () => {
+  describe('open_conversation — existing conversation missing', () => {
+    it('responds with conversation_not_found when conversation does not exist in memory or on disk', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'nonexistent-session',
+          conversationId: 'nonexistent-session',
           id: 'req-1',
         }),
       );
@@ -2588,12 +2679,12 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-1');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('session_not_found');
+      expect(resp!.error).toBe('conversation_not_found');
     });
   });
 
-  describe('open_session — workspace source open hooks', () => {
-    it('runs runOpenHooks before opening a new session', async () => {
+  describe('open_conversation — workspace source open hooks', () => {
+    it('runs runOpenHooks before opening a new conversation', async () => {
       const order: Array<string> = [];
       const repoIndex = mockRepoIndex({
         roots: ['/home/user/projects'],
@@ -2603,14 +2694,14 @@ describe('WsHandler', () => {
           order.push(`hooks:${path}`);
         },
       });
-      const { handler, sent, sessionManager } = createTestHandler('client-1', { repoIndex });
+      const { handler, sent, conversationManager } = createTestHandler('client-1', { repoIndex });
       // Sentinel open: proves hooks ran first without plumbing a full slot.
-      sessionManager.openSession = async () => {
+      conversationManager.openConversation = async () => {
         order.push('open');
         throw new Error('halt');
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/alpha', id: 'req-hooks' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/projects/alpha', id: 'req-hooks' }));
 
       const resp = findResponse(sent, 'req-hooks');
       expect(resp!.success).toBe(false);
@@ -2628,13 +2719,13 @@ describe('WsHandler', () => {
           throw new Error('scaffold failed: unmounted volume');
         },
       });
-      const { handler, sent, sessionManager } = createTestHandler('client-1', { repoIndex });
-      sessionManager.openSession = async () => {
+      const { handler, sent, conversationManager } = createTestHandler('client-1', { repoIndex });
+      conversationManager.openConversation = async () => {
         order.push('open');
         return 'never';
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/alpha', id: 'req-hook-err' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/projects/alpha', id: 'req-hook-err' }));
 
       const resp = findResponse(sent, 'req-hook-err');
       expect(resp!.success).toBe(false);
@@ -2643,45 +2734,45 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('open_session — same client ID (live restore)', () => {
+  describe('open_conversation — same client ID (live restore)', () => {
     it('restores the previous observer and its live events when attachment fails', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).bindExtensions = async () => {
-        sendSlotEvent(session, { type: 'extension_error', sessionId: 'session-1', cursor: 1, error: 'during attachment' });
+      mockConversationFixture(session).bindExtensions = async () => {
+        sendSlotEvent(session, { type: 'extension_error', conversationId: 'session-1', cursor: 1, error: 'during attachment' });
         throw new Error('attach failed');
       };
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', session]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['session-1', session]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open-failed' }));
-      sendSlotEvent(session, { type: 'extension_error', sessionId: 'session-1', cursor: 2, error: 'after attachment' });
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', id: 'open-failed' }));
+      sendSlotEvent(session, { type: 'extension_error', conversationId: 'session-1', cursor: 2, error: 'after attachment' });
 
       expect(findResponse(sent, 'open-failed')).toMatchObject({ success: false, error: 'attach failed' });
       expect(findEvents(sent, 'extension_error').map((event) => event.error)).toEqual(['during attachment', 'after attachment']);
     });
 
-    it('detaches an observer left behind when restore fails after claimSession', async () => {
+    it('detaches an observer left behind when restore fails after claimConversation', async () => {
       const session = createMockSlot({ id: 'session-1', eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sessionManager, sent } = createTestHandler('client-1', { sessions });
-      sessionManager.attachObserver = async (_sessionId, observer) => {
+      const conversations = new Map([['session-1', session]]);
+      const { handler, conversationManager, sent } = createTestHandler('client-1', { conversations });
+      conversationManager.attachObserver = async (_conversationId, observer) => {
         session.observers.set(observer.clientId, observer);
         throw new Error('restore failed after attach');
       };
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'restore-after-attach' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', id: 'restore-after-attach' }));
 
       expect(findResponse(sent, 'restore-after-attach')).toMatchObject({ success: false, error: 'restore failed after attach' });
       expect(session.observers.has('client-1')).toBe(false);
-      await handler.handleMessage(JSON.stringify({ type: 'detach_session', sessionId: 'session-1', id: 'detach-after-failure' }));
+      await handler.handleMessage(JSON.stringify({ type: 'detach_conversation', conversationId: 'session-1', id: 'detach-after-failure' }));
       expect(findResponse(sent, 'detach-after-failure')).toMatchObject({ success: true });
       expect(session.observers.has('client-1')).toBe(false);
-      expect(sessions.get('session-1')).toBe(session);
+      expect(conversations.get('session-1')).toBe(session);
     });
 
     it('replays buffered events when the cursor names the current buffer', async () => {
-      const bufferedEvents: Array<PimoteSessionEvent> = [
-        { type: 'agent_start', sessionId: 'session-1', cursor: 5 },
-        { type: 'agent_end', sessionId: 'session-1', cursor: 6 },
+      const bufferedEvents: Array<PimoteConversationEvent> = [
+        { type: 'agent_start', conversationId: 'session-1', cursor: 5 },
+        { type: 'agent_end', conversationId: 'session-1', cursor: 6 },
       ];
 
       const session = createMockSlot({
@@ -2692,16 +2783,16 @@ describe('WsHandler', () => {
       });
 
       session.session.sessionManager.getCwd = () => '/runtime/reopened';
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           lastCursor: 4,
-          lastReplayId: session.sessionState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-2',
         }),
       );
@@ -2715,7 +2806,7 @@ describe('WsHandler', () => {
       expect(restored[0]).toMatchObject({ state: { cwd: '/runtime/reopened' } });
       expect(findEvents(sent, 'download_update')).toContainEqual({
         type: 'download_update',
-        sessionId: 'session-1',
+        conversationId: 'session-1',
         cause: 'restored',
         downloads: [pendingDownload],
       });
@@ -2729,13 +2820,13 @@ describe('WsHandler', () => {
     it.each([undefined, 'different-buffer'])('sends a snapshot when the cursor has no matching buffer identity: %s', async (lastReplayId) => {
       const session = createMockSlot({
         id: 'session-1',
-        eventBuffer: createMockEventBuffer({ replayResult: [{ type: 'agent_start', sessionId: 'session-1', cursor: 5 }] }),
+        eventBuffer: createMockEventBuffer({ replayResult: [{ type: 'agent_start', conversationId: 'session-1', cursor: 5 }] }),
       });
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', session]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['session-1', session]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 4, lastReplayId, id: 'open' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', lastCursor: 4, lastReplayId, id: 'open' }));
 
-      expect(findEvents(sent, 'full_resync')).toContainEqual(expect.objectContaining({ replayId: session.sessionState.eventBuffer.replayId }));
+      expect(findEvents(sent, 'full_resync')).toContainEqual(expect.objectContaining({ replayId: session.slotState.eventBuffer.replayId }));
       expect(findEvents(sent, 'buffered_events')).toEqual([]);
       expect(findResponse(sent, 'open')).toMatchObject({ success: true, data: { restoreMode: 'full_resync_cursor_stale' } });
     });
@@ -2749,24 +2840,24 @@ describe('WsHandler', () => {
       });
 
       session.session.sessionManager.getCwd = () => '/runtime/reopened';
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-3',
         }),
       );
 
       const resync = findEvents(sent, 'full_resync');
       expect(resync).toHaveLength(1);
-      expect(resync[0]).toMatchObject({ sessionId: 'session-1', state: { cwd: '/runtime/reopened' } });
+      expect(resync[0]).toMatchObject({ conversationId: 'session-1', state: { cwd: '/runtime/reopened' } });
       expect(findEvents(sent, 'download_update')).toContainEqual({
         type: 'download_update',
-        sessionId: 'session-1',
+        conversationId: 'session-1',
         cause: 'restored',
         downloads: [pendingDownload],
       });
@@ -2789,14 +2880,14 @@ describe('WsHandler', () => {
       ];
       slot.session.sessionManager.getBranch = () => entries;
       slot.session.sessionManager.buildContextEntries = () => entries;
-      const { handler, sent } = createTestHandler('large-client', { sessions: new Map([['large-resync', slot]]) });
+      const { handler, sent } = createTestHandler('large-client', { conversations: new Map([['large-resync', slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-open', sessionId: 'large-resync', workspacePath: '/home/user/project' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'large-open', conversationId: 'large-resync', workspacePath: '/home/user/project' }));
 
       const starts = findEvents(sent, 'full_resync_start');
       const chunks = findEvents(sent, 'full_resync_json_chunk');
       expect(starts).toHaveLength(1);
-      expect(starts[0]).toMatchObject({ sessionId: 'large-resync', totalMessages: 1, totalBranchEntryIds: 1, state: { cwd: '/runtime/large' } });
+      expect(starts[0]).toMatchObject({ conversationId: 'large-resync', totalMessages: 1, totalBranchEntryIds: 1, state: { cwd: '/runtime/large' } });
       expect(chunks.length).toBeGreaterThan(1);
       const chunkPayloads = chunks.map(readChunkPayload);
       expect(chunkPayloads.map((chunk) => chunk.offset)).toEqual(
@@ -2811,9 +2902,11 @@ describe('WsHandler', () => {
       const slot = createMockSlot({ id: 'large-stream-resync' });
       slot.session.isStreaming = true;
       slot.session.state = { streamingMessage: { role: 'assistant', content: [{ type: 'text', text: 'y'.repeat(400_000) }] }, pendingToolCalls: new Set() };
-      const { handler, sent } = createTestHandler('large-stream-client', { sessions: new Map([['large-stream-resync', slot]]) });
+      const { handler, sent } = createTestHandler('large-stream-client', { conversations: new Map([['large-stream-resync', slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'large-stream-open', sessionId: 'large-stream-resync', workspacePath: '/home/user/project' }));
+      await handler.handleMessage(
+        JSON.stringify({ type: 'open_conversation', id: 'large-stream-open', conversationId: 'large-stream-resync', workspacePath: '/home/user/project' }),
+      );
 
       const start = findEvents(sent, 'full_resync_start')[0];
       const chunks = findEvents(sent, 'full_resync_data_chunk');
@@ -2825,7 +2918,7 @@ describe('WsHandler', () => {
       expect(JSON.parse(chunks.map((chunk) => chunk.data).join('')).content[0].text).toBe('y'.repeat(400_000));
     });
 
-    it('includes the session workspace row in the response so restore keeps workspace icon facts', async () => {
+    it('includes the conversation workspace row in the response so restore keeps workspace icon facts', async () => {
       const session = createMockSlot({
         id: 'session-1',
         connectedClientId: 'client-1',
@@ -2835,14 +2928,14 @@ describe('WsHandler', () => {
       const agentRow = workspaceRow('/home/user/projects/agent', { nature: 'agent', shortcutCount: 2, agent: { name: 'Helper' } });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow] });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/projects/agent',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-workspace-row',
         }),
       );
@@ -2856,7 +2949,7 @@ describe('WsHandler', () => {
       });
     });
 
-    it('returns the session response before a requested status refresh settles', async () => {
+    it('returns the conversation response before a requested status refresh settles', async () => {
       let releaseRefresh!: () => void;
       const pendingRefresh = new Promise<void>((resolve) => {
         releaseRefresh = resolve;
@@ -2869,10 +2962,10 @@ describe('WsHandler', () => {
       const requestStatusRefresh = vi.fn(() => pendingRefresh);
       const workspaceRegistry = mockWorkspaceRegistry({ list: fullList, listLazy: lazyList, requestStatusRefresh });
       const session = createMockSlot({ id: 'session-1', workspacePath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
-      const command = handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-async-status' }));
+      const command = handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: row.path, id: 'req-async-status' }));
       for (let attempt = 0; attempt < 12; attempt += 1) {
         await Promise.resolve();
       }
@@ -2896,14 +2989,14 @@ describe('WsHandler', () => {
         requestStatusRefresh,
       });
       const session = createMockSlot({ id: 'session-1', workspacePath: row.path, eventBuffer: createMockEventBuffer({ replayResult: [] }) });
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-status-fail' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: row.path, id: 'req-status-fail' }));
       await Promise.resolve();
       expect(findResponse(sent, 'req-status-fail')).toMatchObject({ success: true });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', workspacePath: row.path, id: 'req-status-retry' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', workspacePath: row.path, id: 'req-status-retry' }));
       expect(findResponse(sent, 'req-status-retry')).toMatchObject({ success: true });
       expect(requestStatusRefresh).toHaveBeenCalledTimes(2);
     });
@@ -2915,23 +3008,23 @@ describe('WsHandler', () => {
         eventBuffer: createMockEventBuffer({ replayResult: null }),
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           lastCursor: 0,
-          lastReplayId: session.sessionState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-4',
         }),
       );
 
       const resync = findEvents(sent, 'full_resync');
       expect(resync).toHaveLength(1);
-      expect(resync[0]).toMatchObject({ sessionId: 'session-1' });
+      expect(resync[0]).toMatchObject({ conversationId: 'session-1' });
 
       const resp = findResponse(sent, 'req-4');
       expect(resp!.success).toBe(true);
@@ -2939,52 +3032,61 @@ describe('WsHandler', () => {
   });
 
   function stubDiskReopen(
-    sessionManager: WsSessionManager,
-    sessions: Map<string, ManagedSlot>,
-    options: { workspace: string; file: string; sessionId: string; messages?: MockSessionFixture['messages'] },
+    conversationManager: WsConversationManager,
+    conversations: Map<string, ManagedSlot>,
+    options: { workspace: string; file: string; conversationId: string; messages?: MockConversationFixture['messages'] },
   ): void {
-    const { workspace, file, sessionId, messages = [] } = options;
-    mockSessionManagerFixture(sessionManager).openSession = async (workspacePath, sessionFilePath) => {
+    const { workspace, file, conversationId, messages = [] } = options;
+    mockConversationManagerFixture(conversationManager).openConversation = async (workspacePath, sessionFilePath) => {
       expect(workspacePath).toBe(workspace);
       expect(sessionFilePath).toBe(file);
       const reopened = createMockSlot({
-        id: sessionId,
+        id: conversationId,
         workspacePath,
         session: { messages, thinkingLevel: 'off', sessionFile: sessionFilePath },
       });
-      sessions.set(sessionId, reopened);
-      return sessionId;
+      conversations.set(conversationId, reopened);
+      return conversationId;
     };
   }
 
-  describe('open_session — disk-backed reopen', () => {
-    it('loads a persisted session from disk and sends full_resync when it is not live in memory', async () => {
-      const sessions = new Map<string, ManagedSlot>();
-      const sessionManager = createMockSessionManager(sessions);
-      const reopenedSessionId = 'session-1';
+  describe('open_conversation — disk-backed reopen', () => {
+    it('loads a persisted conversation from disk and sends full_resync when it is not live in memory', async () => {
+      const conversations = new Map<string, ManagedSlot>();
+      const conversationManager = createMockConversationManager(conversations);
+      const reopenedConversationId = 'session-1';
 
-      stubDiskReopen(sessionManager, sessions, {
+      stubDiskReopen(conversationManager, conversations, {
         workspace: '/home/user/project',
-        file: '/tmp/session-1.jsonl',
-        sessionId: reopenedSessionId,
+        file: '/tmp/conversation-1.jsonl',
+        conversationId: reopenedConversationId,
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
       });
 
-      const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async (_workspacePath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
+      const conversationRecords = createMockConversationRecords({
+        resolveConversationPath: async (_workspacePath: string, conversationId: string) => (conversationId === reopenedConversationId ? '/tmp/conversation-1.jsonl' : undefined),
       });
 
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
       const pushService = createMockPushService();
-      const handler = new WsHandler('/srv/manager-home', sessionManager, sessionRecords, ws, pushService, createMockSessionMetadataStore(), 'client-1', clientRegistry);
+      const handler = new WsHandler(
+        '/srv/manager-home',
+        conversationManager,
+        conversationRecords,
+        ws,
+        pushService,
+        createMockConversationMetadataStore(),
+        'client-1',
+        clientRegistry,
+      );
       clientRegistry.set('client-1', handler);
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: reopenedSessionId,
+          conversationId: reopenedConversationId,
           lastCursor: 42,
           id: 'req-disk-reopen',
         }),
@@ -2992,32 +3094,32 @@ describe('WsHandler', () => {
 
       const resync = findEvents(sent, 'full_resync');
       expect(resync).toHaveLength(1);
-      expect(resync[0]).toMatchObject({ sessionId: reopenedSessionId });
+      expect(resync[0]).toMatchObject({ conversationId: reopenedConversationId });
 
       const resp = findResponse(sent, 'req-disk-reopen');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
-      expect(resp!.data).toMatchObject({ sessionId: reopenedSessionId, restoreMode: 'disk_full_resync' });
+      expect(resp!.data).toMatchObject({ conversationId: reopenedConversationId, restoreMode: 'disk_full_resync' });
     });
 
     it('includes the reopened workspace row in the response', async () => {
-      const sessions = new Map<string, ManagedSlot>();
-      const reopenedSessionId = 'session-1';
+      const conversations = new Map<string, ManagedSlot>();
+      const reopenedConversationId = 'session-1';
 
-      const { handler, sent, sessionManager } = createTestHandler('client-1', {
-        sessions,
-        sessionRecords: createMockSessionRecords({
-          resolveSessionPath: async (_workspacePath: string, sessionId: string) => (sessionId === reopenedSessionId ? '/tmp/session-1.jsonl' : undefined),
+      const { handler, sent, conversationManager } = createTestHandler('client-1', {
+        conversations,
+        conversationRecords: createMockConversationRecords({
+          resolveConversationPath: async (_workspacePath: string, conversationId: string) => (conversationId === reopenedConversationId ? '/tmp/conversation-1.jsonl' : undefined),
         }),
         workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/projects/hub', { shortcutCount: 3 })] }),
       });
-      stubDiskReopen(sessionManager, sessions, { workspace: '/home/user/projects/hub', file: '/tmp/session-1.jsonl', sessionId: reopenedSessionId });
+      stubDiskReopen(conversationManager, conversations, { workspace: '/home/user/projects/hub', file: '/tmp/conversation-1.jsonl', conversationId: reopenedConversationId });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/projects/hub',
-          sessionId: reopenedSessionId,
+          conversationId: reopenedConversationId,
           id: 'req-disk-workspace-row',
         }),
       );
@@ -3031,20 +3133,20 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('open_session — ID-only deep-link reopen', () => {
-    function stubDeepLinkReopen(sessionManager: WsSessionManager, sessions: Map<string, ManagedSlot>, workspace: string, file: string): void {
-      stubDiskReopen(sessionManager, sessions, {
+  describe('open_conversation — ID-only deep-link reopen', () => {
+    function stubDeepLinkReopen(conversationManager: WsConversationManager, conversations: Map<string, ManagedSlot>, workspace: string, file: string): void {
+      stubDiskReopen(conversationManager, conversations, {
         workspace,
         file,
-        sessionId: 'session-deep',
+        conversationId: 'conversation-deep',
         messages: [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }],
       });
     }
 
-    it('finds sessions by ID in task workspaces outside discovery', async () => {
+    it('finds conversations by ID in task workspaces outside discovery', async () => {
       const path = '/tasks/change';
-      const file = '/tmp/session-deep.jsonl';
-      const { handler, sent, sessionManager, sessions } = createTestHandler('tab', {
+      const file = '/tmp/conversation-deep.jsonl';
+      const { handler, sent, conversationManager, conversations } = createTestHandler('tab', {
         taskWorkspaces: taskService(path),
         repoIndex: mockRepoIndex({
           roots: [],
@@ -3052,58 +3154,60 @@ describe('WsHandler', () => {
             throw new Error('Task checkouts are not scaffolded by sources');
           },
         }),
-        sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace, id) => (workspace === path && id === 'session-deep' ? file : undefined) }),
+        conversationRecords: createMockConversationRecords({
+          resolveConversationPath: async (workspace, id) => (workspace === path && id === 'conversation-deep' ? file : undefined),
+        }),
       });
-      stubDeepLinkReopen(sessionManager, sessions, path, file);
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'task-open' }));
+      stubDeepLinkReopen(conversationManager, conversations, path, file);
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'conversation-deep', id: 'task-open' }));
       expect(findResponse(sent, 'task-open')).toMatchObject({
         success: true,
         data: {
-          sessionId: 'session-deep',
+          conversationId: 'conversation-deep',
           workspacePath: path,
           workspace: { path, name: 'Improve docs', members: [{ name: 'docs', representation: 'symlink' }] },
         },
       });
     });
 
-    it('does not attach to a different task session if the resolved file was replaced', async () => {
+    it('does not attach to a different task conversation if the resolved file was replaced', async () => {
       const path = '/tasks/change';
       const file = '/tmp/replaced.jsonl';
-      const { handler, sent, sessionManager, sessions } = createTestHandler('tab', {
+      const { handler, sent, conversationManager, conversations } = createTestHandler('tab', {
         taskWorkspaces: taskService(path),
-        sessionRecords: createMockSessionRecords({ resolveSessionPath: async (workspace) => (workspace === path ? file : undefined) }),
+        conversationRecords: createMockConversationRecords({ resolveConversationPath: async (workspace) => (workspace === path ? file : undefined) }),
       });
-      stubDeepLinkReopen(sessionManager, sessions, path, file);
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'requested', id: 'task-open' }));
+      stubDeepLinkReopen(conversationManager, conversations, path, file);
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'requested', id: 'task-open' }));
       expect(findResponse(sent, 'task-open')).toMatchObject({ success: false });
       expect(findEvents(sent, 'full_resync')).toEqual([]);
     });
 
-    it('resolves the workspace but rejects an archived session without unarchiving', async () => {
-      const sessions = new Map<string, ManagedSlot>();
-      const sessionManager = createMockSessionManager(sessions);
-      stubDeepLinkReopen(sessionManager, sessions, '/home/user/beta', '/tmp/session-deep.jsonl');
+    it('resolves the workspace but rejects an archived conversation without unarchiving', async () => {
+      const conversations = new Map<string, ManagedSlot>();
+      const conversationManager = createMockConversationManager(conversations);
+      stubDeepLinkReopen(conversationManager, conversations, '/home/user/beta', '/tmp/conversation-deep.jsonl');
 
-      const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async (workspacePath: string, sessionId: string) =>
-          workspacePath === '/home/user/beta' && sessionId === 'session-deep' ? '/tmp/session-deep.jsonl' : undefined,
+      const conversationRecords = createMockConversationRecords({
+        resolveConversationPath: async (workspacePath: string, conversationId: string) =>
+          workspacePath === '/home/user/beta' && conversationId === 'conversation-deep' ? '/tmp/conversation-deep.jsonl' : undefined,
       });
       const workspaceRegistry = mockWorkspaceRegistry({
         list: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta', { archived: true })],
         listLazy: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta', { archived: true })],
         requestStatusRefresh: async () => {},
       });
-      const sessionMetadataStore = createMockSessionMetadataStore(['/tmp/session-deep.jsonl']);
+      const conversationMetadataStore = createMockConversationMetadataStore(['/tmp/conversation-deep.jsonl']);
 
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
       const handler = new WsHandler(
         '/srv/manager-home',
-        sessionManager,
-        sessionRecords,
+        conversationManager,
+        conversationRecords,
         ws,
         createMockPushService(),
-        sessionMetadataStore,
+        conversationMetadataStore,
         'client-1',
         clientRegistry,
         undefined,
@@ -3112,18 +3216,18 @@ describe('WsHandler', () => {
       );
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-deep', id: 'req-ID-only' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'conversation-deep', id: 'req-ID-only' }));
 
       const resp = findResponse(sent, 'req-ID-only');
       expect(resp).toBeDefined();
-      expect(resp).toMatchObject({ success: false, error: 'session_archived' });
-      expect(sessionMetadataStore.isArchived('/tmp/session-deep.jsonl')).toBe(true);
-      expect(findEvents(sent, 'session_archived')).toEqual([]);
-      expect(sessions.size).toBe(0);
+      expect(resp).toMatchObject({ success: false, error: 'conversation_archived' });
+      expect(conversationMetadataStore.isArchived('/tmp/conversation-deep.jsonl')).toBe(true);
+      expect(findEvents(sent, 'conversation_archived')).toEqual([]);
+      expect(conversations.size).toBe(0);
     });
 
-    it('responds session_not_found when no known workspace holds the session', async () => {
-      const sessionManager = createMockSessionManager(new Map());
+    it('responds conversation_not_found when no known workspace holds the conversation', async () => {
+      const conversationManager = createMockConversationManager(new Map());
       const workspaceRegistry = mockWorkspaceRegistry({
         list: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta')],
         listLazy: async () => [workspaceRow('/home/user/alpha'), workspaceRow('/home/user/beta')],
@@ -3134,11 +3238,11 @@ describe('WsHandler', () => {
       const { ws, sent } = createMockWs();
       const handler = new WsHandler(
         '/srv/manager-home',
-        sessionManager,
-        createMockSessionRecords(),
+        conversationManager,
+        createMockConversationRecords(),
         ws,
         createMockPushService(),
-        createMockSessionMetadataStore(),
+        createMockConversationMetadataStore(),
         'client-1',
         clientRegistry,
         undefined,
@@ -3147,18 +3251,18 @@ describe('WsHandler', () => {
       );
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'ghost-session', id: 'req-ID-only-miss' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'ghost-session', id: 'req-ID-only-miss' }));
 
       const resp = findResponse(sent, 'req-ID-only-miss');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toBe('session_not_found');
+      expect(resp!.error).toBe('conversation_not_found');
     });
 
-    it('rejects creating a new session without a workspacePath', async () => {
+    it('rejects creating a new conversation without a workspacePath', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'req-no-workspace' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'req-no-workspace' }));
 
       const resp = findResponse(sent, 'req-no-workspace');
       expect(resp).toBeDefined();
@@ -3167,23 +3271,23 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('kill_conflicting_sessions', () => {
-    it('closes specified sessions and responds with success', async () => {
-      const targetSession = createMockSlot({
+  describe('kill_conflicting_conversations', () => {
+    it('closes specified conversations and responds with success', async () => {
+      const targetConversation = createMockSlot({
         id: 'target-session',
         connectedClientId: 'other-client',
       });
 
-      const sessions = new Map([['target-session', targetSession]]);
+      const conversations = new Map([['target-session', targetConversation]]);
       const clientRegistry: ClientRegistry = new Map();
 
-      const _otherCtx = createTestHandler('other-client', { sessions, clientRegistry });
-      const myCtx = createTestHandler('my-client', { sessions, clientRegistry });
+      const _otherCtx = createTestHandler('other-client', { conversations, clientRegistry });
+      const myCtx = createTestHandler('my-client', { conversations, clientRegistry });
 
       await myCtx.handler.handleMessage(
         JSON.stringify({
-          type: 'kill_conflicting_sessions',
-          sessionIds: ['target-session'],
+          type: 'kill_conflicting_conversations',
+          conversationIds: ['target-session'],
           id: 'req-13',
         }),
       );
@@ -3193,55 +3297,55 @@ describe('WsHandler', () => {
       expect(resp!.success).toBe(true);
     });
 
-    it('sends session_closed with reason killed to owning client', async () => {
-      const targetSession = createMockSlot({
+    it('sends conversation_closed with reason killed to owning client', async () => {
+      const targetConversation = createMockSlot({
         id: 'target-session',
         connectedClientId: 'other-client',
       });
 
-      const sessions = new Map([['target-session', targetSession]]);
+      const conversations = new Map([['target-session', targetConversation]]);
       const clientRegistry: ClientRegistry = new Map();
 
-      const otherCtx = createTestHandler('other-client', { sessions, clientRegistry });
-      const myCtx = createTestHandler('my-client', { sessions, clientRegistry });
+      const otherCtx = createTestHandler('other-client', { conversations, clientRegistry });
+      const myCtx = createTestHandler('my-client', { conversations, clientRegistry });
 
       await myCtx.handler.handleMessage(
         JSON.stringify({
-          type: 'kill_conflicting_sessions',
-          sessionIds: ['target-session'],
+          type: 'kill_conflicting_conversations',
+          conversationIds: ['target-session'],
           id: 'req-14',
         }),
       );
 
-      const closedEvents = findEvents(otherCtx.sent, 'session_closed');
+      const closedEvents = findEvents(otherCtx.sent, 'conversation_closed');
       expect(closedEvents).toHaveLength(1);
-      expect(closedEvents[0]).toMatchObject({ sessionId: 'target-session' });
+      expect(closedEvents[0]).toMatchObject({ conversationId: 'target-session' });
       expect(closedEvents[0]).toMatchObject({ reason: 'killed' });
     });
 
-    it('closes multiple sessions at once', async () => {
-      const session1 = createMockSlot({
-        id: 'session-a',
+    it('closes multiple conversations at once', async () => {
+      const conversation1 = createMockSlot({
+        id: 'conversation-a',
         connectedClientId: 'other-client',
       });
-      const session2 = createMockSlot({
-        id: 'session-b',
+      const conversation2 = createMockSlot({
+        id: 'conversation-b',
         connectedClientId: 'other-client',
       });
 
-      const sessions = new Map([
-        ['session-a', session1],
-        ['session-b', session2],
+      const conversations = new Map([
+        ['conversation-a', conversation1],
+        ['conversation-b', conversation2],
       ]);
       const clientRegistry: ClientRegistry = new Map();
 
-      const otherCtx = createTestHandler('other-client', { sessions, clientRegistry });
-      const myCtx = createTestHandler('my-client', { sessions, clientRegistry });
+      const otherCtx = createTestHandler('other-client', { conversations, clientRegistry });
+      const myCtx = createTestHandler('my-client', { conversations, clientRegistry });
 
       await myCtx.handler.handleMessage(
         JSON.stringify({
-          type: 'kill_conflicting_sessions',
-          sessionIds: ['session-a', 'session-b'],
+          type: 'kill_conflicting_conversations',
+          conversationIds: ['conversation-a', 'conversation-b'],
           id: 'req-15',
         }),
       );
@@ -3250,32 +3354,32 @@ describe('WsHandler', () => {
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
 
-      const closedEvents = findEvents(otherCtx.sent, 'session_closed');
+      const closedEvents = findEvents(otherCtx.sent, 'conversation_closed');
       expect(closedEvents).toHaveLength(2);
 
-      const closedSessionIds = closedEvents.map((e: any) => e.sessionId).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
-      expect(closedSessionIds).toEqual(['session-a', 'session-b']);
+      const closedConversationIds = closedEvents.map((e: any) => e.conversationId).sort((left, right) => (left < right ? -1 : left > right ? 1 : 0));
+      expect(closedConversationIds).toEqual(['conversation-a', 'conversation-b']);
 
       for (const event of closedEvents) {
         expect(event).toMatchObject({ reason: 'killed' });
       }
     });
 
-    it('handles killing sessions whose client is no longer connected', async () => {
-      const targetSession = createMockSlot({
+    it('handles killing conversations whose client is no longer connected', async () => {
+      const targetConversation = createMockSlot({
         id: 'orphaned-session',
         connectedClientId: 'gone-client',
       });
 
-      const sessions = new Map([['orphaned-session', targetSession]]);
+      const conversations = new Map([['orphaned-session', targetConversation]]);
       const clientRegistry: ClientRegistry = new Map();
 
-      const myCtx = createTestHandler('my-client', { sessions, clientRegistry });
+      const myCtx = createTestHandler('my-client', { conversations, clientRegistry });
 
       await myCtx.handler.handleMessage(
         JSON.stringify({
-          type: 'kill_conflicting_sessions',
-          sessionIds: ['orphaned-session'],
+          type: 'kill_conflicting_conversations',
+          conversationIds: ['orphaned-session'],
           id: 'req-16',
         }),
       );
@@ -3285,16 +3389,16 @@ describe('WsHandler', () => {
       expect(resp!.success).toBe(true);
     });
 
-    it('ignores nonexistent session IDs without failing', async () => {
-      const sessions = new Map<string, ManagedSlot>();
+    it('ignores nonexistent conversation IDs without failing', async () => {
+      const conversations = new Map<string, ManagedSlot>();
       const clientRegistry: ClientRegistry = new Map();
 
-      const myCtx = createTestHandler('my-client', { sessions, clientRegistry });
+      const myCtx = createTestHandler('my-client', { conversations, clientRegistry });
 
       await myCtx.handler.handleMessage(
         JSON.stringify({
-          type: 'kill_conflicting_sessions',
-          sessionIds: ['does-not-exist'],
+          type: 'kill_conflicting_conversations',
+          conversationIds: ['does-not-exist'],
           id: 'req-17',
         }),
       );
@@ -3305,29 +3409,29 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('list_sessions — live status', () => {
-    it('annotates active sessions with liveStatus', async () => {
-      const mySession = createMockSlot({
+  describe('list_conversations — live status', () => {
+    it('annotates active conversations with liveStatus', async () => {
+      const myConversation = createMockSlot({
         id: 'my-session',
         connectedClientId: 'my-client',
         status: 'working',
       });
-      const otherSession = createMockSlot({
+      const otherConversation = createMockSlot({
         id: 'other-session',
         connectedClientId: 'other-client',
         status: 'idle',
       });
 
-      const sessions = new Map([
-        ['my-session', mySession],
-        ['other-session', otherSession],
+      const conversations = new Map([
+        ['my-session', myConversation],
+        ['other-session', otherConversation],
       ]);
 
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async (_workspacePath: string) => [
+      const conversationRecords = mockConversationRecords({
+        listConversationRecords: async (_workspacePath: string) => [
           {
-            path: '/tmp/file-session-a.jsonl',
-            id: 'file-session-a',
+            path: '/tmp/file-conversation-a.jsonl',
+            id: 'file-conversation-a',
             cwd: '/home/user/project',
             name: undefined,
             created: new Date('2025-01-01T00:00:00.000Z'),
@@ -3337,8 +3441,8 @@ describe('WsHandler', () => {
             allMessagesText: 'Hello',
           },
           {
-            path: '/tmp/file-session-b.jsonl',
-            id: 'file-session-b',
+            path: '/tmp/file-conversation-b.jsonl',
+            id: 'file-conversation-b',
             cwd: '/home/user/project',
             name: undefined,
             created: new Date('2025-01-01T00:00:00.000Z'),
@@ -3352,14 +3456,14 @@ describe('WsHandler', () => {
 
       const clientRegistry: ClientRegistry = new Map();
       const { handler, sent } = createTestHandler('my-client', {
-        sessions,
+        conversations,
         clientRegistry,
-        sessionRecords,
+        conversationRecords,
       });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'list_sessions',
+          type: 'list_conversations',
           workspacePath: '/home/user/project',
           id: 'req-list',
         }),
@@ -3369,11 +3473,11 @@ describe('WsHandler', () => {
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(true);
 
-      const listedSessions = sessionListFromResponseData(resp!.data);
+      const listedConversations = conversationListFromResponseData(resp!.data);
       // 2 from disk records + 2 active in-memory (different IDs) = 4
-      expect(listedSessions).toHaveLength(4);
+      expect(listedConversations).toHaveLength(4);
 
-      for (const s of listedSessions) {
+      for (const s of listedConversations) {
         expect(s).toHaveProperty('liveStatus');
       }
     });
@@ -3384,16 +3488,16 @@ describe('WsHandler', () => {
       { scenario: 'not live in memory', connectedClientId: null, status: null },
     ] as const)('lists liveStatus when a session is $scenario', async ({ connectedClientId, status }) => {
       const workspacePath = '/home/user/project';
-      const sessionId = 'session-a';
-      const sessions = new Map<string, ManagedSlot>();
+      const conversationId = 'conversation-a';
+      const conversations = new Map<string, ManagedSlot>();
       if (status !== null) {
-        sessions.set(sessionId, createMockSlot({ id: sessionId, workspacePath, connectedClientId, status }));
+        conversations.set(conversationId, createMockSlot({ id: conversationId, workspacePath, connectedClientId, status }));
       }
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async () => [
+      const conversationRecords = mockConversationRecords({
+        listConversationRecords: async () => [
           {
-            path: '/tmp/session-a.jsonl',
-            id: sessionId,
+            path: '/tmp/conversation-a.jsonl',
+            id: conversationId,
             cwd: workspacePath,
             name: undefined,
             created: new Date('2025-01-01T00:00:00.000Z'),
@@ -3404,20 +3508,20 @@ describe('WsHandler', () => {
           },
         ],
       });
-      const { handler, sent } = createTestHandler('my-client', { sessions, sessionRecords });
+      const { handler, sent } = createTestHandler('my-client', { conversations, conversationRecords });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath, id: 'req-list' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_conversations', workspacePath, id: 'req-list' }));
 
       const resp = findResponse(sent, 'req-list');
       expect(resp).toMatchObject({ success: true });
-      expect(sessionListFromResponseData(resp!.data)).toMatchObject([{ id: sessionId, liveStatus: status }]);
+      expect(conversationListFromResponseData(resp!.data)).toMatchObject([{ id: conversationId, liveStatus: status }]);
     });
   });
 
-  describe('archive_session and archived listings', () => {
-    it('hides archived sessions from list_sessions by default', async () => {
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async () => [
+  describe('archive_conversation and archived listings', () => {
+    it('hides archived conversations from list_conversations by default', async () => {
+      const conversationRecords = mockConversationRecords({
+        listConversationRecords: async () => [
           {
             path: '/tmp/visible.jsonl',
             id: 'visible',
@@ -3444,18 +3548,18 @@ describe('WsHandler', () => {
       });
 
       const { handler, sent } = createTestHandler('client-1', {
-        sessionRecords,
-        sessionMetadataStore: createMockSessionMetadataStore(['/tmp/archived.jsonl']),
+        conversationRecords,
+        conversationMetadataStore: createMockConversationMetadataStore(['/tmp/archived.jsonl']),
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath: '/home/user/project', id: 'req-archived-default' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_conversations', workspacePath: '/home/user/project', id: 'req-archived-default' }));
 
-      expect(findResponse(sent, 'req-archived-default')!.data).toMatchObject({ sessions: [expect.objectContaining({ id: 'visible', archived: false })] });
+      expect(findResponse(sent, 'req-archived-default')!.data).toMatchObject({ conversations: [expect.objectContaining({ id: 'visible', archived: false })] });
     });
 
-    it('includes archived sessions when includeArchived=true', async () => {
-      const sessionRecords = mockSessionRecords({
-        listSessionRecords: async () => [
+    it('includes archived conversations when includeArchived=true', async () => {
+      const conversationRecords = mockConversationRecords({
+        listConversationRecords: async () => [
           {
             path: '/tmp/archived.jsonl',
             id: 'archived',
@@ -3471,92 +3575,96 @@ describe('WsHandler', () => {
       });
 
       const { handler, sent } = createTestHandler('client-1', {
-        sessionRecords,
-        sessionMetadataStore: createMockSessionMetadataStore(['/tmp/archived.jsonl']),
+        conversationRecords,
+        conversationMetadataStore: createMockConversationMetadataStore(['/tmp/archived.jsonl']),
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'list_sessions', workspacePath: '/home/user/project', includeArchived: true, id: 'req-archived-all' }));
+      await handler.handleMessage(JSON.stringify({ type: 'list_conversations', workspacePath: '/home/user/project', includeArchived: true, id: 'req-archived-all' }));
 
-      expect(findResponse(sent, 'req-archived-all')!.data).toMatchObject({ sessions: [expect.objectContaining({ id: 'archived', archived: true })] });
+      expect(findResponse(sent, 'req-archived-all')!.data).toMatchObject({ conversations: [expect.objectContaining({ id: 'archived', archived: true })] });
     });
 
-    it('only stops background work on an explicit single-session archive', async () => {
+    it('only stops background work on an explicit single-conversation archive', async () => {
       const slot = createMockSlot({ status: 'working' });
       const abort = vi.fn(async () => {});
       const file = '/tmp/background.jsonl';
-      Object.assign(mockSessionFixture(slot), { sessionFile: file, abort });
-      const sessions = new Map([[slot.sessionState.id, slot]]);
-      const sessionMetadataStore = createMockSessionMetadataStore();
-      const { handler, sent, sessionManager } = createTestHandler('client-1', { sessions, sessionMetadataStore });
-      sessionManager.canArchive = () => false;
-      const command = { type: 'archive_session', workspacePath: slot.workspacePath, sessionIds: [slot.sessionState.id], archived: true };
+      Object.assign(mockConversationFixture(slot), { sessionFile: file, abort });
+      const conversations = new Map([[slot.slotState.id, slot]]);
+      const conversationMetadataStore = createMockConversationMetadataStore();
+      const { handler, sent, conversationManager } = createTestHandler('client-1', { conversations, conversationMetadataStore });
+      conversationManager.canArchive = () => false;
+      const command = { type: 'archive_conversation', workspacePath: slot.workspacePath, conversationIds: [slot.slotState.id], archived: true };
       await handler.handleMessage(JSON.stringify({ ...command, id: 'ordinary' }));
-      await handler.handleMessage(JSON.stringify({ ...command, abort: true, sessionIds: [...command.sessionIds, 'other'], id: 'batch' }));
+      await handler.handleMessage(JSON.stringify({ ...command, abort: true, conversationIds: [...command.conversationIds, 'other'], id: 'batch' }));
       expect(findResponse(sent, 'ordinary')?.success).toBe(false);
       expect(findResponse(sent, 'batch')?.success).toBe(false);
       expect(abort).not.toHaveBeenCalled();
       await handler.handleMessage(JSON.stringify({ ...command, abort: true, id: 'stop' }));
       expect(findResponse(sent, 'stop')).toMatchObject({ success: true });
       expect(abort).toHaveBeenCalledOnce();
-      expect(sessions.size).toBe(0);
-      expect(sessionMetadataStore.isArchived(file)).toBe(true);
+      expect(conversations.size).toBe(0);
+      expect(conversationMetadataStore.isArchived(file)).toBe(true);
     });
 
-    it('archives a session and broadcasts session_archived', async () => {
-      const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async () => '/tmp/archive-me.jsonl',
+    it('archives a conversation and broadcasts conversation_archived', async () => {
+      const conversationRecords = createMockConversationRecords({
+        resolveConversationPath: async () => '/tmp/archive-me.jsonl',
       });
-      const sessionMetadataStore = createMockSessionMetadataStore();
-      const { handler, sent } = createTestHandler('client-1', { sessionRecords, sessionMetadataStore });
+      const conversationMetadataStore = createMockConversationMetadataStore();
+      const { handler, sent } = createTestHandler('client-1', { conversationRecords, conversationMetadataStore });
 
-      await handler.handleMessage(JSON.stringify({ type: 'archive_session', workspacePath: '/home/user/project', sessionIds: ['archive-me'], archived: true, id: 'req-archive' }));
+      await handler.handleMessage(
+        JSON.stringify({ type: 'archive_conversation', workspacePath: '/home/user/project', conversationIds: ['archive-me'], archived: true, id: 'req-archive' }),
+      );
 
-      expect(sessionMetadataStore.isArchived('/tmp/archive-me.jsonl')).toBe(true);
-      expect(findEvents(sent, 'session_archived')).toEqual([
+      expect(conversationMetadataStore.isArchived('/tmp/archive-me.jsonl')).toBe(true);
+      expect(findEvents(sent, 'conversation_archived')).toEqual([
         {
-          type: 'session_archived',
-          sessionId: 'archive-me',
+          type: 'conversation_archived',
+          conversationId: 'archive-me',
           workspacePath: '/home/user/project',
           archived: true,
         },
       ]);
     });
 
-    it('rejects opening a persisted archived session without clearing its archive flag', async () => {
-      const reopenedSessionId = 'archived-session';
+    it('rejects opening a persisted archived conversation without clearing its archive flag', async () => {
+      const reopenedConversationId = 'archived-session';
       const sessionPath = '/tmp/archived-session.jsonl';
-      const sessions = new Map<string, ManagedSlot>();
-      const sessionManager = createMockSessionManager(sessions);
-      const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async () => sessionPath,
+      const conversations = new Map<string, ManagedSlot>();
+      const conversationManager = createMockConversationManager(conversations);
+      const conversationRecords = createMockConversationRecords({
+        resolveConversationPath: async () => sessionPath,
       });
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
       const pushService = createMockPushService();
-      const sessionMetadataStore = createMockSessionMetadataStore([sessionPath]);
-      const handler = new WsHandler('/srv/manager-home', sessionManager, sessionRecords, ws, pushService, sessionMetadataStore, 'client-1', clientRegistry);
+      const conversationMetadataStore = createMockConversationMetadataStore([sessionPath]);
+      const handler = new WsHandler('/srv/manager-home', conversationManager, conversationRecords, ws, pushService, conversationMetadataStore, 'client-1', clientRegistry);
       clientRegistry.set('client-1', handler);
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: reopenedSessionId, id: 'req-open-archived' }));
+      await handler.handleMessage(
+        JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/project', conversationId: reopenedConversationId, id: 'req-open-archived' }),
+      );
 
-      expect(sessionMetadataStore.isArchived(sessionPath)).toBe(true);
+      expect(conversationMetadataStore.isArchived(sessionPath)).toBe(true);
       const response = findResponse(sent, 'req-open-archived');
-      expect(response).toMatchObject({ success: false, error: 'session_archived' });
+      expect(response).toMatchObject({ success: false, error: 'conversation_archived' });
     });
   });
 
-  describe('open_session — catch-up replay after claimSession', () => {
+  describe('open_conversation — catch-up replay after claimConversation', () => {
     it('delivers live tool updates and queued drafts after the snapshot', async () => {
       const slot = createMockSlot({ id: 'session-1', eventBuffer: new EventBuffer(32) });
-      mockSessionFixture(slot).state = { streamingMessage: undefined, pendingToolCalls: new Set(['tool-1']) };
-      mockSessionFixture(slot).bindExtensions = async () => {
-        sendSlotEvent(slot, { type: 'tool_execution_update', sessionId: 'session-1', cursor: 0, toolCallId: 'tool-1', content: 'still running' });
-        slot.sessionState.interaction.queueOwnership.holdDrafts('client-1', { steering: ['my draft'], followUp: [] });
-        slot.sessionSurface?.restoreQueuedDrafts('client-1');
+      mockConversationFixture(slot).state = { streamingMessage: undefined, pendingToolCalls: new Set(['tool-1']) };
+      mockConversationFixture(slot).bindExtensions = async () => {
+        sendSlotEvent(slot, { type: 'tool_execution_update', conversationId: 'session-1', cursor: 0, toolCallId: 'tool-1', content: 'still running' });
+        slot.slotState.interaction.queueOwnership.holdDrafts('client-1', { steering: ['my draft'], followUp: [] });
+        slot.conversationSurface?.restoreQueuedDrafts('client-1');
       };
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['session-1', slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', id: 'open' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', id: 'open' }));
 
       const snapshot = sent.findIndex((event) => 'type' in event && event.type === 'full_resync');
       const batch = sent.findIndex((event) => 'type' in event && event.type === 'event_batch');
@@ -3575,7 +3683,7 @@ describe('WsHandler', () => {
       const eventBuffer = new EventBuffer(32);
       eventBuffer.onEvent({ type: 'agent_start' }, 'session-1', () => {});
       const slot = createMockSlot({ id: 'session-1', eventBuffer });
-      mockSessionFixture(slot).bindExtensions = async () =>
+      mockConversationFixture(slot).bindExtensions = async () =>
         eventBuffer.onEvent(
           {
             type: 'message_end',
@@ -3584,40 +3692,40 @@ describe('WsHandler', () => {
           'session-1',
           (event) => sendSlotEvent(slot, event),
         );
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-1', slot]]) });
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'session-1', lastCursor: 0, lastReplayId: eventBuffer.replayId, id: 'req-catchup' }));
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['session-1', slot]]) });
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', conversationId: 'session-1', lastCursor: 0, lastReplayId: eventBuffer.replayId, id: 'req-catchup' }));
       const delivered = sent.flatMap((event) => ('type' in event && event.type === 'buffered_events' ? event.events : [event]));
       expect(delivered).toContainEqual(expect.objectContaining({ type: 'message_end', message: expect.objectContaining({ content: [{ type: 'text', text: 'during attach' }] }) }));
       expect(findResponse(sent, 'req-catchup')).toMatchObject({ success: true });
     });
 
-    it('does not replay events that were already delivered live during claimSession', async () => {
+    it('does not replay events that were already delivered live during claimConversation', async () => {
       // Real buffer so the two replay calls see true cursor ranges.
       const eventBuffer = new EventBuffer(64);
       // History the reconnecting client already holds (cursor 1).
       eventBuffer.onEvent({ type: 'agent_start' }, 'session-1', () => {});
 
       const slot = createMockSlot({ id: 'session-1', eventBuffer });
-      // Extensions bind during claimSession. The agent consumes the in-flight
+      // Extensions bind during claimConversation. The agent consumes the in-flight
       // prompt inside that window, so the user message fans out live to the
       // just-attached observer — the same sendSlotEvent path the production
       // subscription uses.
-      mockSessionFixture(slot).bindExtensions = async () => {
-        const sendLive = (e: PimoteSessionEvent) => sendSlotEvent(slot, e);
+      mockConversationFixture(slot).bindExtensions = async () => {
+        const sendLive = (e: PimoteConversationEvent) => sendSlotEvent(slot, e);
         const messageStart = { type: 'message_start', message: { role: 'user', content: [] } } satisfies IncomingSdkEvent;
         const messageEnd = { type: 'message_end', message: { role: 'user', content: [{ type: 'text', text: 'hello' }] } } satisfies IncomingSdkEvent;
         eventBuffer.onEvent(messageStart, 'session-1', sendLive);
         eventBuffer.onEvent(messageEnd, 'session-1', sendLive);
       };
 
-      const sessions = new Map([['session-1', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           lastCursor: 0,
           lastReplayId: eventBuffer.replayId,
           id: 'req-live-during-claim',
@@ -3631,18 +3739,18 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('view_session — download snapshot', () => {
-    it('sends the viewed session pending-download snapshot without treating it as a new offer', async () => {
+  describe('view_conversation — download snapshot', () => {
+    it('sends the viewed conversation pending-download snapshot without treating it as a new offer', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1', downloads: [pendingDownload] });
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'view_session', sessionId: 'session-1', id: 'req-view-downloads' }));
+      await handler.handleMessage(JSON.stringify({ type: 'view_conversation', conversationId: 'session-1', id: 'req-view-downloads' }));
 
       expect(findEvents(sent, 'download_update')).toEqual([
         {
           type: 'download_update',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           cause: 'restored',
           downloads: [pendingDownload],
         },
@@ -3657,48 +3765,48 @@ describe('WsHandler', () => {
         connectedClientId: 'client-1',
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler } = createTestHandler('client-1', { sessions });
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-1' }));
+      const conversations = new Map([['session-1', session]]);
+      const { handler } = createTestHandler('client-1', { conversations });
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/project', conversationId: 'session-1' }));
       handler.cleanup();
 
       expect(session.observers.has('client-1')).toBe(false);
     });
 
-    it('clears viewedSessionId', async () => {
+    it('clears viewedConversationId', async () => {
       const session = createMockSlot({
         id: 'session-1',
         connectedClientId: 'client-1',
         eventBuffer: createMockEventBuffer({ replayResult: [] }),
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'view_session',
-          sessionId: 'session-1',
+          type: 'view_conversation',
+          conversationId: 'session-1',
           id: 'req-view',
         }),
       );
 
-      expect(handler.getViewedSessionId()).toBe('session-1');
+      expect(handler.getViewedConversationId()).toBe('session-1');
 
       handler.cleanup();
 
-      expect(handler.getViewedSessionId()).toBeNull();
+      expect(handler.getViewedConversationId()).toBeNull();
     });
   });
 
   describe('dequeue_steering', () => {
-    it('responds with session not found when sessionId does not exist', async () => {
+    it('responds with conversation not found when conversationId does not exist', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'dequeue_steering',
-          sessionId: 'nonexistent',
+          conversationId: 'nonexistent',
           id: 'req-dequeue-1',
         }),
       );
@@ -3709,7 +3817,7 @@ describe('WsHandler', () => {
       expect(resp!.error).toContain('not found');
     });
 
-    it('responds with error when sessionId is missing', async () => {
+    it('responds with error when conversationId is missing', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
       await handler.handleMessage(
@@ -3722,7 +3830,7 @@ describe('WsHandler', () => {
       const resp = findResponse(sent, 'req-dequeue-2');
       expect(resp).toBeDefined();
       expect(resp!.success).toBe(false);
-      expect(resp!.error).toContain('sessionId');
+      expect(resp!.error).toContain('conversationId');
     });
 
     it('returns empty arrays when no messages are queued', async () => {
@@ -3731,13 +3839,13 @@ describe('WsHandler', () => {
         connectedClientId: 'client-1',
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'dequeue_steering',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-dequeue-3',
         }),
       );
@@ -3753,18 +3861,18 @@ describe('WsHandler', () => {
         id: 'session-1',
         connectedClientId: 'client-1',
       });
-      mockSessionFixture(session).clearQueue = () => ({
+      mockConversationFixture(session).clearQueue = () => ({
         steering: ['fix the bug', 'also update tests'],
         followUp: ['then deploy'],
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'dequeue_steering',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-dequeue-4',
         }),
       );
@@ -3784,22 +3892,22 @@ describe('WsHandler', () => {
         connectedClientId: 'client-1',
       });
       const prompts: Array<{ text: string; options?: Record<string, unknown> }> = [];
-      mockSessionFixture(session).clearQueue = () => ({
+      mockConversationFixture(session).clearQueue = () => ({
         steering: ['queued one', 'queued two'],
         followUp: ['later thing'],
       });
-      mockSessionFixture(session).prompt = (text: string, options?: Record<string, unknown>) => {
+      mockConversationFixture(session).prompt = (text: string, options?: Record<string, unknown>) => {
         prompts.push({ text, options });
         return Promise.resolve();
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'dequeue_steering',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           message: 'queued two',
           id: 'req-dequeue-5',
         }),
@@ -3821,19 +3929,19 @@ describe('WsHandler', () => {
         connectedClientId: 'client-1',
       });
       const prompts: Array<{ text: string; options?: Record<string, unknown> }> = [];
-      mockSessionFixture(session).clearQueue = () => ({ steering: ['queued one'], followUp: [] });
-      mockSessionFixture(session).prompt = (text: string, options?: Record<string, unknown>) => {
+      mockConversationFixture(session).clearQueue = () => ({ steering: ['queued one'], followUp: [] });
+      mockConversationFixture(session).prompt = (text: string, options?: Record<string, unknown>) => {
         prompts.push({ text, options });
         return Promise.resolve();
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'dequeue_steering',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           message: 'missing',
           id: 'req-dequeue-6',
         }),
@@ -3847,8 +3955,8 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('handleSessionReset — session replacement via extension commands', () => {
-    it('sends session_replaced and broadcasts sidebar updates when session ID changes', async () => {
+  describe('handleConversationReset — conversation replacement via extension commands', () => {
+    it('sends conversation_replaced and broadcasts sidebar updates when conversation ID changes', async () => {
       let capturedOnReset: (() => Promise<void>) | undefined;
       const mockAgentSession = {
         sessionId: 'old-session',
@@ -3892,27 +4000,36 @@ describe('WsHandler', () => {
         return { cancelled: false };
       };
 
-      const sessions = new Map([['old-session', slot]]);
-      const sessionManager = createMockSessionManager(sessions);
+      const conversations = new Map([['old-session', slot]]);
+      const conversationManager = createMockConversationManager(conversations);
 
-      // Mock rebuildSessionState — just update the session state ID
-      mockSessionManagerFixture(sessionManager).rebuildSessionState = (s: ManagedSlot) => {
-        s.sessionState = { ...s.sessionState, id: s.runtime.session.sessionId };
+      // Only the slot ID changes in this fixture.
+      mockConversationManagerFixture(conversationManager).rebuildSlotState = (s: ManagedSlot) => {
+        s.slotState = { ...s.slotState, id: s.runtime.session.sessionId };
       };
 
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
-      const sessionRecords = createMockSessionRecords();
+      const conversationRecords = createMockConversationRecords();
       const pushService = createMockPushService();
 
-      const handler = new WsHandler('/srv/manager-home', sessionManager, sessionRecords, ws, pushService, createMockSessionMetadataStore(), 'my-client', clientRegistry);
+      const handler = new WsHandler(
+        '/srv/manager-home',
+        conversationManager,
+        conversationRecords,
+        ws,
+        pushService,
+        createMockConversationMetadataStore(),
+        'my-client',
+        clientRegistry,
+      );
       clientRegistry.set('my-client', handler);
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'old-session',
+          conversationId: 'old-session',
           id: 'req-open',
         }),
       );
@@ -3922,10 +4039,10 @@ describe('WsHandler', () => {
       expect(capturedOnReset).toBeDefined();
       await capturedOnReset!();
 
-      const replaced = findEvents(sent, 'session_replaced');
+      const replaced = findEvents(sent, 'conversation_replaced');
       expect(replaced).toHaveLength(1);
-      expect(replaced[0]).toMatchObject({ oldSessionId: 'old-session' });
-      expect(replaced[0]).toMatchObject({ newSessionId: 'new-session' });
+      expect(replaced[0]).toMatchObject({ oldConversationId: 'old-session' });
+      expect(replaced[0]).toMatchObject({ newConversationId: 'new-session' });
       expect(replaced[0]).toMatchObject({ workspace: { path: '/home/user/project' } });
       // Unlisted cwd: the fallback row is the classified basename with plain defaults.
       expect(replaced[0]).toMatchObject({
@@ -3937,24 +4054,24 @@ describe('WsHandler', () => {
           archived: false,
           tags: [],
           missing: false,
-          activeSessionCount: 1,
+          activeConversationCount: 1,
           externalProcessCount: 0,
         },
       });
 
-      const stateChanges = findEvents(sent, 'session_state_changed');
-      const oldChange = stateChanges.find((event) => 'sessionId' in event && event.sessionId === 'old-session');
-      const newChange = stateChanges.find((event) => 'sessionId' in event && event.sessionId === 'new-session');
+      const stateChanges = findEvents(sent, 'conversation_state_changed');
+      const oldChange = stateChanges.find((event) => 'conversationId' in event && event.conversationId === 'old-session');
+      const newChange = stateChanges.find((event) => 'conversationId' in event && event.conversationId === 'new-session');
       expect(oldChange).toBeDefined();
       expect(newChange).toBeDefined();
       expect(oldChange).toMatchObject({ liveStatus: null });
 
-      expect(sessions.has('old-session')).toBe(false);
-      expect(sessions.has('new-session')).toBe(true);
+      expect(conversations.has('old-session')).toBe(false);
+      expect(conversations.has('new-session')).toBe(true);
     });
 
-    it('reconciles the session map even when the slot has no owner (#6a — no phantom)', async () => {
-      // A reset with no observer must still re-key the session map.
+    it('reconciles the conversation map even when the slot has no owner (#6a — no phantom)', async () => {
+      // A reset with no observer must still re-key the conversation map.
       const mockAgentSession = {
         subscribe: () => () => {},
         dispose: () => {},
@@ -3971,16 +4088,16 @@ describe('WsHandler', () => {
         await mockRuntimeFixture(slot).rebind?.();
         return { cancelled: false };
       };
-      const sessions = new Map([['orphan-old', slot]]);
-      const { handler } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['orphan-old', slot]]);
+      const { handler } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'new_session', sessionId: 'orphan-old', id: 'req-ns' }));
+      await handler.handleMessage(JSON.stringify({ type: 'new_conversation', conversationId: 'orphan-old', id: 'req-ns' }));
 
-      expect(sessions.has('orphan-old')).toBe(false);
-      expect(sessions.has('orphan-new')).toBe(true);
+      expect(conversations.has('orphan-old')).toBe(false);
+      expect(conversations.has('orphan-new')).toBe(true);
     });
 
-    it('sends full_resync (not session_replaced) when session ID stays the same (navigateTree)', async () => {
+    it('sends full_resync (not conversation_replaced) when conversation ID stays the same (navigateTree)', async () => {
       let capturedBindings: any;
       const mockAgentSession = {
         sessionId: 'same-session',
@@ -4013,22 +4130,31 @@ describe('WsHandler', () => {
         connectedClientId: null,
       });
 
-      const sessions = new Map([['same-session', slot]]);
-      const sessionManager = createMockSessionManager(sessions);
+      const conversations = new Map([['same-session', slot]]);
+      const conversationManager = createMockConversationManager(conversations);
 
       const clientRegistry: ClientRegistry = new Map();
       const { ws, sent } = createMockWs();
-      const sessionRecords = createMockSessionRecords();
+      const conversationRecords = createMockConversationRecords();
       const pushService = createMockPushService();
 
-      const handler = new WsHandler('/srv/manager-home', sessionManager, sessionRecords, ws, pushService, createMockSessionMetadataStore(), 'my-client', clientRegistry);
+      const handler = new WsHandler(
+        '/srv/manager-home',
+        conversationManager,
+        conversationRecords,
+        ws,
+        pushService,
+        createMockConversationMetadataStore(),
+        'my-client',
+        clientRegistry,
+      );
       clientRegistry.set('my-client', handler);
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'same-session',
+          conversationId: 'same-session',
           id: 'req-open',
         }),
       );
@@ -4037,12 +4163,12 @@ describe('WsHandler', () => {
 
       await capturedBindings.commandContextActions.navigateTree('entry-123');
 
-      const replaced = findEvents(sent, 'session_replaced');
+      const replaced = findEvents(sent, 'conversation_replaced');
       expect(replaced).toHaveLength(0);
 
       const resync = findEvents(sent, 'full_resync');
       expect(resync).toHaveLength(1);
-      expect(resync[0]).toMatchObject({ sessionId: 'same-session' });
+      expect(resync[0]).toMatchObject({ conversationId: 'same-session' });
     });
   });
 
@@ -4058,19 +4184,19 @@ describe('WsHandler', () => {
       });
       let globalReady = false;
       let piSawGlobalReady = false;
-      const slot = createMockSlot({ id: 'session-reload', connectedClientId: 'client-1' });
-      mockSessionFixture(slot).reload = async () => {
+      const slot = createMockSlot({ id: 'conversation-reload', connectedClientId: 'client-1' });
+      mockConversationFixture(slot).reload = async () => {
         piSawGlobalReady = globalReady;
       };
       const { handler, sent } = createTestHandler('client-1', {
-        sessions: new Map([['session-reload', slot]]),
+        conversations: new Map([['conversation-reload', slot]]),
         reloadPimoteExtensions: async () => {
           started();
           await gate;
           globalReady = true;
         },
       });
-      const handling = handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-reload', message: '/reload', id: 'global-reload' }));
+      const handling = handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'conversation-reload', message: '/reload', id: 'global-reload' }));
       await entered;
       expect(findResponse(sent, 'global-reload')).toBeUndefined();
       release();
@@ -4079,10 +4205,10 @@ describe('WsHandler', () => {
       expect(findResponse(sent, 'global-reload')?.success).toBe(true);
     });
 
-    it('defers a reload that arrives during a run until the session is idle', async () => {
+    it('defers a reload that arrives during a run until the conversation is idle', async () => {
       let releaseIdle: (() => void) | undefined;
-      const slot = createMockSlot({ id: 'session-reload', connectedClientId: 'client-1' });
-      const session = mockSessionFixture(slot);
+      const slot = createMockSlot({ id: 'conversation-reload', connectedClientId: 'client-1' });
+      const session = mockConversationFixture(slot);
       session.isStreaming = true;
       session.waitForIdle = vi.fn(
         () =>
@@ -4093,11 +4219,11 @@ describe('WsHandler', () => {
       session.reload = vi.fn(async () => {});
       const reloadPimoteExtensions = vi.fn(async () => {});
       const { handler, sent } = createTestHandler('client-1', {
-        sessions: new Map([['session-reload', slot]]),
+        conversations: new Map([['conversation-reload', slot]]),
         reloadPimoteExtensions,
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-reload', message: '/reload', id: 'deferred-reload' }));
+      await handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'conversation-reload', message: '/reload', id: 'deferred-reload' }));
 
       expect(findResponse(sent, 'deferred-reload')?.success).toBe(true);
       expect(reloadPimoteExtensions).not.toHaveBeenCalled();
@@ -4119,15 +4245,15 @@ describe('WsHandler', () => {
             finishReload = resolve;
           }),
       );
-      const slot = createMockSlot({ id: 'session-reload', connectedClientId: 'client-1' });
-      mockSessionFixture(slot).reload = reload;
-      mockSessionFixture(slot).model = { provider: 'genetec-openai-responses', id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' };
-      mockSessionFixture(slot).thinkingLevel = 'high';
-      mockSessionFixture(slot).getAvailableThinkingLevels = () => ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
+      const slot = createMockSlot({ id: 'conversation-reload', connectedClientId: 'client-1' });
+      mockConversationFixture(slot).reload = reload;
+      mockConversationFixture(slot).model = { provider: 'genetec-openai-responses', id: 'gpt-5.6-sol', name: 'GPT-5.6 Sol' };
+      mockConversationFixture(slot).thinkingLevel = 'high';
+      mockConversationFixture(slot).getAvailableThinkingLevels = () => ['minimal', 'low', 'medium', 'high', 'xhigh', 'max'];
 
-      const sessions = new Map([['session-reload', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
-      const handling = handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-reload', message: '/reload', id: 'req-reload' }));
+      const conversations = new Map([['conversation-reload', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
+      const handling = handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'conversation-reload', message: '/reload', id: 'req-reload' }));
 
       await Promise.resolve();
       expect(reload).toHaveBeenCalledOnce();
@@ -4144,23 +4270,23 @@ describe('WsHandler', () => {
 
     it('publishes the refreshed command list after reload', async () => {
       let skills: Array<{ name: string; description: string }> = [];
-      const slot = createMockSlot({ id: 'session-reload', connectedClientId: 'client-1' });
-      mockSessionFixture(slot).reload = vi.fn(async () => {
+      const slot = createMockSlot({ id: 'conversation-reload', connectedClientId: 'client-1' });
+      mockConversationFixture(slot).reload = vi.fn(async () => {
         skills = [{ name: 'fresh-skill', description: 'Fresh skill' }];
       });
-      mockSessionFixture(slot).resourceLoader = {
+      mockConversationFixture(slot).resourceLoader = {
         getSkills: () => ({
           skills: skills.map((skill) => ({ ...skill, filePath: '/fake', baseDir: '/fake', source: 'test', disableModelInvocation: false })),
           diagnostics: [],
         }),
       };
 
-      const sessions = new Map([['session-reload', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-reload', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'prompt', sessionId: 'session-reload', message: '/reload', id: 'req-reload-commands' }));
+      await handler.handleMessage(JSON.stringify({ type: 'prompt', conversationId: 'conversation-reload', message: '/reload', id: 'req-reload-commands' }));
 
-      const updates = findEvents(sent, 'session_commands_changed');
+      const updates = findEvents(sent, 'conversation_commands_changed');
       expect(updates).toHaveLength(1);
       expect(updates[0]).toMatchObject({ commands: expect.arrayContaining([expect.objectContaining({ name: 'skill:fresh-skill', description: 'Fresh skill' })]) });
     });
@@ -4168,11 +4294,11 @@ describe('WsHandler', () => {
 
   describe('fork command', () => {
     it('responds with error when entryId is missing', async () => {
-      const session = createMockSlot({ id: 'session-fork', connectedClientId: 'client-1' });
-      const sessions = new Map([['session-fork', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const session = createMockSlot({ id: 'conversation-fork', connectedClientId: 'client-1' });
+      const conversations = new Map([['conversation-fork', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'session-fork', id: 'req-fork-no-entry' }));
+      await handler.handleMessage(JSON.stringify({ type: 'fork', conversationId: 'conversation-fork', id: 'req-fork-no-entry' }));
 
       const resp = findResponse(sent, 'req-fork-no-entry');
       expect(resp).toBeDefined();
@@ -4180,40 +4306,40 @@ describe('WsHandler', () => {
       expect(resp!.error).toContain('entryId');
     });
 
-    it.each([undefined, '/worktrees/feature'])('opens a separate session for the requesting user (%s)', async (workspacePath) => {
+    it.each([undefined, '/worktrees/feature'])('opens a separate conversation for the requesting user (%s)', async (workspacePath) => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-fork-profile-'));
       try {
         const userProfiles = new UserProfiles(join(dir, 'profiles.json'));
         await userProfiles.load();
         const original = createMockSlot({ id: 'original', connectedClientId: 'alice-tab' });
-        const sessions = new Map([['original', original]]);
+        const conversations = new Map([['original', original]]);
         const clientRegistry: ClientRegistry = new Map();
-        const options = { sessions, clientRegistry, userProfiles };
+        const options = { conversations, clientRegistry, userProfiles };
         const alice = createTestHandler('alice-tab', { ...options, user: 'alice' });
         const secondTab = createTestHandler('alice-other', { ...options, user: 'alice' });
         const bob = createTestHandler('bob-tab', { ...options, user: 'bob' });
         const destination = workspacePath ?? original.workspacePath;
         for (const user of ['alice', 'bob']) {
-          await userProfiles.link(user, { sessionId: 'original', workspacePath: original.workspacePath });
+          await userProfiles.link(user, { conversationId: 'original', workspacePath: original.workspacePath });
         }
-        alice.sessionManager.forkSession = async (_slot, _entryId, target) => {
-          sessions.set('forked', createMockSlot({ id: 'forked', workspacePath: target }));
-          return { cancelled: false, sessionId: 'forked', selectedText: 'Selected prompt' };
+        alice.conversationManager.forkConversation = async (_slot, _entryId, target) => {
+          conversations.set('forked', createMockSlot({ id: 'forked', workspacePath: target }));
+          return { cancelled: false, conversationId: 'forked', selectedText: 'Selected prompt' };
         };
 
-        await alice.handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'original', entryId: 'prompt', workspacePath, id: 'fork' }));
+        await alice.handler.handleMessage(JSON.stringify({ type: 'fork', conversationId: 'original', entryId: 'prompt', workspacePath, id: 'fork' }));
 
         expect(findResponse(alice.sent, 'fork')).toMatchObject({
           success: true,
-          data: { sessionId: 'forked', workspacePath: destination, selectedText: 'Selected prompt' },
+          data: { conversationId: 'forked', workspacePath: destination, selectedText: 'Selected prompt' },
         });
-        expect(findEvents(alice.sent, 'full_resync')).toContainEqual(expect.objectContaining({ sessionId: 'forked' }));
-        expect(sessions.get('original')).toBe(original);
-        expect(userProfiles.get('alice').map((item) => item.sessionId)).toEqual(expect.arrayContaining(['original', 'forked']));
-        expect(userProfiles.get('bob').map((item) => item.sessionId)).toEqual(['original']);
-        expect(findEvents(secondTab.sent, 'session_opened')).toMatchObject([{ sessionId: 'forked' }]);
-        expect(findEvents(bob.sent, 'session_opened')).toHaveLength(0);
-        expect(findEvents(bob.sent, 'session_replaced')).toHaveLength(0);
+        expect(findEvents(alice.sent, 'full_resync')).toContainEqual(expect.objectContaining({ conversationId: 'forked' }));
+        expect(conversations.get('original')).toBe(original);
+        expect(userProfiles.get('alice').map((item) => item.conversationId)).toEqual(expect.arrayContaining(['original', 'forked']));
+        expect(userProfiles.get('bob').map((item) => item.conversationId)).toEqual(['original']);
+        expect(findEvents(secondTab.sent, 'conversation_opened')).toMatchObject([{ conversationId: 'forked' }]);
+        expect(findEvents(bob.sent, 'conversation_opened')).toHaveLength(0);
+        expect(findEvents(bob.sent, 'conversation_replaced')).toHaveLength(0);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -4221,14 +4347,14 @@ describe('WsHandler', () => {
 
     it('leaves the original open when the fork is cancelled', async () => {
       const slot = createMockSlot({ id: 'original', connectedClientId: 'client-1' });
-      const sessions = new Map([['original', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['original', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'fork', sessionId: 'original', entryId: 'prompt', id: 'fork' }));
+      await handler.handleMessage(JSON.stringify({ type: 'fork', conversationId: 'original', entryId: 'prompt', id: 'fork' }));
 
       expect(findResponse(sent, 'fork')).toMatchObject({ success: true, data: { cancelled: true } });
-      expect([...sessions.keys()]).toEqual(['original']);
-      expect(findEvents(sent, 'session_replaced')).toHaveLength(0);
+      expect([...conversations.keys()]).toEqual(['original']);
+      expect(findEvents(sent, 'conversation_replaced')).toHaveLength(0);
     });
   });
 
@@ -4288,7 +4414,7 @@ describe('WsHandler', () => {
     });
 
     it('maps deeply nested trees without overflowing the call stack', () => {
-      const root: TestSessionTreeNode = {
+      const root: TestConversationTreeNode = {
         entry: {
           id: 'entry-0',
           type: 'message',
@@ -4299,7 +4425,7 @@ describe('WsHandler', () => {
       };
       let parent = root;
       for (let i = 1; i < 5000; i += 1) {
-        const child: TestSessionTreeNode = {
+        const child: TestConversationTreeNode = {
           entry: {
             id: `entry-${i}`,
             type: 'message',
@@ -4374,22 +4500,22 @@ describe('WsHandler', () => {
       ];
 
       const session = createMockSlot({
-        id: 'session-get-tree',
+        id: 'conversation-get-tree',
         connectedClientId: 'client-1',
       });
 
-      mockSessionFixture(session).sessionManager = {
+      mockConversationFixture(session).sessionManager = {
         getTree: () => tree,
         getLeafId: () => 'entry-user',
       };
 
-      const sessions = new Map([['session-get-tree', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-get-tree', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'get_tree',
-          sessionId: 'session-get-tree',
+          conversationId: 'conversation-get-tree',
           id: 'req-get-tree',
         }),
       );
@@ -4402,7 +4528,7 @@ describe('WsHandler', () => {
 
     it.each(['root', 'child', 'child /tree'] as const)('sends complete deep tree responses from a %s surface', async (route) => {
       const kind = route === 'root' ? 'root' : 'child';
-      const slot = createMockSlot({ id: 'session-deep-tree', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-deep-tree', connectedClientId: 'client-1' });
       const tree: ReturnType<BorrowedAgentSession['sessionManager']['getTree']> = [];
       let children = tree;
       for (let index = 0; index < 10_000; index += 1) {
@@ -4421,18 +4547,18 @@ describe('WsHandler', () => {
       }
       slot.session.sessionManager.getTree = () => tree;
       slot.session.sessionManager.getLeafId = () => 'entry-9999';
-      const surface = createSessionSurface({
-        sessionId: slot.session.sessionId,
+      const surface = createConversationSurface({
+        conversationId: slot.session.sessionId,
         session: slot.session,
         kind,
-        capabilities: { ...createSessionCapabilities(slot.session), operations: ['tree', 'prompt'] },
+        capabilities: { ...createConversationCapabilities(slot.session), operations: ['tree', 'prompt'] },
       });
       if (kind === 'root') {
-        slot.sessionSurface = surface;
+        slot.conversationSurface = surface;
       } else {
         slot.subagentHost = createMockSubagentHost({ dispatch: (_connection, _view, command) => surface.dispatch(command) });
       }
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-deep-tree', slot]]) });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['conversation-deep-tree', slot]]) });
 
       const command = {
         type: route === 'root' ? 'get_tree' : route === 'child' ? 'subagent_get_tree' : 'subagent_prompt',
@@ -4440,7 +4566,7 @@ describe('WsHandler', () => {
       if (route === 'child /tree') {
         command.message = '/tree';
       }
-      command.sessionId = 'session-deep-tree';
+      command.conversationId = 'conversation-deep-tree';
       command.path = ['worker'];
       command.incarnation = 'incarnation';
       command.attachmentGeneration = 'attachment';
@@ -4493,22 +4619,22 @@ describe('WsHandler', () => {
       ];
 
       const session = createMockSlot({
-        id: 'session-tree',
+        id: 'conversation-tree',
         connectedClientId: 'client-1',
       });
 
-      mockSessionFixture(session).sessionManager = {
+      mockConversationFixture(session).sessionManager = {
         getTree: () => tree,
         getLeafId: () => 'entry-summary',
       };
 
-      const sessions = new Map([['session-tree', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'prompt',
-          sessionId: 'session-tree',
+          conversationId: 'conversation-tree',
           message: '/tree',
           id: 'req-tree-prompt',
         }),
@@ -4567,22 +4693,22 @@ describe('WsHandler', () => {
       ];
 
       const session = createMockSlot({
-        id: 'session-tree-truncation',
+        id: 'conversation-tree-truncation',
         connectedClientId: 'client-1',
       });
 
-      mockSessionFixture(session).sessionManager = {
+      mockConversationFixture(session).sessionManager = {
         getTree: () => tree,
         getLeafId: () => 'entry-custom',
       };
 
-      const sessions = new Map([['session-tree-truncation', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-truncation', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'prompt',
-          sessionId: 'session-tree-truncation',
+          conversationId: 'conversation-tree-truncation',
           message: '/tree',
           id: 'req-tree-truncation',
         }),
@@ -4613,7 +4739,7 @@ describe('WsHandler', () => {
       });
 
       const session = createMockSlot({
-        id: 'session-tree-nav',
+        id: 'conversation-tree-nav',
         connectedClientId: 'client-1',
         // Real EventBuffer (not the no-op mock) so tree_navigation lifecycle events
         // flow through the production mapEvent path, not a test-only fallback.
@@ -4621,18 +4747,18 @@ describe('WsHandler', () => {
         session: { navigateTree },
       });
 
-      const sessions = new Map([['session-tree-nav', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-nav', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      // Claim the session so client-1 is the owner whose onSessionReset fires.
+      // Claim the conversation so client-1 is the owner whose onConversationReset fires.
       // navigate_tree now routes the resync through the owner (not the issuer).
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-tree-nav', id: 'req-claim' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/project', conversationId: 'conversation-tree-nav', id: 'req-claim' }));
       sent.length = 0;
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-nav',
+          conversationId: 'conversation-tree-nav',
           targetId: 'entry-target',
           summarize: true,
           customInstructions: 'Focus on unresolved TODOs',
@@ -4654,7 +4780,7 @@ describe('WsHandler', () => {
       expect(startEvents).toEqual([
         {
           type: 'tree_navigation_start',
-          sessionId: 'session-tree-nav',
+          conversationId: 'conversation-tree-nav',
           cursor: expect.any(Number),
           timestamp: expect.any(String),
           targetId: 'entry-target',
@@ -4664,7 +4790,7 @@ describe('WsHandler', () => {
       expect(endEvents).toEqual([
         {
           type: 'tree_navigation_end',
-          sessionId: 'session-tree-nav',
+          conversationId: 'conversation-tree-nav',
           cursor: expect.any(Number),
           timestamp: expect.any(String),
         },
@@ -4696,7 +4822,7 @@ describe('WsHandler', () => {
       };
       let branchEntries = [oldEntry];
       const session = createMockSlot({
-        id: 'session-tree-reconnect',
+        id: 'conversation-tree-reconnect',
         eventBuffer: new EventBuffer(100),
         session: {
           messages: [oldEntry.message],
@@ -4712,12 +4838,14 @@ describe('WsHandler', () => {
           },
         },
       });
-      const sessions = new Map([['session-tree-reconnect', session]]);
+      const conversations = new Map([['conversation-tree-reconnect', session]]);
       const clientRegistry: ClientRegistry = new Map();
-      const live = createTestHandler('client-tree-live', { sessions, clientRegistry });
-      const offline = createTestHandler('client-tree-offline', { sessions, clientRegistry });
+      const live = createTestHandler('client-tree-live', { conversations, clientRegistry });
+      const offline = createTestHandler('client-tree-offline', { conversations, clientRegistry });
 
-      await live.handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/project', sessionId: 'session-tree-reconnect', id: 'req-live-claim' }));
+      await live.handler.handleMessage(
+        JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/project', conversationId: 'conversation-tree-reconnect', id: 'req-live-claim' }),
+      );
       expect(findEvents(live.sent, 'full_resync')).toEqual([
         expect.objectContaining({
           messages: [expect.objectContaining({ entryId: 'entry-old', content: [{ type: 'text', text: 'old branch' }] })],
@@ -4726,16 +4854,16 @@ describe('WsHandler', () => {
 
       await offline.handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-tree-reconnect',
-          lastCursor: session.sessionState.eventBuffer.currentCursor,
+          conversationId: 'conversation-tree-reconnect',
+          lastCursor: session.slotState.eventBuffer.currentCursor,
           id: 'req-offline-claim',
         }),
       );
 
       // Seed a real pre-navigation cursor, then disconnect only the second observer.
-      session.sessionState.eventBuffer.onEvent({ type: 'agent_start' }, 'session-tree-reconnect', (event) => sendSlotEvent(session, event));
+      session.slotState.eventBuffer.onEvent({ type: 'agent_start' }, 'conversation-tree-reconnect', (event) => sendSlotEvent(session, event));
       live.sent.length = 0;
       offline.sent.length = 0;
       const offlineCursorBeforeNavigation = session.observers.get('client-tree-offline')!.cursor;
@@ -4745,7 +4873,7 @@ describe('WsHandler', () => {
       await live.handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-reconnect',
+          conversationId: 'conversation-tree-reconnect',
           targetId: 'entry-target',
           id: 'req-navigate-tree',
         }),
@@ -4759,19 +4887,19 @@ describe('WsHandler', () => {
         messages: [expect.objectContaining({ entryId: 'entry-current', content: [{ type: 'text', text: 'current branch' }] })],
       });
 
-      const reconnect = createTestHandler('client-tree-reconnect', { sessions, clientRegistry });
+      const reconnect = createTestHandler('client-tree-reconnect', { conversations, clientRegistry });
       await reconnect.handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-tree-reconnect',
+          conversationId: 'conversation-tree-reconnect',
           lastCursor: offlineCursorBeforeNavigation,
-          lastReplayId: session.sessionState.eventBuffer.replayId,
+          lastReplayId: session.slotState.eventBuffer.replayId,
           id: 'req-reconnect',
         }),
       );
 
-      const restoreEvents = findEvents(reconnect.sent, 'session_restore');
+      const restoreEvents = findEvents(reconnect.sent, 'conversation_restore');
       expect(restoreEvents).toEqual([
         expect.objectContaining({ mode: 'full_resync_cursor_stale', status: 'started' }),
         expect.objectContaining({ mode: 'full_resync_cursor_stale', status: 'completed' }),
@@ -4799,12 +4927,12 @@ describe('WsHandler', () => {
     it('emits lifecycle events for cancelled navigation and skips full_resync', async () => {
       const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
-        expect(refs.slot?.sessionState.treeNavigationInProgress).toBe(true);
+        expect(refs.slot?.slotState.treeNavigationInProgress).toBe(true);
         return { cancelled: true };
       });
 
       const slot = createMockSlot({
-        id: 'session-tree-cancel',
+        id: 'conversation-tree-cancel',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
         session: { navigateTree },
@@ -4812,27 +4940,27 @@ describe('WsHandler', () => {
 
       refs.slot = slot;
 
-      const sessions = new Map([['session-tree-cancel', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-cancel', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-cancel',
+          conversationId: 'conversation-tree-cancel',
           targetId: 'entry-cancel',
           id: 'req-navigate-tree-cancel',
         }),
       );
 
       expect(navigateTree).toHaveBeenCalledWith('entry-cancel', expect.any(Object));
-      expect(slot.sessionState.treeNavigationInProgress).toBe(false);
+      expect(slot.slotState.treeNavigationInProgress).toBe(false);
 
       const startEvents = findEvents(sent, 'tree_navigation_start');
       const endEvents = findEvents(sent, 'tree_navigation_end');
       expect(startEvents).toEqual([
         {
           type: 'tree_navigation_start',
-          sessionId: 'session-tree-cancel',
+          conversationId: 'conversation-tree-cancel',
           cursor: expect.any(Number),
           timestamp: expect.any(String),
           targetId: 'entry-cancel',
@@ -4842,7 +4970,7 @@ describe('WsHandler', () => {
       expect(endEvents).toEqual([
         {
           type: 'tree_navigation_end',
-          sessionId: 'session-tree-cancel',
+          conversationId: 'conversation-tree-cancel',
           cursor: expect.any(Number),
           timestamp: expect.any(String),
         },
@@ -4859,12 +4987,12 @@ describe('WsHandler', () => {
     it('reports navigation as finished in the surface-path reset resync', async () => {
       const refs: ManagedSlotRef = { slot: null };
       const navigateTree = vi.fn().mockImplementation(async () => {
-        expect(refs.slot?.sessionState.treeNavigationInProgress).toBe(true);
+        expect(refs.slot?.slotState.treeNavigationInProgress).toBe(true);
         return { cancelled: false };
       });
 
       const slot = createMockSlot({
-        id: 'session-tree-surface',
+        id: 'conversation-tree-surface',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
         session: { navigateTree },
@@ -4872,14 +5000,14 @@ describe('WsHandler', () => {
 
       refs.slot = slot;
 
-      const sessions = new Map([['session-tree-surface', slot]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-surface', slot]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'open_session',
+          type: 'open_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-tree-surface',
+          conversationId: 'conversation-tree-surface',
           id: 'req-open-tree-surface',
         }),
       );
@@ -4888,14 +5016,14 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-surface',
+          conversationId: 'conversation-tree-surface',
           targetId: 'entry-target',
           id: 'req-navigate-tree-surface',
         }),
       );
 
       expect(navigateTree).toHaveBeenCalledWith('entry-target', expect.any(Object));
-      expect(slot.sessionState.treeNavigationInProgress).toBe(false);
+      expect(slot.slotState.treeNavigationInProgress).toBe(false);
 
       const endIndex = sent.findIndex((event) => 'type' in event && event.type === 'tree_navigation_end');
       const resyncs = findEvents(sent, 'full_resync');
@@ -4906,7 +5034,7 @@ describe('WsHandler', () => {
       expect(findResponse(sent, 'req-navigate-tree-surface')).toMatchObject({ success: true, data: { cancelled: false } });
     });
 
-    it('rejects overlapping tree navigation requests for the same session', async () => {
+    it('rejects overlapping tree navigation requests for the same conversation', async () => {
       let resolveNavigation: ((value: { cancelled: boolean; editorText?: string }) => void) | undefined;
       const navigateTree = vi.fn().mockImplementation(
         () =>
@@ -4916,19 +5044,19 @@ describe('WsHandler', () => {
       );
 
       const session = createMockSlot({
-        id: 'session-tree-overlap',
+        id: 'conversation-tree-overlap',
         connectedClientId: 'client-1',
         eventBuffer: new EventBuffer(100),
         session: { navigateTree },
       });
 
-      const sessions = new Map([['session-tree-overlap', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-overlap', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       const firstRequest = handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-overlap',
+          conversationId: 'conversation-tree-overlap',
           targetId: 'entry-first',
           id: 'req-navigate-first',
         }),
@@ -4939,7 +5067,7 @@ describe('WsHandler', () => {
       await handler.handleMessage(
         JSON.stringify({
           type: 'navigate_tree',
-          sessionId: 'session-tree-overlap',
+          conversationId: 'conversation-tree-overlap',
           targetId: 'entry-second',
           id: 'req-navigate-second',
         }),
@@ -4948,7 +5076,7 @@ describe('WsHandler', () => {
       expect(findResponse(sent, 'req-navigate-second')).toEqual({
         id: 'req-navigate-second',
         success: false,
-        error: 'session_reset_in_progress',
+        error: 'conversation_reset_in_progress',
       });
 
       expect(findEvents(sent, 'tree_navigation_start')).toHaveLength(1);
@@ -4960,22 +5088,22 @@ describe('WsHandler', () => {
       expect(findEvents(sent, 'tree_navigation_end')).toHaveLength(1);
     });
 
-    it('sets or clears a tree label through the session manager and responds with success', async () => {
+    it('sets or clears a tree label through the conversation manager and responds with success', async () => {
       const appendLabelChange = vi.fn().mockReturnValue('label-entry-id');
-      const session = createMockSlot({ id: 'session-tree-label', connectedClientId: 'client-1' });
-      mockSessionFixture(session).sessionManager = {
+      const session = createMockSlot({ id: 'conversation-tree-label', connectedClientId: 'client-1' });
+      mockConversationFixture(session).sessionManager = {
         appendLabelChange,
         getTree: () => [],
         getLeafId: () => null,
       };
 
-      const sessions = new Map([['session-tree-label', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-label', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'set_tree_label',
-          sessionId: 'session-tree-label',
+          conversationId: 'conversation-tree-label',
           entryId: 'entry-42',
           label: 'important',
           id: 'req-set-tree-label',
@@ -4992,20 +5120,20 @@ describe('WsHandler', () => {
 
     it('treats empty labels as a clear operation', async () => {
       const appendLabelChange = vi.fn();
-      const session = createMockSlot({ id: 'session-tree-label-clear', connectedClientId: 'client-1' });
-      mockSessionFixture(session).sessionManager = {
+      const session = createMockSlot({ id: 'conversation-tree-label-clear', connectedClientId: 'client-1' });
+      mockConversationFixture(session).sessionManager = {
         appendLabelChange,
         getTree: () => [],
         getLeafId: () => null,
       };
 
-      const sessions = new Map([['session-tree-label-clear', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-tree-label-clear', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'set_tree_label',
-          sessionId: 'session-tree-label-clear',
+          conversationId: 'conversation-tree-label-clear',
           entryId: 'entry-clear',
           label: '',
           id: 'req-set-tree-label-clear',
@@ -5024,8 +5152,8 @@ describe('WsHandler', () => {
   describe('call_end', () => {
     it('keeps another observer from hanging up the holder’s call', async () => {
       const slot = createMockSlot({ id: 'call-session', connectedClientId: 'A' });
-      const sessions = new Map([['call-session', slot]]);
-      const sessionManager = createMockSessionManager(sessions);
+      const conversations = new Map([['call-session', slot]]);
+      const conversationManager = createMockConversationManager(conversations);
       const clientRegistry: ClientRegistry = new Map();
 
       const endCall = vi.fn(async () => {});
@@ -5041,11 +5169,11 @@ describe('WsHandler', () => {
       const { ws: wsA, sent: sentA } = createMockWs();
       const handlerA = new WsHandler(
         '/srv/manager-home',
-        sessionManager,
-        createMockSessionRecords(),
+        conversationManager,
+        createMockConversationRecords(),
         wsA,
         createMockPushService(),
-        createMockSessionMetadataStore(),
+        createMockConversationMetadataStore(),
         'A',
         clientRegistry,
         orchestrator,
@@ -5055,36 +5183,36 @@ describe('WsHandler', () => {
       const { ws: wsB, sent: sentB } = createMockWs();
       const handlerB = new WsHandler(
         '/srv/manager-home',
-        sessionManager,
-        createMockSessionRecords(),
+        conversationManager,
+        createMockConversationRecords(),
         wsB,
         createMockPushService(),
-        createMockSessionMetadataStore(),
+        createMockConversationMetadataStore(),
         'B',
         clientRegistry,
         orchestrator,
       );
       clientRegistry.set('B', handlerB);
 
-      await handlerB.handleMessage(JSON.stringify({ type: 'call_end', sessionId: 'call-session', id: 'req-end' }));
+      await handlerB.handleMessage(JSON.stringify({ type: 'call_end', conversationId: 'call-conversation', id: 'req-end' }));
       expect(endCall).not.toHaveBeenCalled();
       expect(findEvents(sentA, 'call_ended')).toHaveLength(0);
       expect(findEvents(sentB, 'call_ended')).toHaveLength(0);
-      await handlerB.handleMessage(JSON.stringify({ type: 'abort', sessionId: 'call-session', id: 'req-stop' }));
+      await handlerB.handleMessage(JSON.stringify({ type: 'abort', conversationId: 'call-session', id: 'req-stop' }));
       expect(findResponse(sentB, 'req-stop')?.error).toBe('not_call_holder');
       expect(findResponse(sentB, 'req-end')!.success).toBe(true);
     });
   });
 
-  describe('get_session_meta', () => {
-    it('uses Pi complete-session totals and category usage, without a forecast', async () => {
+  describe('get_conversation_meta', () => {
+    it('uses Pi complete-conversation totals and category usage, without a forecast', async () => {
       const tokens = { input: 10, output: 20, cacheRead: 30, cacheWrite: 40, total: 100 };
       const usage = { ...tokens, totalTokens: 100, cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4, total: 1 } };
-      const slot = createMockSlot({ id: 'session-usage' });
-      mockSessionFixture(slot).getSessionStats = () => ({ cost: 7, tokens });
-      mockSessionFixture(slot).sessionManager = { getEntries: () => [{ type: 'usage', id: 'alternate-branch', usage }] };
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([['session-usage', slot]]) });
-      await handler.handleMessage(JSON.stringify({ type: 'get_session_meta', sessionId: 'session-usage', id: 'req-usage' }));
+      const slot = createMockSlot({ id: 'conversation-usage' });
+      mockConversationFixture(slot).getSessionStats = () => ({ cost: 7, tokens });
+      mockConversationFixture(slot).sessionManager = { getEntries: () => [{ type: 'usage', id: 'alternate-branch', usage }] };
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([['conversation-usage', slot]]) });
+      await handler.handleMessage(JSON.stringify({ type: 'get_conversation_meta', conversationId: 'conversation-usage', id: 'req-usage' }));
       const data = findResponse(sent, 'req-usage')!.data;
       expect(data).toMatchObject({
         meta: { lifetimeCostUsd: 7, usageBreakdown: { tokens, cost: { input: 0.1, output: 0.2, cacheRead: 0.3, cacheWrite: 0.4 } } },
@@ -5093,23 +5221,23 @@ describe('WsHandler', () => {
     });
     it('returns the cached git branch (no synchronous git shell-out on the hot path)', async () => {
       const session = createMockSlot({
-        id: 'session-meta',
+        id: 'conversation-meta',
         session: {
           subscribe: () => () => {},
           dispose: () => {},
           messages: [],
           model: null,
-          sessionId: 'session-meta',
+          conversationId: 'conversation-meta',
           getContextUsage: () => null,
           sessionManager: { getEntries: () => [] },
         },
       });
-      const sessions = new Map([['session-meta', session]]);
-      const { handler, sent, sessionManager } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-meta', session]]);
+      const { handler, sent, conversationManager } = createTestHandler('client-1', { conversations });
       // Cache populated by the branch poll / open seed; hot path reads it.
-      mockSessionManagerFixture(sessionManager).getLastKnownGitBranch = (id: string) => (id === 'session-meta' ? 'feature-x' : null);
+      mockConversationManagerFixture(conversationManager).getLastKnownGitBranch = (id: string) => (id === 'conversation-meta' ? 'feature-x' : null);
 
-      await handler.handleMessage(JSON.stringify({ type: 'get_session_meta', sessionId: 'session-meta', id: 'req-meta' }));
+      await handler.handleMessage(JSON.stringify({ type: 'get_conversation_meta', conversationId: 'conversation-meta', id: 'req-meta' }));
 
       const resp = findResponse(sent, 'req-meta');
       expect(resp!.success).toBe(true);
@@ -5118,23 +5246,23 @@ describe('WsHandler', () => {
 
     it('omits the forecast even when context tokens and cache pricing are available', async () => {
       const session = createMockSlot({
-        id: 'session-cost',
+        id: 'conversation-cost',
         session: {
           subscribe: () => () => {},
           dispose: () => {},
           messages: [],
           // cacheRead is USD per MILLION tokens.
           model: { cost: { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 } },
-          sessionId: 'session-cost',
+          conversationId: 'conversation-cost',
           getSessionStats: () => ({ cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
           getContextUsage: () => ({ tokens: 50_000, contextWindow: 200_000, percent: 25 }),
           sessionManager: { getEntries: () => [] },
         },
       });
-      const sessions = new Map([['session-cost', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-cost', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'get_session_meta', sessionId: 'session-cost', id: 'req-cost' }));
+      await handler.handleMessage(JSON.stringify({ type: 'get_conversation_meta', conversationId: 'conversation-cost', id: 'req-cost' }));
 
       const data = findResponse(sent, 'req-cost')!.data;
       expect(data).toMatchObject({ meta: { lifetimeCostUsd: 0, usageBreakdown: { cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } } } });
@@ -5143,22 +5271,22 @@ describe('WsHandler', () => {
 
     it('omits the forecast when context tokens and pricing are unknown', async () => {
       const session = createMockSlot({
-        id: 'session-nocost',
+        id: 'conversation-nocost',
         session: {
           subscribe: () => () => {},
           dispose: () => {},
           messages: [],
           model: null,
-          sessionId: 'session-nocost',
+          conversationId: 'conversation-nocost',
           getSessionStats: () => ({ cost: 0, tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 } }),
           getContextUsage: () => ({ tokens: null, contextWindow: 200_000, percent: null }),
           sessionManager: { getEntries: () => [] },
         },
       });
-      const sessions = new Map([['session-nocost', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['conversation-nocost', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'get_session_meta', sessionId: 'session-nocost', id: 'req-nocost' }));
+      await handler.handleMessage(JSON.stringify({ type: 'get_conversation_meta', conversationId: 'conversation-nocost', id: 'req-nocost' }));
 
       const data = findResponse(sent, 'req-nocost')!.data;
       expect(data).toMatchObject({ meta: { lifetimeCostUsd: 0 } });
@@ -5166,68 +5294,68 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('rename_session', () => {
-    it('renames an active session via the live AgentSession', async () => {
+  describe('rename_conversation', () => {
+    it('renames an active conversation via the live AgentSession', async () => {
       const setSessionName = vi.fn();
       const session = createMockSlot({ id: 'session-1', session: { setSessionName } });
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'rename_session',
+          type: 'rename_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-1',
-          name: '  Renamed Session  ',
+          conversationId: 'session-1',
+          name: '  Renamed Conversation  ',
           id: 'req-rename-1',
         }),
       );
 
-      expect(setSessionName).toHaveBeenCalledWith('Renamed Session');
-      expect(findEvents(sent, 'session_renamed')).toEqual([
+      expect(setSessionName).toHaveBeenCalledWith('Renamed Conversation');
+      expect(findEvents(sent, 'conversation_renamed')).toEqual([
         {
-          type: 'session_renamed',
-          sessionId: 'session-1',
+          type: 'conversation_renamed',
+          conversationId: 'session-1',
           workspacePath: '/home/user/project',
-          name: 'Renamed Session',
+          name: 'Renamed Conversation',
         },
       ]);
-      expect(findResponse(sent, 'req-rename-1')).toMatchObject({ success: true, data: { name: 'Renamed Session' } });
+      expect(findResponse(sent, 'req-rename-1')).toMatchObject({ success: true, data: { name: 'Renamed Conversation' } });
     });
 
-    it('renames an inactive persisted session via SessionRecords', async () => {
-      const renameSession = vi.fn().mockResolvedValue(true);
-      const sessionRecords = createMockSessionRecords({ renameSession });
-      const { handler, sent } = createTestHandler('client-1', { sessionRecords });
+    it('renames an inactive persisted conversation via ConversationRecords', async () => {
+      const renameConversation = vi.fn().mockResolvedValue(true);
+      const conversationRecords = createMockConversationRecords({ renameConversation });
+      const { handler, sent } = createTestHandler('client-1', { conversationRecords });
 
       await handler.handleMessage(
         JSON.stringify({
-          type: 'rename_session',
+          type: 'rename_conversation',
           workspacePath: '/home/user/project',
-          sessionId: 'session-2',
-          name: 'Renamed Persisted Session',
+          conversationId: 'session-2',
+          name: 'Renamed Persisted Conversation',
           id: 'req-rename-2',
         }),
       );
 
-      expect(renameSession).toHaveBeenCalledWith('/home/user/project', 'session-2', 'Renamed Persisted Session');
-      expect(findEvents(sent, 'session_renamed')).toEqual([
+      expect(renameConversation).toHaveBeenCalledWith('/home/user/project', 'session-2', 'Renamed Persisted Conversation');
+      expect(findEvents(sent, 'conversation_renamed')).toEqual([
         {
-          type: 'session_renamed',
-          sessionId: 'session-2',
+          type: 'conversation_renamed',
+          conversationId: 'session-2',
           workspacePath: '/home/user/project',
-          name: 'Renamed Persisted Session',
+          name: 'Renamed Persisted Conversation',
         },
       ]);
-      expect(findResponse(sent, 'req-rename-2')).toMatchObject({ success: true, data: { name: 'Renamed Persisted Session' } });
+      expect(findResponse(sent, 'req-rename-2')).toMatchObject({ success: true, data: { name: 'Renamed Persisted Conversation' } });
     });
   });
 
-  describe('session name state broadcasts', () => {
-    it('sends an explicit empty name when a live session name is cleared', () => {
+  describe('conversation name state broadcasts', () => {
+    it('sends an explicit empty name when a live conversation name is cleared', () => {
       const slot = createMockSlot({ id: 'session-1', workspacePath: '/home/user/project' });
-      mockSessionFixture(slot).sessionName = undefined;
-      const manager = createMockSessionManager(new Map([['session-1', slot]]));
+      mockConversationFixture(slot).sessionName = undefined;
+      const manager = createMockConversationManager(new Map([['session-1', slot]]));
       const events: Array<PimoteEvent> = [];
       const client = createTestHandler('client-1').handler;
       vi.spyOn(client, 'sendToClient').mockImplementation((event) => events.push(event));
@@ -5235,12 +5363,12 @@ describe('WsHandler', () => {
 
       WsHandler.broadcastSidebarUpdate('session-1', '/home/user/project', manager, clients);
 
-      expect(findEvents(events, 'session_state_changed')).toMatchObject([{ sessionId: 'session-1', sessionName: '' }]);
+      expect(findEvents(events, 'conversation_state_changed')).toMatchObject([{ conversationId: 'session-1', conversationName: '' }]);
     });
   });
 
   describe('get_commands', () => {
-    function createSessionWithSources(opts: {
+    function createConversationWithSources(opts: {
       skills?: Array<{ name: string; description: string }>;
       promptTemplates?: Array<{ name: string; description: string }>;
       extensionCommands?: Array<{
@@ -5254,7 +5382,7 @@ describe('WsHandler', () => {
         connectedClientId: 'client-1',
       });
 
-      mockSessionFixture(session).resourceLoader = {
+      mockConversationFixture(session).resourceLoader = {
         getSkills: () => ({
           skills: (opts.skills ?? []).map((s) => ({
             name: s.name,
@@ -5268,7 +5396,7 @@ describe('WsHandler', () => {
         }),
       };
 
-      mockSessionFixture(session).promptTemplates = (opts.promptTemplates ?? []).map((t) => ({
+      mockConversationFixture(session).promptTemplates = (opts.promptTemplates ?? []).map((t) => ({
         name: t.name,
         description: t.description,
         content: '',
@@ -5277,7 +5405,7 @@ describe('WsHandler', () => {
       }));
 
       if (opts.extensionCommands) {
-        mockSessionFixture(session).extensionRunner = {
+        mockConversationFixture(session).extensionRunner = {
           getRegisteredCommands: () =>
             opts.extensionCommands!.map((cmd) => ({
               name: cmd.name,
@@ -5303,16 +5431,16 @@ describe('WsHandler', () => {
       return session;
     }
 
-    it('returns empty commands when session has no skills, templates, or extension commands', async () => {
-      const session = createSessionWithSources({});
+    it('returns empty commands when conversation has no skills, templates, or extension commands', async () => {
+      const session = createConversationWithSources({});
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'get_commands',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-cmds-1',
         }),
       );
@@ -5322,31 +5450,31 @@ describe('WsHandler', () => {
       expect(resp!.success).toBe(true);
       expect(resp!.data).toMatchObject({
         commands: [
-          { name: 'new', description: 'Start a new session', hasArgCompletions: false },
+          { name: 'new', description: 'Start a new conversation', hasArgCompletions: false },
           { name: 'reload', description: 'Reload extensions and skills', hasArgCompletions: false },
-          { name: 'tree', description: 'Navigate session history tree', hasArgCompletions: false },
+          { name: 'tree', description: 'Navigate conversation history', hasArgCompletions: false },
           { name: 'login', description: 'Log in to a model provider', hasArgCompletions: false },
           { name: 'logout', description: 'Log out from a model provider', hasArgCompletions: false },
-          { name: 'compact', description: 'Manually compact the session context', hasArgCompletions: false },
+          { name: 'compact', description: 'Manually compact the conversation context', hasArgCompletions: false },
         ],
       });
     });
 
     it('returns skills as "skill:<name>" commands with hasArgCompletions=false', async () => {
-      const session = createSessionWithSources({
+      const session = createConversationWithSources({
         skills: [
           { name: 'brainstorm', description: 'Brainstorm ideas' },
           { name: 'code-review', description: 'Review code' },
         ],
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'get_commands',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-cmds-2',
         }),
       );
@@ -5359,14 +5487,14 @@ describe('WsHandler', () => {
     });
 
     it('returns prompt templates as commands with hasArgCompletions=false', async () => {
-      const session = createSessionWithSources({
+      const session = createConversationWithSources({
         promptTemplates: [{ name: 'fix-bug', description: 'Fix a bug' }],
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'get_commands', sessionId: 'session-1', id: 'req-cmds-3' }));
+      await handler.handleMessage(JSON.stringify({ type: 'get_commands', conversationId: 'session-1', id: 'req-cmds-3' }));
 
       const resp = findResponse(sent, 'req-cmds-3');
       const commands = recordArrayFromResponse(resp!.data, 'commands');
@@ -5375,20 +5503,20 @@ describe('WsHandler', () => {
     });
 
     it('returns extension commands with correct hasArgCompletions', async () => {
-      const session = createSessionWithSources({
+      const session = createConversationWithSources({
         extensionCommands: [
           { name: 'deploy', description: 'Deploy to production', getArgumentCompletions: () => [] },
           { name: 'reload', description: undefined },
         ],
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'get_commands',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-cmds-4',
         }),
       );
@@ -5408,7 +5536,7 @@ describe('WsHandler', () => {
       });
       expect(commands[2]).toEqual({
         name: 'new',
-        description: 'Start a new session',
+        description: 'Start a new conversation',
         hasArgCompletions: false,
       });
       expect(commands[3]).toEqual({
@@ -5418,7 +5546,7 @@ describe('WsHandler', () => {
       });
       expect(commands[4]).toEqual({
         name: 'tree',
-        description: 'Navigate session history tree',
+        description: 'Navigate conversation history',
         hasArgCompletions: false,
       });
       expect(commands[5]).toEqual({
@@ -5434,16 +5562,16 @@ describe('WsHandler', () => {
     });
 
     it('combines all three sources in order: skills, templates, extension commands', async () => {
-      const session = createSessionWithSources({
+      const session = createConversationWithSources({
         skills: [{ name: 'brainstorm', description: 'Brainstorm' }],
         promptTemplates: [{ name: 'fix-bug', description: 'Fix a bug' }],
         extensionCommands: [{ name: 'deploy', description: 'Deploy' }],
       });
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'get_commands', sessionId: 'session-1', id: 'req-cmds-5' }));
+      await handler.handleMessage(JSON.stringify({ type: 'get_commands', conversationId: 'session-1', id: 'req-cmds-5' }));
 
       const resp = findResponse(sent, 'req-cmds-5');
       const commands = recordArrayFromResponse(resp!.data, 'commands');
@@ -5460,19 +5588,19 @@ describe('WsHandler', () => {
     });
 
     it('handles missing extensionRunner gracefully', async () => {
-      const session = createSessionWithSources({
+      const session = createConversationWithSources({
         skills: [{ name: 'test', description: 'Test' }],
       });
       // Explicitly remove extensionRunner
-      mockSessionFixture(session).extensionRunner = undefined;
+      mockConversationFixture(session).extensionRunner = undefined;
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'get_commands',
-          sessionId: 'session-1',
+          conversationId: 'session-1',
           id: 'req-cmds-6',
         }),
       );
@@ -5492,9 +5620,9 @@ describe('WsHandler', () => {
       ];
 
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = {
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = {
         getRegisteredCommands: () => [],
         getCommand: (name: string) => {
           if (name === 'deploy') {
@@ -5509,10 +5637,10 @@ describe('WsHandler', () => {
         },
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'deploy', prefix: 'sta', id: 'req-args-1' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'deploy', prefix: 'sta', id: 'req-args-1' }));
 
       const resp = findResponse(sent, 'req-args-1');
       expect(resp!.success).toBe(true);
@@ -5521,14 +5649,14 @@ describe('WsHandler', () => {
 
     it('returns null when command does not exist', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = { getRegisteredCommands: () => [], getCommand: () => undefined };
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = { getRegisteredCommands: () => [], getCommand: () => undefined };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'nonexistent', prefix: '', id: 'req-args-2' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'nonexistent', prefix: '', id: 'req-args-2' }));
 
       const resp = findResponse(sent, 'req-args-2');
       expect(resp!.success).toBe(true);
@@ -5537,9 +5665,9 @@ describe('WsHandler', () => {
 
     it('returns null when command exists but has no getArgumentCompletions', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = {
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = {
         getRegisteredCommands: () => [],
         getCommand: (name: string) => {
           if (name === 'reload') {
@@ -5554,10 +5682,10 @@ describe('WsHandler', () => {
         },
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'reload', prefix: '', id: 'req-args-3' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'reload', prefix: '', id: 'req-args-3' }));
 
       const resp = findResponse(sent, 'req-args-3');
       expect(resp!.success).toBe(true);
@@ -5566,14 +5694,14 @@ describe('WsHandler', () => {
 
     it('returns null when extensionRunner is not available', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = undefined;
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = undefined;
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'anything', prefix: '', id: 'req-args-4' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'anything', prefix: '', id: 'req-args-4' }));
 
       const resp = findResponse(sent, 'req-args-4');
       expect(resp!.success).toBe(true);
@@ -5584,9 +5712,9 @@ describe('WsHandler', () => {
       let receivedPrefix: string | undefined;
 
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = {
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = {
         getRegisteredCommands: () => [],
         getCommand: (name: string) => {
           if (name === 'deploy') {
@@ -5603,19 +5731,19 @@ describe('WsHandler', () => {
         },
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'deploy', prefix: 'prod', id: 'req-args-5' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'deploy', prefix: 'prod', id: 'req-args-5' }));
 
       expect(receivedPrefix).toBe('prod');
     });
 
     it('normalizes null return from getArgumentCompletions', async () => {
       const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1' });
-      mockSessionFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
-      mockSessionFixture(session).promptTemplates = [];
-      mockSessionFixture(session).extensionRunner = {
+      mockConversationFixture(session).resourceLoader = { getSkills: () => ({ skills: [], diagnostics: [] }) };
+      mockConversationFixture(session).promptTemplates = [];
+      mockConversationFixture(session).extensionRunner = {
         getRegisteredCommands: () => [],
         getCommand: (name: string) => {
           if (name === 'deploy') {
@@ -5629,10 +5757,10 @@ describe('WsHandler', () => {
         },
       };
 
-      const sessions = new Map([['session-1', session]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversations = new Map([['session-1', session]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
 
-      await handler.handleMessage(JSON.stringify({ type: 'complete_args', sessionId: 'session-1', commandName: 'deploy', prefix: '', id: 'req-args-6' }));
+      await handler.handleMessage(JSON.stringify({ type: 'complete_args', conversationId: 'session-1', commandName: 'deploy', prefix: '', id: 'req-args-6' }));
 
       const resp = findResponse(sent, 'req-args-6');
       expect(resp!.success).toBe(true);
@@ -5641,7 +5769,7 @@ describe('WsHandler', () => {
   });
 
   describe('list_workspaces', () => {
-    it('includes roots and serves registry WorkspaceInfo rows with live session counts', async () => {
+    it('includes roots and serves registry WorkspaceInfo rows with live conversation counts', async () => {
       const repoIndex = mockRepoIndex({ roots: ['/home/user/projects', '/opt/repos'], list: async () => [] });
       const agentRow = workspaceRow('/home/user/projects/agent', {
         nature: 'agent',
@@ -5651,15 +5779,15 @@ describe('WsHandler', () => {
         userTags: ['x'],
       });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [agentRow, workspaceRow('/home/user/projects/api')] });
-      const sessions = new Map<string, ManagedSlot>([
+      const conversations = new Map<string, ManagedSlot>([
         ['s1', createMockSlot({ id: 's1', workspacePath: '/home/user/projects/agent' })],
         ['s2', createMockSlot({ id: 's2', workspacePath: '/home/user/projects/agent' })],
       ]);
       const workspaceListing = createMockWorkspaceListing({
         pin: async () => ({ token: 'tok', epoch: 0 }),
-        query: async () => ({ rows: [{ ...agentRow, activeSessionCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
+        query: async () => ({ rows: [{ ...agentRow, activeConversationCount: 2 }, workspaceRow('/home/user/projects/api')], total: 2, more: false, orderToken: 'tok', epoch: 0 }),
       });
-      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, sessions, workspaceListing });
+      const { handler, sent } = createTestHandler('client-1', { repoIndex, workspaceRegistry, conversations, workspaceListing });
 
       await handler.handleMessage(JSON.stringify({ type: 'list_workspaces', id: 'req-list' }));
 
@@ -5675,9 +5803,9 @@ describe('WsHandler', () => {
         favorite: true,
         tags: ['x'],
         userTags: ['x'],
-        activeSessionCount: 2,
+        activeConversationCount: 2,
       });
-      expect(workspaces[1]).toMatchObject({ path: '/home/user/projects/api', nature: 'code', activeSessionCount: 0 });
+      expect(workspaces[1]).toMatchObject({ path: '/home/user/projects/api', nature: 'code', activeConversationCount: 0 });
     });
 
     it('serves one window through the workspace listing service and maps the window fields onto the response', async () => {
@@ -5686,7 +5814,7 @@ describe('WsHandler', () => {
         pin: async () => ({ token: 'tok-2', epoch: 5 }),
         query,
         buildDelta: async () => ({ type: 'workspaces_changed' as const, changed: [], removedPaths: [], epoch: 5 }),
-        invalidateSessionMetadata: () => {},
+        invalidateConversationMetadata: () => {},
       });
       const repoIndex = mockRepoIndex({ roots: ['/w'], list: async () => [] });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
@@ -5854,25 +5982,25 @@ describe('WsHandler', () => {
     });
   });
 
-  describe('session metadata invalidation', () => {
+  describe('conversation metadata invalidation', () => {
     it.each([
-      { type: 'rename_session', sessionId: 's', name: 'new name', event: 'session_renamed' },
-      { type: 'delete_session', sessionId: 's', event: 'session_deleted' },
-      { type: 'archive_session', sessionIds: ['s'], archived: true, event: 'session_archived' },
-      { type: 'archive_session', sessionIds: ['s'], archived: false, event: 'session_archived' },
+      { type: 'rename_conversation', conversationId: 's', name: 'new name', event: 'conversation_renamed' },
+      { type: 'delete_conversation', conversationId: 's', event: 'conversation_deleted' },
+      { type: 'archive_conversation', conversationIds: ['s'], archived: true, event: 'conversation_archived' },
+      { type: 'archive_conversation', conversationIds: ['s'], archived: false, event: 'conversation_archived' },
     ])('$type invalidates targeted metadata without a workspace delta', async ({ event, ...command }) => {
-      const invalidateSessionMetadata = vi.fn();
+      const invalidateConversationMetadata = vi.fn();
       const buildDelta = vi.fn();
-      const workspaceListing = createMockWorkspaceListing({ invalidateSessionMetadata, buildDelta });
-      const sessionRecords = createMockSessionRecords({
-        resolveSessionPath: async () => '/tmp/s.jsonl',
-        renameSession: async () => true,
-        deleteSession: async () => true,
+      const workspaceListing = createMockWorkspaceListing({ invalidateConversationMetadata, buildDelta });
+      const conversationRecords = createMockConversationRecords({
+        resolveConversationPath: async () => '/tmp/s.jsonl',
+        renameConversation: async () => true,
+        deleteConversation: async () => true,
       });
-      const { handler, sent } = createTestHandler('session-client', { workspaceListing, sessionRecords });
+      const { handler, sent } = createTestHandler('conversation-client', { workspaceListing, conversationRecords });
       await handler.handleMessage(JSON.stringify({ ...command, workspacePath: '/w/a', id: 'change' }));
       expect(findResponse(sent, 'change')).toMatchObject({ success: true });
-      expect(invalidateSessionMetadata).toHaveBeenCalledWith(['/w/a']);
+      expect(invalidateConversationMetadata).toHaveBeenCalledWith(['/w/a']);
       expect(findEvents(sent, event)).toHaveLength(1);
       expect(buildDelta).not.toHaveBeenCalled();
       expect(findEvents(sent, 'workspaces_changed')).toEqual([]);
@@ -6049,8 +6177,8 @@ describe('WsHandler', () => {
 
   describe('create_workspace', () => {
     it('rejects empty name', async () => {
-      const sessionRecords = createMockSessionRecords();
-      const { handler, sent } = createTestHandler('client-1', { sessionRecords });
+      const conversationRecords = createMockConversationRecords();
+      const { handler, sent } = createTestHandler('client-1', { conversationRecords });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: '', id: 'req-cp-1' }));
 
@@ -6060,8 +6188,8 @@ describe('WsHandler', () => {
     });
 
     it('rejects name with path separators', async () => {
-      const sessionRecords = createMockSessionRecords();
-      const { handler, sent } = createTestHandler('client-1', { sessionRecords });
+      const conversationRecords = createMockConversationRecords();
+      const { handler, sent } = createTestHandler('client-1', { conversationRecords });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: 'foo/bar', id: 'req-cp-2' }));
 
@@ -6071,8 +6199,8 @@ describe('WsHandler', () => {
     });
 
     it('rejects . and .. names', async () => {
-      const sessionRecords = createMockSessionRecords();
-      const { handler, sent } = createTestHandler('client-1', { sessionRecords });
+      const conversationRecords = createMockConversationRecords();
+      const { handler, sent } = createTestHandler('client-1', { conversationRecords });
 
       await handler.handleMessage(JSON.stringify({ type: 'create_workspace', root: '/home/user/projects', name: '..', id: 'req-cp-3' }));
 
@@ -6157,7 +6285,7 @@ describe('WsHandler', () => {
     expect(fullList).not.toHaveBeenCalled();
   });
 
-  describe('session workspace resolution (session events)', () => {
+  describe('conversation workspace resolution (conversation events)', () => {
     it('serves the registry WorkspaceInfo row (Agent metadata + curation) in the open response', async () => {
       const row = workspaceRow('/home/user/projects/agent', {
         nature: 'agent',
@@ -6170,16 +6298,16 @@ describe('WsHandler', () => {
       });
       const update = vi.fn(async () => {});
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row], update });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+      const conversations = new Map<string, ManagedSlot>([['new-conversation-id', createMockSlot({ id: 'new-conversation-id', workspacePath: '/home/user/projects/agent' })]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-listed' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/projects/agent', id: 'req-open-listed' }));
 
-      expect(findEvents(sent, 'session_opened')).toEqual([]);
+      expect(findEvents(sent, 'conversation_opened')).toEqual([]);
       expect(findResponse(sent, 'req-open-listed')).toMatchObject({
         success: true,
         data: {
-          sessionId: 'new-session-id',
+          conversationId: 'new-conversation-id',
           workspacePath: '/home/user/projects/agent',
           workspace: {
             path: '/home/user/projects/agent',
@@ -6192,17 +6320,17 @@ describe('WsHandler', () => {
             tags: ['t'],
             userTags: ['t'],
             missing: false,
-            activeSessionCount: 1,
+            activeConversationCount: 1,
             externalProcessCount: 0,
           },
         },
       });
     });
 
-    it.each(['open_session', 'takeover_workspace'] as const)('keeps %s scoped to the initiating user', async (type) => {
-      const slot = createMockSlot({ id: 'new-session-id' });
+    it.each(['open_conversation', 'takeover_workspace'] as const)('keeps %s scoped to the initiating user', async (type) => {
+      const slot = createMockSlot({ id: 'new-conversation-id' });
       let startedMessage: string | undefined;
-      Object.assign(mockSessionFixture(slot), {
+      Object.assign(mockConversationFixture(slot), {
         sessionManager: PiSessionManager.inMemory(slot.workspacePath),
         getQueuedUserMessageIds: () => [],
         recallUserMessage: () => false,
@@ -6212,64 +6340,68 @@ describe('WsHandler', () => {
           options.preflightResult?.('started');
         },
       });
-      const sessions = new Map([['new-session-id', slot]]);
+      const conversations = new Map([['new-conversation-id', slot]]);
       const clientRegistry: ClientRegistry = new Map();
-      const alice = createTestHandler('alice', { sessions, clientRegistry, user: 'alice' });
-      const aliceOtherDevice = createTestHandler('alice-other-device', { sessions, clientRegistry, user: 'alice' });
-      const bob = createTestHandler('bob', { sessions, clientRegistry, user: 'bob' });
+      const alice = createTestHandler('alice', { conversations, clientRegistry, user: 'alice' });
+      const aliceOtherDevice = createTestHandler('alice-other-device', { conversations, clientRegistry, user: 'alice' });
+      const bob = createTestHandler('bob', { conversations, clientRegistry, user: 'bob' });
 
       await alice.handler.handleMessage(JSON.stringify({ type, workspacePath: slot.workspacePath, id: 'create' }));
 
       expect(findResponse(alice.sent, 'create')).toMatchObject({ success: true });
-      expect(findEvents(aliceOtherDevice.sent, 'session_opened')).toContainEqual(expect.objectContaining({ sessionId: 'new-session-id' }));
-      expect(findEvents(bob.sent, 'session_opened')).toEqual([]);
+      expect(findEvents(aliceOtherDevice.sent, 'conversation_opened')).toContainEqual(expect.objectContaining({ conversationId: 'new-conversation-id' }));
+      expect(findEvents(bob.sent, 'conversation_opened')).toEqual([]);
 
-      await aliceOtherDevice.handler.handleMessage(JSON.stringify({ type: 'open_session', sessionId: 'new-session-id', workspacePath: slot.workspacePath, id: 'attach' }));
+      await aliceOtherDevice.handler.handleMessage(
+        JSON.stringify({ type: 'open_conversation', conversationId: 'new-conversation-id', workspacePath: slot.workspacePath, id: 'attach' }),
+      );
       expect(findResponse(aliceOtherDevice.sent, 'attach')).toMatchObject({ success: true });
-      expect(slot.sessionSurface?.snapshot().chat?.participants).toEqual(['alice']);
-      await alice.handler.handleMessage(JSON.stringify({ type: 'submit_chat_message', sessionId: 'new-session-id', message: 'Start now', delivery: 'steer', id: 'send' }));
+      expect(slot.conversationSurface?.snapshot().chat?.participants).toEqual(['alice']);
+      await alice.handler.handleMessage(
+        JSON.stringify({ type: 'submit_chat_message', conversationId: 'new-conversation-id', message: 'Start now', delivery: 'steer', id: 'send' }),
+      );
       expect(findResponse(alice.sent, 'send')).toMatchObject({ success: true });
       expect(startedMessage).toBe('Start now');
-      expect(slot.sessionSurface?.snapshot().chat?.kickoff).toBeUndefined();
-      expect(findEvents(alice.sent, 'session_chat').some((event) => event.chat.kickoff !== undefined)).toBe(false);
+      expect(slot.conversationSurface?.snapshot().chat?.kickoff).toBeUndefined();
+      expect(findEvents(alice.sent, 'conversation_chat').some((event) => event.chat.kickoff !== undefined)).toBe(false);
     });
 
-    it('broadcasts new-session availability to the same user’s other connections', async () => {
+    it('broadcasts new-conversation availability to the same user’s other connections', async () => {
       const row = workspaceRow('/home/user/projects/agent', { favorite: true });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row] });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
+      const conversations = new Map<string, ManagedSlot>([['new-conversation-id', createMockSlot({ id: 'new-conversation-id', workspacePath: '/home/user/projects/agent' })]]);
       const clientRegistry: ClientRegistry = new Map();
-      const first = createTestHandler('client-1', { sessions, workspaceRegistry, clientRegistry });
-      const second = createTestHandler('client-2', { sessions, workspaceRegistry, clientRegistry });
+      const first = createTestHandler('client-1', { conversations, workspaceRegistry, clientRegistry });
+      const second = createTestHandler('client-2', { conversations, workspaceRegistry, clientRegistry });
       first.sent.length = 0;
       second.sent.length = 0;
 
-      await first.handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: '/home/user/projects/agent', id: 'req-open-broadcast' }));
+      await first.handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: '/home/user/projects/agent', id: 'req-open-broadcast' }));
 
-      expect(findEvents(first.sent, 'session_opened')).toEqual([]);
-      expect(findEvents(second.sent, 'session_opened')).toHaveLength(1);
+      expect(findEvents(first.sent, 'conversation_opened')).toEqual([]);
+      expect(findEvents(second.sent, 'conversation_opened')).toHaveLength(1);
       expect(findResponse(first.sent, 'req-open-broadcast')).toMatchObject({
         success: true,
-        data: { sessionId: 'new-session-id', workspacePath: '/home/user/projects/agent', workspace: row },
+        data: { conversationId: 'new-conversation-id', workspacePath: '/home/user/projects/agent', workspace: row },
       });
     });
 
-    it('sends the new-session response before a conflict push', async ({ onTestFinished }) => {
+    it('sends the new-conversation response before a conflict push', async ({ onTestFinished }) => {
       const workspacePath = '/home/user/projects/agent';
-      const sessionId = 'new-session-id';
-      const sessions = new Map([[sessionId, createMockSlot({ id: sessionId, workspacePath })]]);
-      const { handler, sent } = createTestHandler('client-1', { sessions });
+      const conversationId = 'new-conversation-id';
+      const conversations = new Map([[conversationId, createMockSlot({ id: conversationId, workspacePath })]]);
+      const { handler, sent } = createTestHandler('client-1', { conversations });
       const findProcesses = vi.mocked(findExternalPiProcesses).mockResolvedValueOnce([1234]);
       onTestFinished(() => {
         findProcesses.mockRestore();
       });
 
-      await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath, id: 'req-open-conflict' }));
+      await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath, id: 'req-open-conflict' }));
 
       const response = findResponse(sent, 'req-open-conflict');
-      const [conflict] = findEvents(sent, 'session_conflict');
-      expect(response).toMatchObject({ success: true, data: { sessionId } });
-      expect(conflict).toMatchObject({ sessionId, processes: [{ pid: 1234, command: 'pi' }] });
+      const [conflict] = findEvents(sent, 'conversation_conflict');
+      expect(response).toMatchObject({ success: true, data: { conversationId } });
+      expect(conflict).toMatchObject({ conversationId, processes: [{ pid: 1234, command: 'pi' }] });
       expect(sent.indexOf(response!)).toBeLessThan(sent.indexOf(conflict));
     });
 
@@ -6281,16 +6413,16 @@ describe('WsHandler', () => {
       try {
         const update = vi.fn(async () => {});
         const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [], update });
-        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
-        const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+        const conversations = new Map<string, ManagedSlot>([['new-conversation-id', createMockSlot({ id: 'new-conversation-id', workspacePath: dir })]]);
+        const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-agent' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: dir, id: 'req-open-agent' }));
 
-        expect(findEvents(sent, 'session_opened')).toEqual([]);
+        expect(findEvents(sent, 'conversation_opened')).toEqual([]);
         expect(findResponse(sent, 'req-open-agent')).toMatchObject({
           success: true,
           data: {
-            sessionId: 'new-session-id',
+            conversationId: 'new-conversation-id',
             workspacePath: dir,
             workspace: {
               path: dir,
@@ -6302,12 +6434,12 @@ describe('WsHandler', () => {
               archived: false,
               tags: [],
               missing: false,
-              activeSessionCount: 1,
+              activeConversationCount: 1,
               externalProcessCount: 0,
             },
           },
         });
-        // Opening a session in an unlisted cwd neither lists nor curates it.
+        // Opening a conversation in an unlisted cwd neither lists nor curates it.
         expect(update).not.toHaveBeenCalled();
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -6318,16 +6450,16 @@ describe('WsHandler', () => {
       const dir = mkdtempSync(join(tmpdir(), 'pimote-workspace-'));
       try {
         const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [] });
-        const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: dir })]]);
-        const { handler, sent } = createTestHandler('client-1', { sessions, workspaceRegistry });
+        const conversations = new Map<string, ManagedSlot>([['new-conversation-id', createMockSlot({ id: 'new-conversation-id', workspacePath: dir })]]);
+        const { handler, sent } = createTestHandler('client-1', { conversations, workspaceRegistry });
 
-        await handler.handleMessage(JSON.stringify({ type: 'open_session', workspacePath: dir, id: 'req-open-code' }));
+        await handler.handleMessage(JSON.stringify({ type: 'open_conversation', workspacePath: dir, id: 'req-open-code' }));
 
-        expect(findEvents(sent, 'session_opened')).toEqual([]);
+        expect(findEvents(sent, 'conversation_opened')).toEqual([]);
         expect(findResponse(sent, 'req-open-code')).toMatchObject({
           success: true,
           data: {
-            sessionId: 'new-session-id',
+            conversationId: 'new-conversation-id',
             workspacePath: dir,
             workspace: {
               path: dir,
@@ -6338,7 +6470,7 @@ describe('WsHandler', () => {
               archived: false,
               tags: [],
               missing: false,
-              activeSessionCount: 1,
+              activeConversationCount: 1,
             },
           },
         });
@@ -6350,23 +6482,23 @@ describe('WsHandler', () => {
     it('resolves the workspace row for takeover_workspace', async () => {
       const row = workspaceRow('/home/user/projects/agent', { favorite: true, tags: ['kept'] });
       const workspaceRegistry = mockWorkspaceRegistry({ list: async () => [row] });
-      const sessions = new Map<string, ManagedSlot>([['new-session-id', createMockSlot({ id: 'new-session-id', workspacePath: '/home/user/projects/agent' })]]);
+      const conversations = new Map<string, ManagedSlot>([['new-conversation-id', createMockSlot({ id: 'new-conversation-id', workspacePath: '/home/user/projects/agent' })]]);
       const clientRegistry: ClientRegistry = new Map();
-      const requester = createTestHandler('client-1', { sessions, workspaceRegistry, clientRegistry });
-      const other = createTestHandler('client-2', { sessions, workspaceRegistry, clientRegistry });
+      const requester = createTestHandler('client-1', { conversations, workspaceRegistry, clientRegistry });
+      const other = createTestHandler('client-2', { conversations, workspaceRegistry, clientRegistry });
       requester.sent.length = 0;
       other.sent.length = 0;
 
       await requester.handler.handleMessage(JSON.stringify({ type: 'takeover_workspace', workspacePath: '/home/user/projects/agent', id: 'req-takeover' }));
 
-      expect(findEvents(requester.sent, 'session_opened')).toEqual([]);
-      expect(findEvents(other.sent, 'session_opened')).toHaveLength(1);
+      expect(findEvents(requester.sent, 'conversation_opened')).toEqual([]);
+      expect(findEvents(other.sent, 'conversation_opened')).toHaveLength(1);
       expect(findResponse(requester.sent, 'req-takeover')).toMatchObject({
         success: true,
         data: {
-          sessionId: 'new-session-id',
+          conversationId: 'new-conversation-id',
           workspacePath: '/home/user/projects/agent',
-          workspace: { path: '/home/user/projects/agent', favorite: true, tags: ['kept'], activeSessionCount: 1 },
+          workspace: { path: '/home/user/projects/agent', favorite: true, tags: ['kept'], activeConversationCount: 1 },
           killedProcesses: 0,
         },
       });
@@ -6374,31 +6506,31 @@ describe('WsHandler', () => {
   });
 
   describe('native bash commands', () => {
-    it('rejects a bash command without its required session scope', async () => {
+    it('rejects a bash command without its required conversation scope', async () => {
       const { handler, sent } = createTestHandler('client-1');
 
       await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-no-session', command: 'pwd' }));
 
-      expect(findResponse(sent, 'bash-no-session')).toMatchObject({ success: false, error: 'sessionId is required' });
+      expect(findResponse(sent, 'bash-no-session')).toMatchObject({ success: false, error: 'conversationId is required' });
     });
 
     it('executes a visible bash command while the model streams and returns its native result', async () => {
-      const slot = createMockSlot({ id: 'session-bash', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash', connectedClientId: 'client-1' });
       const executeBash = vi.fn(async () => ({ output: String.raw`hello\n`, exitCode: 0, cancelled: false, truncated: false }));
       const recordBashResult = vi.fn();
       const emitUserBash = vi.fn(async () => undefined);
-      mockSessionFixture(slot).executeBash = executeBash;
-      mockSessionFixture(slot).recordBashResult = recordBashResult;
-      mockSessionFixture(slot).extensionRunner = { emitUserBash };
-      mockSessionFixture(slot).isBashRunning = false;
-      mockSessionFixture(slot).isStreaming = true;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).executeBash = executeBash;
+      mockConversationFixture(slot).recordBashResult = recordBashResult;
+      mockConversationFixture(slot).extensionRunner = { emitUserBash };
+      mockConversationFixture(slot).isBashRunning = false;
+      mockConversationFixture(slot).isStreaming = true;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'bash',
           id: 'bash-request-1',
-          sessionId: slot.sessionState.id,
+          conversationId: slot.slotState.id,
           command: String.raw`printf 'hello\n'`,
           excludeFromContext: false,
         }),
@@ -6427,45 +6559,45 @@ describe('WsHandler', () => {
     });
 
     it('fails closed with a distinct error when the user_bash extension handler throws', async () => {
-      const slot = createMockSlot({ id: 'session-bash-throws', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash-throws', connectedClientId: 'client-1' });
       const executeBash = vi.fn();
       const recordBashResult = vi.fn();
-      mockSessionFixture(slot).executeBash = executeBash;
-      mockSessionFixture(slot).recordBashResult = recordBashResult;
-      mockSessionFixture(slot).extensionRunner = {
+      mockConversationFixture(slot).executeBash = executeBash;
+      mockConversationFixture(slot).recordBashResult = recordBashResult;
+      mockConversationFixture(slot).extensionRunner = {
         emitUserBash: vi.fn(async () => {
           throw new Error('handler boom');
         }),
       };
-      mockSessionFixture(slot).isBashRunning = false;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).isBashRunning = false;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-throws', sessionId: slot.sessionState.id, command: 'pwd' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-throws', conversationId: slot.slotState.id, command: 'pwd' }));
 
       // Fail-closed: neither local execution nor extension result recording runs.
       expect(executeBash).not.toHaveBeenCalled();
       expect(recordBashResult).not.toHaveBeenCalled();
       // Dispatch flags are reset by the case's finally, so the next command is admissible.
-      expect(slot.sessionSurface?.isBashDispatching).toBe(false);
+      expect(slot.conversationSurface?.isBashDispatching).toBe(false);
       expect(findResponse(sent, 'bash-request-throws')).toMatchObject({ success: false, error: 'bash_extension_error' });
     });
 
     it('passes extension-provided operations into native execution', async () => {
-      const slot = createMockSlot({ id: 'session-bash-operations', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash-operations', connectedClientId: 'client-1' });
       const executeBash = vi.fn(async () => ({ output: String.raw`remote\n`, exitCode: 0, cancelled: false, truncated: false }));
       const operations = {};
-      mockSessionFixture(slot).executeBash = executeBash;
-      mockSessionFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ operations })) };
-      mockSessionFixture(slot).isBashRunning = false;
-      const { handler } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).executeBash = executeBash;
+      mockConversationFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ operations })) };
+      mockConversationFixture(slot).isBashRunning = false;
+      const { handler } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-operations', sessionId: slot.sessionState.id, command: 'pwd' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-operations', conversationId: slot.slotState.id, command: 'pwd' }));
 
       expect(executeBash).toHaveBeenCalledWith('pwd', undefined, expect.objectContaining({ operations }));
     });
 
     it('records an extension-handled !! result without executing or duplicating native bash', async () => {
-      const slot = createMockSlot({ id: 'session-bash-excluded', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash-excluded', connectedClientId: 'client-1' });
       const executeBash = vi.fn();
       const recordBashResult = vi.fn();
       const result = {
@@ -6475,17 +6607,17 @@ describe('WsHandler', () => {
         truncated: true,
         fullOutputPath: '/tmp/pimote-bash-output.log',
       };
-      mockSessionFixture(slot).executeBash = executeBash;
-      mockSessionFixture(slot).recordBashResult = recordBashResult;
-      mockSessionFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ result })) };
-      mockSessionFixture(slot).isBashRunning = false;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).executeBash = executeBash;
+      mockConversationFixture(slot).recordBashResult = recordBashResult;
+      mockConversationFixture(slot).extensionRunner = { emitUserBash: vi.fn(async () => ({ result })) };
+      mockConversationFixture(slot).isBashRunning = false;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
       await handler.handleMessage(
         JSON.stringify({
           type: 'bash',
           id: 'bash-request-2',
-          sessionId: slot.sessionState.id,
+          conversationId: slot.slotState.id,
           command: 'printf secret',
           excludeFromContext: true,
         }),
@@ -6497,15 +6629,15 @@ describe('WsHandler', () => {
     });
 
     it('rejects a second bash while native execution is running without invoking an extension or process', async () => {
-      const slot = createMockSlot({ id: 'session-bash-conflict', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash-conflict', connectedClientId: 'client-1' });
       const executeBash = vi.fn(async () => ({ output: '', exitCode: 0, cancelled: false, truncated: false }));
       const emitUserBash = vi.fn();
-      mockSessionFixture(slot).executeBash = executeBash;
-      mockSessionFixture(slot).extensionRunner = { emitUserBash };
-      mockSessionFixture(slot).isBashRunning = true;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).executeBash = executeBash;
+      mockConversationFixture(slot).extensionRunner = { emitUserBash };
+      mockConversationFixture(slot).isBashRunning = true;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-3', sessionId: slot.sessionState.id, command: 'echo second' }));
+      await handler.handleMessage(JSON.stringify({ type: 'bash', id: 'bash-request-3', conversationId: slot.slotState.id, command: 'echo second' }));
 
       expect(emitUserBash).not.toHaveBeenCalled();
       expect(executeBash).not.toHaveBeenCalled();
@@ -6513,14 +6645,14 @@ describe('WsHandler', () => {
     });
 
     it('issues native abortBash for abort_bash without aborting the model stream', async () => {
-      const slot = createMockSlot({ id: 'session-bash-abort', connectedClientId: 'client-1' });
+      const slot = createMockSlot({ id: 'conversation-bash-abort', connectedClientId: 'client-1' });
       const abortBash = vi.fn();
       const abort = vi.fn(async () => {});
-      mockSessionFixture(slot).abortBash = abortBash;
-      mockSessionFixture(slot).abort = abort;
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
+      mockConversationFixture(slot).abortBash = abortBash;
+      mockConversationFixture(slot).abort = abort;
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
 
-      await handler.handleMessage(JSON.stringify({ type: 'abort_bash', id: 'bash-abort-1', sessionId: slot.sessionState.id }));
+      await handler.handleMessage(JSON.stringify({ type: 'abort_bash', id: 'bash-abort-1', conversationId: slot.slotState.id }));
 
       expect(abortBash).toHaveBeenCalledOnce();
       expect(abort).not.toHaveBeenCalled();
@@ -6539,17 +6671,17 @@ describe('abort queue recovery', () => {
       expect(cancelVoice).toHaveBeenCalledWith('pimote:voice:cancel-pending', undefined);
       return queued;
     });
-    mockSessionFixture(slot).clearQueue = clearQueue;
+    mockConversationFixture(slot).clearQueue = clearQueue;
     let finishAbort: () => void = () => {};
-    mockSessionFixture(slot).abort = vi.fn(() => {
+    mockConversationFixture(slot).abort = vi.fn(() => {
       expect(clearQueue).toHaveBeenCalledOnce();
       return new Promise<void>((resolve) => {
         finishAbort = resolve;
       });
     });
-    const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
-    const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-queue', sessionId: slot.sessionState.id }));
-    await vi.waitFor(() => expect(mockSessionFixture(slot).abort).toHaveBeenCalledOnce());
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-queue', conversationId: slot.slotState.id }));
+    await vi.waitFor(() => expect(mockConversationFixture(slot).abort).toHaveBeenCalledOnce());
     expect(findResponse(sent, 'abort-queue')).toBeUndefined();
     finishAbort();
     await pending;
@@ -6558,36 +6690,36 @@ describe('abort queue recovery', () => {
 
   it('returns only the aborting client’s queued messages', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.sessionState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('steering', 'client-1', 'mine');
     ownership.syncFromPi('steering', ['mine']);
     ownership.intend('steering', 'client-2', 'theirs');
     ownership.syncFromPi('steering', ['mine', 'theirs']);
-    mockSessionFixture(slot).clearQueue = () => ({ steering: ['mine', 'theirs'], followUp: [] });
-    mockSessionFixture(slot).abort = async () => {};
-    const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-own', sessionId: slot.sessionState.id }));
+    mockConversationFixture(slot).clearQueue = () => ({ steering: ['mine', 'theirs'], followUp: [] });
+    mockConversationFixture(slot).abort = async () => {};
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-own', conversationId: slot.slotState.id }));
     expect(findResponse(sent, 'abort-own')).toMatchObject({ success: true, data: { steering: ['mine'], followUp: [] } });
   });
 
   it('sends each other sender its own queued messages as drafts', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.sessionState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('steering', 'client-1', 'mine');
     ownership.syncFromPi('steering', ['mine']);
     ownership.intend('followUp', 'client-2', 'theirs-later');
     ownership.syncFromPi('followUp', ['theirs-later']);
-    mockSessionFixture(slot).clearQueue = () => ({ steering: ['mine'], followUp: ['theirs-later'] });
-    mockSessionFixture(slot).abort = async () => {};
-    const sessions = new Map([[slot.sessionState.id, slot]]);
-    const other = createTestHandler('client-2', { sessions });
-    await other.handler.claimSession(slot.sessionState.id, slot);
-    const { handler } = createTestHandler('client-1', { sessions });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-drafts', sessionId: slot.sessionState.id }));
+    mockConversationFixture(slot).clearQueue = () => ({ steering: ['mine'], followUp: ['theirs-later'] });
+    mockConversationFixture(slot).abort = async () => {};
+    const conversations = new Map([[slot.slotState.id, slot]]);
+    const other = createTestHandler('client-2', { conversations });
+    await other.handler.claimConversation(slot.slotState.id, slot);
+    const { handler } = createTestHandler('client-1', { conversations });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-drafts', conversationId: slot.slotState.id }));
     expect(findEvents(other.sent, 'queued_drafts_restored')).toEqual([
       {
         type: 'queued_drafts_restored',
-        sessionId: slot.sessionState.id,
+        conversationId: slot.slotState.id,
         steering: [],
         followUp: ['theirs-later'],
       },
@@ -6596,32 +6728,34 @@ describe('abort queue recovery', () => {
 
   it('holds an offline sender\u2019s drafts and delivers them on its next claim', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-    const ownership = slot.sessionState.interaction.queueOwnership;
+    const ownership = slot.slotState.interaction.queueOwnership;
     ownership.intend('followUp', 'client-2', 'theirs-later');
     ownership.syncFromPi('followUp', ['theirs-later']);
-    mockSessionFixture(slot).clearQueue = () => ({ steering: [], followUp: ['theirs-later'] });
-    mockSessionFixture(slot).abort = async () => {};
-    const sessions = new Map([[slot.sessionState.id, slot]]);
-    const { handler } = createTestHandler('client-1', { sessions });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-offline', sessionId: slot.sessionState.id }));
+    mockConversationFixture(slot).clearQueue = () => ({ steering: [], followUp: ['theirs-later'] });
+    mockConversationFixture(slot).abort = async () => {};
+    const conversations = new Map([[slot.slotState.id, slot]]);
+    const { handler } = createTestHandler('client-1', { conversations });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-offline', conversationId: slot.slotState.id }));
 
-    const returning = createTestHandler('client-2', { sessions });
-    await returning.handler.handleMessage(JSON.stringify({ type: 'open_session', id: 'reopen', sessionId: slot.sessionState.id, workspacePath: slot.workspacePath }));
+    const returning = createTestHandler('client-2', { conversations });
+    await returning.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'reopen', conversationId: slot.slotState.id, workspacePath: slot.workspacePath }));
 
-    expect(findEvents(returning.sent, 'queued_drafts_restored')).toEqual([expect.objectContaining({ sessionId: slot.sessionState.id, steering: [], followUp: ['theirs-later'] })]);
-    await returning.handler.claimSession(slot.sessionState.id, slot);
+    expect(findEvents(returning.sent, 'queued_drafts_restored')).toEqual([
+      expect.objectContaining({ conversationId: slot.slotState.id, steering: [], followUp: ['theirs-later'] }),
+    ]);
+    await returning.handler.claimConversation(slot.slotState.id, slot);
     expect(findEvents(returning.sent, 'queued_drafts_restored')).toHaveLength(1);
   });
 
   it('returns captured messages when abort rejects', async () => {
     const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
     const queued = { steering: ['unsent'], followUp: [] };
-    mockSessionFixture(slot).clearQueue = () => queued;
-    mockSessionFixture(slot).abort = async () => {
+    mockConversationFixture(slot).clearQueue = () => queued;
+    mockConversationFixture(slot).abort = async () => {
       throw new Error('abort failed');
     };
-    const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
-    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-error', sessionId: slot.sessionState.id }));
+    const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+    await handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-error', conversationId: slot.slotState.id }));
     expect(findResponse(sent, 'abort-error')).toMatchObject({ success: false, data: queued, error: 'abort failed' });
   });
 
@@ -6630,14 +6764,14 @@ describe('abort queue recovery', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     try {
       const slot = createMockSlot({ connectedClientId: 'client-1', status: 'working' });
-      mockSessionFixture(slot).abort = () => new Promise(() => {});
-      mockSessionFixture(slot).clearQueue = () => ({ steering: ['unsent'], followUp: [] });
-      const { handler, sent } = createTestHandler('client-1', { sessions: new Map([[slot.sessionState.id, slot]]) });
-      const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-timeout', sessionId: slot.sessionState.id }));
+      mockConversationFixture(slot).abort = () => new Promise(() => {});
+      mockConversationFixture(slot).clearQueue = () => ({ steering: ['unsent'], followUp: [] });
+      const { handler, sent } = createTestHandler('client-1', { conversations: new Map([[slot.slotState.id, slot]]) });
+      const pending = handler.handleMessage(JSON.stringify({ type: 'abort', id: 'abort-timeout', conversationId: slot.slotState.id }));
       await vi.advanceTimersByTimeAsync(30_000);
       await pending;
       expect(findResponse(sent, 'abort-timeout')).toMatchObject({ success: false, error: 'abort_timeout', data: { steering: ['unsent'], followUp: [] } });
-      expect(slot.sessionState.status).toBe('working');
+      expect(slot.slotState.status).toBe('working');
     } finally {
       error.mockRestore();
       vi.useRealTimers();
@@ -6658,17 +6792,17 @@ describe('panel resync requests', () => {
     };
   }
 
-  it('emits pimote:panels:sync with reason "claim" when a client claims a session', async () => {
+  it('emits pimote:panels:sync with reason "claim" when a client claims a conversation', async () => {
     const bus = createCapturingBus();
     const session = createMockSlot({ id: 'session-1', connectedClientId: 'client-1', eventBus: bus });
-    const sessions = new Map([['session-1', session]]);
-    const { handler } = createTestHandler('client-1', { sessions });
+    const conversations = new Map([['session-1', session]]);
+    const { handler } = createTestHandler('client-1', { conversations });
 
     await handler.handleMessage(
       JSON.stringify({
-        type: 'open_session',
+        type: 'open_conversation',
         workspacePath: '/home/user/project',
-        sessionId: 'session-1',
+        conversationId: 'session-1',
         id: 'req-claim',
       }),
     );
@@ -6678,7 +6812,7 @@ describe('panel resync requests', () => {
     expect(syncs[0].data).toEqual({ reason: 'claim' });
   });
 
-  it('emits pimote:panels:sync with reason "reset" after a session replacement rebinds extensions', async () => {
+  it('emits pimote:panels:sync with reason "reset" after a conversation replacement rebinds extensions', async () => {
     let capturedOnReset: (() => Promise<void>) | undefined;
     const bus = createCapturingBus();
     const mockAgentSession = {
@@ -6718,17 +6852,17 @@ describe('panel resync requests', () => {
       return { cancelled: false };
     };
 
-    const sessions = new Map([['old-session', slot]]);
-    const { handler, sessionManager } = createTestHandler('my-client', { sessions });
-    mockSessionManagerFixture(sessionManager).rebuildSessionState = (s: ManagedSlot) => {
-      s.sessionState = { ...s.sessionState, id: s.runtime.session.sessionId };
+    const conversations = new Map([['old-session', slot]]);
+    const { handler, conversationManager } = createTestHandler('my-client', { conversations });
+    mockConversationManagerFixture(conversationManager).rebuildSlotState = (s: ManagedSlot) => {
+      s.slotState = { ...s.slotState, id: s.runtime.session.sessionId };
     };
 
     await handler.handleMessage(
       JSON.stringify({
-        type: 'open_session',
+        type: 'open_conversation',
         workspacePath: '/home/user/project',
-        sessionId: 'old-session',
+        conversationId: 'old-session',
         id: 'req-open',
       }),
     );
@@ -6740,10 +6874,10 @@ describe('panel resync requests', () => {
   });
 });
 
-describe('call_bind — dormant session reopen', () => {
+describe('call_bind — dormant conversation reopen', () => {
   const SIGNAL_URL = 'https://speechmux.test/signal';
 
-  function stubVoiceSession(bindExtensions: () => Promise<void>, sessionFile?: string): MockSessionFixture {
+  function stubVoiceConversation(bindExtensions: () => Promise<void>, sessionFile?: string): MockConversationFixture {
     return {
       subscribe: () => () => {},
       dispose: () => {},
@@ -6767,12 +6901,12 @@ describe('call_bind — dormant session reopen', () => {
 
   function buildHarness(args: {
     monitorQueue?: (username: string) => Promise<{ snapshot: string; release: () => void }>;
-    sessions: Map<string, ManagedSlot>;
-    sessionRecords: WsSessionRecords;
-    sessionMetadataStore?: WsSessionMetadataStore;
+    conversations: Map<string, ManagedSlot>;
+    conversationRecords: WsConversationRecords;
+    conversationMetadataStore?: WsConversationMetadataStore;
     workspaceRegistry?: WsWorkspaceRegistry;
   }) {
-    const sessionManager = createMockSessionManager(args.sessions);
+    const conversationManager = createMockConversationManager(args.conversations);
     if (args.workspaceRegistry) {
       args.workspaceRegistry.listLazy ??= args.workspaceRegistry.list;
       args.workspaceRegistry.requestStatusRefresh ??= async () => {};
@@ -6789,18 +6923,18 @@ describe('call_bind — dormant session reopen', () => {
         voice: { speechmuxSignalUrl: SIGNAL_URL, speechmuxLlmWsUrl: 'wss://speechmux.test/llm' },
       } satisfies PimoteConfig,
       busResolver: {
-        getEventBus: (id) => sessionManager.getAgent?.(id)?.voiceBus ?? (args.sessions.has(id) ? bus : null),
+        getEventBus: (id) => conversationManager.getAgent?.(id)?.voiceBus ?? (args.conversations.has(id) ? bus : null),
       },
     });
     const clientRegistry: ClientRegistry = new Map();
     const { ws, sent } = createMockWs();
     const handler = new WsHandler(
       '/srv/manager-home',
-      sessionManager,
-      args.sessionRecords,
+      conversationManager,
+      args.conversationRecords,
       ws,
       createMockPushService(),
-      args.sessionMetadataStore ?? createMockSessionMetadataStore(),
+      args.conversationMetadataStore ?? createMockConversationMetadataStore(),
       'client-1',
       clientRegistry,
       orchestrator,
@@ -6808,92 +6942,93 @@ describe('call_bind — dormant session reopen', () => {
       args.workspaceRegistry,
     );
     clientRegistry.set('client-1', handler);
-    return { handler, sent, sessionManager, orchestrator, bus, sessions: args.sessions };
+    return { handler, sent, conversationManager, orchestrator, bus, conversations: args.conversations };
   }
 
   function agentHarness() {
     const release = vi.fn();
     const monitorQueue = vi.fn(async (username: string) => ({ snapshot: username + ' queue', release }));
-    const harness = buildHarness({ sessions: new Map(), sessionRecords: createMockSessionRecords(), monitorQueue });
+    const harness = buildHarness({ conversations: new Map(), conversationRecords: createMockConversationRecords(), monitorQueue });
     const cancel = vi.fn(async () => {});
     const folder = '/srv/manager-home';
-    const sessionId = agentSessionId(folder);
-    const chat = { id: sessionId, folder, voiceBus: harness.bus, cancel } as unknown as AgentChat;
+    const conversationId = agentConversationId(folder);
+    const chat = { id: conversationId, folder, voiceBus: harness.bus, cancel } as unknown as AgentChat;
     let live = false;
-    harness.sessionManager.getAgent = (id) => (live && id === sessionId ? chat : undefined);
-    harness.sessionManager.resolveAgentFolder = async (id) => (id === sessionId ? folder : undefined);
-    harness.sessionManager.openAgent = async (path) => {
+    harness.conversationManager.getAgent = (id) => (live && id === conversationId ? chat : undefined);
+    harness.conversationManager.resolveAgentFolder = async (id) => (id === conversationId ? folder : undefined);
+    harness.conversationManager.openAgent = async (path) => {
       if (path !== folder) {
         return undefined;
       }
       live = true;
       return chat;
     };
-    return { ...harness, release, monitorQueue, cancel, sessionId };
+    return { ...harness, release, monitorQueue, cancel, conversationId };
   }
 
   it('binds the shared Manager without an observer and follows only the connection profile', async () => {
-    const { handler, sent, orchestrator, bus, cancel, sessionId, release } = agentHarness();
-    await handler.handleMessage(JSON.stringify({ id: 'early', type: 'call_abort', sessionId }));
+    const { handler, sent, orchestrator, bus, cancel, conversationId, release } = agentHarness();
+    await handler.handleMessage(JSON.stringify({ id: 'early', type: 'call_abort', conversationId }));
     expect(findResponse(sent, 'early')?.success).toBe(false);
     await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', queue: true, username: 'someone-else' }));
-    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { sessionId, webrtcSignalUrl: SIGNAL_URL } });
-    expect(findEvents(sent, 'session_opened')).toEqual([]);
+    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { conversationId, webrtcSignalUrl: SIGNAL_URL } });
+    expect(findEvents(sent, 'conversation_opened')).toEqual([]);
     expect(bus.emit).not.toHaveBeenCalled();
-    await handler.handleMessage(JSON.stringify({ id: 'premature', type: 'call_abort', sessionId }));
+    await handler.handleMessage(JSON.stringify({ id: 'premature', type: 'call_abort', conversationId }));
     expect(findResponse(sent, 'premature')?.success).toBe(false);
-    await handler.handleMessage(JSON.stringify({ id: 'ready', type: 'call_connected', sessionId, bindId: 'bind' }));
+    await handler.handleMessage(JSON.stringify({ id: 'ready', type: 'call_connected', conversationId, bindId: 'bind' }));
     expect(findResponse(sent, 'ready')).toMatchObject({ success: true });
     const snapshot = bus.emit.mock.calls.find(([type]) => type === 'pimote:voice:activate')?.[1].queueSnapshot;
     await expect(snapshot).resolves.toBe('default queue');
-    await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', sessionId }));
+    await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', conversationId }));
     expect(cancel).toHaveBeenCalledOnce();
-    expect(orchestrator.isCallActive(sessionId)).toBe(true);
+    expect(orchestrator.isCallActive(conversationId)).toBe(true);
     handler.cleanup();
-    expect(orchestrator.isCallActive(sessionId)).toBe(false);
+    expect(orchestrator.isCallActive(conversationId)).toBe(false);
     expect(release).toHaveBeenCalledOnce();
-    expect(bus.emit).toHaveBeenCalledWith('pimote:voice:deactivate', expect.objectContaining({ sessionId }));
+    expect(bus.emit).toHaveBeenCalledWith('pimote:voice:deactivate', expect.objectContaining({ conversationId }));
   });
 
   it('direct calls to Manager do not start monitoring and compete for the same holder', async () => {
-    const { handler, sent, sessionId, monitorQueue } = agentHarness();
-    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', sessionId }));
-    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { sessionId } });
+    const { handler, sent, conversationId, monitorQueue } = agentHarness();
+    await handler.handleMessage(JSON.stringify({ id: 'bind', type: 'call_bind', conversationId }));
+    expect(findResponse(sent, 'bind')).toMatchObject({ success: true, data: { conversationId } });
     await handler.handleMessage(JSON.stringify({ id: 'queue', type: 'call_bind', queue: true }));
     expect(findResponse(sent, 'queue')).toMatchObject({ success: false, error: 'call_bind_failed_owned' });
     expect(monitorQueue).not.toHaveBeenCalled();
     handler.cleanup();
   });
 
-  function recordsWithSessionFile(file: string): WsSessionRecords {
-    return createMockSessionRecords({
-      resolveSessionPath: async (workspacePath: string, sessionId: string) => (workspacePath === '/home/user/project' && sessionId === 'session-1' ? file : undefined),
+  function recordsWithConversationFile(file: string): WsConversationRecords {
+    return createMockConversationRecords({
+      resolveConversationPath: async (workspacePath: string, conversationId: string) =>
+        workspacePath === '/home/user/project' && conversationId === 'session-1' ? file : undefined,
     });
   }
 
-  it('reopens a record-backed dormant session without attaching an observer or syncing a transcript', async () => {
-    const sessions = new Map<string, ManagedSlot>();
+  it('reopens a record-backed dormant conversation without attaching an observer or syncing a transcript', async () => {
+    const conversations = new Map<string, ManagedSlot>();
     const bindExtensions = vi.fn(async () => {});
-    const { handler, sent, orchestrator, sessionManager } = buildHarness({
-      sessions,
-      sessionRecords: recordsWithSessionFile('/tmp/session-1.jsonl'),
+    const { handler, sent, orchestrator, conversationManager } = buildHarness({
+      conversations,
+      conversationRecords: recordsWithConversationFile('/tmp/conversation-1.jsonl'),
       workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
-    mockSessionManagerFixture(sessionManager).openSession = async (workspacePath: string, sessionFilePath?: string) => {
+    mockConversationManagerFixture(conversationManager).openConversation = async (workspacePath: string, sessionFilePath?: string) => {
       expect(workspacePath).toBe('/home/user/project');
-      expect(sessionFilePath).toBe('/tmp/session-1.jsonl');
+      expect(sessionFilePath).toBe('/tmp/conversation-1.jsonl');
       const slot = createMockSlot({
         id: 'session-1',
         workspacePath,
-        session: stubVoiceSession(bindExtensions, sessionFilePath),
+        session: stubVoiceConversation(bindExtensions, sessionFilePath),
       });
-      sessions.set('session-1', slot);
+      conversations.set('session-1', slot);
       await slot.session.bindExtensions({});
-      slot.sessionState.extensionsBound = true;
+      slot.slotState.extensionsBound = true;
       return 'session-1';
     };
 
-    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'req-bind' }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'req-bind' }));
 
     const resp = findResponse(sent, 'req-bind');
     expect(resp).toBeDefined();
@@ -6901,107 +7036,107 @@ describe('call_bind — dormant session reopen', () => {
     expect(resp!.data).toMatchObject({ webrtcSignalUrl: SIGNAL_URL });
     // Holder recorded; no observer attached; extensions bound for the voice bus.
     expect(orchestrator.callHolder.get('session-1')).toBe('client-1');
-    expect(sessions.get('session-1')!.observers.size).toBe(0);
+    expect(conversations.get('session-1')!.observers.size).toBe(0);
     expect(bindExtensions).toHaveBeenCalledTimes(1);
     // No transcript or open fan-out — only the call status and the sidebar refresh.
-    expect(findEvents(sent, 'session_opened')).toHaveLength(0);
+    expect(findEvents(sent, 'conversation_opened')).toHaveLength(0);
     expect(findEvents(sent, 'full_resync')).toHaveLength(0);
     const statuses = findEvents(sent, 'call_status');
     expect(statuses).toHaveLength(1);
     expect(statuses[0]).toMatchObject({ status: 'binding' });
-    const sidebar = findEvents(sent, 'session_state_changed');
+    const sidebar = findEvents(sent, 'conversation_state_changed');
     expect(sidebar).toHaveLength(1);
-    expect(sidebar[0]).toMatchObject({ workspaceActiveSessionCount: 1 });
+    expect(sidebar[0]).toMatchObject({ workspaceActiveConversationCount: 1 });
   });
 
-  it('reports session_not_found when no record exists and never opens a session', async () => {
-    const sessions = new Map<string, ManagedSlot>();
-    const { handler, sent, sessionManager } = buildHarness({
-      sessions,
-      sessionRecords: createMockSessionRecords(),
+  it('reports conversation_not_found when no record exists and never opens a conversation', async () => {
+    const conversations = new Map<string, ManagedSlot>();
+    const { handler, sent, conversationManager } = buildHarness({
+      conversations,
+      conversationRecords: createMockConversationRecords(),
       workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
-    const openSession = vi.fn();
-    mockSessionManagerFixture(sessionManager).openSession = openSession;
+    const openConversation = vi.fn();
+    mockConversationManagerFixture(conversationManager).openConversation = openConversation;
 
-    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'req-bind' }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'req-bind' }));
 
     const resp = findResponse(sent, 'req-bind');
     expect(resp).toBeDefined();
     expect(resp!.success).toBe(false);
-    expect(resp!.error).toBe('call_bind_failed_session_not_found');
-    expect(openSession).not.toHaveBeenCalled();
+    expect(resp!.error).toBe('call_bind_failed_conversation_not_found');
+    expect(openConversation).not.toHaveBeenCalled();
   });
 
-  it('reports session_not_found for an archived record without unarchiving', async () => {
-    const sessions = new Map<string, ManagedSlot>();
-    const { handler, sent, sessionManager } = buildHarness({
-      sessions,
-      sessionRecords: recordsWithSessionFile('/tmp/session-1.jsonl'),
-      sessionMetadataStore: createMockSessionMetadataStore(['/tmp/session-1.jsonl']),
+  it('reports conversation_not_found for an archived record without unarchiving', async () => {
+    const conversations = new Map<string, ManagedSlot>();
+    const { handler, sent, conversationManager } = buildHarness({
+      conversations,
+      conversationRecords: recordsWithConversationFile('/tmp/conversation-1.jsonl'),
+      conversationMetadataStore: createMockConversationMetadataStore(['/tmp/conversation-1.jsonl']),
       workspaceRegistry: mockWorkspaceRegistry({ list: async () => [workspaceRow('/home/user/project')] }),
     });
-    const openSession = vi.fn();
-    mockSessionManagerFixture(sessionManager).openSession = openSession;
+    const openConversation = vi.fn();
+    mockConversationManagerFixture(conversationManager).openConversation = openConversation;
 
-    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'req-bind' }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'req-bind' }));
 
     const resp = findResponse(sent, 'req-bind');
     expect(resp).toBeDefined();
     expect(resp!.success).toBe(false);
-    expect(resp!.error).toBe('call_bind_failed_session_not_found');
-    expect(openSession).not.toHaveBeenCalled();
+    expect(resp!.error).toBe('call_bind_failed_conversation_not_found');
+    expect(openConversation).not.toHaveBeenCalled();
   });
 
   it.each([true, false, 'true', 1, undefined])('opts in only for literal car: true (received %j)', async (car) => {
-    const sessions = new Map([['session-1', createMockSlot({ id: 'session-1' })]]);
-    const { handler, bus } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
-    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'bind', car }));
-    await handler.handleMessage(JSON.stringify({ type: 'call_connected', id: 'ready', sessionId: 'session-1', bindId: 'bind' }));
-    const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', sessionId: 'session-1' };
+    const conversations = new Map([['session-1', createMockSlot({ id: 'session-1' })]]);
+    const { handler, bus } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'bind', car }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_connected', id: 'ready', conversationId: 'session-1', bindId: 'bind' }));
+    const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });
 
   it.each([true, false])('releases only the matching bind of this holder, without a delayed call_ended (car: %s)', async (car) => {
-    const sessionId = 'session-1';
-    const sessions = new Map([[sessionId, createMockSlot({ id: sessionId })]]);
-    const { handler, sent, orchestrator } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
-    const bind = (id: string) => handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId, id, car, force: true }));
-    const release = (bindId: string) => handler.handleMessage(JSON.stringify({ type: 'call_end', sessionId, id: 'end-' + bindId, bindId }));
+    const conversationId = 'session-1';
+    const conversations = new Map([[conversationId, createMockSlot({ id: conversationId })]]);
+    const { handler, sent, orchestrator } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
+    const bind = (id: string) => handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId, id, car, force: true }));
+    const release = (bindId: string) => handler.handleMessage(JSON.stringify({ type: 'call_end', conversationId, id: 'end-' + bindId, bindId }));
 
     await bind('first');
     await bind('second');
     await release('first');
     expect(findResponse(sent, 'end-first')?.success).toBe(true);
-    expect(orchestrator.isCallActive(sessionId)).toBe(true);
+    expect(orchestrator.isCallActive(conversationId)).toBe(true);
 
     await release('second');
     expect(findResponse(sent, 'end-second')?.success).toBe(true);
-    expect(orchestrator.isCallActive(sessionId)).toBe(false);
+    expect(orchestrator.isCallActive(conversationId)).toBe(false);
 
     expect(findEvents(sent, 'call_ended')).toHaveLength(0);
     await bind('handset');
-    await orchestrator.bindCall({ sessionId, clientId: 'another-client', force: true, car, bindId: 'third' });
+    await orchestrator.bindCall({ conversationId, clientId: 'another-client', force: true, car, bindId: 'third' });
     sent.length = 0;
     await release('handset');
     await release('third');
-    expect(orchestrator.callHolder.get(sessionId)).toBe('another-client');
+    expect(orchestrator.callHolder.get(conversationId)).toBe('another-client');
     expect(findEvents(sent, 'call_ended')).toHaveLength(0);
   });
 
-  it('binds a live session directly without touching the disk', async () => {
+  it('binds a live conversation directly without touching the disk', async () => {
     const bindExtensions = vi.fn(async () => {});
-    const sessions = new Map<string, ManagedSlot>([['session-1', createMockSlot({ id: 'session-1', session: stubVoiceSession(bindExtensions) })]]);
-    const { handler, sent, sessionManager, orchestrator } = buildHarness({ sessions, sessionRecords: createMockSessionRecords() });
-    const openSession = vi.fn();
-    mockSessionManagerFixture(sessionManager).openSession = openSession;
+    const conversations = new Map<string, ManagedSlot>([['session-1', createMockSlot({ id: 'session-1', session: stubVoiceConversation(bindExtensions) })]]);
+    const { handler, sent, conversationManager, orchestrator } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
+    const openConversation = vi.fn();
+    mockConversationManagerFixture(conversationManager).openConversation = openConversation;
 
-    await handler.handleMessage(JSON.stringify({ type: 'call_bind', sessionId: 'session-1', id: 'req-bind' }));
+    await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'req-bind' }));
 
     const resp = findResponse(sent, 'req-bind');
     expect(resp).toBeDefined();
     expect(resp!.success).toBe(true);
-    expect(openSession).not.toHaveBeenCalled();
+    expect(openConversation).not.toHaveBeenCalled();
     expect(orchestrator.callHolder.get('session-1')).toBe('client-1');
   });
 });
@@ -7011,11 +7146,11 @@ describe('client slot takeover', () => {
     const { ws } = createMockWs();
     const handler = new WsHandler(
       '/srv/manager-home',
-      createMockSessionManager(),
-      createMockSessionRecords(),
+      createMockConversationManager(),
+      createMockConversationRecords(),
       ws,
       createMockPushService(),
-      createMockSessionMetadataStore(),
+      createMockConversationMetadataStore(),
       clientId,
       clientRegistry,
     );

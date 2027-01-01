@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // Browser smoke for static-host reports:
-//   - Session actions renders Card.href as a clickable <a>.
+//   - Conversation actions renders Card.href as a clickable <a>.
 //   - Service worker passes /s/* through to the network unmodified.
-//   - Desktop opens a new tab. On mobile, Back returns to the session.
+//   - Desktop opens a new tab. On mobile, Back returns to the conversation.
 //
 // See README.md alongside this file.
 
@@ -14,7 +14,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { createServer } from 'node:net';
 import { once } from 'node:events';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -158,29 +158,29 @@ async function main() {
     // disk. Writing a minimal `session` record with a known id is
     // enough for pimote to enumerate it and for the static-host
     // extension to fire `session_start` on open.
-    const sessionId = randomUUID();
+    const conversationId = randomUUID();
     // SDK-exact encoding (resolve-first); see tools/manual-test/lib/session-dir.mjs.
     const sessionDir = seedSessionDir(join(sandboxHome, '.pi', 'agent', 'sessions'), workspaceDir);
     await mkdir(sessionDir, { recursive: true });
     const isoNow = new Date().toISOString();
     const filenameStamp = isoNow.replaceAll(':', '-');
-    const sessionPath = join(sessionDir, `${filenameStamp}_${sessionId}.jsonl`);
+    const sessionPath = join(sessionDir, `${filenameStamp}_${conversationId}.jsonl`);
     await writeFile(
       sessionPath,
       JSON.stringify({
         type: 'session',
         version: 3,
-        id: sessionId,
+        id: conversationId,
         timestamp: isoNow,
         cwd: workspaceDir,
       }) + '\n',
     );
     assert(true, `seeded pi session ${sessionPath}`);
 
-    section('Seed static-host store for the session');
+    section('Seed static-host store for the conversation');
     await mkdir(storeDir, { recursive: true });
     const slug = 'static-host-pwa-smoke-bundle';
-    const storeFile = join(storeDir, `${sessionId}.json`);
+    const storeFile = join(storeDir, `${conversationId}.json`);
     await writeFile(
       storeFile,
       JSON.stringify(
@@ -214,26 +214,26 @@ async function main() {
     // Use a fixed delay for SW registration + initial hydrate.
     await abCmd(['wait', '3000']);
 
-    log('opening the seeded session');
-    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, '0 msgs')]);
+    log('opening the seeded conversation');
+    await abCmd(['click', await revealHomeConversation(abCmd, workspaceDir, '0 msgs')]);
     await abCmd(['wait', '3000']);
 
-    section('Verify Session actions renders <a href> for the card');
-    await abCmd(['click', 'button[aria-label="Session actions"]']);
+    section('Verify Conversation actions renders <a href> for the card');
+    await abCmd(['click', 'button[aria-label="Conversation actions"]']);
     await abCmd(['wait', '[role="dialog"] a[href^="/s/"]']);
     const expectedHref = `/s/${slug}/`;
     // Use a snapshot to find the panel anchor by accessible name (a link's
     // accessible name includes the card title + tag).
-    const sessionSnap = (await abCmd(['snapshot', '-i'])).stdout;
-    const hasLinkInSnapshot = /link "Smoke Bundle Card/.test(sessionSnap);
+    const conversationSnap = (await abCmd(['snapshot', '-i'])).stdout;
+    const hasLinkInSnapshot = /link "Smoke Bundle Card/.test(conversationSnap);
     const linkHref = hasLinkInSnapshot ? (await abCmd(['get', 'attr', 'a[href^="/s/"]', 'href'], { allowFailure: true })).stdout.trim() : '';
     const hasAnchor = hasLinkInSnapshot && linkHref.includes(expectedHref);
     assert(hasLinkInSnapshot, 'panel renders a link element for the card');
     assert(hasAnchor, `link href is ${expectedHref} (got ${JSON.stringify(linkHref)})`);
 
     if (!hasLinkInSnapshot) {
-      log('session snapshot excerpt:');
-      console.log(sessionSnap.slice(0, 4000));
+      log('conversation snapshot excerpt:');
+      console.log(conversationSnap.slice(0, 4000));
     }
 
     section('Open the card on mobile → bundle served from /s/<slug>/');
@@ -242,7 +242,7 @@ async function main() {
       assert(desktopTarget === '_blank', 'desktop opens the report in a new tab');
       await abCmd(['press', 'Escape']);
       await abCmd(['set', 'viewport', '390', '844']);
-      await abCmd(['click', 'button[aria-label="Session actions"]']);
+      await abCmd(['click', 'button[aria-label="Conversation actions"]']);
       await abCmd(['wait', '[role="dialog"] a[href^="/s/"]']);
       await abCmd(['find', 'role', 'link', 'click', '--name', 'Smoke Bundle Card']);
       await abCmd(['wait', '2000']);
@@ -271,13 +271,13 @@ async function main() {
       assert(parsedHeaders && parsedHeaders.status === 200, `fetch /s/<slug>/ from page context -> 200 (got ${JSON.stringify(parsedHeaders)})`);
       assert(parsedHeaders && /no-cache/i.test(parsedHeaders.cc || ''), 'response cache-control from server (no-cache) — proves SW did not synthesize an SPA-shell response');
 
-      section('Browser-back returns to the session view');
+      section('Browser-back returns to the conversation view');
       await abCmd(['back']);
       await abCmd(['wait', '3000']);
       const backUrl = (await abCmd(['get', 'url'])).stdout.trim();
       assert(!backUrl.endsWith(expectedHref), `back navigation left the bundle (now ${backUrl})`);
       const backSnap = (await abCmd(['snapshot', '-i'])).stdout;
-      assert(backUrl.includes(`/sessions/${sessionId}`) && /Message|Smoke Bundle Card/.test(backSnap), 'Back restores the same session or its Session pane');
+      assert(backUrl.includes(`/conversations/${conversationId}`) && /Message|Smoke Bundle Card/.test(backSnap), 'Back restores the same conversation or its Conversation pane');
     } else {
       log('skipping click/back/SW checks because anchor was not found');
     }

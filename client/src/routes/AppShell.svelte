@@ -1,7 +1,7 @@
 <script lang="ts">
   // Side-effect import: registers the registry's URL-sync navigator at app boot.
-  // Lives in the layout (not the Manager draft) so deep links to /sessions/<id>
-  // and reloads on a session route register it too — otherwise every
+  // Lives in the layout (not the Manager draft) so deep links to /conversations/<id>
+  // and reloads on a conversation route register it too — otherwise every
   // registry-driven navigation silently no-ops.
   import '#lib/nav.js';
   import { phone } from '#lib/phone.svelte.js';
@@ -10,7 +10,7 @@
   import ExtensionDialog from '#lib/components/ExtensionDialog.svelte';
   import ConfigFileEditor from '#lib/components/ConfigFileEditor.svelte';
   import ExtensionStatus from '#lib/components/ExtensionStatus.svelte';
-  import SessionInvitationBanner from '#lib/components/SessionInvitationBanner.svelte';
+  import ConversationInvitationBanner from '#lib/components/ConversationInvitationBanner.svelte';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import InstallBanner from '#lib/components/InstallBanner.svelte';
   import NotificationBanner from '#lib/components/NotificationBanner.svelte';
@@ -21,7 +21,7 @@
   import '#lib/stores/apps-store.svelte.js';
   import BranchExplorer from '#lib/components/BranchExplorer.svelte';
   import ConversationDialogs from '#lib/agents/ConversationDialogs.svelte';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import GlobalLauncher from '#lib/components/GlobalLauncher.svelte';
   import GlobalSettings from '#lib/components/GlobalSettings.svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
@@ -36,20 +36,20 @@
   import { HotkeysProvider } from '@tanstack/svelte-hotkeys';
   import DesktopTeamPane from '#lib/components/DesktopTeamPane.svelte';
   import SubagentDialogs from '#lib/components/SubagentDialogs.svelte';
-  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
+  import ConversationChangesButton from '#lib/change-history/ConversationChangesButton.svelte';
   import DesktopSidePane from '#lib/components/DesktopSidePane.svelte';
   import DownloadToast from '#lib/components/DownloadToast.svelte';
-  import SessionControls from '#lib/components/SessionControls.svelte';
-  import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
+  import ConversationControls from '#lib/components/ConversationControls.svelte';
+  import { mobileConversationNavigation } from '#lib/mobile-conversation-router.js';
   import BrowserLink from '#lib/components/BrowserLink.svelte';
-  import { sessionBrowsers } from '#lib/stores/session-browsers.svelte.js';
+  import { conversationBrowsers } from '#lib/stores/conversation-browsers.svelte.js';
   import MobileUsageChip from '#lib/components/MobileUsageChip.svelte';
-  import MobileSessionHeading from '#lib/components/MobileSessionHeading.svelte';
+  import MobileConversationHeading from '#lib/components/MobileConversationHeading.svelte';
   import { getAppName } from '#lib/branding.js';
   import X from '@lucide/svelte/icons/x';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { syncThemeConnection } from '#lib/stores/theme-store-runtime.svelte.js';
-  import { routeNotificationIntent, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { routeNotificationIntent, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { pushSubscription } from '#lib/stores/push-subscription.svelte.js';
   import { updateStore } from '#lib/stores/update.svelte.js';
   import { queueSharedFiles, queueSharedImages, restorePendingShare, shareTarget } from '#lib/stores/share-target.svelte.js';
@@ -68,30 +68,34 @@
   let shellWidth = $state(0);
   const mobile = $derived(isMobileViewport());
   const widths = $derived(desktopPanes.widths);
-  const browserRoute = $derived(page.route.id === '/browser/[sessionId]');
+  const browserRoute = $derived(page.route.id === '/browser/[conversationId]');
   $effect(() => {
-    const id = browserRoute ? connection.publicSessionId(page.params.sessionId ?? '') : page.route.id === '/sessions/[sessionId]' ? sessionRegistry.viewedSessionId : null;
-    if (id && connection.ready && connection.subscribedSessions.has(id)) return sessionBrowsers.watch(id, browserRoute);
+    const id = browserRoute
+      ? connection.publicConversationId(page.params.conversationId ?? '')
+      : page.route.id === '/conversations/[conversationId]'
+        ? conversationRegistry.viewedConversationId
+        : null;
+    if (id && connection.ready && connection.subscribedConversations.has(id)) return conversationBrowsers.watch(id, browserRoute);
   });
 
   const homeRoute = $derived(page.route.id === '/');
-  const rotationRoute = $derived(homeRoute || page.route.id === '/sessions' || page.route.id === '/sessions/[sessionId]');
+  const rotationRoute = $derived(homeRoute || page.route.id === '/conversations' || page.route.id === '/conversations/[conversationId]');
   const teamMaximized = $derived(!mobile && rotationRoute && desktopPanes.rightOpen && desktopPanes.expanded);
-  const isHistoryReview = $derived(page.route.id === '/change-history/[sessionId]/[historyId]');
-  let mobilePaneOpen = $derived(!isHistoryReview && Boolean(mobile && mobileSessionNavigation.screen));
+  const isHistoryReview = $derived(page.route.id === '/change-history/[conversationId]/[historyId]');
+  let mobilePaneOpen = $derived(!isHistoryReview && Boolean(mobile && mobileConversationNavigation.screen));
 
   // Adopt empty views only once navigation commits: the registry leads the URL
-  // by one tick when a session is opened from either page.
+  // by one tick when a conversation is opened from either page.
   afterNavigate(({ type }) => {
     rotation.launching = type === 'enter' && mobile && homeRoute && !page.url.search && !page.url.hash && !shareTarget.loading && !shareTarget.count && !shareTarget.error;
-    if (homeRoute) sessionRegistry.adoptHomeRoute();
-    if (page.route.id === '/sessions') rotation.adoptIdleRoute();
-    if (page.route.id === '/sessions/[sessionId]' && page.params.sessionId === sessionRegistry.viewedSessionId) sessionRegistry.clearViewNavigation();
+    if (homeRoute) conversationRegistry.adoptHomeRoute();
+    if (page.route.id === '/conversations') rotation.adoptIdleRoute();
+    if (page.route.id === '/conversations/[conversationId]' && page.params.conversationId === conversationRegistry.viewedConversationId) conversationRegistry.clearViewNavigation();
   });
 
   $effect(() => {
     const hasWorkspaceTree = mobile ? homeRoute : rotationRoute;
-    if (!hasWorkspaceTree && homeNavigation.target) untrack(() => sessionRegistry.goHome());
+    if (!hasWorkspaceTree && homeNavigation.target) untrack(() => conversationRegistry.goHome());
   });
 
   // The workspace directory supplies the Manager root even when the tree isn't visible.
@@ -107,7 +111,7 @@
     showWorkspaces({ kind: 'search' });
   }
 
-  const openIds = $derived([...connection.subscribedSessions.keys()].join('\0'));
+  const openIds = $derived([...connection.subscribedConversations.keys()].join('\0'));
   $effect(() => {
     openIds;
     if (connection.ready) void rotation.refresh();
@@ -119,7 +123,7 @@
 
   function matchesNotificationProfile(user: unknown) {
     if (typeof user !== 'string' || user === userIdentity.connectionName) return true;
-    rotation.error = 'This alert belongs to another profile. Switch profiles in Settings to view the session.';
+    rotation.error = 'This alert belongs to another profile. Switch profiles in Settings to view the conversation.';
     return false;
   }
 
@@ -130,33 +134,33 @@
 
   $effect(syncNotifications);
 
-  // WindowClient.focused alone is unreliable on Windows and says nothing about the active session.
+  // WindowClient.focused alone is unreliable on Windows and says nothing about the active conversation.
   function sendFocusState() {
     const hasFocus = document.hasFocus() && document.visibilityState === 'visible';
-    const id = sessionRegistry.viewedSessionId;
-    const viewedSessionId =
+    const id = conversationRegistry.viewedConversationId;
+    const viewedConversationId =
       hasFocus &&
       connection.ready &&
       id &&
-      page.route.id === '/sessions/[sessionId]' &&
-      page.params.sessionId === id &&
+      page.route.id === '/conversations/[conversationId]' &&
+      page.params.conversationId === id &&
       !mobilePaneOpen &&
       !teamMaximized &&
-      !sessionRegistry.viewedSubagentAttachment &&
-      !sessionRegistry.viewed?.isRestoring &&
-      connection.subscribedSessions.has(id)
+      !conversationRegistry.viewedSubagentAttachment &&
+      !conversationRegistry.viewed?.isRestoring &&
+      connection.subscribedConversations.has(id)
         ? id
         : null;
-    phone.syncNotifications(connection.notificationState, viewedSessionId);
+    phone.syncNotifications(connection.notificationState, viewedConversationId);
     navigator.serviceWorker?.controller?.postMessage({
       type: 'focus_state',
       user: userIdentity.connectionName,
-      viewedSessionId,
+      viewedConversationId,
       hasFocus,
       // A focused window may still be reconnecting. The service worker uses
-      // these session-level facts before suppressing a download push.
+      // these conversation-level facts before suppressing a download push.
       connectionReady: connection.ready,
-      subscribedSessionIds: [...connection.subscribedSessions.keys()],
+      subscribedConversationIds: [...connection.subscribedConversations.keys()],
     });
   }
 
@@ -165,27 +169,27 @@
 
   $effect(() => {
     if (!connection.ready || browserRoute) return;
-    const id = sessionRegistry.viewedSessionId;
-    const reload = () => untrack(() => void conversations.load(id ?? ''));
+    const id = conversationRegistry.viewedConversationId;
+    const reload = () => untrack(() => void conversationDirectory.load(id ?? ''));
     reload();
     return connection.onEvent((event) => {
       if (event.type === 'conversations_changed') reload();
       if (event.type === 'workspaces_changed') {
-        const affectsAgent = event.changed.some((row) => row.nature === 'agent' || conversations.agents.some((agent) => agent.workspacePath === row.path));
+        const affectsAgent = event.changed.some((row) => row.nature === 'agent' || conversationDirectory.agents.some((agent) => agent.workspacePath === row.path));
         if (event.removedPaths.length || affectsAgent) reload();
       }
     });
   });
 
   $effect(() => {
-    for (const team of conversations.teams) {
-      const session = sessionRegistry.sessions[connection.publicSessionId(team.id)];
-      if (session && session.sessionName !== team.name) session.sessionName = team.name;
+    for (const team of conversationDirectory.teams) {
+      const conversation = conversationRegistry.conversations[connection.publicConversationId(team.id)];
+      if (conversation && conversation.conversationName !== team.name) conversation.conversationName = team.name;
     }
   });
 
   // Banners sit above the mobile header in normal flow. Keep the fixed
-  // session surface below their current combined height.
+  // conversation surface below their current combined height.
   $effect(() => {
     pushSubscription.status;
     updateStore.showBanner;
@@ -202,7 +206,7 @@
   function openSharePicker() {
     rotation.launching = false;
     if (!mobile) desktopPanes.showLeft();
-    if (!homeRoute) sessionRegistry.goHome();
+    if (!homeRoute) conversationRegistry.goHome();
   }
 
   onMount(() => {
@@ -211,22 +215,22 @@
     const stopFeedback = rotation.listenForFeedback();
     const draftCheck = setInterval(() => rotation.checkUnusedDrafts(), 60_000);
 
-    // A window opened from a notification must wait until persisted sessions
+    // A window opened from a notification must wait until persisted conversations
     // finish restoring before it adopts the notification's owner. The URL is
     // the intent's home: don't strip the params here — adoption navigates to
-    // /sessions/<id> and drops them naturally, and a reload before adoption
+    // /conversations/<id> and drops them naturally, and a reload before adoption
     // completes re-reads them instead of losing the click.
     const urlParams = new URLSearchParams(window.location.search);
-    const notificationSessionId = urlParams.get('sessionId');
+    const notificationConversationId = urlParams.get('conversationId');
     const notificationWorkspacePath = urlParams.get('workspacePath');
     const openDownloads = urlParams.get('openDownloads') === 'true';
     if (!matchesNotificationProfile(urlParams.get('notificationUser'))) {
       window.history.replaceState({}, '', window.location.pathname);
-    } else if (notificationSessionId) {
-      const workspacePath = notificationWorkspacePath ?? connection.subscribedSessions.get(notificationSessionId);
+    } else if (notificationConversationId) {
+      const workspacePath = notificationWorkspacePath ?? connection.subscribedConversations.get(notificationConversationId);
       if (workspacePath) {
         connection.pendingAdopt = {
-          sessionId: notificationSessionId,
+          conversationId: notificationConversationId,
           workspacePath,
           ...(openDownloads ? { openDownloads: true } : {}),
         };
@@ -259,7 +263,7 @@
       if (!layoutRoot || typeof ResizeObserver === 'undefined') return;
       const nextChrome: HTMLElement[] = [];
       for (const child of layoutRoot.children) {
-        if (child instanceof HTMLElement && (child.hasAttribute('data-mobile-layout-banner') || child.hasAttribute('data-mobile-session-navigation'))) {
+        if (child instanceof HTMLElement && (child.hasAttribute('data-mobile-layout-banner') || child.hasAttribute('data-mobile-conversation-navigation'))) {
           nextChrome.push(child);
         }
       }
@@ -326,10 +330,10 @@
       navigator.serviceWorker.addEventListener('message', (event) => {
         if (event.data?.type === 'push_notification') {
           if (event.data.user && event.data.user !== userIdentity.connectionName) return;
-          if (typeof event.data.sessionId === 'string' && event.data.sessionId) {
-            const sid = connection.publicSessionId(event.data.sessionId);
-            const session = sessionRegistry.sessions[sid];
-            if (session && Object.hasOwn(sessionRegistry.sessions, sid)) session.needsAttention = true;
+          if (typeof event.data.conversationId === 'string' && event.data.conversationId) {
+            const conversationId = connection.publicConversationId(event.data.conversationId);
+            const conversation = conversationRegistry.conversations[conversationId];
+            if (conversation && Object.hasOwn(conversationRegistry.conversations, conversationId)) conversation.needsAttention = true;
           }
         } else if (event.data?.type === 'share_files' && Array.isArray(event.data.files) && event.data.files.length) {
           queueSharedFiles(event.data.files);
@@ -338,11 +342,11 @@
           queueSharedImages(event.data.images);
           openSharePicker();
         } else if (event.data?.type === 'notification_click' && matchesNotificationProfile(event.data.user)) {
-          const sessionId = event.data.sessionId;
+          const conversationId = event.data.conversationId;
           const workspacePath = event.data.workspacePath;
-          if (typeof sessionId === 'string' && sessionId) {
+          if (typeof conversationId === 'string' && conversationId) {
             void routeNotificationIntent({
-              sessionId,
+              conversationId,
               ...(typeof workspacePath === 'string' && workspacePath ? { workspacePath } : {}),
               ...(event.data.openDownloads === true ? { openDownloads: true } : {}),
             });
@@ -384,13 +388,13 @@
 
   let browserTitle = $derived.by(() => {
     if (browserRoute) return `Browser — ${appName}`;
-    const extensionTitle = sessionRegistry.viewed?.extensionTitle ?? null;
+    const extensionTitle = conversationRegistry.viewed?.extensionTitle ?? null;
     return extensionTitle ? `${appName} — ${extensionTitle}` : appName;
   });
 
-  let mobileChild = $derived(sessionRegistry.viewedSubagentAttachment);
+  let mobileChild = $derived(conversationRegistry.viewedSubagentAttachment);
   function updateMobileSurfaceTop(): void {
-    const header = mobileHeaderEl ?? appShellEl?.querySelector<HTMLElement>('[data-mobile-session-navigation]');
+    const header = mobileHeaderEl ?? appShellEl?.querySelector<HTMLElement>('[data-mobile-conversation-navigation]');
     if (!header) return;
     const bottom = header.getBoundingClientRect().bottom;
     if (bottom <= 0) return;
@@ -399,11 +403,11 @@
   }
 
   async function closeSelectedChildView(): Promise<void> {
-    const rootId = sessionRegistry.viewedSessionId;
-    const path = rootId ? sessionRegistry.getSelectedSubagentPath?.(rootId) : null;
+    const rootId = conversationRegistry.viewedConversationId;
+    const path = rootId ? conversationRegistry.getSelectedSubagentPath?.(rootId) : null;
     if (!rootId || !path) return;
-    await sessionRegistry.closeSubagentView(rootId, path);
-    sessionRegistry.selectSubagentView(rootId, null);
+    await conversationRegistry.closeSubagentView(rootId, path);
+    conversationRegistry.selectSubagentView(rootId, null);
   }
 
   $effect(() => {
@@ -442,15 +446,21 @@
       <div class="flex flex-1 flex-col overflow-hidden" inert={mobilePaneOpen} aria-hidden={mobilePaneOpen ? 'true' : undefined}>
         <VoiceCallBar />
         {#if !isHistoryReview && !phone.connected}<NotificationBanner />{/if}
-        {#key userIdentity.connectionName}<SessionInvitationBanner />{/key}
+        {#key userIdentity.connectionName}<ConversationInvitationBanner />{/key}
         <UpdateBanner />
+        {#if conversationRegistry.openError}
+          <div data-mobile-layout-banner class="bg-destructive/10 text-destructive flex shrink-0 items-center gap-2 px-3 py-2 text-sm">
+            <p role="alert" class="flex-1 wrap-anywhere">{conversationRegistry.openError}</p>
+            <button type="button" aria-label="Dismiss conversation error" class="p-1" onclick={() => (conversationRegistry.openError = null)}><X class="size-4" /></button>
+          </div>
+        {/if}
 
         <!-- Mobile header -->
-        {#if mobile && !isHistoryReview && !homeRoute && page.route.id !== '/sessions'}
+        {#if mobile && !isHistoryReview && !homeRoute && page.route.id !== '/conversations'}
           <header
             bind:this={mobileHeaderEl}
-            data-session-navigation
-            data-mobile-session-navigation
+            data-conversation-navigation
+            data-mobile-conversation-navigation
             class="border-border relative z-30 flex min-h-12 shrink-0 items-center gap-0.5 border-b px-2 pt-[max(env(safe-area-inset-top),0.25rem)] md:hidden"
           >
             {#if mobileChild}
@@ -465,14 +475,14 @@
             {:else}
               <BackToWorkspaces />
             {/if}
-            <MobileSessionHeading />
+            <MobileConversationHeading />
             <BrowserLink />
 
-            {#if sessionRegistry.viewedSessionId}
+            {#if conversationRegistry.viewedConversationId}
               <MobileUsageChip />
-              <SessionChangesButton />
-              {#key sessionRegistry.viewedSessionId}
-                <SessionControls navigation={mobileSessionNavigation} viewportHeight={appHeight} />
+              <ConversationChangesButton />
+              {#key conversationRegistry.viewedConversationId}
+                <ConversationControls navigation={mobileConversationNavigation} viewportHeight={appHeight} />
               {/key}
             {/if}
           </header>
@@ -500,14 +510,14 @@
         <ExtensionStatus />
       </div>
 
-      {#if page.route.id === '/sessions/[sessionId]'}
+      {#if page.route.id === '/conversations/[conversationId]'}
         <SubagentDialogs />
       {/if}
 
       <!-- Download offer prompt (global overlay) -->
       <DownloadToast />
 
-      <!-- File editor shared by workspace and session actions -->
+      <!-- File editor shared by workspace and conversation actions -->
       <ConfigFileEditor />
 
       <!-- Extension UI dialogs (global overlay) -->

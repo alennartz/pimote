@@ -5,14 +5,14 @@ import type { IncomingSdkEvent } from './event-buffer.js';
 /** Coalescing interval for live presentation updates of one tool call. */
 export const PRESENTATION_UPDATE_INTERVAL_MS = 50;
 
-export type PresentationUpdate = Omit<PresentationUpdateEvent, 'type' | 'sessionId' | 'timestamp'>;
+export type PresentationUpdate = Omit<PresentationUpdateEvent, 'type' | 'conversationId' | 'timestamp'>;
 
 export interface PresentationAnnotatorOptions {
   presenters: SubagentPresenters;
-  /** Root-relative path of the session this surface renders. */
+  /** Root-relative path of the conversation this surface renders. */
   ownerPath: AgentPath;
-  /** Native id of the observed session. It changes when a runtime is replaced. */
-  sessionId: () => string;
+  /** Native id of the observed conversation. It changes when a runtime is replaced. */
+  conversationId: () => string;
   /** Tool calls the native session executes now. */
   runningToolCallIds: () => ReadonlyArray<string>;
   /** True while the native session runs an agent loop. */
@@ -166,7 +166,7 @@ function withPresentation(block: ToolCallBlock, presentation: SubagentPresentati
 export function diffPresentation(previous: SubagentPresentation, next: SubagentPresentation): Array<PresentationPatchOp> | undefined {
   const ops: Array<PresentationPatchOp> = [];
   diffInto(previous, next, [], ops);
-  // Observers can address the same child with different session IDs and paths.
+  // Observers can address the same child with different conversation IDs and paths.
   // Send the typed card when an edit could introduce an address; a patch's
   // untyped replacement value doesn't carry its operation discriminant.
   const addresses = ['await', 'completion', 'delegation', 'resurrect', 'teardown'].includes(next.data.operation);
@@ -178,7 +178,7 @@ export function diffPresentation(previous: SubagentPresentation, next: SubagentP
       return false;
     }
     const key = op.path.at(-1);
-    return key === 'sessionId' || key === 'cwd' || (op.op === 'set' && typeof op.value === 'object');
+    return key === 'conversationId' || key === 'cwd' || (op.op === 'set' && typeof op.value === 'object');
   });
   return replace ? undefined : ops;
 }
@@ -326,7 +326,7 @@ export function createPresentationAnnotator(options: PresentationAnnotatorOption
     const streaming = allowLive && options.isStreaming();
     const runningProgress = (toolCallId: string): SubagentToolExecution => {
       try {
-        return running(presenters.runningToolProgress({ sessionId: options.sessionId(), toolCallId }));
+        return running(presenters.runningToolProgress({ conversationId: options.conversationId(), toolCallId }));
       } catch (error) {
         logFailure(toolCallId, error);
         return { state: 'running' };

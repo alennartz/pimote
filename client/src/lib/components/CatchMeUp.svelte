@@ -1,16 +1,17 @@
 <script lang="ts">
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
   import RecapVisit from './RecapVisit.svelte';
 
   let { hidden = false }: { hidden?: boolean } = $props();
-  const sessionId = $derived(sessionRegistry.viewedSurfaceSessionId);
-  const child = $derived(sessionRegistry.viewedSubagentAttachment);
-  const visitKey = $derived(JSON.stringify([userIdentity.connectionName, sessionId, child?.rootSessionId, child?.path, child?.incarnation]));
+  const conversationId = $derived(conversationRegistry.viewedSurfaceConversationId);
+  const child = $derived(conversationRegistry.viewedSubagentAttachment);
+  const visitKey = $derived(JSON.stringify([userIdentity.connectionName, conversationId, child?.rootConversationId, child?.path, child?.incarnation]));
 </script>
 
-{#if sessionId && !sessionRegistry.viewedConversation?.durable && !sessionId.startsWith('pending-')}
+{#if conversationId && !conversationId.startsWith('pending-') && hasConversationFeature(conversationRegistry.viewedConversation, 'recap')}
   {#key visitKey}
-    <RecapVisit {sessionId} {hidden} />
+    <RecapVisit {conversationId} {hidden} />
   {/key}
 {/if}

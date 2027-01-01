@@ -17,14 +17,14 @@
   import { queuePhases, toggleParking, type Entry, type Panel, type View } from './rotation-view.js';
 
   let { view, panel = $bindable(), onBar = false, queueBottomInset = 8 }: { view: View; panel: Panel | null; onBar?: boolean; queueBottomInset?: number } = $props();
-  let invitation = $state<{ sessionId: string; users: string[] } | null>(null);
+  let invitation = $state<{ conversationId: string; users: string[] } | null>(null);
   let followUp = $state.raw<Entry | null>(null);
   let deleting = $state.raw<Entry | null>(null);
   let deleteError = $state('');
   let busy = $state(false);
   const target = $derived(panel && 'id' in panel ? view.entries.get(panel.id) : undefined);
   const queue = $derived(panel?.kind === 'queue' || panel?.kind === 'parked');
-  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park session' : panel?.kind === 'parked' ? 'Parked' : 'Your rotation');
+  const title = $derived(panel?.kind === 'actions' ? target?.name : panel?.kind === 'park' ? 'Park conversation' : panel?.kind === 'parked' ? 'Parked' : 'Work queue');
 
   $effect(() => {
     if (panel && 'id' in panel && (!target || (panel.kind === 'park' && target.row?.park))) dismiss();
@@ -53,14 +53,14 @@
     next?.focus();
   }
 
-  async function deleteSession(entry: Entry) {
+  async function deleteConversation(entry: Entry) {
     busy = true;
     try {
-      const result = await connection.send({ type: 'delete_session', sessionId: entry.id, workspacePath: entry.session.workspacePath });
-      if (!result.success) throw new Error(result.error || 'Could not delete session.');
+      const result = await connection.send({ type: 'delete_conversation', conversationId: entry.id, workspacePath: entry.conversation.workspacePath });
+      if (!result.success) throw new Error(result.error || 'Could not delete conversation.');
       deleting = null;
     } catch (error) {
-      deleteError = error instanceof Error ? error.message : 'Could not delete session.';
+      deleteError = error instanceof Error ? error.message : 'Could not delete conversation.';
     } finally {
       busy = false;
     }
@@ -74,7 +74,7 @@
       sheet.style.height = `${Math.max(0, bar?.getBoundingClientRect().top ?? innerHeight)}px`;
     };
     const observer = new ResizeObserver(measure);
-    for (const el of [bar, bar?.closest('main'), document.querySelector('#session-composer')]) if (el) observer.observe(el);
+    for (const el of [bar, bar?.closest('main'), document.querySelector('#conversation-composer')]) if (el) observer.observe(el);
     measure();
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
@@ -117,7 +117,7 @@
       <QueueCallButton variant="inline" {dismiss} />
       {#if view.current}
         {@const current = view.current}
-        <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current session actions" onclick={() => menu(current)}><Ellipsis /></Button>
+        <Button class="text-muted-foreground size-11" variant="ghost" aria-label="Current conversation actions" onclick={() => menu(current)}><Ellipsis /></Button>
       {/if}
     </div>
     <RotationGroups {view} groups={[...queuePhases, 'active']} {menu} {dismiss} />
@@ -131,7 +131,7 @@
           {entry}
           {dismiss}
           invite={(users) => {
-            invitation = { sessionId: entry.id, users };
+            invitation = { conversationId: entry.id, users };
             dismiss();
           }}
           followUp={() => {
@@ -249,13 +249,13 @@
   >
     <Dialog.Content showCloseButton={false}>
       <Dialog.Header>
-        <Dialog.Title>Delete session</Dialog.Title>
+        <Dialog.Title>Delete conversation</Dialog.Title>
         <Dialog.Description>This will permanently delete “{entry.name}”. This cannot be undone.</Dialog.Description>
       </Dialog.Header>
       {#if deleteError}<p class="text-destructive" role="alert">{deleteError}</p>{/if}
       <Dialog.Footer>
         <Button variant="outline" disabled={busy} onclick={() => (deleting = null)}>Cancel</Button>
-        <Button variant="destructive" disabled={busy} onclick={() => void deleteSession(entry)}>Delete</Button>
+        <Button variant="destructive" disabled={busy} onclick={() => void deleteConversation(entry)}>Delete</Button>
       </Dialog.Footer>
     </Dialog.Content>
   </Dialog.Root>

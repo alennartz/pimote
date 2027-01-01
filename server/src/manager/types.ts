@@ -1,4 +1,4 @@
-import type { WorkspaceInfo, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
+import type { WorkspaceInfo, ConversationHarnessDescriptor, ThemeDiagnostic, ThemeSourceKind, UserSummary } from '../../../shared/dist/index.js';
 import type { QueuePeers } from '../federation/queue-link.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { Rotation } from '../rotation.js';
@@ -7,81 +7,83 @@ import type { WorkspaceListingService } from '../workspace-listing.js';
 import type { PimoteConfig } from '../config.js';
 import type { TaskWorkspaces } from '../task-workspaces.js';
 
-/** Live snapshot of one open session, as the manager tools see it. */
-export interface ManagedSessionSummary {
-  sessionId: string;
+/** Live snapshot of one open conversation, as the manager tools see it. */
+export interface ManagedConversationSummary {
+  conversationId: string;
   name?: string;
   workspacePath: string;
   status: 'working' | 'idle';
   needsAttention: boolean;
 }
 
-/** One on-disk session record for a workspace, as the manager tools see it. */
-export interface DiskSessionRecord {
+/** One on-disk conversation record for a workspace, as the manager tools see it. */
+export interface DiskConversationRecord {
   id: string;
-  /** User-defined display name, when the session has one. */
+  harnessId?: string;
+  harnessLabel?: string;
+  /** User-defined display name, when the conversation has one. */
   name?: string;
-  /** First user message; empty string when the session has none. */
+  /** First user message; empty string when the conversation has none. */
   firstMessage: string;
   /** ISO 8601 timestamps. */
   created: string;
   modified: string;
   messageCount: number;
-  /** True when flagged archived in the session metadata store. */
+  /** True when the conversation is archived. */
   archived: boolean;
 }
 
-/** Per-session outcome of a manager archive request. */
-export interface SessionArchiveOutcome {
-  sessionId: string;
+/** Per-conversation outcome of a manager archive request. */
+export interface ConversationArchiveOutcome {
+  conversationId: string;
   /** - `archived`: on-disk record marked archived.
-   *  - `open_slot_evicted`: the session was live; its slot was closed and the
+   *  - `open_slot_evicted`: the conversation was live; its slot was closed and the
    *    on-disk record marked archived.
    *  - `not_found`: no live slot and no on-disk record in any workspace. */
   outcome: 'archived' | 'open_slot_evicted' | 'not_found' | 'error';
   error?: string;
 }
 
-/** Outcome of explicitly resuming one existing session by id. */
-export interface SessionResumeOutcome {
-  sessionId: string;
-  /** The session's effective workspace path, when the session exists. */
+/** Outcome of explicitly resuming one existing conversation by id. */
+export interface ConversationResumeOutcome {
+  conversationId: string;
+  /** The conversation's effective workspace path, when the conversation exists. */
   workspacePath?: string;
   /** - `resumed`: the original record is now open (and was unarchived when needed).
-   *  - `already_open`: the original session was already live and unarchived.
+   *  - `already_open`: the original conversation was already live and unarchived.
    *  - `not_found`: no live slot and no on-disk record in any known workspace. */
   outcome: 'resumed' | 'already_open' | 'not_found';
 }
 
 /**
- * Narrow session-manager seam for manager tools (DI port per DR-039 —
+ * Narrow conversation-manager seam for manager tools (DI port per DR-039 —
  * structural interfaces only where they serve dependency injection; the real
- * session manager is checked against this seam at the single construction
+ * conversation manager is checked against this seam at the single construction
  * site).
  */
-export interface SessionManagerPort {
-  /** All currently open sessions across every workspace. */
-  getAllSessions(): Array<ManagedSessionSummary>;
+export interface ConversationManagerPort {
+  /** All currently open conversations across every workspace. */
+  getAllConversations(): Array<ManagedConversationSummary>;
 
-  /** On-disk session records for one workspace (pi SessionManager.list
-   *  for that cwd — open and closed sessions alike). The optional signal is
-   *  the caller's interruption hook: an aborted read rejects promptly while
-   *  any shared cache fill completes for the next reader (DR-072). */
-  listDiskSessions(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskSessionRecord>>;
+  listHarnesses?(): ReadonlyArray<ConversationHarnessDescriptor>;
 
-  /** Open the Agent's pinned chat or a new code session, dispatching any
+  /** Saved conversation records for one workspace, open and closed. An aborted read
+   *  rejects promptly while any shared cache fill completes (DR-072). */
+  listDiskConversations(workspacePath: string, signal?: AbortSignal): Promise<Array<DiskConversationRecord>>;
+
+  /** Open the Agent's pinned chat or a new code conversation, dispatching any
    *  firstMessage without waiting for the background run to complete. */
-  openSession(workspacePath: string, firstMessage?: string): Promise<string>;
+  openConversation(workspacePath: string, firstMessage?: string, harnessId?: string): Promise<string>;
 
-  /** Archive sessions on disk using the canonical archive flow; a session
+  /** Archive conversations on disk using the canonical archive flow; a conversation
    *  that is currently open has its live slot evicted (closed) as part of
    *  archiving. Reports a per-id outcome. */
-  archiveSessions(sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>>;
+  archiveConversations(conversationIds: Array<string>): Promise<Array<ConversationArchiveOutcome>>;
 
-  /** Explicitly resume one existing session by id. An archived record's
+  /** Explicitly resume one existing conversation by id. An archived record's
    *  original file is opened first, then its archive flag is cleared. This
-   *  never creates a new session and returns the original id. */
-  resumeSession(sessionId: string): Promise<SessionResumeOutcome>;
+   *  never creates a new conversation and returns the original id. */
+  resumeConversation(conversationId: string): Promise<ConversationResumeOutcome>;
 }
 
 /** Narrow RepoIndex seam for manager tools: discovery freshness and open hooks. Git facts reach
@@ -129,14 +131,14 @@ export interface WorkspaceRegistryPort {
 }
 
 /** Narrow activity seam for guarded hub disband: the registry closes idle
- *  session slots and checks the hub subtree for remaining activity through
- *  this port — never the session manager directly. */
+ *  conversation slots and checks the hub subtree for remaining activity through
+ *  this port — never the conversation manager directly. */
 export interface HubActivityPort {
-  /** Close idle, observerless session slots rooted at or below any requested
+  /** Close idle, observerless conversation slots rooted at or below any requested
    *  path through the canonical close lifecycle, then return the subset of
-   *  `paths` that remain busy: sessions still working or observed, and
+   *  `paths` that remain busy: conversations still working or observed, and
    *  external pi processes. Fails closed when an activity source fails. */
-  closeIdleSessionsAt(paths: ReadonlyArray<string>): Promise<ReadonlyArray<string>>;
+  closeIdleConversationsAt(paths: ReadonlyArray<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>>;
 }
 
 /** Input for core code-workspace creation (`pimote_create_workspace`, kind `code`). */
@@ -197,16 +199,16 @@ export interface ManagerThemePort {
  */
 export interface ManagerToolContext {
   serverId?: string;
-  sessions: SessionManagerPort;
+  conversations: ConversationManagerPort;
   completion?: CompletionPort;
   queue?: {
     peers?: QueuePeers;
     requester?: () => string;
     monitoring?: () => boolean;
-    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'view' | 'unsubscribe' | 'readSession' | 'answer'>;
+    subscriptions?: Pick<RotationSubscriptions, 'subscribe' | 'view' | 'unsubscribe' | 'readConversation' | 'answer'>;
     listUsers(): Array<{ username: string; connected: boolean }>;
-    close(username: string, sessionId: string): Promise<boolean>;
-    rotation: Pick<Rotation, 'workRows' | 'snapshot' | 'action' | 'archiveOpenSession' | 'scheduleFollowUp'>;
+    close(username: string, conversationId: string): Promise<boolean>;
+    rotation: Pick<Rotation, 'workRows' | 'snapshot' | 'action' | 'archiveOpenConversation' | 'scheduleFollowUp'>;
   };
   taskIndex?: WorkspaceListingService['taskIndex'];
   taskWorkspaces?: Pick<TaskWorkspaces, 'paths' | 'primaryFor' | 'request' | 'decorate'>;

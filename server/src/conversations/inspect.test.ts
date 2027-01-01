@@ -8,14 +8,14 @@ import { SessionManager } from '@earendil-works/pi-coding-agent';
 import { createRegistry, Harness, MemoryStorage } from '@earendil-works/pi-durable';
 import { expect, it, onTestFinished } from 'vitest';
 import { configureThreads, guestThread } from '../agents/guest.js';
-import { agentSessionId } from '../agents/id.js';
-import { CHAT_POST } from '../session-chat-posts.js';
-import type { PimoteSessionManager } from '../session-manager.js';
+import { agentConversationId } from '../agents/id.js';
+import { CHAT_POST } from '../conversation-chat-posts.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
 import { ConversationDirectoryStore } from './directory.js';
 import { guestInspection } from './inspect.js';
 
 interface Hosts {
-  getSession?(id: string): { session: { sessionManager: SessionManager } } | undefined;
+  getConversation?(id: string): { session: { sessionManager: SessionManager } } | undefined;
 }
 
 async function setup(live: Hosts = {}) {
@@ -23,7 +23,7 @@ async function setup(live: Hosts = {}) {
   const directory = new ConversationDirectoryStore({ stateDir: folder, managerRoot: folder, workspaces: async () => [], users: () => ['alice'], primary: (path) => path });
   const extension = guestInspection(
     folder,
-    () => live as PimoteSessionManager,
+    () => live as PimoteConversationManager,
     () => directory,
   );
   const registry = createRegistry();
@@ -51,7 +51,7 @@ async function setup(live: Hosts = {}) {
       .slice(-calls.length)
       .map((message) => ({ error: message.isError, text: contentText(message.content) }));
   }
-  return { directory, ask, guestId: agentSessionId(folder) };
+  return { directory, ask, guestId: agentConversationId(folder) };
 }
 
 it('separates attributed Pi messages, tool activity, and explicitly requested details without exposing private blocks', async () => {
@@ -69,7 +69,7 @@ it('separates attributed Pi messages, tool activity, and explicitly requested de
     timestamp: 2,
     isError: true,
   });
-  const { ask, directory, guestId } = await setup({ getSession: (id: string) => (id === 'pi' ? { session: { sessionManager } } : undefined) });
+  const { ask, directory, guestId } = await setup({ getConversation: (id: string) => (id === 'pi' ? { session: { sessionManager } } : undefined) });
   await directory.invite('pi', [guestId]);
   const [messages, activity, details] = await ask(
     'pi',
@@ -124,7 +124,7 @@ it('bounds large Team reads and refuses to inspect calls from another conversati
 });
 
 it('does not honor a stale guest invitation to a direct chat', async () => {
-  const id = agentSessionId('/agent');
+  const id = agentConversationId('/agent');
   const { directory, ask, guestId } = await setup();
   await directory.invite(id, [guestId]);
   const [read, activity] = await ask(id, fauxToolCall('pimote_conversation_read', {}), fauxToolCall('pimote_conversation_activity', {}));

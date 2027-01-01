@@ -1,4 +1,5 @@
-import type { AppInfo, LauncherSessionHit, WorkspaceInfo } from '@pimote/shared';
+import type { AppInfo, LauncherConversationHit, WorkspaceInfo } from '@pimote/shared';
+import { getHarnessLabel } from '../conversation-harness.js';
 import { matches, subtitle } from '../agents/directory.js';
 import type { DirectoryEntry } from '../agents/directory.js';
 import type { LauncherCommand, LauncherSnapshot } from './contracts.js';
@@ -24,15 +25,15 @@ export type LauncherHit =
   | WorkspaceHit
   | (Row &
       (
-        | { kind: 'conversation'; entry: DirectoryEntry }
-        | { kind: 'session'; session: LauncherSessionHit }
+        | { kind: 'directory'; entry: DirectoryEntry }
+        | { kind: 'conversation'; conversation: LauncherConversationHit }
         | { kind: 'command'; command: LauncherCommand }
         | { kind: 'app'; app: AppInfo }
         | { kind: 'archived'; task: LauncherSnapshot['archivedTasks'][number] }
       ));
 
 function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<WorkspaceHit> {
-  const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New session' : 'Workspaces · New session';
+  const heading = mode === 'task' ? 'Primary workspaces · Isolated checkout' : mode === 'primary' ? 'Primary workspaces · New conversation' : 'Workspaces · New conversation';
   const destinations = new Map<string, WorkspaceHit>();
   for (const workspace of snapshot.workspaces) {
     if (workspace.nature === 'agent') {
@@ -109,7 +110,7 @@ export function launcherResults(
   const rows: Array<LauncherHit> = workspaceRows(snapshot, mode).filter((hit) => hit.kind !== 'primary' || !labels.has(hit.workspace.path));
   const commandsOnly = snapshot.query.category === 'commands';
   const paths = new Set(directory.map((entry) => entry.workspacePath));
-  if (!commandsOnly && mode !== 'task' && snapshot.query.category !== 'sessions') {
+  if (!commandsOnly && mode !== 'task' && snapshot.query.category !== 'conversations') {
     rows.push(
       ...managerRows(
         snapshot,
@@ -117,31 +118,28 @@ export function launcherResults(
       ),
     );
   }
-  if ((mode === 'global' || mode === 'pick') && (snapshot.query.category === 'all' || snapshot.query.category === 'sessions')) {
+  if ((mode === 'global' || mode === 'pick') && (snapshot.query.category === 'all' || snapshot.query.category === 'conversations')) {
     for (const entry of directory) {
       if (!matches(entry, snapshot.query.term)) {
         continue;
       }
-      rows.push({ kind: 'conversation', entry, key: 'conversation:' + entry.id, title: entry.name, heading: 'Agents & teams', detail: subtitle(entry) });
+      rows.push({ kind: 'directory', entry, key: 'directory:' + entry.id, title: entry.name, heading: 'Agents & teams', detail: subtitle(entry) });
     }
   }
-  for (const session of suggestions ? snapshot.sessions.slice(0, 3) : snapshot.sessions) {
-    if (paths.has(session.workspacePath) || session.workspace?.nature === 'agent') {
+  for (const conversation of suggestions ? snapshot.conversations.slice(0, 3) : snapshot.conversations) {
+    if (paths.has(conversation.workspacePath) || conversation.workspace?.nature === 'agent') {
       continue;
     }
-    const workspaceName = labels.get(session.workspacePath) ?? session.workspaceName;
+    const workspaceName = labels.get(conversation.workspacePath) ?? conversation.workspaceName;
+    const detail = `${workspaceName} · ${getHarnessLabel(conversation)}`;
     rows.push({
-      kind: 'session',
-      session,
-      key: `session:${session.sessionId}`,
-      heading: snapshot.includeArchived ? 'Sessions' : 'Sessions · Resume',
-      hint: session.phase && phases[session.phase],
-      title: session.name?.trim() || session.firstMessage.trim() || session.sessionId,
-      detail: session.taskArchived
-        ? `${workspaceName} · Archived task · Show in Workspaces`
-        : session.archived
-          ? `${workspaceName} · Archived · Unarchive & resume`
-          : workspaceName,
+      kind: 'conversation',
+      conversation,
+      key: `conversation:${conversation.conversationId}`,
+      heading: snapshot.includeArchived ? 'Conversations' : 'Conversations · Resume',
+      hint: conversation.phase && phases[conversation.phase],
+      title: conversation.name?.trim() || conversation.firstMessage.trim() || conversation.conversationId,
+      detail: conversation.taskArchived ? `${detail} · Archived task · Show in Workspaces` : conversation.archived ? `${detail} · Archived · Unarchive & resume` : detail,
     });
   }
   for (const command of snapshot.commands) {

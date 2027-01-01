@@ -3,13 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { ComponentProps } from 'svelte';
 import type { PimoteResponse, SubagentNodeSnapshot } from '@pimote/shared';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import AgentTree from './AgentTree.svelte';
 import SubagentDialogs from './SubagentDialogs.svelte';
 
 const { isMobileViewport, closeDrawer } = vi.hoisted(() => ({ isMobileViewport: vi.fn(() => false), closeDrawer: vi.fn() }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport }));
-vi.mock('#lib/mobile-session-router.js', () => ({ mobileSessionNavigation: { close: closeDrawer } }));
+vi.mock('#lib/mobile-conversation-router.js', () => ({ mobileConversationNavigation: { close: closeDrawer } }));
 
 vi.mock('#lib/stores/connection.svelte.js', () => {
   const base = { status: 'connected', send: vi.fn(async () => ({ success: true, data: {} }) as PimoteResponse) };
@@ -26,7 +26,7 @@ vi.mock('#lib/stores/connection.svelte.js', () => {
       return fn;
     },
   });
-  return { connection, isSessionNotFoundError: () => false };
+  return { connection, isConversationNotFoundError: () => false };
 });
 
 const { connection } = await import('#lib/stores/connection.svelte.js');
@@ -38,7 +38,7 @@ let destroy: (() => Promise<void>) | undefined;
 function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   return {
     path,
-    sessionId: `child-${path.join('/')}`,
+    conversationId: `child-${path.join('/')}`,
     incarnation: `inc-${path.join('/')}`,
     cwd: path.length === 1 ? '/workspace' : '/workspace/scout',
     task: initialTask,
@@ -64,7 +64,7 @@ function node(path: ReadonlyArray<string>): SubagentNodeSnapshot {
   };
 }
 
-function render(props: ComponentProps<typeof AgentTree> = { rootSessionId: 'root' }): HTMLElement {
+function render(props: ComponentProps<typeof AgentTree> = { rootConversationId: 'root' }): HTMLElement {
   const target = document.createElement('div');
   document.body.append(target);
   const component = mount(AgentTree, { target, props });
@@ -84,7 +84,7 @@ function renderDialogs(): HTMLElement {
 }
 
 function rootButton(target: HTMLElement): HTMLButtonElement {
-  const button = target.querySelector<HTMLButtonElement>('button[aria-label="Show root session"]');
+  const button = target.querySelector<HTMLButtonElement>('button[aria-label="Show root conversation"]');
   expect(button).not.toBeNull();
   return button!;
 }
@@ -92,26 +92,26 @@ function rootButton(target: HTMLElement): HTMLButtonElement {
 beforeEach(() => {
   vi.clearAllMocks();
   isMobileViewport.mockReturnValue(false);
-  sessionRegistry.addSession('root', '/workspace', 'workspace');
-  sessionRegistry.sessions.root.sessionName = rootName;
-  sessionRegistry.switchTo('root');
-  sessionRegistry.handleEvent({
+  conversationRegistry.addConversation('root', '/workspace', 'workspace');
+  conversationRegistry.conversations.root.conversationName = rootName;
+  conversationRegistry.switchTo('root');
+  conversationRegistry.handleEvent({
     type: 'subagent_snapshot',
-    sessionId: 'root',
+    conversationId: 'root',
     sequence: 1,
     ready: true,
     rootCwd: '/workspace',
     nodes: [node(['worker']), node(['worker', 'scout'])],
   });
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'subagent_view_snapshot',
-    sessionId: 'root',
-    childSessionId: 'child-worker',
+    conversationId: 'root',
+    childConversationId: 'child-worker',
     path: ['worker'],
     incarnation: 'inc-worker',
     viewCursor: 1,
     state: {
-      sessionId: 'child-worker',
+      conversationId: 'child-worker',
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -123,26 +123,26 @@ beforeEach(() => {
     },
     messages: [{ role: 'user', content: [{ type: 'text', text: initialTask }] }],
   });
-  sessionRegistry.setDraftText(sessionRegistry.getSubagentAttachment('root', ['worker'])!.sessionId, 'Child draft');
+  conversationRegistry.setDraftText(conversationRegistry.getSubagentAttachment('root', ['worker'])!.conversationId, 'Child draft');
 });
 
 afterEach(async () => {
   await destroy?.();
   destroy = undefined;
   vi.useRealTimers();
-  sessionRegistry.clearSubagentRoot('root');
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
-  sessionRegistry.clearSubagentRoot('other');
+  conversationRegistry.clearSubagentRoot('root');
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
+  conversationRegistry.clearSubagentRoot('other');
   document.body.replaceChildren();
 });
 
 describe('AgentTree hierarchy navigation', () => {
   it('delegates full chat paths to its host', async () => {
-    sessionRegistry.addSession('other', '/other', 'other');
-    sessionRegistry.switchTo('other');
+    conversationRegistry.addConversation('other', '/other', 'other');
+    conversationRegistry.switchTo('other');
     const onOpenChat = vi.fn();
-    const target = render({ rootSessionId: 'root', onOpenChat });
+    const target = render({ rootConversationId: 'root', onOpenChat });
     await tick();
 
     target.querySelector<HTMLButtonElement>('button[aria-label="Open worker/scout chat"]')!.click();
@@ -150,15 +150,15 @@ describe('AgentTree hierarchy navigation', () => {
     rootButton(target).click();
     await tick();
     expect(onOpenChat.mock.calls).toEqual([[['worker', 'scout']], [[]]]);
-    expect(sessionRegistry.viewedSessionId).toBe('other');
+    expect(conversationRegistry.viewedConversationId).toBe('other');
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view' }));
     expect(closeDrawer).not.toHaveBeenCalled();
   });
 
   it.each(['desktop', 'mobile'])('shows a new descendant under its parent before the next peer on %s', async (pane) => {
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: true,
       rootCwd: '/workspace',
@@ -167,9 +167,9 @@ describe('AgentTree hierarchy navigation', () => {
     const target = pane === 'mobile' ? renderMobile() : render();
     await tick();
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: 'root',
+      conversationId: 'root',
       cursor: 3,
       sequence: 3,
       kind: 'node_added',
@@ -181,10 +181,10 @@ describe('AgentTree hierarchy navigation', () => {
   });
 
   it('shows only parent overrides alongside usage and held state', async () => {
-    sessionRegistry.sessions.root.model = { provider: 'provider', id: 'review-model', name: 'Review' };
-    sessionRegistry.handleEvent({
+    conversationRegistry.conversations.root.model = { provider: 'provider', id: 'review-model', name: 'Review' };
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: true,
       rootCwd: '/workspace',
@@ -218,9 +218,9 @@ describe('AgentTree hierarchy navigation', () => {
     const nested = ['packages', 'client'].join(separator);
     const outside = member + '-other';
     const orphan = [rootCwd, 'orphan-checkout'].join(separator);
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: false,
       rootCwd,
@@ -242,9 +242,9 @@ describe('AgentTree hierarchy navigation', () => {
   });
 
   it('preserves descendant folds until Expand all is used', async () => {
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: true,
       nodes: [node(['worker']), node(['worker', 'scout']), node(['worker', 'scout', 'docs'])],
@@ -267,9 +267,9 @@ describe('AgentTree hierarchy navigation', () => {
   });
 
   it('still offers the root chat when the last child disappears', async () => {
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: true,
       nodes: [],
@@ -282,43 +282,43 @@ describe('AgentTree hierarchy navigation', () => {
     expect(target.textContent).not.toContain('Extensions');
   });
 
-  it('requests a new view rather than selecting a stale attachment after a session rebind', async () => {
+  it('requests a new view rather than selecting a stale attachment after a conversation rebind', async () => {
     const target = render();
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: 'root',
+      conversationId: 'root',
       cursor: 2,
       sequence: 2,
       kind: 'node_updated',
-      node: { ...node(['worker']), sessionId: 'replacement' },
+      node: { ...node(['worker']), conversationId: 'replacement' },
     });
     await tick();
     target.querySelector<HTMLButtonElement>('button[aria-label="Open worker chat"]')!.click();
-    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
-    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view', path: ['worker'], sessionId: 'root' }));
+    expect(conversationRegistry.viewedSurface?.kind).toBe('root');
+    expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_open_view', path: ['worker'], conversationId: 'root' }));
   });
 
   it.each(['sidebar', 'drawer'] as const)('returns to the root from the %s without releasing the child', async (presentation) => {
     isMobileViewport.mockReturnValue(presentation === 'drawer');
-    sessionRegistry.selectSubagentView('root', ['worker']);
+    conversationRegistry.selectSubagentView('root', ['worker']);
     const target = render();
     await tick();
 
     rootButton(target).click();
     await tick();
 
-    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
-    expect(sessionRegistry.viewedSessionId).toBe('root');
+    expect(conversationRegistry.viewedSurface?.kind).toBe('root');
+    expect(conversationRegistry.viewedConversationId).toBe('root');
     expect(rootButton(target).getAttribute('aria-current')).toBe('page');
     expect(target.querySelector('[aria-label="Selected subagent details"]')).toBeNull();
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
+    expect(conversationRegistry.getSubagentAttachment('root', ['worker'])?.closed).toBe(false);
     expect(closeDrawer).toHaveBeenCalledTimes(presentation === 'drawer' ? 1 : 0);
 
     target.querySelector<HTMLButtonElement>('[data-node="worker"] button[aria-label="Open worker chat"]')!.click();
     await tick();
-    expect(sessionRegistry.viewedSurface?.kind).toBe('child');
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.draftText).toBe('Child draft');
-    expect(sessionRegistry.getSubagentAttachment('root', ['worker'])?.messages[0].content[0]).toMatchObject({ type: 'text', text: initialTask });
+    expect(conversationRegistry.viewedSurface?.kind).toBe('child');
+    expect(conversationRegistry.getSubagentAttachment('root', ['worker'])?.draftText).toBe('Child draft');
+    expect(conversationRegistry.getSubagentAttachment('root', ['worker'])?.messages[0].content[0]).toMatchObject({ type: 'text', text: initialTask });
   });
 });
 
@@ -328,14 +328,20 @@ describe('Agent controls', () => {
     await tick();
     target.querySelector<HTMLButtonElement>('[aria-label="Interrupt worker"]')!.click();
     await tick();
-    expect(connection.send).toHaveBeenCalledWith({ type: 'subagent_stop', sessionId: 'root', path: ['worker'], incarnation: 'inc-worker', expectedSessionId: 'child-worker' });
-    expect(sessionRegistry.viewedSurface?.kind).toBe('root');
+    expect(connection.send).toHaveBeenCalledWith({
+      type: 'subagent_stop',
+      conversationId: 'root',
+      path: ['worker'],
+      incarnation: 'inc-worker',
+      expectedConversationId: 'child-worker',
+    });
+    expect(conversationRegistry.viewedSurface?.kind).toBe('root');
   });
 
   it('interrupts active agents including hidden descendants in one click', async () => {
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_snapshot',
-      sessionId: 'root',
+      conversationId: 'root',
       sequence: 2,
       ready: true,
       nodes: [node(['worker']), { ...node(['worker', 'scout']), state: 'running' }, { ...node(['other']), state: 'idle' }],
@@ -369,26 +375,26 @@ describe('Agent controls', () => {
 });
 
 describe('SubagentDialogs', () => {
-  it('shows only requests for the viewed session and cancels without sending', async () => {
-    sessionRegistry.addSession('other', '/other', 'other');
-    sessionRegistry.requestSubagentResurrection('other', ['worker'], { savedSessionId: 'other-worker' });
+  it('shows only requests for the viewed conversation and cancels without sending', async () => {
+    conversationRegistry.addConversation('other', '/other', 'other');
+    conversationRegistry.requestSubagentResurrection('other', ['worker'], { savedConversationId: 'other-worker' });
     const target = renderDialogs();
     await tick();
     expect(target.querySelector('[role="dialog"]')).toBeNull();
-    sessionRegistry.switchTo('other');
+    conversationRegistry.switchTo('other');
     await tick();
-    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('other-worker');
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('other-worker');
     const cancel = [...target.querySelectorAll<HTMLButtonElement>('[role="dialog"] button')].find((button) => button.textContent?.trim() === 'Cancel');
     cancel!.click();
     await tick();
-    expect(sessionRegistry.getPendingSubagentResurrection('other')).toBeNull();
+    expect(conversationRegistry.getPendingSubagentResurrection('other')).toBeNull();
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'subagent_resurrect' }));
   });
 
   function removeWorkerNode(): void {
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_event',
-      sessionId: 'root',
+      conversationId: 'root',
       cursor: 2,
       sequence: 2,
       kind: 'node_removed',
@@ -405,7 +411,7 @@ describe('SubagentDialogs', () => {
     await tick();
 
     expect(target.querySelector('[role="status"]')).toBeNull();
-    expect(sessionRegistry.getLatestSubagentClosedNotice('root')).not.toBeNull();
+    expect(conversationRegistry.getLatestSubagentClosedNotice('root')).not.toBeNull();
   });
 
   it('auto-dismisses an unavailable notice after ten seconds', async () => {
@@ -413,9 +419,9 @@ describe('SubagentDialogs', () => {
     const target = renderDialogs();
     await tick();
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'subagent_view_closed',
-      sessionId: 'root',
+      conversationId: 'root',
       path: ['worker'],
       incarnation: 'inc-worker',
       reason: 'unavailable',
@@ -432,8 +438,8 @@ describe('SubagentDialogs', () => {
     const target = renderDialogs();
     await tick();
 
-    sessionRegistry.requestSubagentResurrection('root', ['worker'], {
-      savedSessionId: 'saved-worker',
+    conversationRegistry.requestSubagentResurrection('root', ['worker'], {
+      savedConversationId: 'saved-worker',
       task: 'Original review task',
       channels: ['parent'],
       model: 'provider/model',
@@ -441,12 +447,12 @@ describe('SubagentDialogs', () => {
     await tick();
 
     expect(target.querySelector('[role="status"]')).toBeNull();
-    expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child session');
-    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
+    expect(target.querySelector('[role="dialog"]')?.textContent).toContain('Resurrect child conversation');
+    expect(target.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('saved-worker');
     expect(target.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(target.querySelector('[aria-label="Communication channels"]')).toBeNull();
     expect(target.querySelector<HTMLInputElement>('[aria-label="Model"]')?.value).toBe('provider/model');
-    expect(sessionRegistry.getPendingSubagentResurrection('root')).not.toBeNull();
+    expect(conversationRegistry.getPendingSubagentResurrection('root')).not.toBeNull();
   });
 
   it.each([
@@ -456,7 +462,7 @@ describe('SubagentDialogs', () => {
   ])('sends $sentModel when resurrecting $savedModel', async ({ savedModel, initialLevel, selectedLevel, sentModel }) => {
     const target = renderDialogs();
     await tick();
-    sessionRegistry.requestSubagentResurrection('root', ['worker'], { model: savedModel });
+    conversationRegistry.requestSubagentResurrection('root', ['worker'], { model: savedModel });
     await tick();
 
     const dialog = target.querySelector('[role="dialog"]')!;
@@ -475,9 +481,9 @@ describe('SubagentDialogs', () => {
     expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ channels: expect.anything() }));
   });
 
-  it('prefills saved session details but not the task after reload', async () => {
-    const root = sessionRegistry.sessions.root;
-    sessionRegistry.clearSubagentRoot('root');
+  it('prefills saved conversation details but not the task after reload', async () => {
+    const root = conversationRegistry.conversations.root;
+    conversationRegistry.clearSubagentRoot('root');
     root.messages = [
       {
         role: 'assistant',
@@ -515,7 +521,7 @@ describe('SubagentDialogs', () => {
                 affectedAgents: [
                   {
                     path: ['worker'],
-                    sessionId: 'saved-worker',
+                    conversationId: 'saved-worker',
                     incarnation: 'inc-worker',
                     state: 'removed',
                     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cost: 0, turns: 0 },
@@ -531,11 +537,11 @@ describe('SubagentDialogs', () => {
 
     const target = renderDialogs();
     await tick();
-    sessionRegistry.requestSubagentResurrection('root', ['worker']);
+    conversationRegistry.requestSubagentResurrection('root', ['worker']);
     await tick();
 
     const dialog = target.querySelector('[role="dialog"]');
-    expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved session ID"]')?.value).toBe('saved-worker');
+    expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Saved conversation ID"]')?.value).toBe('saved-worker');
     expect(dialog?.querySelector<HTMLInputElement>('[aria-label="Local ID"]')?.value).toBe('worker');
     expect(dialog?.querySelector<HTMLTextAreaElement>('[aria-label="Task"]')?.value).toBe('');
     expect(dialog?.querySelector('[aria-label="Communication channels"]')).toBeNull();
@@ -544,7 +550,7 @@ describe('SubagentDialogs', () => {
 });
 
 describe('AgentTree identity menu', () => {
-  it('copies a child session id from the desktop row menu', async () => {
+  it('copies a child conversation id from the desktop row menu', async () => {
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
     const target = render();
@@ -556,7 +562,7 @@ describe('AgentTree identity menu', () => {
     await tick();
 
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"], [data-slot="context-menu-item"]')].find(
-      (candidate) => candidate.textContent?.trim() === 'Copy session ID',
+      (candidate) => candidate.textContent?.trim() === 'Copy conversation ID',
     );
     expect(item).not.toBeUndefined();
     item!.dispatchEvent(new MouseEvent('click', { bubbles: true }));

@@ -43,7 +43,7 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean; voi
     beforeAbort: cancel,
     cancelPending: cancel,
     endCall() {
-      bus.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'pi' });
+      bus.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', conversationId: 'pi' });
     },
   };
   const runtime = createExtensionRuntime();
@@ -144,7 +144,7 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean; voi
     },
   } as unknown as ExtensionAPI;
   await createVoiceExtension({
-    getSession: () => session,
+    getConversation: () => session,
     speechmuxClientFactory: async () => ({
       send(frame) {
         frames.push(frame);
@@ -161,7 +161,7 @@ async function harness(options: { delayInput?: boolean; failInput?: boolean; voi
   bus.on('pimote:voice:deactivate', (message) => errors.push(message));
   bus.emit('pimote:voice:activate', {
     type: 'pimote:voice:activate',
-    sessionId: 'pi',
+    conversationId: 'pi',
     speechmuxWsUrl: 'ws://test',
     username: 'sam',
     ...(options.voiceModel && { voiceModel: options.voiceModel }),

@@ -20,8 +20,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.pimote.android.R
 import com.pimote.android.call.CallEndReason
 import com.pimote.android.call.CallState
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.net.WsState
+import com.pimote.android.conversation.emptyCallQueueMessage
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -114,7 +115,7 @@ internal class CallPickerScreen(
 
     private fun CarStatus.choices() = if (!workspaces && query.isBlank()) {
         val rows = if (ready) queue else emptyList()
-        CarChoices((listOf(workQueue) + rows).take(limit.coerceAtLeast(0)), null, "You’re caught up. No sessions need attention.")
+        CarChoices((listOf(workQueue) + rows).take(limit.coerceAtLeast(0)), null, directory.emptyCallQueueMessage())
     } else contacts.choices(query, workspaces, limit)
 
     private fun dial(request: CarTarget, account: String?, confirmed: Boolean = false) {
@@ -131,7 +132,7 @@ internal class CallPickerScreen(
             else state.contacts.find(request.uri)
         if (target == null || target.loading) {
             confirmation = null
-            toast(if (target == null) "No longer available" else "Still checking this session")
+            toast(if (target == null) "No longer available" else "Still checking this conversation")
             invalidate()
             return
         }
@@ -200,12 +201,12 @@ internal class CallPickerScreen(
                     state.held -> "On hold"
                     state.systemMuted -> "Microphone muted by the car"
                     state.muted -> "Microphone muted"
-                    book.openSessions.any { it.sessionId == state.call.sessionId && it.liveStatus == "working" } -> "Working · Talk to interrupt"
+                    book.openConversations.any { it.conversationId == state.call.conversationId && it.liveStatus == "working" } -> "Working · Talk to interrupt"
                     else -> "Say “Pimote, hang up” to end"
                 }
                 val name = if (active) {
-                    val session = book.openSessions.find { it.sessionId == state.call.sessionId }
-                    session?.name?.ifBlank { null } ?: session?.workspaceName ?: state.callName ?: "Pimote"
+                    val conversation = book.openConversations.find { it.conversationId == state.call.conversationId }
+                    conversation?.name?.ifBlank { null } ?: conversation?.workspaceName ?: state.callName ?: "Pimote"
                 } else state.callName ?: "Pimote"
                 val info = row(name, status, R.drawable.ic_car_voice, CarColor.PRIMARY)
                 items.addItem(info.build())
@@ -226,6 +227,7 @@ internal class CallPickerScreen(
             permission != null && state.loaded -> notice("Allow $permission", "While parked, grant access in Pimote on your phone.")
             state.connection is WsState.Failed -> notice("Can’t reach Pimote", "Reconnecting automatically", retry = true)
             state.connection == WsState.Connected && book.voiceSupported == false -> notice("Voice is off", "Enable voice mode on your Pimote server.")
+            state.ready && workspaces && !book.canStartNewCall -> notice("New calls unavailable", "Go back to resume a voice conversation.")
             workspaces && book.workspaceLoadFailed -> notice("Workspaces unavailable", "Check the server connection and try again.", retry = true)
             !state.voiceReady || (!home && !book.profileLoaded) || (workspaces && !book.workspacesLoaded) -> {
                 if (stalled) notice("Still connecting", "Check your connection or try again.", retry = true)
@@ -247,22 +249,22 @@ internal class CallPickerScreen(
                 hint(failure ?: when {
                     retry -> "Work queue unavailable · Search by name"
                     home && (!book.profileLoaded || state.rotation == null) -> "Loading work queue…"
-                    home && state.queue.isEmpty() -> "You’re caught up · Search by name"
+                    home && state.queue.isEmpty() -> result.empty
                     workspaces -> "Say “new in” and a workspace"
                     else -> "Work queue · Search by name"
                 })
                 if (retry) action("Retry") { if (state.account == calls.status.value.account) calls.retry() }
-                else if (!workspaces) action("New session") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
+                else if (!workspaces && book.canStartNewCall) action("New conversation") { screenManager.push(CallPickerScreen(carContext, calls, workspaces = true)) }
                 items.setNoItemsMessage(result.empty)
                 for (target in result.rows) {
                     val (image, tint) = when (target.destination) {
                         Destination.WORK_QUEUE -> R.drawable.ic_call_outlined to CarColor.PRIMARY
                         Destination.CURRENT -> R.drawable.ic_car_voice to CarColor.PRIMARY
-                        Destination.SESSION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
+                        Destination.CONVERSATION -> R.drawable.ic_chat_bubble_outlined to CarColor.DEFAULT
                         Destination.MANAGER -> R.drawable.ic_dashboard_outlined to CarColor.SECONDARY
                         Destination.WORKSPACE -> R.drawable.ic_car_new to CarColor.PRIMARY
                     }
-                    val title = if (target == workQueue) SessionTarget.WorkQueue.ACTION else target.title
+                    val title = if (target == workQueue) ConversationTarget.WorkQueue.ACTION else target.title
                     items.addItem(row(title, target.detail, image, tint)
                         .setOnClickListener { dial(target, state.account) }.build())
                 }
@@ -280,7 +282,7 @@ internal class CallPickerScreen(
 }
 
 private fun CallEndReason.message() = when (this) {
-    CallEndReason.SESSION_GONE -> "Session no longer available"
+    CallEndReason.CONVERSATION_GONE -> "Conversation no longer available"
     CallEndReason.IN_USE -> "In a call on another device"
     CallEndReason.DISPLACED -> "Call moved to another device"
     CallEndReason.PEER_FAILED -> "Voice disconnected · Try again"

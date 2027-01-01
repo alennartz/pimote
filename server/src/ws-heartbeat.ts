@@ -31,7 +31,7 @@ const MAX_MISSED_PINGS = 2;
  *
  * Some reverse-proxy paths silently drop idle WebSocket connections, and a
  * socket whose peer vanished without a close frame would otherwise linger
- * indefinitely, holding session observers open and blocking idle reaping.
+ * indefinitely, holding conversation observers open and blocking idle reaping.
  * Each ping owns an independent five-second response window. Browsers answer
  * pings at the protocol level (no app code involved), so hidden or throttled
  * tabs still stay alive when the network path is healthy.

@@ -91,6 +91,71 @@ describe('Pimote extension discovery', () => {
   });
 });
 
+describe('external harness registration', () => {
+  function harnessExtension(body: string): string {
+    return `export default (context) => {
+      const register = (id, label = id) => context.conversations.registerHarness({
+        id, label,
+        async open({ externalId }) {
+          return { externalId: externalId ?? 'new-conversation', async prompt() { return 'completed'; }, async cancel() {}, async dispose() {} };
+        },
+      });
+      ${body}
+    };`;
+  }
+
+  it('exposes registered harnesses and replaces them on reload', async () => {
+    const entry = join(extensionDirectory, 'adapter.mjs');
+    await writeExtension(entry, harnessExtension("register('first', 'First Harness'); register('second');"));
+    const host = createPimoteExtensionHost({ extensionDirectory });
+    expect(host.harnesses).toEqual([]);
+    await host.start();
+
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['first', 'second']);
+    const harness = host.harnesses[0];
+    expect(harness.label).toBe('First Harness');
+    const conversation = await harness.open({
+      cwd: extensionDirectory,
+      externalId: 'prior-conversation',
+      signal: new AbortController().signal,
+      mcpServers: [],
+      emit: () => {},
+      onExit: () => {},
+    });
+    expect(conversation.externalId).toBe('prior-conversation');
+    await conversation.dispose();
+
+    await writeExtension(entry, harnessExtension("register('replacement');"));
+    await host.reload();
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['replacement']);
+    await host.shutdown();
+    expect(host.harnesses).toEqual([]);
+  });
+
+  it.each([
+    { failure: 'another extension uses the ID', invalid: "register('first');", message: /duplicate.*first/i },
+    { failure: 'the same extension uses the ID twice', invalid: "register('staged');", message: /duplicate.*staged/i },
+    { failure: 'the ID is reserved', invalid: "register('pi');", message: /reserved/i },
+    {
+      failure: 'the adapter has no open function',
+      invalid: 'context.conversations.registerHarness({ id: "incomplete", label: "Incomplete" });',
+      message: /invalid external harness/i,
+    },
+  ])('discards all registrations from a factory when $failure', async ({ invalid, message }) => {
+    const broken = join(extensionDirectory, '02-broken.mjs');
+    await writeExtension(join(extensionDirectory, '01-first.mjs'), harnessExtension("register('first');"));
+    await writeExtension(broken, harnessExtension(`context.settings.registerFile('./broken.md'); register('staged'); ${invalid}`));
+    await writeExtension(join(extensionDirectory, '03-last.mjs'), harnessExtension("register('last');"));
+    const host = createPimoteExtensionHost({ extensionDirectory });
+
+    const registry = await host.start();
+    expect(host.harnesses.map(({ id }) => id)).toEqual(['first', 'last']);
+    expect(registry.settingsFiles).toEqual([]);
+    expect(registry.diagnostics).toContainEqual({ path: broken, message: expect.stringMatching(message) });
+    await host.shutdown();
+  });
+});
+
 describe('Pimote package adaptation', () => {
   it('loads only user package pimote.extensions entries, not pi.extensions or project packages', async () => {
     const userPackage = join(extensionDirectory, 'user-package');
@@ -222,7 +287,7 @@ describe('Pimote extension lifecycle', () => {
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
         "  context.workspaces.registerSource({ id: 'old', list: async () => [] });",
-        "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'old', path }));",
+        "  context.on('conversation_archived', (path) => state.deliveries.push({ subscriber: 'old', path }));",
         "  context.on('shutdown', async () => { state.active = true; state.entered(); await state.gate; state.active = false; });",
         '};',
       ].join('\n'),
@@ -236,15 +301,15 @@ describe('Pimote extension lifecycle', () => {
         'export default (context) => {',
         '  if (state.active) state.overlap = true;',
         "  context.workspaces.registerSource({ id: 'new', list: async () => [] });",
-        "  context.on('session_archived', (path) => state.deliveries.push({ subscriber: 'new', path }));",
+        "  context.on('conversation_archived', (path) => state.deliveries.push({ subscriber: 'new', path }));",
         '};',
       ].join('\n'),
     );
-    host.notifySessionArchived('/sessions/first.jsonl');
-    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'old', path: '/sessions/first.jsonl' }));
+    host.notifyConversationArchived('/conversations/first.jsonl');
+    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'old', path: '/conversations/first.jsonl' }));
     const first = host.reload();
     await started;
-    host.notifySessionArchived('/sessions/during-reload.jsonl');
+    host.notifyConversationArchived('/conversations/during-reload.jsonl');
     const second = host.reload();
     const state = (globalThis as Record<string, { active: boolean; overlap: boolean }>)[stateKey];
     expect(host.getRegistry().sources.map((source) => source.id)).not.toContain('new');
@@ -252,11 +317,11 @@ describe('Pimote extension lifecycle', () => {
     await Promise.all([first, second]);
     expect(state.overlap).toBe(false);
     expect(host.getRegistry().sources.map((source) => source.id)).toEqual(['new']);
-    host.notifySessionArchived('/sessions/next.jsonl');
-    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'new', path: '/sessions/next.jsonl' }));
+    host.notifyConversationArchived('/conversations/next.jsonl');
+    await vi.waitFor(() => expect(deliveries).toContainEqual({ subscriber: 'new', path: '/conversations/next.jsonl' }));
     expect(deliveries).toEqual([
-      { subscriber: 'old', path: '/sessions/first.jsonl' },
-      { subscriber: 'new', path: '/sessions/next.jsonl' },
+      { subscriber: 'old', path: '/conversations/first.jsonl' },
+      { subscriber: 'new', path: '/conversations/next.jsonl' },
     ]);
     await host.shutdown();
   });

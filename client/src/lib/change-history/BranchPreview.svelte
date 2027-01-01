@@ -6,7 +6,7 @@
   import { previewReviewPath } from './route.js';
 
   type Repository = ChangeHistoryBranchPreview['repositories'][number];
-  let { preview, label, workspace, sessionId }: { preview: ChangeHistoryBranchPreview; label: string; workspace?: string; sessionId: string } = $props();
+  let { preview, label, workspace, conversationId }: { preview: ChangeHistoryBranchPreview; label: string; workspace?: string; conversationId: string } = $props();
 
   function name(repo: Repository) {
     return repo.label === '.' ? workspace || 'Root checkout' : repo.label;
@@ -57,7 +57,7 @@
   {#if remaining > 0}<p>+ {remaining.toLocaleString()} more in timeline</p>{/if}
   {#if !repo.counts}<p>Capture unavailable.</p>
   {:else if repo.counts.unknownContents}<p>Some file contents are unknown.</p>
-  {:else if !fileCount(repo)}<p>No session changes yet.</p>
+  {:else if !fileCount(repo)}<p>No conversation changes yet.</p>
   {:else if repo.details?.unknownLines}<p>Some line counts are unavailable.</p>{/if}
 {/snippet}
 
@@ -71,7 +71,7 @@
         <span class="truncate" title={repo.branch ?? label}>{repo.branch ?? label}</span>
       </div>
       <div class="row text-muted-foreground mt-3">
-        Since session start
+        Since conversation start
         {#if repo.details}<span class="grow"></span>{@render lines(repo.details.addedLines, repo.details.removedLines, repo.details.unknownLines)}{/if}
       </div>
       {#if repo.counts && fileCount(repo)}
@@ -87,8 +87,8 @@
   {:else}
     <header>
       <div class="row justify-between">
-        <h2 class="text-sm font-semibold">Session changes</h2>
-        <span class="text-muted-foreground">Since session start</span>
+        <h2 class="text-sm font-semibold">Conversation changes</h2>
+        <span class="text-muted-foreground">Since conversation start</span>
       </div>
       <div class="row mt-1 gap-3 font-medium">
         <span class="text-muted-foreground">{fileLabel(totals.files)} · {changed.length} of {repos.length} repos</span>
@@ -126,8 +126,8 @@
     </div>
   {/if}
   <footer>
-    <a class="row text-primary bg-foreground/5 hover:bg-accent" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
-      View session changes <ArrowRight size={16} aria-hidden="true" />
+    <a class="row text-primary bg-foreground/5 hover:bg-accent" href={resolve(previewReviewPath(conversationId, preview))} data-sveltekit-preload-data="off">
+      View conversation changes <ArrowRight size={16} aria-hidden="true" />
     </a>
   </footer>
 </div>

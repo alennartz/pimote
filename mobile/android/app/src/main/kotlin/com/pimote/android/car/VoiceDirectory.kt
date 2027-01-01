@@ -1,20 +1,20 @@
 package com.pimote.android.car
 
-import com.pimote.android.call.SessionTarget
+import com.pimote.android.call.ConversationTarget
 import com.pimote.android.protocol.RotationRow
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.callQueue
-import com.pimote.android.session.SessionMeta
-import com.pimote.android.session.formatRelativeTime
-import com.pimote.android.session.formatRelativeTimeMillis
-import com.pimote.android.session.workspacesInCallOrder
-import com.pimote.android.session.sessionsInCallOrder
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.callQueue
+import com.pimote.android.conversation.ConversationMeta
+import com.pimote.android.conversation.formatRelativeTime
+import com.pimote.android.conversation.formatRelativeTimeMillis
+import com.pimote.android.conversation.workspacesInCallOrder
+import com.pimote.android.conversation.conversationsInCallOrder
 import com.pimote.android.telephony.PhoneAccountRules
 
-internal enum class Destination { WORK_QUEUE, CURRENT, SESSION, MANAGER, WORKSPACE }
+internal enum class Destination { WORK_QUEUE, CURRENT, CONVERSATION, MANAGER, WORKSPACE }
 
 internal val workQueue = CarTarget(
-    PhoneAccountRules.WORK_QUEUE_URI, SessionTarget.WorkQueue.NAME, "Manage your work queue by voice", Destination.WORK_QUEUE,
+    PhoneAccountRules.WORK_QUEUE_URI, ConversationTarget.WorkQueue.NAME, "Manage your work queue by voice", Destination.WORK_QUEUE,
 )
 
 internal data class CarTarget(
@@ -31,59 +31,58 @@ internal data class CarChoices(val rows: List<CarTarget>, val direct: CarTarget?
 
 private val separators = Regex("[^\\p{L}\\p{N}]+")
 private fun String.spoken() = lowercase().replace(separators, " ").trim()
-private val start = Regex("^new(?: session)?(?: in)?(?: |$)")
+private val start = Regex("^new(?: conversation)?(?: in)?(?: |$)")
 private val resume = Regex("^(?:continue|resume|call)(?: |$)")
 
 private class Entry(val target: CarTarget, vararg names: String) {
     val aliases = names.map { it.spoken() }.filter { it.isNotBlank() }.distinct()
 }
 
-/** A snapshot of speakable names. Never turn chat text or a session ID into a car contact. */
+/** A snapshot of speakable names. Never turn chat text or a conversation ID into a car contact. */
 internal class VoiceDirectory(
     private val book: CallDirectory,
     private val redial: String? = null,
     private val now: Long = System.currentTimeMillis(),
 ) {
-    private val sessions = book.sessionsInCallOrder()
-    private val byId = sessionEntries()
-    private val current = byId[book.selectedSessionId]
+    private val conversations = book.conversationsInCallOrder()
+    private val byId = conversationEntries()
+    private val current = byId[book.selectedConversationId]
     private val last = byId[redial]
-    private val manager = book.managerRoot?.takeIf { book.workspacesLoaded }?.let { root ->
-        val existing = sessions.firstOrNull { it.workspacePath == root }
-        byId[existing?.sessionId] ?: Entry(CarTarget(
-            workspaceUri(root), "Call Manager", "Ask about workspaces and sessions", Destination.MANAGER,
-        ), "manager")
-    }
+    private val manager = byId[conversations.firstOrNull { it.workspacePath == book.managerRoot }?.conversationId]
+        ?: book.managerToOpen?.let { root ->
+            Entry(CarTarget(workspaceUri(root), "Call Manager", "Ask about workspaces and conversations", Destination.MANAGER), "manager")
+        }
     private val workspaceChoices by lazy { workspaceEntries() }
     private val searchEntries by lazy {
         val quick = listOfNotNull(current, last, manager)
-        if (sessions.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
+        if (conversations.isEmpty()) quick + workspaceChoices else (quick + byId.values).distinct()
     }
 
     fun queue(rows: List<RotationRow>): List<CarTarget> =
         book.callQueue(rows).map { row ->
-            val target = byId.getValue(row.sessionId).target
+            val target = byId.getValue(row.conversationId).target
             target.copy(detail = "${row.phase} · ${target.detail}", queued = true)
         }
 
-    fun find(uri: String): CarTarget? = when {
-        manager?.target?.uri == uri -> manager.target
-        else -> when (val parsed = PhoneAccountRules.parseDialUri(uri)) {
-            PhoneAccountRules.ParsedDial.WorkQueue -> workQueue
-            is PhoneAccountRules.ParsedDial.Session -> byId[parsed.sessionId]?.target
-            is PhoneAccountRules.ParsedDial.Workspace -> workspaceChoices.firstOrNull { it.target.uri == uri }?.target
-            null -> null
-        }
+    fun find(uri: String): CarTarget? = when (val parsed = PhoneAccountRules.parseDialUri(uri)) {
+        PhoneAccountRules.ParsedDial.WorkQueue -> workQueue
+        is PhoneAccountRules.ParsedDial.Conversation -> byId[parsed.conversationId]?.target
+        is PhoneAccountRules.ParsedDial.Workspace -> manager?.target?.takeIf { it.uri == uri }
+            ?: workspaceChoices.firstOrNull { it.target.uri == uri }?.target
+        null -> null
     }
 
     /** Count exact matches across the entire directory before applying the host's row limit. */
     fun choices(text: String, workspaces: Boolean, limit: Int): CarChoices {
         val query = text.spoken()
         val empty = when {
-            query == "redial" -> "No previous call in your open sessions"
+            query == "redial" -> "No previous call in your open conversations"
+            !book.canStartNewCall && workspaces -> "New conversations do not support voice calls"
+            !book.canStartNewCall && query.isNotEmpty() -> "No match. Try “resume” and a conversation name."
+            !book.canStartNewCall -> "No open conversations support voice calls."
             query.isNotEmpty() -> "No match. Try “resume” or “new in” and a workspace name."
             workspaces -> "No workspaces available"
-            else -> "No open sessions. Choose New session to get started."
+            else -> "No open conversations. Choose New conversation to get started."
         }
         fun show(entries: Collection<Entry>, direct: Entry? = null) =
             CarChoices(entries.take(limit.coerceAtLeast(0)).map { it.target }, direct?.target, empty)
@@ -91,11 +90,11 @@ internal class VoiceDirectory(
         when (query) {
             "redial" -> return show(listOfNotNull(last), last)
             "resume", "continue", "resume current" -> return if (current != null) show(listOf(current), current) else show(byId.values)
+            "call manager" -> return show(listOfNotNull(manager), manager)
             "call work queue", "work queue" -> {
                 val entry = Entry(workQueue)
                 return show(listOf(entry), entry.takeIf { query.startsWith("call ") })
             }
-            "call manager" -> return show(listOfNotNull(manager), manager)
             "" -> return show(if (workspaces) workspaceChoices else searchEntries)
         }
         val create = start.find(query)
@@ -106,7 +105,7 @@ internal class VoiceDirectory(
             create != null -> workspaceChoices
             join != null -> byId.values
             workspaces -> workspaceChoices
-            sessions.isEmpty() -> searchEntries
+            conversations.isEmpty() -> searchEntries
             else -> searchEntries + workspaceChoices
         }
         if (needle.isBlank()) return show(candidates)
@@ -115,46 +114,47 @@ internal class VoiceDirectory(
         return show(exact + partial, if (verb != null) exact.singleOrNull() else null)
     }
 
-    private fun sessionEntries(): Map<String, Entry> {
-        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(sessions.map { it.workspacePath })
+    private fun conversationEntries(): Map<String, Entry> {
+        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(conversations.map { it.workspacePath })
         val byPath = book.workspaces.associateBy { it.workspacePath }
-        return sessions.associate { session ->
-            val workspace = if (session.workspacePath == book.managerRoot) "Manager" else byPath[session.workspacePath]?.agentName
-                ?: labels[session.workspacePath] ?: session.workspaceName
-            session.sessionId to sessionEntry(session, workspace)
+        return conversations.associate { conversation ->
+            val workspace = if (conversation.workspacePath == book.managerRoot) "Manager" else byPath[conversation.workspacePath]?.agentName
+                ?: labels[conversation.workspacePath] ?: conversation.workspaceName
+            conversation.conversationId to conversationEntry(conversation, workspace)
         }
     }
 
-    private fun sessionEntry(session: SessionMeta, workspace: String): Entry {
-        val name = session.name?.let(PhoneAccountRules::sanitize)
-        val selected = session.sessionId == book.selectedSessionId
-        val busy = session.liveStatus == "working"
+    private fun conversationEntry(conversation: ConversationMeta, workspace: String): Entry {
+        val name = conversation.name?.let(PhoneAccountRules::sanitize)
+        val selected = conversation.conversationId == book.selectedConversationId
+        val busy = conversation.liveStatus == "working"
         val detail = listOfNotNull(
             if (busy) "Working" else null,
             when {
                 selected -> "Current"
-                session.sessionId == redial -> "Last call"
+                conversation.conversationId == redial -> "Last call"
                 else -> "Resume"
             },
             workspace.takeIf { name != null && it != name },
-            session.modified.takeIf { it.isNotBlank() }?.let { formatRelativeTime(it, now) },
+            conversation.modified.takeIf { it.isNotBlank() }?.let { formatRelativeTime(it, now) },
         ).joinToString(" · ")
         val title = name ?: workspace
         val target = CarTarget(
-            "pimote:${PhoneAccountRules.sessionHandleId(session.sessionId)}", title, detail,
-            if (selected) Destination.CURRENT else Destination.SESSION, busy, session.loading,
+            "pimote:${PhoneAccountRules.conversationHandleId(conversation.conversationId)}", title, detail,
+            if (selected) Destination.CURRENT else Destination.CONVERSATION, busy, conversation.loading,
         )
-        return Entry(target, title, workspace, session.workspaceName, "$workspace $title")
+        return Entry(target, title, workspace, conversation.workspaceName, "$workspace $title")
     }
 
     private fun workspaceEntries(): List<Entry> {
         if (!book.workspacesLoaded) return emptyList()
-        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(book.workspaces.map { it.workspacePath })
-        return book.workspacesInCallOrder().map { workspace ->
-            val title = workspace.agentName ?: labels[workspace.workspacePath] ?: workspace.workspaceName
+        val workspaces = book.workspacesInCallOrder()
+        val labels = PhoneAccountRules.disambiguateWorkspaceLabels(workspaces.map { it.workspacePath })
+        return workspaces.map { workspace ->
+            val title = labels[workspace.workspacePath] ?: workspace.workspaceName
             val parent = PhoneAccountRules.rootSegmentOf(workspace.workspacePath)
             val detail = listOfNotNull(
-                "New session", if (workspace.favorite) "Favorite" else null,
+                "New conversation", if (workspace.favorite) "Favorite" else null,
                 workspace.lastActivityMs?.let { formatRelativeTimeMillis(it, now) },
             ).joinToString(" · ")
             Entry(CarTarget(workspaceUri(workspace.workspacePath), title, detail, Destination.WORKSPACE),

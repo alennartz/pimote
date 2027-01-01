@@ -11,7 +11,7 @@ import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
-import { sessionRegistry } from '../stores/session-registry.svelte.js';
+import { conversationRegistry } from '../stores/conversation-registry.svelte.js';
 import { handleError } from '../../hooks.client.js';
 import { clearBrowserError } from '../browser-error-report.js';
 import { phone } from '../phone.svelte.js';
@@ -186,13 +186,13 @@ describe('Android settings', () => {
     await choosePane('This phone');
     expect(document.querySelector('header')?.textContent).not.toContain('Save');
     expect(button('Android notification settings').textContent).toContain('Not allowed');
-    button('Session alerts').click();
+    button('Conversation alerts').click();
     expect(phone.open).toHaveBeenCalledWith('settings.notifications', { enabled: true });
     await tick();
-    expect(button('Session alerts').getAttribute('aria-checked')).toBe('false');
+    expect(button('Conversation alerts').getAttribute('aria-checked')).toBe('false');
     snapshot.current = { ...device, notifications: true, permission: true, notificationStatus: 'Subscribed' };
     await tick();
-    expect(button('Session alerts').getAttribute('aria-checked')).toBe('true');
+    expect(button('Conversation alerts').getAttribute('aria-checked')).toBe('true');
     expect(document.body.textContent).toContain('Subscribed');
     expect(button('Sync watch').textContent).toContain(device.watch);
     button('Android notification settings').click();
@@ -214,16 +214,16 @@ describe('Android settings', () => {
     await store.loadManifest();
     await choosePane('This phone');
     expect(document.body.textContent).toContain('other');
-    expect(button('Session alerts').disabled).toBe(true);
+    expect(button('Conversation alerts').disabled).toBe(true);
     expect(document.querySelector('[aria-label="Drive"]')).toBeNull();
     button('Servers and profiles').click();
     snapshot.current = { ...device, access: 'signedOut', notifications: true };
     await tick();
-    button('Session alerts').click();
+    button('Conversation alerts').click();
     expect(phone.open).toHaveBeenCalledWith('settings.notifications', { enabled: false });
     snapshot.current = { ...device, access: 'signedOut' };
     await tick();
-    expect(button('Session alerts').disabled).toBe(true);
+    expect(button('Conversation alerts').disabled).toBe(true);
     expect(document.querySelector('[aria-label="Sync watch"]')).toBeNull();
     button('Sign in').click();
     expect(vi.mocked(phone.open).mock.calls.map(([action]) => action)).toEqual(expect.arrayContaining(['settings.servers', 'settings.signIn']));
@@ -292,29 +292,27 @@ describe('Settings dialog rendering', () => {
     await vi.waitFor(() => expect(button('Save').disabled).toBe(true));
   });
 
-  it('creates missing Pi settings from model, enum and nested controls without materializing defaults', async () => {
-    const disk = new Map<string, string>();
+  it('saves the model and effort only in Pimote alongside independent Pi controls', async () => {
+    const disk = new Map([['/pimote.json', '{"roots":["/projects"]}']]);
     const store = await render('mobile', null, builtIns, disk);
     await store.loadManifest();
     await choosePane('Configuration');
-    control('Choose default model').click();
+    control('Default model').click();
     await tick();
     await tick();
     const model = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find((node) => node.textContent?.includes('Model One'));
     expect(model).toBeDefined();
     model!.click();
     await tick();
-    expect(control('Default provider').value).toBe('local');
-    await choose('Thinking level', 'Extra high');
+    expect(document.querySelector('[aria-label="Default provider"]')).toBeNull();
+    await choose('Default effort', 'Extra high');
     await choose('Steering messages', 'All at once');
     control('Automatic compaction').click();
     await fill('Context reserve', '32000');
     button('Save').click();
     await tick();
+    expect(JSON.parse(disk.get('/pimote.json')!).defaultModel).toEqual({ harnessId: 'pi', provider: 'local', modelId: 'v1', thinkingLevel: 'xhigh' });
     expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({
-      defaultProvider: 'local',
-      defaultModel: 'v1',
-      defaultThinkingLevel: 'xhigh',
       steeringMode: 'all',
       compaction: { enabled: false, reserveTokens: 32_000 },
     });
@@ -392,8 +390,8 @@ describe('Settings dialog rendering', () => {
       if (command.type === 'get_integrations') {
         return { id: 'status', success: true, data: { browser: { status, version: '1.2.3' }, subagents } };
       }
-      if (command.type === 'open_session') {
-        return { id: 'open', success: true, data: { sessionId: 'manager-test' } };
+      if (command.type === 'open_conversation') {
+        return { id: 'open', success: true, data: { conversationId: 'manager-test' } };
       }
       return { id: 'other', success: false };
     });
@@ -404,11 +402,11 @@ describe('Settings dialog rendering', () => {
       await vi.waitFor(() => expect(document.body.textContent).toContain('1.2.3'));
       button(`${action} via Manager`).click();
       await vi.waitFor(() => expect(store.open).toBe(false));
-      expect(send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/manager' });
-      expect(sessionRegistry.viewed?.draftText).toContain(request);
+      expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/manager' });
+      expect(conversationRegistry.viewed?.draftText).toContain(request);
       expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
     } finally {
-      sessionRegistry.removeSessionQuietly('manager-test');
+      conversationRegistry.removeConversationQuietly('manager-test');
       connection.ready = false;
       connection.managerRoot = null;
       send.mockRestore();
@@ -423,7 +421,11 @@ describe('Settings dialog rendering', () => {
       await handleError({
         kind: 'unknown',
         error,
-        event: { params: { sessionId: 'private-session' }, route: { id: '/sessions/[sessionId]' }, url: new URL('https://example.test/sessions/private-session?secret=1') },
+        event: {
+          params: { conversationId: 'private-conversation' },
+          route: { id: '/conversations/[conversationId]' },
+          url: new URL('https://example.test/conversations/private-conversation?secret=1'),
+        },
       });
       await handleError({
         kind: 'framework',
@@ -436,10 +438,10 @@ describe('Settings dialog rendering', () => {
       await choosePane('Browser diagnostics');
       const report = control('Browser diagnostics').querySelector('pre')?.textContent;
       expect(report).toContain('Pimote browser error (500)');
-      expect(report).toContain('Route: /sessions/[sessionId]');
+      expect(report).toContain('Route: /conversations/[conversationId]');
       expect(report).toContain('TypeError: Could not render transcript');
       expect(report).toContain('transcript.js:12:8');
-      expect(report).not.toContain('private-session');
+      expect(report).not.toContain('private-conversation');
       expect(report).not.toContain('secret=1');
       button('Clear report').click();
       await tick();
@@ -644,7 +646,7 @@ describe('Settings dialog rendering', () => {
   it('opens Configuration by default on desktop and keeps other drafts visible', async () => {
     const store = await render();
     await store.loadManifest();
-    expect(control('Default provider')).toBeTruthy();
+    expect(control('Default model')).toBeTruthy();
     expect(control('Scan roots 1')).toBeTruthy();
     await choosePane('Instructions');
     store.edit('/agent/AGENTS.md', 'draft');
@@ -713,12 +715,12 @@ describe('Settings dialog rendering', () => {
     button('Add scan root').click();
     await tick();
     await fill('Scan roots 2', '/src,work');
-    await fill('Search configuration', 'thinking level');
-    await choose('Thinking level', 'High');
+    await fill('Search configuration', 'steering');
+    await choose('Steering messages', 'All at once');
     button('Save').click();
     await vi.waitFor(() => expect(control('User')).toBeTruthy());
     expect(JSON.parse(disk.get('/pimote.json')!)).toEqual({ roots: ['/projects', '/src,work'], defaultTheme: 'ext/night' });
-    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ defaultThinkingLevel: 'high' });
+    expect(JSON.parse(disk.get('/agent/settings.json')!)).toEqual({ steeringMode: 'all' });
   });
 
   it('keeps only the failed configuration draft pending after a partial save', async () => {
@@ -727,7 +729,7 @@ describe('Settings dialog rendering', () => {
     await store.loadManifest();
     await choosePane('Configuration');
     await fill('App name', 'New name');
-    await choose('Thinking level', 'High');
+    await choose('Steering messages', 'All at once');
     const write = vi.spyOn(disk, 'set').mockImplementationOnce(() => {
       throw new Error('Read only');
     });
@@ -740,7 +742,7 @@ describe('Settings dialog rendering', () => {
     await vi.waitFor(() => expect(control('Configuration')).toBeTruthy());
     expect(write.mock.calls.map(([path]) => path)).toEqual([failedPath]);
     expect(JSON.parse(disk.get('/pimote.json')!).appName).toBe('New name');
-    expect(JSON.parse(disk.get('/agent/settings.json')!).defaultThinkingLevel).toBe('high');
+    expect(JSON.parse(disk.get('/agent/settings.json')!).steeringMode).toBe('all');
   });
 
   it('keeps contributed files separate even when they share built-in names', async () => {

@@ -98,7 +98,7 @@ private fun Queue(
         val act: (Action) -> Unit = { watch.act(current.key, it) }
         when {
             archiving && current.canArchive -> Confirm(
-                "Archive session?", "Archive", current.title ?: current.workspace, cancel = { archiving = false },
+                "Archive conversation?", "Archive", current.title ?: current.workspace, cancel = { archiving = false },
             ) {
                 archiving = false
                 act(Action.Archive)
@@ -111,17 +111,17 @@ private fun Queue(
                     previous()
                 }
             }
-            details -> SessionDetailsScreen(current) { details = false }
+            details -> ConversationDetailsScreen(current) { details = false }
             more -> {
                 BackHandler { more = false }
                 WatchList(notice, PrimaryAction("Back") { more = false }) {
                     heading(current.title ?: current.workspace)
-                    command("Session details") { details = true }
+                    command("Conversation details") { details = true }
                     if (current.key.requestId == null && (current.canReply || current.canArchive)) command("Your last message") {
                         reading = true
                         if (current.previous == null) act(Action.Previous)
                     }
-                    if (!current.done && current.canArchive) command("Archive session") { archiving = true }
+                    if (!current.done && current.canArchive) command("Archive conversation") { archiving = true }
                 }
             }
             else -> key(current.deferred) {
@@ -137,10 +137,10 @@ private fun Queue(
                 val markRead = current.readableId?.let { id -> { act(Action.MarkRead(id)) } }
                 WatchList(notice, primary, onReadToEnd = markRead) {
                     counts(page.summary, current.done)
-                    heading(current.title ?: current.key.sessionId.substringAfter('~').take(8), current.workspace)
+                    heading(current.title ?: current.key.conversationId.substringAfter('~').take(8), current.workspace)
                     message()
                     if (markRead != null) command("Mark read", Tone.Quiet, run = markRead)
-                    sessionActions(current, act) { reply(current.key, true) }
+                    conversationActions(current, act) { reply(current.key, true) }
                     when {
                         inlineArchive && current.canPark -> item {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -148,7 +148,7 @@ private fun Queue(
                                 CommandButton("Archive", Modifier.weight(0.56f)) { archiving = true }
                             }
                         }
-                        inlineArchive -> command("Archive session") { archiving = true }
+                        inlineArchive -> command("Archive conversation") { archiving = true }
                         current.canPark && (current.canReply || page.hasNext) -> command("Park") { act(Action.Park) }
                     }
                     item {
@@ -173,7 +173,7 @@ private fun Tool(icon: Int, label: String, run: () -> Unit) {
     }
 }
 
-private fun TransformingLazyColumnScope.sessionActions(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
+private fun TransformingLazyColumnScope.conversationActions(item: Item, act: (Action) -> Unit, dictate: () -> Unit) {
     if (item.canReply) item {
         ActionButton(PrimaryAction(if (item.options.isEmpty()) "Reply" else "Answer", voice = true, run = dictate))
     }

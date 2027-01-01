@@ -1,6 +1,14 @@
 import { splitAttachments } from './file-attachments.js';
 import { decodeReply } from './replies.js';
 
+/** Pimote's stable transcript address, distinct from a backend session ID. */
+export type ConversationId = string;
+
+export interface ConversationRef {
+  conversationId: ConversationId;
+  workspacePath: string;
+}
+
 export interface ConversationMember {
   kind: 'human' | 'agent' | 'coding';
   id: string;
@@ -42,7 +50,7 @@ export interface ConversationDirectory {
   affinity: Array<string>;
 }
 
-export function isTeamSessionId(id: string): boolean {
+export function isTeamConversationId(id: string): boolean {
   return /^(?:[^~]+~)?team-[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(id);
 }
 
@@ -101,7 +109,7 @@ export function conversationMentionSpans(message: string, members: ReadonlyArray
   const mentions: Array<ConversationMention> = [];
   const { text } = decodeReply(message);
   const offset = message.length - text.length;
-  const prose = splitAttachments(text).text.replaceAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`|^[ \t]*>.*$|@"[^"\n]*"|\[#(?:[^[\]\\\r\n]|\\.)+\]\(session:[\w~-]+\)/gm, (fragment) =>
+  const prose = splitAttachments(text).text.replaceAll(/```[\s\S]*?(?:```|$)|`[^`\n]*`|^[ \t]*>.*$|@"[^"\n]*"|\[#(?:[^[\]\\\r\n]|\\.)+\]\(conversation:[\w~-]+\)/gm, (fragment) =>
     ' '.repeat(fragment.length),
   );
   for (const match of prose.matchAll(/(?:^|\s)@([\p{L}\p{N}_-]+(?:\.[\p{L}\p{N}_-]+)*)(?=$|\s|[,:;!?)\]}]|\.(?:\s|$))/gu)) {

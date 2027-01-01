@@ -3,9 +3,9 @@ import { basename } from 'node:path';
 import { isTaskResult } from '../../shared/dist/index.js';
 import type { TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
-import { agentSessionId } from './agents/id.js';
-import type { WorkspaceListingDeps, LiveSessionRef } from './workspace-listing.js';
-import type { SessionSummary } from './session-summaries.js';
+import { agentConversationId } from './agents/id.js';
+import type { WorkspaceListingDeps, LiveConversationRef } from './workspace-listing.js';
+import type { ConversationSummary } from './conversation-summaries.js';
 
 function row(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
   return {
@@ -17,16 +17,16 @@ function row(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInf
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
 }
 
-function summary(id: string, modified: string, opts: { name?: string; firstMessage?: string } = {}): SessionSummary {
+function summary(id: string, modified: string, opts: { name?: string; firstMessage?: string } = {}): ConversationSummary {
   const at = new Date(modified);
   return {
-    path: `/sessions/${id}.jsonl`,
+    path: `/conversations/${id}.jsonl`,
     id,
     cwd: '',
     name: opts.name,
@@ -38,14 +38,14 @@ function summary(id: string, modified: string, opts: { name?: string; firstMessa
 }
 
 interface SummariesByWorkspace {
-  [workspacePath: string]: Array<SessionSummary>;
+  [workspacePath: string]: Array<ConversationSummary>;
 }
 
 function fakeDeps(
   init: {
     rows?: Array<WorkspaceInfo>;
     summaries?: SummariesByWorkspace;
-    live?: Array<LiveSessionRef>;
+    live?: Array<LiveConversationRef>;
     archived?: Array<string>;
     enrichRows?: (rows: Array<WorkspaceInfo>) => Promise<void>;
   } = {},
@@ -58,11 +58,11 @@ function fakeDeps(
   return {
     listRows: async () => rows,
     enrichRows: init.enrichRows ?? (async () => {}),
-    sessionSummaries: {
+    conversationSummaries: {
       listMany: async (workspacePaths: Array<string>) => new Map(workspacePaths.map((p) => [p, summaries.get(p) ?? []])),
     },
     archivedLookup: (paths: Array<string>) => new Map(paths.map((p) => [p, archived.has(p)])),
-    listLiveSessions: () => live,
+    listLiveConversations: () => live,
   };
 }
 
@@ -88,10 +88,10 @@ describe('WorkspaceListing.taskIndex', () => {
         '/tasks/a': [summary('first', '2026-03-10', { firstMessage: 'Implement retries' }), summary('hidden', '2026-03-11', { name: 'Retries' })],
         '/tasks/d': [summary('preview', '2026-03-12', { name: 'Retry colors' })],
       },
-      archived: ['/sessions/hidden.jsonl', '/sessions/preview.jsonl'],
+      archived: ['/conversations/hidden.jsonl', '/conversations/preview.jsonl'],
       enrichRows,
     });
-    const scans = vi.spyOn(deps.sessionSummaries, 'listMany');
+    const scans = vi.spyOn(deps.conversationSummaries, 'listMany');
     const service = new WorkspaceListing({ ...deps, listTasks: () => tasks });
     return { service, scans, enrichRows };
   }
@@ -113,15 +113,15 @@ describe('WorkspaceListing.taskIndex', () => {
     expect((await service.taskIndex({ op: 'index', tab: 'archived' })).rows).toMatchObject([{ id: 'd' }]);
   });
 
-  it('searches the complete cached session tier, task names and owner names without probing Git on keystrokes', async () => {
+  it('searches the complete cached conversation tier, task names and owner names without probing Git on keystrokes', async () => {
     const { service, scans, enrichRows } = listing();
     const search = (query: string, includeArchived = false) => service.taskIndex({ op: 'index', tab: 'all', query, includeArchived });
     expect((await search(' RETR ')).rows).toMatchObject([
-      { id: 'a', matchedSessionIds: ['first'], matchedSessions: [{ id: 'first', name: 'Implement retries', messageCount: 1 }] },
+      { id: 'a', matchedConversationIds: ['first'], matchedConversations: [{ id: 'first', name: 'Implement retries', messageCount: 1 }] },
     ]);
     expect((await search('retr', true)).rows).toMatchObject([
-      { id: 'd', matchedSessionIds: ['preview'] },
-      { id: 'a', matchedSessionIds: ['first', 'hidden'] },
+      { id: 'd', matchedConversationIds: ['preview'] },
+      { id: 'a', matchedConversationIds: ['first', 'hidden'] },
     ]);
     expect((await search('backend')).rows.map((task) => task.id)).toEqual(['a', 'b']);
     expect((await search('offline')).rows.map((task) => task.id)).toEqual(['b']);
@@ -144,8 +144,8 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       listTasks: () => [task, { ...task, id: 'other', path: '/tasks/a', name: 'Early' }],
     });
     const context = [
-      { workspacePath: task.path, sessionId: 's', phase: 'current', since: 0 },
-      { workspacePath: '/w/waiting', sessionId: 'w0', phase: 'waiting', since: 1 },
+      { workspacePath: task.path, conversationId: 's', phase: 'current', since: 0 },
+      { workspacePath: '/w/waiting', conversationId: 'w0', phase: 'waiting', since: 1 },
     ] as const;
     const result = await service.searchLauncher({ query: '', context: [...context], limit: 1 });
     expect(result.workspaceOrder).toEqual([task.path, primary]);
@@ -153,7 +153,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect((await service.searchLauncher({ query: '', context: [...context], scope: 'workspaces' })).workspaceOrder?.slice(0, 3)).toEqual([task.path, primary, '/w/waiting']);
   });
 
-  it('gives archived sessions half weight in both kinds of workspace without exposing them', async () => {
+  it('gives archived conversations half weight in both kinds of workspace without exposing them', async () => {
     const task: TaskWorkspace = { id: 't', primary: '/w/app', path: '/tasks/t', name: 'Fix', createdAt: 1, state: 'active', checkouts: [] };
     const recent = new Date().toISOString();
     const archived = ['a1', 'a2', 'a3', 'a4', 'a5', 'a6'];
@@ -167,18 +167,18 @@ describe('WorkspaceListing.searchLauncher contract', () => {
           '/w/busy': [summary('x', recent), summary('y', recent), summary('z', recent), summary('more', recent)],
           [task.path]: [summary('one', recent), summary('two', recent), summary('hidden', recent)],
         },
-        archived: ['/sessions/hidden.jsonl', ...archived.map((id) => '/sessions/' + id + '.jsonl')],
+        archived: ['/conversations/hidden.jsonl', ...archived.map((id) => '/conversations/' + id + '.jsonl')],
       }),
       listTasks: () => [task],
     });
     const hits = await service.searchLauncher({ query: '' });
     expect(hits.workspaceOrder).toEqual(['/w/busy', '/w/retired', task.path, '/w/app', '/w/old']);
-    expect(hits.tasks).toMatchObject([{ unarchivedSessionCount: 2 }]);
-    expect(hits.workspaces.find((workspace) => workspace.path === '/w/retired')?.unarchivedSessionCount).toBe(0);
-    expect(hits.sessions.some((hit) => hit.archived)).toBe(false);
+    expect(hits.tasks).toMatchObject([{ unarchivedConversationCount: 2 }]);
+    expect(hits.workspaces.find((workspace) => workspace.path === '/w/retired')?.unarchivedConversationCount).toBe(0);
+    expect(hits.conversations.some((hit) => hit.archived)).toBe(false);
   });
 
-  it('halves each session’s weight every six hours and ages cached activity against favorites', async () => {
+  it('halves each conversation’s weight every six hours and ages cached activity against favorites', async () => {
     vi.useFakeTimers();
     try {
       const now = Date.now();
@@ -203,7 +203,36 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     }
   });
 
-  it('puts frequent use today above stale waiting work, but a busy week ago below one session today', async () => {
+  it('combines cached Pi activity with current external activity while counting only non-archived conversations', async () => {
+    vi.useFakeTimers();
+    try {
+      const start = Date.now();
+      const at = new Date(start).toISOString();
+      const service = new WorkspaceListing({
+        ...fakeDeps({ rows: [row('/mixed'), row('/external')], summaries: { '/mixed': [summary('pi', at)] } }),
+        listExternalConversations: () => {
+          const modified = new Date().toISOString();
+          return [
+            { id: 'retired', cwd: '/mixed', archived: true, messageCount: 1, created: at, modified },
+            { id: 'current', cwd: '/external', messageCount: 1, created: at, modified },
+          ];
+        },
+      });
+      const opening = await service.searchLauncher({ query: '' });
+      expect(opening.workspaces).toMatchObject([
+        { path: '/mixed', unarchivedConversationCount: 1 },
+        { path: '/external', unarchivedConversationCount: 1 },
+      ]);
+      expect(opening.conversations.map((hit) => hit.conversationId).sort()).toEqual(['current', 'pi']);
+
+      vi.setSystemTime(start + 12 * 3_600_000);
+      expect((await service.searchLauncher({ query: '' })).workspaceOrder).toEqual(['/external', '/mixed']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('puts frequent use today above stale waiting work, but a busy week ago below one conversation today', async () => {
     const today = new Date().toISOString();
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const service = new WorkspaceListing(
@@ -221,32 +250,32 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const hits = await service.searchLauncher({
       query: '',
       context: [
-        { workspacePath: '/w/waiting', sessionId: 'waiting', phase: 'waiting', since: 1 },
-        { workspacePath: '/w/done', sessionId: 'done', phase: 'done', since: 1 },
+        { workspacePath: '/w/waiting', conversationId: 'waiting', phase: 'waiting', since: 1 },
+        { workspacePath: '/w/done', conversationId: 'done', phase: 'done', since: 1 },
       ],
     });
     expect(hits.workspaceOrder).toEqual(['/w/done', '/w/busy', '/w/waiting', '/w/once', '/w/past']);
   });
 
-  it('ranks parked work below working but above ordinary history for both workspaces and sessions', async () => {
+  it('ranks parked work below working but above ordinary history for both workspaces and conversations', async () => {
     const rows = (['current', 'parked', 'draft', 'done', 'waiting', 'waiting', 'working'] as const).map((phase, i) => ({
       phase,
       workspacePath: '/w/' + i,
-      sessionId: 's' + i,
+      conversationId: 's' + i,
       since: 10 - i,
     }));
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [...rows.map(({ workspacePath }) => row(workspacePath)), row('/w/history')],
         summaries: {
-          ...Object.fromEntries(rows.map(({ workspacePath, sessionId }) => [workspacePath, [summary(sessionId, '2026-01-01')]])),
+          ...Object.fromEntries(rows.map(({ workspacePath, conversationId }) => [workspacePath, [summary(conversationId, '2026-01-01')]])),
           '/w/history': [summary('history', '2026-01-02')],
         },
       }),
     );
     const hits = await service.searchLauncher({ query: '', context: rows });
-    expect(hits.sessions.map((hit) => hit.sessionId)).toEqual(['s3', 's5', 's4', 's2', 's6', 's1', 'history']);
-    expect(hits.sessions[0].phase).toBe('done');
+    expect(hits.conversations.map((hit) => hit.conversationId)).toEqual(['s3', 's5', 's4', 's2', 's6', 's1', 'history']);
+    expect(hits.conversations[0].phase).toBe('done');
     expect(hits.workspaceOrder?.[0]).toBe('/w/0');
     expect(hits.workspaceOrder?.slice(-3)).toEqual(['/w/6', '/w/1', '/w/history']);
   });
@@ -267,12 +296,12 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       listTasks: () => [task, { ...task, id: 'b', path: root + '/tasks/b', primary: app.path, name: 'Beta' }],
     });
     const hits = await service.searchLauncher({ query: 'Pimote', limit: 1 });
-    expect(hits).toMatchObject({ workspaces: [{ path: app.path }], tasks: [{ id: 'b' }], sessions: [{ sessionId: 'web' }] });
+    expect(hits).toMatchObject({ workspaces: [{ path: app.path }], tasks: [{ id: 'b' }], conversations: [{ conversationId: 'web' }] });
     expect((await service.searchLauncher({ query: 'Pimote' })).workspaceOrder?.slice(0, 3)).toEqual([app.path, root + '/tasks/b', root + '/pimote-next']);
     expect((await service.searchLauncher({ query: 'pimote-preview/api' })).tasks).toMatchObject([{ id: 'a' }]);
     const page = await service.query({ query: 'Pimote', limit: 5 });
     expect(page.rows.map((row) => row.name)).toEqual(['pimote', 'pimote-next', 'my-pimote', 'tools', 'web']);
-    expect(page.rows.at(-1)?.matchedSessionIds).toEqual(['web']);
+    expect(page.rows.at(-1)?.matchedConversationIds).toEqual(['web']);
     expect((await service.query({ query: 'Pimote', offset: 5 })).rows).toMatchObject([{ path: api.path }]);
   });
 
@@ -289,10 +318,10 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       }),
     );
     const hits = await service.searchLauncher({ query: '', taskCapableOnly: true, includeArchived: true, limit: 1 });
-    expect(hits).toMatchObject({ workspaces: [{ path: '/w/repo' }], tasks: [], sessions: [] });
+    expect(hits).toMatchObject({ workspaces: [{ path: '/w/repo' }], tasks: [], conversations: [] });
   });
 
-  it('matches named primaries through to ready tasks and sessions without offering retired checkouts as destinations', async () => {
+  it('matches named primaries through to ready tasks and conversations without offering retired checkouts as destinations', async () => {
     const primary = '/w/a';
     const ready: TaskWorkspace = { id: 'ready', primary, path: '/tasks/1', name: 'Isolate', state: 'ready', createdAt: 1, checkouts: [] };
     const service = new WorkspaceListing({
@@ -303,23 +332,23 @@ describe('WorkspaceListing.searchLauncher contract', () => {
       listTasks: () => [ready, { ...ready, id: 'old', path: '/tasks/2', state: 'archived' }],
     });
     const hits = await service.searchLauncher({ query: 'project' });
-    expect(hits).toMatchObject({ tasks: [{ id: 'ready', ready: true }], sessions: [{ sessionId: 'live', taskId: 'ready', primary }] });
-    expect((await service.searchLauncher({ query: 'Isolate', scope: 'sessions' })).sessions).toEqual(hits.sessions);
+    expect(hits).toMatchObject({ tasks: [{ id: 'ready', ready: true }], conversations: [{ conversationId: 'live', taskId: 'ready', primary }] });
+    expect((await service.searchLauncher({ query: 'Isolate', scope: 'conversations' })).conversations).toEqual(hits.conversations);
     const all = await service.searchLauncher({ query: 'project', includeArchived: true });
     expect(all.tasks).toEqual(hits.tasks);
     expect(hits.archivedTasks).toBeUndefined();
     expect(all.archivedTasks).toEqual([{ id: 'old', name: 'Isolate', primary }]);
     expect((await service.searchLauncher({ query: '', scope: 'workspaces', includeArchived: true })).archivedTasks).toBeUndefined();
-    expect(all.sessions[0]).toMatchObject({ sessionId: 'history', taskId: 'old', taskArchived: true, primary });
+    expect(all.conversations[0]).toMatchObject({ conversationId: 'history', taskId: 'old', taskArchived: true, primary });
   });
 
-  it('finds the Manager and its pinned conversation only in the launcher, excluding old Pi sessions', async () => {
+  it('finds the Manager and its pinned conversation only in the launcher, excluding old Pi conversations', async () => {
     const managerPath = '/pimote/manager-root';
     const service = new WorkspaceListing({
       ...fakeDeps({
         rows: [row('/w/project')],
         summaries: {
-          [managerPath]: [summary('manager-session', '2026-01-02T00:00:00Z', { name: 'Manager planning' })],
+          [managerPath]: [summary('manager-conversation', '2026-01-02T00:00:00Z', { name: 'Manager planning' })],
         },
       }),
       launcherOnlyRows: [row(managerPath, { nature: 'agent', agent: { name: 'Manager' } })],
@@ -328,14 +357,16 @@ describe('WorkspaceListing.searchLauncher contract', () => {
 
     const results = await service.searchLauncher({ query: 'manager' });
     expect(results.workspaces.map((workspace) => workspace.path)).toEqual([managerPath]);
-    expect(results.sessions).toMatchObject([{ sessionId: agentSessionId(managerPath), workspacePath: managerPath, workspace: { nature: 'agent', agent: { name: 'Manager' } } }]);
+    expect(results.conversations).toMatchObject([
+      { conversationId: agentConversationId(managerPath), workspacePath: managerPath, workspace: { nature: 'agent', agent: { name: 'Manager' } } },
+    ]);
 
     const dashboard = await service.query({ query: 'manager' });
     expect(dashboard.rows).toEqual([]);
     expect((await service.query({})).rows.map((workspace) => workspace.path)).toEqual(['/w/project']);
   });
 
-  it('searches task checkouts and their sessions without displacing primaries or changing Home', async () => {
+  it('searches task checkouts and their conversations without displacing primaries or changing Home', async () => {
     const primary = '/w/alpha';
     const task = { id: 'release', primary, name: 'Release notes', path: '/tasks/release' };
     const service = new WorkspaceListing({
@@ -344,7 +375,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         summaries: {
           [task.path]: [summary('live', '2026-01-01', { name: 'Write notes' }), summary('old', '2026-01-02', { name: 'Old notes' })],
         },
-        archived: ['/sessions/old.jsonl'],
+        archived: ['/conversations/old.jsonl'],
       }),
       listTasks: () => [{ ...task, createdAt: 1, state: 'active', checkouts: [] }],
     });
@@ -354,13 +385,13 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(hits.tasks).toEqual([task]);
     expect((await service.searchLauncher({ query: 'RELEASE' })).tasks).toEqual([task]);
     expect((await service.searchLauncher({ query: 'unrelated' })).tasks).toEqual([]);
-    const sessions = await service.searchLauncher({ query: 'notes', scope: 'sessions' });
-    expect(sessions.tasks ?? []).toEqual([]);
-    expect(sessions.sessions).toMatchObject([{ sessionId: 'live', workspaceName: task.name, workspacePath: task.path }]);
+    const conversations = await service.searchLauncher({ query: 'notes', scope: 'conversations' });
+    expect(conversations.tasks ?? []).toEqual([]);
+    expect(conversations.conversations).toMatchObject([{ conversationId: 'live', workspaceName: task.name, workspacePath: task.path }]);
     expect((await service.query({})).rows.map((workspace) => workspace.path)).toEqual([primary]);
   });
 
-  it('honors scope isolation across all, workspaces, and sessions', async () => {
+  it('honors scope isolation across all, workspaces, and conversations', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [row('/w/alpha', { name: 'alpha' })],
@@ -373,15 +404,15 @@ describe('WorkspaceListing.searchLauncher contract', () => {
 
     const all = await service.searchLauncher({ query: 'alpha' });
     expect(all.workspaces.map((f) => f.path)).toEqual(['/w/alpha']);
-    expect(all.sessions.map((s) => s.sessionId)).toEqual(['s1']);
+    expect(all.conversations.map((s) => s.conversationId)).toEqual(['s1']);
 
     const workspacesOnly = await service.searchLauncher({ query: 'alpha', scope: 'workspaces' });
     expect(workspacesOnly.workspaces.map((f) => f.path)).toEqual(['/w/alpha']);
-    expect(workspacesOnly.sessions).toEqual([]);
+    expect(workspacesOnly.conversations).toEqual([]);
 
-    const sessionsOnly = await service.searchLauncher({ query: 'alpha', scope: 'sessions' });
-    expect(sessionsOnly.workspaces).toEqual([]);
-    expect(sessionsOnly.sessions.map((s) => s.sessionId)).toEqual(['s1']);
+    const conversationsOnly = await service.searchLauncher({ query: 'alpha', scope: 'conversations' });
+    expect(conversationsOnly.workspaces).toEqual([]);
+    expect(conversationsOnly.conversations.map((s) => s.conversationId)).toEqual(['s1']);
   });
 
   it('clamps limit to [1, 25] per category with default 10', async () => {
@@ -389,7 +420,7 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const summaries: SummariesByWorkspace = {
       '/w/item-00': Array.from({ length: 30 }, (_, i) =>
         summary(`s-${String(i).padStart(2, '0')}`, new Date(Date.UTC(2026, 0, 1, 0, i)).toISOString(), {
-          name: `item session ${i}`,
+          name: `item conversation ${i}`,
         }),
       ),
     };
@@ -398,43 +429,43 @@ describe('WorkspaceListing.searchLauncher contract', () => {
 
     const defaulted = await service.searchLauncher({ query: 'item' });
     expect(defaulted.workspaces).toHaveLength(10);
-    expect(defaulted.sessions).toHaveLength(10);
+    expect(defaulted.conversations).toHaveLength(10);
 
     const tooLow = await service.searchLauncher({ query: 'item', limit: 0 });
     expect(tooLow.workspaces).toHaveLength(1);
-    expect(tooLow.sessions).toHaveLength(1);
+    expect(tooLow.conversations).toHaveLength(1);
 
     const tooHigh = await service.searchLauncher({ query: 'item', limit: 200 });
     expect(tooHigh.workspaces).toHaveLength(25);
-    expect(tooHigh.sessions).toHaveLength(25);
+    expect(tooHigh.conversations).toHaveLength(25);
 
     const nonFinite = await service.searchLauncher({ query: 'item', limit: Number.NaN });
     expect(nonFinite.workspaces).toHaveLength(10);
-    expect(nonFinite.sessions).toHaveLength(10);
+    expect(nonFinite.conversations).toHaveLength(10);
   });
 
-  it('excludes archived workspaces and archived sessions unless includeArchived is true', async () => {
+  it('excludes archived workspaces and archived conversations unless includeArchived is true', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [row('/w/active-app', { name: 'active-app' }), row('/w/old-app', { name: 'old-app', archived: true })],
         summaries: {
           '/w/active-app': [summary('live-s', '2026-01-02T00:00:00Z', { name: 'app refactor' }), summary('arch-s', '2026-01-03T00:00:00Z', { name: 'app archived refactor' })],
         },
-        archived: ['/sessions/arch-s.jsonl'],
+        archived: ['/conversations/arch-s.jsonl'],
       }),
     );
     await warm(service);
 
     const gated = await service.searchLauncher({ query: 'app' });
     expect(gated.workspaces.map((f) => f.path)).toEqual(['/w/active-app']);
-    expect(gated.sessions.map((s) => s.sessionId)).toEqual(['live-s']);
+    expect(gated.conversations.map((s) => s.conversationId)).toEqual(['live-s']);
 
     const open = await service.searchLauncher({ query: 'app', includeArchived: true });
     expect(open.workspaces.map((f) => f.path)).toEqual(['/w/active-app', '/w/old-app']);
-    expect(open.sessions.map((s) => s.sessionId)).toEqual(['arch-s', 'live-s']);
+    expect(open.conversations.map((s) => s.conversationId)).toEqual(['arch-s', 'live-s']);
   });
 
-  it('matches indexed workspace and session fields case-insensitively and returns displayable session hits', async () => {
+  it('matches indexed workspace and conversation fields case-insensitively and returns displayable conversation hits', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [
@@ -455,10 +486,10 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect((await service.searchLauncher({ query: 'deep/api', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/deep/api-service']);
     expect((await service.searchLauncher({ query: 'BACKEND', scope: 'workspaces' })).workspaces.map((f) => f.path)).toEqual(['/w/deep/api-service']);
 
-    const byName = await service.searchLauncher({ query: 'WEBHOOK', scope: 'sessions' });
-    expect(byName.sessions).toEqual([
+    const byName = await service.searchLauncher({ query: 'WEBHOOK', scope: 'conversations' });
+    expect(byName.conversations).toEqual([
       {
-        sessionId: 's-name',
+        conversationId: 's-name',
         workspacePath: '/w/deep/api-service',
         workspaceName: 'api-service',
         workspace: { nature: 'code', shortcutCount: 0 },
@@ -466,35 +497,50 @@ describe('WorkspaceListing.searchLauncher contract', () => {
         firstMessage: 'hello',
         modified: new Date('2026-02-01T10:00:00Z').getTime(),
         archived: false,
+        features: expect.arrayContaining(['treeNavigation']),
       },
     ]);
 
-    const byFirstMessage = await service.searchLauncher({ query: 'FLAKY CI', scope: 'sessions' });
-    expect(byFirstMessage.sessions.map((s) => s.sessionId)).toEqual(['s-msg']);
-    expect(byFirstMessage.sessions[0].firstMessage).toBe('Investigate flaky CI timeout');
+    const byFirstMessage = await service.searchLauncher({ query: 'FLAKY CI', scope: 'conversations' });
+    expect(byFirstMessage.conversations.map((s) => s.conversationId)).toEqual(['s-msg']);
+    expect(byFirstMessage.conversations[0].firstMessage).toBe('Investigate flaky CI timeout');
   });
 
-  it('includes workspace identity and only other open users in session-only searches, without coloring closed history', async () => {
+  it('keeps a saved conversation’s advertised controls in launcher results', async () => {
+    const cwd = '/w/app';
+    const at = '2026-02-01T10:00:00Z';
+    const service = new WorkspaceListing({
+      ...fakeDeps({ rows: [row('/w/project')] }),
+      listTasks: () => [{ id: 'task', primary: '/w/project', name: 'Design', path: cwd, state: 'active', createdAt: 1, checkouts: [] }],
+      listExternalConversations: () => [{ id: 'external', harnessId: 'acp', name: 'Inspect images', cwd, created: at, modified: at, messageCount: 0, features: ['imageInput'] }],
+    });
+    const result = await service.searchLauncher({ query: 'inspect', scope: 'conversations' });
+    expect(result.conversations).toMatchObject([{ conversationId: 'external', taskId: 'task', harnessId: 'acp', features: ['imageInput'] }]);
+    const index = await service.taskIndex({ op: 'index', tab: 'active', query: 'inspect' });
+    expect(index.rows).toMatchObject([{ id: 'task', matchedConversations: [{ id: 'external', harnessId: 'acp', features: ['imageInput'] }] }]);
+  });
+
+  it('includes workspace identity and only other open users in conversation-only searches, without coloring closed history', async () => {
     const path = '/w/team';
     const service = new WorkspaceListing({
       ...fakeDeps({
         rows: [row(path, { nature: 'code', shortcutCount: 1 })],
         summaries: { [path]: [summary('shared', '2026-03-02'), summary('closed', '2026-03-01')] },
       }),
-      openSessions: () => ({
+      openConversations: () => ({
         users: (workspace, id) => (workspace === path && id === 'shared' ? ['Alex', 'Lee', 'Sam'] : []),
-        summary: () => ({ openSessionCount: 1, openUsers: ['Alex', 'Lee', 'Sam'] }),
+        summary: () => ({ openConversationCount: 1, openUsers: ['Alex', 'Lee', 'Sam'] }),
       }),
-      sessionPhase: () => 'done',
+      conversationPhase: () => 'done',
     });
-    const search = (viewer: string) => service.searchLauncher({ query: 'team', scope: 'sessions', viewer });
-    const { sessions } = await search('Lee');
-    expect(sessions).toMatchObject([
-      { sessionId: 'shared', workspace: { nature: 'code', shortcutCount: 1 }, open: { phase: 'done', otherUsers: ['Alex', 'Sam'] } },
-      { sessionId: 'closed', workspace: { nature: 'code', shortcutCount: 1 } },
+    const search = (viewer: string) => service.searchLauncher({ query: 'team', scope: 'conversations', viewer });
+    const { conversations } = await search('Lee');
+    expect(conversations).toMatchObject([
+      { conversationId: 'shared', workspace: { nature: 'code', shortcutCount: 1 }, open: { phase: 'done', otherUsers: ['Alex', 'Sam'] } },
+      { conversationId: 'closed', workspace: { nature: 'code', shortcutCount: 1 } },
     ]);
-    expect(sessions[1].open).toBeUndefined();
-    expect((await search('Pat')).sessions[0].open?.otherUsers).toEqual(['Alex', 'Lee', 'Sam']);
+    expect(conversations[1].open).toBeUndefined();
+    expect((await search('Pat')).conversations[0].open?.otherUsers).toEqual(['Alex', 'Lee', 'Sam']);
   });
 
   it('balances favorites and history on opening but gives explicit name matches priority when typing', async () => {
@@ -515,15 +561,15 @@ describe('WorkspaceListing.searchLauncher contract', () => {
 
     const empty = await service.searchLauncher({ query: '' });
     expect(empty.workspaces.map((f) => f.path)).toEqual(['/w/my-pimote-tools', '/w/zeta', '/w/pimote']);
-    expect(empty.sessions.map((s) => s.sessionId)).toEqual(['s-latest', 's-msg-newer', 's-name-older']);
+    expect(empty.conversations.map((s) => s.conversationId)).toEqual(['s-latest', 's-msg-newer', 's-name-older']);
 
     // Non-empty workspace query: display-name prefix match ('pimote') beats substring match ('my-pimote-tools').
     const workspaceRank = await service.searchLauncher({ query: 'pimote', scope: 'workspaces' });
     expect(workspaceRank.workspaces.map((f) => f.path)).toEqual(['/w/pimote', '/w/my-pimote-tools']);
 
-    // Non-empty session query: name match beats newer firstMessage-only match.
-    const sessionRank = await service.searchLauncher({ query: 'auth', scope: 'sessions' });
-    expect(sessionRank.sessions.map((s) => s.sessionId)).toEqual(['s-name-older', 's-msg-newer']);
+    // Non-empty conversation query: name match beats newer firstMessage-only match.
+    const conversationRank = await service.searchLauncher({ query: 'auth', scope: 'conversations' });
+    expect(conversationRank.conversations.map((s) => s.conversationId)).toEqual(['s-name-older', 's-msg-newer']);
   });
 
   it('opens and filters without probing Git or disturbing the active workspace window', async () => {
@@ -547,17 +593,17 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     expect(after.rows.map((r) => r.path)).toEqual(before.rows.map((r) => r.path));
   });
 
-  it('populates session hits on a cold server without requiring a prior pin()', async () => {
+  it('populates conversation hits on a cold server without requiring a prior pin()', async () => {
     const service = new WorkspaceListing(
       fakeDeps({
         rows: [row('/w/pimote', { name: 'pimote' })],
         summaries: {
-          '/w/pimote': [summary('cold-s', '2026-04-01T00:00:00Z', { name: 'Cold start session' })],
+          '/w/pimote': [summary('cold-s', '2026-04-01T00:00:00Z', { name: 'Cold start conversation' })],
         },
       }),
     );
 
     const result = await service.searchLauncher({ query: 'cold' });
-    expect(result.sessions.map((s) => s.sessionId)).toEqual(['cold-s']);
+    expect(result.conversations.map((s) => s.conversationId)).toEqual(['cold-s']);
   });
 });

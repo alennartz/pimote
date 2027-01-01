@@ -8,7 +8,7 @@ let singleton: ExtensionEditorWorkspaceHost | null = null;
 
 function editorRequest(event: ExtensionUiRequestEvent): EditorRequest {
   return {
-    key: { sessionId: event.sessionId, requestId: event.requestId },
+    key: { conversationId: event.conversationId, requestId: event.requestId },
     ...(typeof event.title === 'string' && { title: event.title }),
     ...(typeof event.message === 'string' && { message: event.message }),
     ...(typeof event.prefill === 'string' && { prefill: event.prefill }),
@@ -16,13 +16,13 @@ function editorRequest(event: ExtensionUiRequestEvent): EditorRequest {
 }
 
 function sameKey(left: EditorWorkspaceKey, right: EditorWorkspaceKey): boolean {
-  return left.sessionId === right.sessionId && left.requestId === right.requestId;
+  return left.conversationId === right.conversationId && left.requestId === right.requestId;
 }
 
 function createHost(): ExtensionEditorWorkspaceHost {
   const uiQueue = getExtensionUiQueue();
   const host = new ExtensionEditorWorkspaceHost({
-    sendResponse: (key: EditorWorkspaceKey, answer: EditorWireAnswer) => uiQueue.sendResponse(key.requestId, key.sessionId, answer),
+    sendResponse: (key: EditorWorkspaceKey, answer: EditorWireAnswer) => uiQueue.sendResponse(key.requestId, key.conversationId, answer),
     isModalOwner: (key) => {
       const current = uiQueue.modalCurrent;
       return current !== null && sameKey(current, key);
@@ -38,30 +38,30 @@ function createHost(): ExtensionEditorWorkspaceHost {
       return;
     }
     if (event.type === 'extension_ui_resolved') {
-      host.resolved({ sessionId: event.sessionId, requestId: event.requestId });
+      host.resolved({ conversationId: event.conversationId, requestId: event.requestId });
       return;
     }
-    if (event.type === 'session_restore') {
+    if (event.type === 'conversation_restore') {
       if (event.status === 'started') {
-        host.restoreStarted(event.sessionId);
+        host.restoreStarted(event.conversationId);
       } else {
-        host.restoreCompleted(event.sessionId);
+        host.restoreCompleted(event.conversationId);
       }
       return;
     }
-    if (event.type === 'session_closed') {
-      host.sessionClosed(event.sessionId);
+    if (event.type === 'conversation_closed') {
+      host.conversationClosed(event.conversationId);
       return;
     }
-    if (event.type === 'session_replaced') {
-      host.sessionReplaced(event.oldSessionId, event.newSessionId);
+    if (event.type === 'conversation_replaced') {
+      host.conversationReplaced(event.oldConversationId, event.newConversationId);
     }
   });
 
   // These callbacks cover local restore failures and profile-driven removal,
-  // which do not always produce a session_closed wire event.
-  connection.onSessionRestoreComplete?.((sessionId) => host.restoreBarrier(sessionId));
-  connection.onSessionUnavailable?.((sessionId) => host.sessionClosed(sessionId));
+  // which do not always produce a conversation_closed wire event.
+  connection.onConversationRestoreComplete?.((conversationId) => host.restoreBarrier(conversationId));
+  connection.onConversationUnavailable?.((conversationId) => host.conversationClosed(conversationId));
 
   return host;
 }

@@ -5,14 +5,16 @@
   import Phone from '@lucide/svelte/icons/phone';
   import PhoneOff from '@lucide/svelte/icons/phone-off';
   import X from '@lucide/svelte/icons/x';
-  import { getSessionDisplayName } from '#lib/session-summary.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { getConversationDisplayName } from '#lib/conversation-summary.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { voiceCallStore } from '#lib/stores/voice-call-store.js';
   import { formatCallDuration } from './call-state.js';
   import { Button } from './ui/button/index.js';
 
   const call = $derived(voiceCallStore.state);
-  const name = $derived(call.queue ? 'Work queue' : (getSessionDisplayName(call.sessionId ? sessionRegistry.sessions[call.sessionId] : null) ?? 'Voice call'));
+  const name = $derived(
+    call.queue ? 'Work queue' : (getConversationDisplayName(call.conversationId ? conversationRegistry.conversations[call.conversationId] : null) ?? 'Voice call'),
+  );
   const ending = $derived(call.phase === 'ending');
   const phoneCall = $derived(voiceCallStore.phoneCall);
   const status = $derived.by(() => {
@@ -52,8 +54,11 @@
         return 'Could not reach the phone. Reopen Pimote on your phone and try again.';
       case 'permission_denied':
         return 'Allow Pimote to access the microphone and nearby devices in Android settings.';
-      case 'session_gone':
-        return 'This session is no longer open.';
+      case 'call_bind_failed_unsupported_conversation':
+        return 'This conversation does not support voice calls.';
+      case 'call_bind_failed_conversation_not_found':
+      case 'conversation_gone':
+        return 'This conversation is no longer open.';
       case 'microphone_denied':
         return 'Allow microphone access in your browser to start a call.';
       case 'call_abort_failed':

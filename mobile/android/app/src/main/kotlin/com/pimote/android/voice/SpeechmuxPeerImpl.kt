@@ -157,7 +157,7 @@ class SpeechmuxPeerImpl(
         return Envelope(type, payload)
     }
 
-    override suspend fun connect(signalUrl: String, sessionId: String) {
+    override suspend fun connect(signalUrl: String, conversationId: String) {
         // Never resume a continuation inline on libwebrtc's signaling thread.
         withContext(Dispatchers.IO) {
             try {

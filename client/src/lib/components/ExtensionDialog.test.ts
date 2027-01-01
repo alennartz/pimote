@@ -18,7 +18,7 @@ Element.prototype.scrollIntoView ??= () => {};
 const state = vi.hoisted(() => ({
   listeners: new Set<(event: PimoteEvent) => void>(),
   send: vi.fn(async () => ({ success: true })),
-  viewedSessionId: 's1' as string | null,
+  viewedConversationId: 's1' as string | null,
 }));
 vi.mock('#lib/stores/connection.svelte.js', () => ({
   connection: {
@@ -30,15 +30,15 @@ vi.mock('#lib/stores/connection.svelte.js', () => ({
   },
 }));
 
-vi.mock('#lib/stores/session-registry.svelte.js', () => ({
-  sessionRegistry: {
-    get viewedSessionId() {
-      return state.viewedSessionId;
+vi.mock('#lib/stores/conversation-registry.svelte.js', () => ({
+  conversationRegistry: {
+    get viewedConversationId() {
+      return state.viewedConversationId;
     },
     // These tests stay on a root surface, where the surface id equals the
-    // viewed session id.
-    get viewedSurfaceSessionId() {
-      return state.viewedSessionId;
+    // viewed conversation id.
+    get viewedSurfaceConversationId() {
+      return state.viewedConversationId;
     },
   },
 }));
@@ -59,17 +59,17 @@ function emit(event: PimoteEvent): void {
 
 function request(prefill = '# Hello\n'): string {
   const id = `editor-${++requestId}`;
-  emit({ type: 'extension_ui_request', sessionId: 's1', requestId: id, method: 'editor', title: 'Edit text', prefill });
+  emit({ type: 'extension_ui_request', conversationId: 's1', requestId: id, method: 'editor', title: 'Edit text', prefill });
   return id;
 }
 
 function replayRequest(requestId: string, prefill = '# Hello\n'): void {
-  emit({ type: 'extension_ui_request', sessionId: 's1', requestId, method: 'editor', title: 'Edit text', prefill });
+  emit({ type: 'extension_ui_request', conversationId: 's1', requestId, method: 'editor', title: 'Edit text', prefill });
 }
 
-async function switchViewedSession(sessionId: string | null): Promise<void> {
-  state.viewedSessionId = sessionId;
-  editorHost.setViewedSession(sessionId);
+async function switchViewedConversation(conversationId: string | null): Promise<void> {
+  state.viewedConversationId = conversationId;
+  editorHost.setViewedConversation(conversationId);
   await tick();
   await tick();
 }
@@ -129,12 +129,12 @@ afterEach(async () => {
   }
   document.body.innerHTML = '';
   state.send.mockClear();
-  state.viewedSessionId = 's1';
-  emit({ type: 'extension_ui_resolved', sessionId: 's1', requestId: `editor-${requestId}` });
+  state.viewedConversationId = 's1';
+  emit({ type: 'extension_ui_resolved', conversationId: 's1', requestId: `editor-${requestId}` });
 });
 
 describe('ExtensionDialog editor close policy', () => {
-  it('parks the live editor while switching sessions and restores its full state', async () => {
+  it('parks the live editor while switching conversations and restores its full state', async () => {
     const view = await openEditor();
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'edited' } });
     view.contentDOM.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true, cancelable: true }));
@@ -142,13 +142,13 @@ describe('ExtensionDialog editor close policy', () => {
     const editorElement = document.querySelector('.cm-editor');
     const beforeDialog = editorDialog();
 
-    await switchViewedSession('s2');
+    await switchViewedConversation('s2');
 
     expect(state.send).not.toHaveBeenCalled();
     expect(beforeDialog?.hasAttribute('hidden')).toBe(true);
     expect(EditorView.findFromDOM(editorElement as HTMLElement)).toBe(view);
 
-    await switchViewedSession('s1');
+    await switchViewedConversation('s1');
 
     const restoredElement = document.querySelector('.cm-editor');
     expect(EditorView.findFromDOM(restoredElement as HTMLElement)).toBe(view);
@@ -163,16 +163,16 @@ describe('ExtensionDialog editor close policy', () => {
     button('Cancel').click();
     await vi.waitFor(() => expect(confirmation()).not.toBeNull());
 
-    await switchViewedSession('s2');
+    await switchViewedConversation('s2');
 
     await vi.waitFor(() => expect(confirmation()).toBeNull());
     expect(state.send).not.toHaveBeenCalled();
   });
 
-  it('keeps a clean editor pending when an outside click switches sessions', async () => {
+  it('keeps a clean editor pending when an outside click switches conversations', async () => {
     const view = await openEditor('original');
     const navigation = document.createElement('button');
-    navigation.addEventListener('click', () => void switchViewedSession('s2'));
+    navigation.addEventListener('click', () => void switchViewedConversation('s2'));
     document.body.append(navigation);
 
     navigation.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: 10, clientY: 10 }));
@@ -180,7 +180,7 @@ describe('ExtensionDialog editor close policy', () => {
     await tick();
 
     expect(editorDialog()?.hasAttribute('hidden')).toBe(true);
-    await switchViewedSession('s1');
+    await switchViewedConversation('s1');
     expect(state.send).not.toHaveBeenCalled();
     expect(editorDialog()?.getAttribute('data-state')).toBe('open');
     expect(view.state.doc.toString()).toBe('original');
@@ -218,7 +218,7 @@ describe('ExtensionDialog editor close policy', () => {
     view.dispatch({ changes: { from: 0, to: view.state.doc.length, insert: 'edited' } });
     await tick();
 
-    emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'started' });
+    emit({ type: 'conversation_restore', conversationId: 's1', mode: 'incremental_replay', status: 'started' });
     await tick();
     replayRequest(id, original);
     await vi.waitFor(() => {
@@ -232,7 +232,7 @@ describe('ExtensionDialog editor close policy', () => {
       }
     });
 
-    emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'completed' });
+    emit({ type: 'conversation_restore', conversationId: 's1', mode: 'incremental_replay', status: 'completed' });
     await tick();
     button('Save').click();
     await vi.waitFor(() => expect(state.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'extension_ui_response', requestId: id, value: 'edited' })));
@@ -255,7 +255,7 @@ describe('ExtensionDialog editor close policy', () => {
     button('Save').click();
     await tick();
 
-    emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'started' });
+    emit({ type: 'conversation_restore', conversationId: 's1', mode: 'incremental_replay', status: 'started' });
     await tick();
     replayRequest(id, original);
     await vi.waitFor(() => {
@@ -269,7 +269,7 @@ describe('ExtensionDialog editor close policy', () => {
     }
     replayed.dispatch({ changes: { from: 0, to: replayed.state.doc.length, insert: 'edited after' } });
     await tick();
-    emit({ type: 'session_restore', sessionId: 's1', mode: 'incremental_replay', status: 'completed' });
+    emit({ type: 'conversation_restore', conversationId: 's1', mode: 'incremental_replay', status: 'completed' });
     resolveSend({ success: true });
     await tick();
     expect(EditorView.findFromDOM(document.querySelector('.cm-editor') as HTMLElement)?.state.doc.toString()).toBe('edited after');

@@ -9,6 +9,8 @@ import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { expect, onTestFinished, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
 import { parseConfig } from '../src/config.js';
+import { createExternalConversationManagement } from '../src/external-conversation-management.js';
+import { ExternalConversations } from '../src/external-conversations.js';
 import { serverId } from '../src/federation/config.js';
 import { Control } from '../src/federation/control.js';
 import { QueueLink } from '../src/federation/queue-link.js';
@@ -19,21 +21,22 @@ import { RotationFacts } from '../src/rotation-facts.js';
 import { RotationSubscriptions } from '../src/rotation-subscriptions.js';
 import { UserProfiles } from '../src/user-profiles.js';
 import { AgentResources } from '../src/agents/models.js';
-import { agentSessionId, AgentService } from '../src/agents/runtime.js';
-import { SessionRecords } from '../src/session-records.js';
+import { agentConversationId, AgentService } from '../src/agents/runtime.js';
+import { ConversationRecords } from '../src/conversation-records.js';
 import type { ManagerToolContext } from '../src/manager/types.js';
 import { PushNotificationService } from '../src/push-notification.js';
-import { PimoteSessionManager } from '../src/session-manager.js';
-import { SessionDelivery } from '../src/session-message.js';
+import { PimoteConversationManager } from '../src/conversation-manager.js';
+import { ConversationDelivery } from '../src/conversation-message.js';
 import { createAgentMessagingExtension, createQueueExtension } from '../src/manager/durable.js';
 import { QueueMonitor } from '../src/manager/queue-monitor.js';
 
 async function queue(dir: string, id: string, config: ReturnType<typeof parseConfig>, model: Parameters<AgentSession['setModel']>[0]) {
   const profiles = new UserProfiles(join(dir, 'profiles.json'));
   const facts = new RotationFacts(join(dir, 'rotation.json'), (id) => rotation.changed(id));
+  let external: ReturnType<typeof createExternalConversationManagement> | undefined;
   const rotation: Rotation = new Rotation({
     profiles,
-    facts,
+    facts: { get: (id) => facts.get(id) ?? external?.rotationFact(id) },
     tasks: () => [],
     participants: () => [],
     hasPeer: (username) => subscriptions.hasPeer(username),
@@ -44,26 +47,27 @@ async function queue(dir: string, id: string, config: ReturnType<typeof parseCon
   });
   let service!: AgentService;
   const push = new PushNotificationService({ sendNotification: vi.fn() }, { load: vi.fn(), save: vi.fn() }, profiles);
-  const manager = await PimoteSessionManager.create(config, push, {
+  const manager = await PimoteConversationManager.create(config, push, {
     agents: () => {
       service = new AgentService({
         config: () => config,
         voiceAuthor: async (username) => ({ kind: 'human', id: username, name: username, handle: username.toLowerCase() }),
-        managerExtensions: (folder, sessionId) => [createAgentMessagingExtension({ folder, sessionId, manager: tools(''), delivery, monitor })],
-        directExtensions: () => [createQueueExtension(monitor)],
+        managerExtensions: (folder, conversationId) => [createAgentMessagingExtension({ folder, conversationId, manager: tools(''), delivery, monitor })],
+        directExtensions: (folder) => (folder === config.managerRoot ? [createQueueExtension(monitor)] : []),
       });
       return service;
     },
     rotationFacts: facts,
-    rotationDispatch: (sessionId, users) => void rotation.dispatch(sessionId, users),
+    rotationDispatch: (conversationId, users) => void rotation.dispatch(conversationId, users),
   });
-  const subscriptions = new RotationSubscriptions(id, profiles, rotation, facts, manager, new SessionRecords());
-  const delivery = new SessionDelivery(
+  const subscriptions = new RotationSubscriptions(id, profiles, rotation, facts, manager, new ConversationRecords(), () => external);
+  const delivery = new ConversationDelivery(
     id,
     () => manager,
     undefined,
     undefined,
     (root, target) => subscriptions.sent(root, target),
+    () => external,
   );
   const taskPath = join(dir, 'task');
   const tasks: ManagerToolContext['taskWorkspaces'] = {
@@ -88,39 +92,93 @@ async function queue(dir: string, id: string, config: ReturnType<typeof parseCon
       close: (user, id) => profiles.unlink(user, id),
       listUsers: () => profiles.summaries().map(({ name }) => ({ username: name, connected: true })),
     },
-    sessions: {
-      getAllSessions: () =>
+    conversations: {
+      getAllConversations: () =>
         manager
-          .getAllSessions()
-          .map((slot) => ({ sessionId: slot.session.sessionId, name: slot.session.sessionName, workspacePath: slot.workspacePath, status: 'idle', needsAttention: false })),
-      resumeSession: vi.fn(),
-      listDiskSessions: async () => [],
-      archiveSessions: vi.fn(),
-      openSession: async (path: string) => (await open(user, path)).session.sessionId,
+          .getAllConversations()
+          .map((slot) => ({ conversationId: slot.session.sessionId, name: slot.session.sessionName, workspacePath: slot.workspacePath, status: 'idle', needsAttention: false })),
+      resumeConversation: vi.fn(),
+      listDiskConversations: async () => [],
+      archiveConversations: vi.fn(),
+      openConversation: async (path, message, harnessId) =>
+        harnessId && external ? external.openConversation(path, message, harnessId, user) : (await open(user, path)).session.sessionId,
     },
     taskWorkspaces: tasks,
     taskIndex: vi.fn(),
-    workspaces: { list: async () => [], update: vi.fn(), createHub: vi.fn(), addMember: vi.fn(), removeMember: vi.fn(), disbandHub: vi.fn() },
+    workspaces: {
+      list: async () => [
+        {
+          path: dir,
+          name: 'Project',
+          nature: 'code',
+          shortcutCount: 0,
+          favorite: false,
+          archived: false,
+          tags: [],
+          missing: false,
+          activeConversationCount: 0,
+          externalProcessCount: 0,
+        },
+      ],
+      update: vi.fn(),
+      createHub: vi.fn(),
+      addMember: vi.fn(),
+      removeMember: vi.fn(),
+      disbandHub: vi.fn(),
+    },
     themes: { listKnownUsers: vi.fn(), setKnownUserTheme: vi.fn(), prepareDemo: vi.fn() },
     repos: { runOpenHooks: vi.fn(), invalidateListing: vi.fn() },
     creators: { create: vi.fn() },
     notifyWorkspacesChanged: vi.fn(),
   });
   async function open(username: string, workspacePath = dir) {
-    const sessionId = await manager.openSession(workspacePath);
-    const slot = manager.getSession(sessionId);
+    const conversationId = await manager.openConversation(workspacePath);
+    const slot = manager.getConversation(conversationId);
     if (!slot) {
       throw new Error('Expected a Pi session');
     }
     await slot.session.setModel(model);
     slot.session.setSessionName(username + ' queue item');
-    await profiles.link(username, { sessionId, workspacePath });
+    await profiles.link(username, { conversationId, workspacePath });
     return slot;
   }
-  profiles.onOpenSessionsChange = () => subscriptions.refresh();
-  const sessionId = agentSessionId(config.managerRoot);
-  const monitor = new QueueMonitor({ sessionId, subscriptions, getChat: () => manager.getAgent(sessionId), tools });
-  return { dir, id, config, profiles, rotation, manager, delivery, subscriptions, tools, open, service, monitor };
+  profiles.onOpenConversationsChange = () => subscriptions.refresh();
+  const conversationId = agentConversationId(config.managerRoot);
+  const monitor = new QueueMonitor({ conversationId, subscriptions, getChat: () => manager.getAgent(conversationId), tools });
+  async function installFixtureHarness() {
+    const conversations = await ExternalConversations.load({
+      directory: join(dir, 'external'),
+      harnesses: () => [
+        {
+          id: 'fixture',
+          label: 'Fixture',
+          supportsDefaultModel: true,
+          open: async (options) => ({
+            externalId: options.externalId ?? randomUUID(),
+            async prompt(text) {
+              options.emit({ type: 'text', text: `Reviewed: ${text}` });
+              return 'completed';
+            },
+            async cancel() {},
+            async dispose() {},
+          }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    onTestFinished(() => conversations.shutdown());
+    external = createExternalConversationManagement(conversations, {
+      prepare: async () => {},
+      opened: async (slot, username) => {
+        if (username) {
+          await profiles.link(username, { conversationId: slot.id, workspacePath: slot.workspacePath });
+        }
+      },
+      archived: async () => {},
+    });
+    return conversations;
+  }
+  return { dir, id, config, profiles, rotation, manager, delivery, subscriptions, tools, open, service, monitor, installFixtureHarness };
 }
 
 export async function setup() {
@@ -164,7 +222,7 @@ export async function setup() {
     return chat;
   }
   let chat = await openChat();
-  await profiles.link('Alice', { sessionId: chat.id, workspacePath: folder });
+  await profiles.link('Alice', { conversationId: chat.id, workspacePath: folder });
   const act = async (tool: string, args: Parameters<typeof fauxToolCall>[1] = {}, user = 'Alice') => {
     const prompts: Array<string> = [];
     resident.setResponses([

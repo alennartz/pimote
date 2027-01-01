@@ -33,7 +33,7 @@ export type SubagentAgentStatus = Readonly<{
   state: SubagentAgentOutcome;
   output?: string;
   error?: string;
-  sessionId?: string;
+  conversationId?: string;
   usage?: SubagentUsage;
   /** A settlement that replaced a held one the parent never received. */
   replacedHeldResult?: boolean;
@@ -58,7 +58,7 @@ export type SubagentDelegatedChild = Readonly<{
 /** One agent affected by a teardown or resurrection. */
 export type SubagentAffectedAgent = Readonly<{
   path: AgentPath;
-  sessionId: string;
+  conversationId: string;
   incarnation?: string;
   state: SubagentAgentOutcome;
   usage?: SubagentUsage;
@@ -72,7 +72,7 @@ export type SubagentAffectedAgent = Readonly<{
 export type SubagentInterruptTarget = Readonly<{ path: AgentPath; output?: string; error?: string }>;
 
 export type SubagentResurrectItem = Readonly<{
-  sessionId: string;
+  conversationId: string;
   id: string;
   task: string;
   channels?: ReadonlyArray<string>;
@@ -182,7 +182,7 @@ export type SubagentToolExecution =
   | Readonly<{ state: 'aborted' }>;
 
 export type SubagentToolCallInput = Readonly<{
-  /** Root-relative path of the session that holds the call. */
+  /** Root-relative path of the conversation that holds the call. */
   ownerPath: AgentPath;
   toolName: string;
   toolCallId: string;
@@ -216,10 +216,10 @@ export interface SubagentPresenters {
    * The latest `onUpdate` details of a call that still runs, for a surface
    * that attaches after the call started. `undefined` once the call ends.
    */
-  runningToolProgress(input: Readonly<{ sessionId: string; toolCallId: string }>): SubagentJsonValue | undefined;
+  runningToolProgress(input: Readonly<{ conversationId: string; toolCallId: string }>): SubagentJsonValue | undefined;
 }
 
-/** One provider per root session: topology, controls, and presenters. */
+/** One provider per root conversation: topology, controls, and presenters. */
 export interface SubagentPresentationProvider extends SubagentProviderControls {
   readonly boards?: SubagentBoards;
   /** Installed before restore. Run the returned factories in each child's own resource loader. */

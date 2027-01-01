@@ -2,8 +2,8 @@ import { describe, it, expect, vi } from 'vitest';
 import { basename } from 'node:path';
 import type { WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
-import type { WorkspaceListingDeps, WorkspaceQueryResult, LiveSessionRef } from './workspace-listing.js';
-import type { SessionSummary } from './session-summaries.js';
+import type { WorkspaceListingDeps, WorkspaceQueryResult, LiveConversationRef } from './workspace-listing.js';
+import type { ConversationSummary } from './conversation-summaries.js';
 
 function row(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInfo {
   return {
@@ -15,23 +15,23 @@ function row(path: string, overrides: Partial<WorkspaceInfo> = {}): WorkspaceInf
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
 }
 
-function summary(id: string, modified: string, opts: { name?: string; firstMessage?: string } = {}): SessionSummary {
+function summary(id: string, modified: string, opts: { name?: string; firstMessage?: string } = {}): ConversationSummary {
   const at = new Date(modified);
-  return { path: `/sessions/${id}.jsonl`, id, cwd: '', name: opts.name, created: at, modified: at, messageCount: 1, firstMessage: opts.firstMessage ?? '(no messages)' };
+  return { path: `/conversations/${id}.jsonl`, id, cwd: '', name: opts.name, created: at, modified: at, messageCount: 1, firstMessage: opts.firstMessage ?? '(no messages)' };
 }
 
 interface FakeWorld {
   deps: WorkspaceListingDeps;
   state: {
     rows: Array<WorkspaceInfo>;
-    summaries: Map<string, Array<SessionSummary>>;
-    live: Array<LiveSessionRef>;
+    summaries: Map<string, Array<ConversationSummary>>;
+    live: Array<LiveConversationRef>;
   };
 }
 
@@ -43,11 +43,11 @@ interface FakeWorld {
 function fakeWorld(
   init: {
     rows?: Array<WorkspaceInfo>;
-    summaries?: Record<string, Array<SessionSummary>>;
-    live?: Array<LiveSessionRef>;
-    /** Session file paths flagged archived in the metadata store. */
+    summaries?: Record<string, Array<ConversationSummary>>;
+    live?: Array<LiveConversationRef>;
+    /** Conversation file paths flagged archived in the metadata store. */
     archived?: Array<string>;
-    listMany?: (workspacePaths: Array<string>) => Promise<Map<string, Array<SessionSummary>>>;
+    listMany?: (workspacePaths: Array<string>) => Promise<Map<string, Array<ConversationSummary>>>;
     enrichRows?: (rows: Array<WorkspaceInfo>) => Promise<void>;
   } = {},
 ): FakeWorld {
@@ -60,11 +60,11 @@ function fakeWorld(
   const deps: WorkspaceListingDeps = {
     listRows: async () => state.rows,
     enrichRows: init.enrichRows ?? (async () => {}),
-    sessionSummaries: {
+    conversationSummaries: {
       listMany: init.listMany ?? (async (workspacePaths: Array<string>) => new Map(workspacePaths.map((p) => [p, state.summaries.get(p) ?? []]))),
     },
     archivedLookup: (paths: Array<string>) => new Map(paths.map((p) => [p, archived.has(p)])),
-    listLiveSessions: () => state.live,
+    listLiveConversations: () => state.live,
   };
   return { deps, state };
 }
@@ -120,7 +120,7 @@ describe('lazy git status enrichment (window path)', () => {
 });
 
 describe('carried lastActivity (the ordering fact) on served rows', () => {
-  it('query rows carry lastActivity from the session-derived metadata', async () => {
+  it('query rows carry lastActivity from the conversation-derived metadata', async () => {
     const world = fakeWorld({
       rows: [row('/w/a'), row('/w/b')],
       summaries: { '/w/a': [summary('s1', '2026-03-01T00:00:00Z')], '/w/b': [] },
@@ -132,7 +132,7 @@ describe('carried lastActivity (the ordering fact) on served rows', () => {
     const result = await service.query({ token: pin.token });
 
     // Rows rank by this fact server-side; shipping it lets the client re-sort
-    // match the pinned order before lazy session lists land.
+    // match the pinned order before lazy conversation lists land.
     expect(result.rows.find((r) => r.path === '/w/a')?.lastActivity).toBe(Date.parse('2026-03-01T00:00:00Z'));
     expect(result.rows.find((r) => r.path === '/w/b')?.lastActivity).toBeUndefined();
   });
@@ -187,7 +187,7 @@ describe('WorkspaceListing', () => {
       const result = await service.query({ token, offset: 0, limit: 10 });
 
       // Favorite first even with the oldest activity; then newest activity;
-      // no-session workspaces sink to the bottom of their tier.
+      // no-conversation workspaces sink to the bottom of their tier.
       expect(paths(result)).toEqual(['/w/fav-old', '/w/zeta', '/w/mid', '/w/alpha', '/w/never']);
     });
 
@@ -211,7 +211,7 @@ describe('WorkspaceListing', () => {
       expect(paths(result)).toEqual(['/w/aleph', '/w/beta', '/w/a/dup', '/w/b/dup']);
     });
 
-    it('folds live in-memory sessions into lastActivity so actively-running workspaces rank as most-recent', async () => {
+    it('folds live in-memory conversations into lastActivity so actively-running workspaces rank as most-recent', async () => {
       const { deps } = fakeWorld({
         rows: [row('/w/old', { name: 'old' }), row('/w/new', { name: 'new' })],
         summaries: {
@@ -320,7 +320,7 @@ describe('WorkspaceListing', () => {
       expect(result.more).toBe(true);
     });
 
-    it('restarts a checked search when session changes replace a match without changing the total', async () => {
+    it('restarts a checked search when conversation changes replace a match without changing the total', async () => {
       const match = (id: string) => summary(id, '2026-03-01T00:00:00Z', { name: 'needle' });
       const a = row('/w/a');
       const b = row('/w/b');
@@ -335,7 +335,7 @@ describe('WorkspaceListing', () => {
 
       state.summaries.delete(a.path);
       state.summaries.set(c.path, [match('c')]);
-      service.invalidateSessionMetadata([a.path, c.path]);
+      service.invalidateConversationMetadata([a.path, c.path]);
       await flushMicrotasks();
 
       const checked = await service.query({ ...request, token: first.orderToken, offset: 1, prefixToken: first.window!.prefixToken });
@@ -411,7 +411,7 @@ describe('WorkspaceListing', () => {
       expect(paths(matches)).toEqual(['/w/e']);
     });
 
-    it('workspace tier matches display name, name, path, and tags case-insensitively, returning rows without matchedSessionIds', async () => {
+    it('workspace tier matches display name, name, path, and tags case-insensitively, returning rows without matchedConversationIds', async () => {
       const { deps } = fakeWorld({
         rows: [
           row('/w/agent', { name: 'agent', nature: 'agent', agent: { name: 'Helper' } }),
@@ -432,12 +432,12 @@ describe('WorkspaceListing', () => {
       ] as const) {
         const result = await service.query({ query, offset: 0, limit: 10 });
         expect(paths(result), `query: ${query}`).toEqual([expected]);
-        expect(result.rows[0].matchedSessionIds, `query: ${query}`).toBeUndefined();
+        expect(result.rows[0].matchedConversationIds, `query: ${query}`).toBeUndefined();
         expect(result.total).toBe(1);
       }
     });
 
-    it('session tier matches session name and firstMessage, returning just the matched session ids', async () => {
+    it('conversation tier matches conversation name and firstMessage, returning just the matched conversation ids', async () => {
       const { deps } = fakeWorld({
         rows: [row('/w/sess', { name: 'sess' })],
         summaries: {
@@ -453,16 +453,39 @@ describe('WorkspaceListing', () => {
 
       const byName = await service.query({ query: 'PIPELINE', offset: 0, limit: 10 });
       expect(paths(byName)).toEqual(['/w/sess']);
-      expect(byName.rows[0].matchedSessionIds).toEqual(['s1']);
+      expect(byName.rows[0].matchedConversationIds).toEqual(['s1']);
 
       const byFirstMessage = await service.query({ query: 'widgets', offset: 0, limit: 10 });
-      expect(byFirstMessage.rows[0].matchedSessionIds).toEqual(['s2']);
+      expect(byFirstMessage.rows[0].matchedConversationIds).toEqual(['s2']);
 
       const workspaceMatch = await service.query({ query: 'sess' });
-      expect(workspaceMatch.rows[0].matchedSessionIds).toBeUndefined();
+      expect(workspaceMatch.rows[0].matchedConversationIds).toBeUndefined();
     });
 
-    it('session tier respects the archive gate: archived sessions match only under includeArchived, while ordering still counts them', async () => {
+    it('searches current external conversations alongside cached Pi conversations without retaining removed hits or activity', async () => {
+      const cwd = '/w/app';
+      const { deps } = fakeWorld({ rows: [row(cwd)], summaries: { [cwd]: [summary('pi', '2026-01-01', { name: 'Widgets' })] } });
+      const scans = vi.spyOn(deps.conversationSummaries, 'listMany');
+      const external = [
+        { id: 'active', cwd, created: '2026-01-02', modified: '2026-01-02', firstMessage: 'Build widgets', messageCount: 1 },
+        { id: 'hidden', cwd, created: '2026-01-03', modified: '2026-01-03', name: 'Widgets', messageCount: 0, archived: true },
+      ];
+      const service = new WorkspaceListing({ ...deps, listExternalConversations: () => external });
+      await warm(service);
+
+      const query = 'WIDGETS';
+      const first = await service.query({ query });
+      expect(first.rows).toMatchObject([{ matchedConversationIds: ['pi', 'active'], lastActivity: Date.parse('2026-01-03') }]);
+      const all = await service.query({ query, includeArchived: true, token: first.orderToken });
+      expect(all.rows[0].matchedConversationIds).toEqual(['pi', 'active', 'hidden']);
+
+      external.length = 0;
+      const remaining = await service.query({ query, includeArchived: true, token: first.orderToken });
+      expect(remaining.rows).toMatchObject([{ matchedConversationIds: ['pi'], lastActivity: Date.parse('2026-01-01') }]);
+      expect(scans).toHaveBeenCalledTimes(1);
+    });
+
+    it('conversation tier respects the archive gate: archived conversations match only under includeArchived, while ordering still counts them', async () => {
       const { deps } = fakeWorld({
         rows: [row('/w/sess', { name: 'sess' })],
         summaries: {
@@ -471,21 +494,21 @@ describe('WorkspaceListing', () => {
             summary('live', '2024-06-01T00:00:00Z', { firstMessage: 'widgets today' }),
           ],
         },
-        archived: ['/sessions/old.jsonl'],
+        archived: ['/conversations/old.jsonl'],
       });
       const service = new WorkspaceListing(deps);
       await warm(service);
 
-      // Gate off: the archived session cannot match; the live one can.
+      // Gate off: the archived conversation cannot match; the live one can.
       const gated = await service.query({ query: 'widgets' });
       expect(paths(gated)).toEqual(['/w/sess']);
-      expect(gated.rows[0].matchedSessionIds).toEqual(['live']);
+      expect(gated.rows[0].matchedConversationIds).toEqual(['live']);
 
-      // Gate on: archived sessions match again.
+      // Gate on: archived conversations match again.
       const open = await service.query({ query: 'widgets', includeArchived: true });
-      expect(open.rows[0].matchedSessionIds).toEqual(['old', 'live']);
+      expect(open.rows[0].matchedConversationIds).toEqual(['old', 'live']);
 
-      // Ordering is untouched: the archived session still sets lastActivity.
+      // Ordering is untouched: the archived conversation still sets lastActivity.
       expect(gated.rows[0].lastActivity).toBe(new Date('2025-01-01T00:00:00Z').getTime());
     });
 
@@ -523,10 +546,10 @@ describe('WorkspaceListing', () => {
     });
   });
 
-  describe('session-derived metadata cache', () => {
-    it('pin() and query() never block on a full session scan', async () => {
-      let releaseScan!: (value: Map<string, Array<SessionSummary>>) => void;
-      const hanging = new Promise<Map<string, Array<SessionSummary>>>((resolve) => {
+  describe('conversation-derived metadata cache', () => {
+    it('pin() and query() never block on a full conversation scan', async () => {
+      let releaseScan!: (value: Map<string, Array<ConversationSummary>>) => void;
+      const hanging = new Promise<Map<string, Array<ConversationSummary>>>((resolve) => {
         releaseScan = resolve;
       });
       const { deps } = fakeWorld({
@@ -563,8 +586,8 @@ describe('WorkspaceListing', () => {
           ['/w/x', [summary('s1', '2020-01-01T00:00:00Z')]],
           ['/w/y', [summary('s2', '2025-06-01T00:00:00Z')]],
         ]);
-        const scan = deferred<Map<string, Array<SessionSummary>>>();
-        world.deps.sessionSummaries.listMany = () => scan.promise;
+        const scan = deferred<Map<string, Array<ConversationSummary>>>();
+        world.deps.conversationSummaries.listMany = () => scan.promise;
         vi.advanceTimersByTime(30_001);
 
         const stale = await service.query({ offset: 0, limit: 10 });
@@ -590,14 +613,14 @@ describe('WorkspaceListing', () => {
       const service = new WorkspaceListing(world.deps);
       await warm(service);
       const pinned = await service.pin();
-      const scan = deferred<Map<string, Array<SessionSummary>>>();
-      world.deps.sessionSummaries.listMany = () => scan.promise;
+      const scan = deferred<Map<string, Array<ConversationSummary>>>();
+      world.deps.conversationSummaries.listMany = () => scan.promise;
 
       world.state.summaries = new Map([
         ['/w/x', [summary('s1', '2020-01-01T00:00:00Z')]],
         ['/w/y', [summary('s2', '2025-06-01T00:00:00Z')]],
       ]);
-      service.invalidateSessionMetadata();
+      service.invalidateConversationMetadata();
 
       const stale = await service.query({ offset: 0, limit: 10 });
       expect(paths(stale)).toEqual(['/w/x', '/w/y']);
@@ -610,7 +633,7 @@ describe('WorkspaceListing', () => {
 
   describe('failures and connection ownership', () => {
     it('cold scan completion affects fresh pins, never the existing pin', async () => {
-      const scan = deferred<Map<string, Array<SessionSummary>>>();
+      const scan = deferred<Map<string, Array<ConversationSummary>>>();
       const world = fakeWorld({ rows: [row('/w/a'), row('/w/z')], listMany: () => scan.promise });
       const service = new WorkspaceListing(world.deps);
       const pin = await service.pin();
@@ -660,15 +683,15 @@ describe('WorkspaceListing', () => {
       const world = fakeWorld({ rows: [row('/w/a'), row('/w/z')], summaries: { '/w/z': [summary('s', '2025-01-01T00:00:00Z')] } });
       const service = new WorkspaceListing(world.deps);
       await warm(service);
-      const scan = deferred<Map<string, Array<SessionSummary>>>();
-      world.deps.sessionSummaries.listMany = () => scan.promise;
-      service.invalidateSessionMetadata();
+      const scan = deferred<Map<string, Array<ConversationSummary>>>();
+      world.deps.conversationSummaries.listMany = () => scan.promise;
+      service.invalidateConversationMetadata();
       expect(paths(await service.query({}))).toEqual(['/w/z', '/w/a']);
       scan.reject(new Error('scan failed'));
       await flushMicrotasks();
       expect(paths(await service.query({}))).toEqual(['/w/z', '/w/a']);
-      world.deps.sessionSummaries.listMany = async () => new Map();
-      service.invalidateSessionMetadata();
+      world.deps.conversationSummaries.listMany = async () => new Map();
+      service.invalidateConversationMetadata();
       await service.query({});
       await flushMicrotasks();
       expect(paths(await service.query({}))).toEqual(['/w/a', '/w/z']);
@@ -689,7 +712,7 @@ describe('WorkspaceListing', () => {
   });
 
   describe('epochs and deltas', () => {
-    it('buildDelta re-resolves the touched rows with session-count enrichment and passes removedPaths through', async () => {
+    it('buildDelta re-resolves the touched rows with conversation-count enrichment and passes removedPaths through', async () => {
       const { deps } = fakeWorld({
         rows: [row('/w/a', { name: 'a' }), row('/w/b', { name: 'b' })],
         live: [{ workspacePath: '/w/a' }, { workspacePath: '/w/a' }, { workspacePath: '/w/b' }],
@@ -700,7 +723,7 @@ describe('WorkspaceListing', () => {
 
       expect(delta.type).toBe('workspaces_changed');
       expect(delta.changed).toHaveLength(1);
-      expect(delta.changed[0]).toMatchObject({ path: '/w/a', name: 'a', activeSessionCount: 2 });
+      expect(delta.changed[0]).toMatchObject({ path: '/w/a', name: 'a', activeConversationCount: 2 });
       expect(delta.removedPaths).toEqual(['/w/gone']);
     });
 

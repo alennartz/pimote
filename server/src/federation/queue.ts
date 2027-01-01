@@ -1,13 +1,13 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import { Value } from 'typebox/value';
-import { isPimoteCommandEnvelope, isTeamSessionId } from '../../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTeamConversationId } from '../../../shared/dist/index.js';
 import type { QuestionVote } from '../../../shared/dist/index.js';
 import { serveQueueAction } from '../manager/queue-actions.js';
 import type { ManagerToolContext } from '../manager/types.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
-import type { SessionDelivery } from '../session-message.js';
-import { localSessionId, originOf, qualifyId, qualifyPath } from './identity.js';
+import type { ConversationDelivery } from '../conversation-message.js';
+import { localConversationId, originOf, qualifyId, qualifyPath } from './identity.js';
 import { ManagerPrivacy } from './manager-privacy.js';
 import type { QueueLink, QueuePeers, ServeQueue } from './queue-link.js';
 
@@ -18,17 +18,17 @@ const vote = T.Union([
 ]);
 const commandSchema = T.Union([
   T.Object({ type: T.Literal('snapshot'), focused: T.Optional(T.Boolean()) }),
-  T.Object({ type: T.Literal('start'), workspacePath: text, firstMessage: T.Optional(text) }),
-  T.Object({ type: T.Literal('member'), sessionId: text }),
-  T.Object({ type: T.Literal('read'), sessionId: text, limit: T.Integer({ minimum: 1, maximum: 30 }) }),
-  T.Object({ type: T.Literal('answer'), sessionId: text, requestId: text, vote }),
-  T.Object({ type: T.Literal('message'), sessionId: text, message: text }),
+  T.Object({ type: T.Literal('start'), workspacePath: text, firstMessage: T.Optional(text), harnessId: T.Optional(text) }),
+  T.Object({ type: T.Literal('member'), conversationId: text }),
+  T.Object({ type: T.Literal('read'), conversationId: text, limit: T.Integer({ minimum: 1, maximum: 30 }) }),
+  T.Object({ type: T.Literal('answer'), conversationId: text, requestId: text, vote }),
+  T.Object({ type: T.Literal('message'), conversationId: text, message: text }),
 ]);
 const phase = T.Union([T.Literal('working'), T.Literal('waiting'), T.Literal('done'), T.Literal('draft'), T.Literal('active')]);
 const question = T.Object({ requestId: text, title: T.String(), options: T.Array(T.String()), voteCount: T.Integer(), ownVote: T.Optional(vote) });
 const rows = T.Array(
   T.Object({
-    sessionId: text,
+    conversationId: text,
     workspacePath: text,
     name: T.Optional(T.String()),
     phase,
@@ -42,19 +42,25 @@ const rows = T.Array(
 type Entry = T.Static<typeof rows>[number];
 const change = T.Union([
   T.Object({ type: T.Literal('delta'), rows, removed: T.Array(text) }),
-  T.Object({ type: T.Literal('unlock'), sessionId: text }),
+  T.Object({ type: T.Literal('unlock'), conversationId: text }),
   T.Object({ type: T.Literal('withdraw'), key: text }),
-  T.Object({ type: T.Literal('update'), key: text, phase, body: T.String(), sender: T.Object({ sessionId: text, sessionName: T.Optional(T.String()), workspacePath: text }) }),
+  T.Object({
+    type: T.Literal('update'),
+    key: text,
+    phase,
+    body: T.String(),
+    sender: T.Object({ conversationId: text, conversationName: T.Optional(T.String()), workspacePath: text }),
+  }),
 ]);
 const history = T.Object({
-  sessionId: text,
+  conversationId: text,
   truncated: T.Boolean(),
   messages: T.Array(T.Object({ role: T.Union([T.Literal('user'), T.Literal('assistant')]), text: T.String() }), { maxItems: 30 }),
 });
-const answer = T.Object({ sessionId: text, requestId: text, outcome: T.Union([T.Literal('answered'), T.Literal('voted')]) });
+const answer = T.Object({ conversationId: text, requestId: text, outcome: T.Union([T.Literal('answered'), T.Literal('voted')]) });
 
 /** Runs on the owner. A watch carries the projected profile, not a user supplied by a tool. */
-export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (username: string) => ManagerToolContext, delivery: SessionDelivery): ServeQueue {
+export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (username: string) => ManagerToolContext, delivery: ConversationDelivery): ServeQueue {
   return ({ user, shareManager, origin, interpreterId }, notify) => {
     const context = tools(user);
     const privacy = shareManager ? undefined : new ManagerPrivacy(context.config.managerRoot, () => undefined);
@@ -63,19 +69,19 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
     const shared = (path: string) => !signal.aborted && !path.startsWith('team:') && (!privacy || privacy.allows(path));
     function visible(id: string) {
       const path = subscriptions.openPath(user, id);
-      return !isTeamSessionId(id) && !!path && shared(path);
+      return !isTeamConversationId(id) && !!path && shared(path);
     }
     let previous = new Map<string, Entry>();
     let focused = false;
     function snapshot() {
       const current = feed.snapshot();
-      previous = new Map(current.map((row) => [row.sessionId, row]));
+      previous = new Map(current.map((row) => [row.conversationId, row]));
       return current;
     }
     function refresh() {
       const before = previous;
       const current = snapshot();
-      const changed = current.filter((row) => !isDeepStrictEqual(before.get(row.sessionId), row));
+      const changed = current.filter((row) => !isDeepStrictEqual(before.get(row.conversationId), row));
       const removed = [...before.keys()].filter((id) => !previous.has(id));
       if (focused) {
         if (changed.length || removed.length) {
@@ -88,20 +94,20 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
         notify({ type: 'withdraw', key });
       }
       for (const row of changed) {
-        const key = row.sessionId;
+        const key = row.conversationId;
         const question = row.questions.find((item) => !item.ownVote);
         const body = question ? `ask_user: ${JSON.stringify(question)}` : row.message;
         if (row.parked || !body) {
           notify({ type: 'withdraw', key });
         } else if (before.get(key)?.parked || before.get(key)?.message !== row.message || before.get(key)?.questions[0]?.requestId !== question?.requestId) {
-          const sender = { sessionId: key, sessionName: row.name, workspacePath: row.workspacePath };
+          const sender = { conversationId: key, conversationName: row.name, workspacePath: row.workspacePath };
           notify({ type: 'update', key, sender, phase: row.phase, body });
         }
       }
     }
-    const feed = subscriptions.follow(user, shared, refresh, (sessionId) => {
+    const feed = subscriptions.follow(user, shared, refresh, (conversationId) => {
       if (focused) {
-        notify({ type: 'unlock', sessionId });
+        notify({ type: 'unlock', conversationId });
       }
     });
     snapshot();
@@ -132,15 +138,15 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
       }
       if (command.type === 'start') {
         requireProject(command.workspacePath);
-        const sessionId = await context.sessions.openSession(command.workspacePath, command.firstMessage);
-        return { sessionId };
+        const conversationId = await context.conversations.openConversation(command.workspacePath, command.firstMessage, command.harnessId);
+        return { conversationId };
       }
-      const id = localSessionId(context.serverId ?? '', command.sessionId);
+      const id = localConversationId(context.serverId ?? '', command.conversationId);
       if (command.type === 'member') {
         return visible(id);
       }
       if (!visible(id)) {
-        throw new Error('Expected an open session in the caller’s work queue.');
+        throw new Error('Expected an open conversation in the caller’s work queue.');
       }
       switch (command.type) {
         case 'read':
@@ -148,8 +154,8 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
         case 'answer':
           return feed.answer(id, command.requestId, command.vote);
         case 'message': {
-          const sender = { sessionId: qualifyId(origin, interpreterId), sessionName: 'Manager', workspacePath: 'Manager' };
-          const reply = await delivery.receive({ type: 'sendMessage', sender, sessionId: command.sessionId, message: command.message }, () => visible(id));
+          const sender = { conversationId: qualifyId(origin, interpreterId), conversationName: 'Manager', workspacePath: 'Manager' };
+          const reply = await delivery.receive({ type: 'sendMessage', sender, conversationId: command.conversationId, message: command.message }, () => visible(id));
           if (!reply.success) {
             throw new Error(reply.error ?? 'Message not delivered.');
           }
@@ -186,7 +192,7 @@ export class RemoteQueue {
     username: string,
     id: string,
     private readonly changed: () => void,
-    unlocked: (sessionId: string) => void,
+    unlocked: (conversationId: string) => void,
   ) {
     this.peers = link.follow(username, id, (origin, event) => {
       if (event === undefined) {
@@ -202,8 +208,8 @@ export class RemoteQueue {
         return;
       }
       if (event.type === 'unlock') {
-        if (originOf(event.sessionId) === origin && !isTeamSessionId(event.sessionId)) {
-          unlocked(event.sessionId);
+        if (originOf(event.conversationId) === origin && !isTeamConversationId(event.conversationId)) {
+          unlocked(event.conversationId);
         }
         return;
       }
@@ -221,8 +227,8 @@ export class RemoteQueue {
         entries.delete(key);
       }
       for (const row of event.rows) {
-        if (originOf(row.sessionId) === origin && !isTeamSessionId(row.sessionId)) {
-          entries.set(row.sessionId, row);
+        if (originOf(row.conversationId) === origin && !isTeamConversationId(row.conversationId)) {
+          entries.set(row.conversationId, row);
         }
       }
       changed();
@@ -264,7 +270,10 @@ export class RemoteQueue {
         throw new Error('Invalid queue snapshot.');
       }
       if (this.loading.get(origin) === request) {
-        this.entries.set(origin, new Map(data.filter((row) => originOf(row.sessionId) === origin && !isTeamSessionId(row.sessionId)).map((row) => [row.sessionId, row])));
+        this.entries.set(
+          origin,
+          new Map(data.filter((row) => originOf(row.conversationId) === origin && !isTeamConversationId(row.conversationId)).map((row) => [row.conversationId, row])),
+        );
         this.changed();
       }
     } catch (error) {
@@ -276,17 +285,17 @@ export class RemoteQueue {
     }
   }
 
-  async read(origin: string, sessionId: string, limit: number) {
-    const data = await this.request(origin, { type: 'read', sessionId, limit });
-    if (!Value.Check(history, data) || data.sessionId !== sessionId) {
-      throw new Error('Invalid session history.');
+  async read(origin: string, conversationId: string, limit: number) {
+    const data = await this.request(origin, { type: 'read', conversationId, limit });
+    if (!Value.Check(history, data) || data.conversationId !== conversationId) {
+      throw new Error('Invalid conversation history.');
     }
     return data;
   }
 
-  async answer(origin: string, sessionId: string, requestId: string, vote: QuestionVote) {
-    const data = await this.request(origin, { type: 'answer', sessionId, requestId, vote });
-    if (!Value.Check(answer, data) || data.sessionId !== sessionId || data.requestId !== requestId) {
+  async answer(origin: string, conversationId: string, requestId: string, vote: QuestionVote) {
+    const data = await this.request(origin, { type: 'answer', conversationId, requestId, vote });
+    if (!Value.Check(answer, data) || data.conversationId !== conversationId || data.requestId !== requestId) {
       throw new Error('Invalid answer receipt.');
     }
     return data;

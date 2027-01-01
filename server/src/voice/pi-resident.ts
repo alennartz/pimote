@@ -6,7 +6,7 @@ import type { VoiceInput, VoiceResident } from './resident.js';
 import { ensureIdleWithImplicitAbort, waitUnlessCancelled } from './wait-for-idle.js';
 import { VoiceContext } from './walk-back.js';
 
-export type VoiceSessionControl = Pick<
+export type VoiceConversationControl = Pick<
   AgentSession,
   'isIdle' | 'isCompacting' | 'abort' | 'waitForIdle' | 'prompt' | 'recallUserMessage' | 'subscribe' | 'modelRuntime' | 'model' | 'thinkingLevel'
 > & {
@@ -14,7 +14,7 @@ export type VoiceSessionControl = Pick<
   sessionManager: Pick<AgentSession['sessionManager'], 'getCwd' | 'appendModelChange'>;
 };
 
-export function createPiResident(pi: ExtensionAPI, getSession: () => VoiceSessionControl): VoiceResident {
+export function createPiResident(pi: ExtensionAPI, getSession: () => VoiceConversationControl): VoiceResident {
   const context = new VoiceContext();
   let prompt: string | undefined;
   let wasOnCall = false;

@@ -3,11 +3,11 @@ import type { ExtensionUiResponseCommand, QuestionState } from '@pimote/shared';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { SvelteMap } from 'svelte/reactivity';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 interface Request {
   requestId: string;
-  sessionId: string;
+  conversationId: string;
   method: 'select' | 'confirm';
   title: string;
   options?: Array<string | { label: string; value: string }>;
@@ -15,14 +15,14 @@ interface Request {
   question?: QuestionState;
 }
 
-const requestKey = (sessionId: string, requestId: string) => `${sessionId}:${requestId}`;
+const requestKey = (conversationId: string, requestId: string) => `${conversationId}:${requestId}`;
 const requests = new SvelteMap<string, Request>();
 const fakeQueue = {
   get all() {
     return [...requests.values()];
   },
-  sendResponse: vi.fn((requestId: string, sessionId: string, data: Pick<ExtensionUiResponseCommand, 'vote' | 'questionControl' | 'cancelled'>) => {
-    const key = requestKey(sessionId, requestId);
+  sendResponse: vi.fn((requestId: string, conversationId: string, data: Pick<ExtensionUiResponseCommand, 'vote' | 'questionControl' | 'cancelled'>) => {
+    const key = requestKey(conversationId, requestId);
     if (!requests.get(key)?.question || data.cancelled) {
       const request = requests.get(key);
       if (request) {
@@ -46,7 +46,7 @@ const { default: InlineSelect } = await import('./InlineSelect.svelte');
 
 const selectRequest: Request = {
   requestId: 'r1',
-  sessionId: 's1',
+  conversationId: 's1',
   method: 'select',
   title: 'Pick one',
   options: [
@@ -62,12 +62,12 @@ let target: HTMLDivElement;
 let composer: HTMLTextAreaElement;
 
 function enqueue(request: Request): void {
-  requests.set(requestKey(request.sessionId, request.requestId), request);
+  requests.set(requestKey(request.conversationId, request.requestId), request);
 }
 
 function resolve(request: Request): void {
   getExtensionUiQueue().setAnswerDraft(request, null);
-  requests.delete(requestKey(request.sessionId, request.requestId));
+  requests.delete(requestKey(request.conversationId, request.requestId));
 }
 
 function button(label: string): HTMLButtonElement {
@@ -120,11 +120,11 @@ function tap(element: HTMLButtonElement): void {
 const WAIT_OUT_GUARD = 450;
 
 beforeEach(async () => {
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
   target = document.createElement('div');
   composer = document.createElement('textarea');
-  composer.id = 'session-composer';
+  composer.id = 'conversation-composer';
   document.body.append(target, composer);
   component = mount(InlineSelect, { target });
   await tick();
@@ -141,8 +141,8 @@ afterEach(async () => {
   vi.useRealTimers();
   mobile = false;
   fakeQueue.sendResponse.mockClear();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
 });
 
@@ -169,7 +169,7 @@ describe('InlineSelect keyboard focus', () => {
 
   it('focuses the first answer of a confirmation', async () => {
     composer.focus();
-    enqueue({ requestId: 'confirm', sessionId: 's1', method: 'confirm', title: 'Confirm' });
+    enqueue({ requestId: 'confirm', conversationId: 's1', method: 'confirm', title: 'Confirm' });
     await waitForFocusedButton('No');
   });
 
@@ -255,7 +255,7 @@ describe('InlineSelect keyboard focus', () => {
 
   it('focuses a queued confirmation after a selection', async () => {
     enqueue(selectRequest);
-    enqueue({ requestId: 'confirm', sessionId: 's1', method: 'confirm', title: 'Confirm' });
+    enqueue({ requestId: 'confirm', conversationId: 's1', method: 'confirm', title: 'Confirm' });
     const first = await waitForFocusedButton('Option A');
     pressEnter(first);
     const no = await waitForFocusedButton('No');
@@ -283,12 +283,12 @@ describe('InlineSelect keyboard focus', () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it('does not restore focus into a different session', async () => {
-    sessionRegistry.addSession('s2', '/workspace/other', 'other');
+  it('does not restore focus into a different conversation', async () => {
+    conversationRegistry.addConversation('s2', '/workspace/other', 'other');
     enqueue(selectRequest);
     const first = await waitForFocusedButton('Option A');
     pressEnter(first);
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await tick();
     await tick();
     expect(document.activeElement).not.toBe(composer);
@@ -469,29 +469,29 @@ describe('InlineSelect voting', () => {
     return { held: false, startedAtMs, deadlineMs: startedAtMs + 3000 };
   }
 
-  it.each([false, true])('restores the unsent annotation for each session after switching (mobile: %s)', async (isMobile) => {
+  it.each([false, true])('restores the unsent annotation for each conversation after switching (mobile: %s)', async (isMobile) => {
     mobile = isMobile;
-    sessionRegistry.addSession('s2', '/workspace/other', 'other');
+    conversationRegistry.addConversation('s2', '/workspace/other', 'other');
     enqueue(question);
-    enqueue({ ...question, sessionId: 's2' });
+    enqueue({ ...question, conversationId: 's2' });
     await tick();
     button(isMobile ? 'Add note to Option B' : 'Annotate Option B').click();
     const note = '  First line\nsecond line  ';
     await typeText(editorField('Note for Option B (optional)'), note);
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await tick();
     expect(target.querySelector('textarea')).toBeNull();
     button('Other…').click();
     await typeText(editorField('Your answer'), 'Different answer');
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await tick();
     expect(editorField('Note for Option B (optional)').value).toBe(note);
     expect(fakeQueue.sendResponse).not.toHaveBeenCalled();
     button('Back').click();
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await tick();
     expect(editorField('Your answer').value).toBe('Different answer');
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await tick();
     expect(target.querySelector('textarea')).toBeNull();
   });
@@ -629,7 +629,7 @@ describe('InlineSelect tap guard', () => {
   });
 
   it('ignores a tap on a confirmation button that lands as it appears', async () => {
-    enqueue({ requestId: 'confirm', sessionId: 's1', method: 'confirm', title: 'Confirm' });
+    enqueue({ requestId: 'confirm', conversationId: 's1', method: 'confirm', title: 'Confirm' });
     await tick();
     tap(button('Yes'));
     expect(fakeQueue.sendResponse).not.toHaveBeenCalled();

@@ -1,14 +1,19 @@
-import type { TaskIndex, TaskIndexRequest, TaskSession, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
-import type { SessionSummary } from './session-summaries.js';
+import type { TaskIndex, TaskIndexRequest, TaskConversation, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
+import type { ConversationSummary } from './conversation-summaries.js';
 import { isTaskPrimary } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
-import { compareMatches, sessionRank, taskRank } from './workspace-search.js';
-import type { SessionMetadata } from './workspace-listing.js';
+import { compareMatches, conversationRank, taskRank } from './workspace-search.js';
+import type { ConversationMetadata } from './workspace-listing.js';
 
-export function taskSession(record: SessionSummary, archived: boolean): TaskSession {
+export type TaskConversationSummary = Pick<ConversationSummary, 'id' | 'name' | 'firstMessage' | 'modified' | 'messageCount'> &
+  Pick<TaskConversation, 'harnessId' | 'harnessLabel' | 'features'>;
+
+export function taskConversation(record: TaskConversationSummary, archived: boolean): TaskConversation {
   return {
     id: record.id,
-    name: record.name || record.firstMessage.slice(0, 120) || 'Untitled session',
+    ...(record.harnessId && { harnessId: record.harnessId, harnessLabel: record.harnessLabel }),
+    ...(record.features && { features: record.features }),
+    name: record.name || record.firstMessage.slice(0, 120) || 'Untitled conversation',
     firstMessage: record.firstMessage,
     messageCount: record.messageCount,
     updatedAt: record.modified.getTime(),
@@ -37,8 +42,8 @@ export function rankTaskIndex(
   window: { offset: number; limit: number },
   workspaces: ReadonlyArray<WorkspaceInfo>,
   tasks: ReadonlyArray<TaskWorkspace>,
-  metadata: ReadonlyMap<string, SessionMetadata>,
-  open: ReturnType<UserProfiles['openSessions']> | undefined,
+  metadata: ReadonlyMap<string, ConversationMetadata>,
+  open: ReturnType<UserProfiles['openConversations']> | undefined,
 ) {
   const query = request.query?.trim().toLowerCase() ?? '';
   const eligible = workspaces.filter((row) => isTaskPrimary(row) && (!row.archived || request.includeArchived));
@@ -54,8 +59,8 @@ export function rankTaskIndex(
     }
     const meta = metadata.get(task.path);
     const includeArchived = request.includeArchived || task.state === 'archived';
-    const sessions = query ? meta?.sessions.filter((session) => (includeArchived || !session.archived) && session.text.includes(query)) : undefined;
-    const rank = Math.max(taskRank(task, owner, query), sessions?.length ? sessionRank : 0);
+    const conversations = query ? meta?.conversations.filter((conversation) => (includeArchived || !conversation.archived) && conversation.text.includes(query)) : undefined;
+    const rank = Math.max(taskRank(task, owner, query), conversations?.length ? conversationRank : 0);
     if (!rank) {
       continue;
     }
@@ -69,21 +74,21 @@ export function rankTaskIndex(
     }
     if (inTab(task, request)) {
       const activity = Math.max(task.createdAt, meta?.lastActivity ?? 0);
-      matches.push({ task, sessions, key: { rank, activity, favorite: 0, name: '', id: task.id } });
+      matches.push({ task, conversations, key: { rank, activity, favorite: 0, name: '', id: task.id } });
     }
   }
   matches.sort(compareMatches);
-  const rows = matches.slice(window.offset, window.offset + window.limit).map(({ task, sessions, key }) => {
+  const rows = matches.slice(window.offset, window.offset + window.limit).map(({ task, conversations, key }) => {
     const base = task.basedOn ? byId.get(task.basedOn) : undefined;
-    const matchedSessions = sessions?.map(({ summary, archived }) => ({ ...taskSession(summary, archived), openUsers: open?.users(task.path, summary.id) ?? [] }));
+    const matchedConversations = conversations?.map(({ summary, archived }) => ({ ...taskConversation(summary, archived), openUsers: open?.users(task.path, summary.id) ?? [] }));
     return {
       key,
       row: {
         ...task,
         lastActivity: key.activity,
-        ...(open?.summary(task.path) ?? { openSessionCount: 0, openUsers: [] }),
+        ...(open?.summary(task.path) ?? { openConversationCount: 0, openUsers: [] }),
         ...(base?.primary === task.primary && { basedOnName: base.name }),
-        ...(matchedSessions?.length && { matchedSessions, matchedSessionIds: matchedSessions.map((session) => session.id) }),
+        ...(matchedConversations?.length && { matchedConversations, matchedConversationIds: matchedConversations.map((conversation) => conversation.id) }),
       },
     };
   });

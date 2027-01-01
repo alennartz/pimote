@@ -1,6 +1,6 @@
 import type { ExtensionUiResponseCommand, QuestionState } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 /**
@@ -10,7 +10,7 @@ import { SvelteMap, SvelteSet } from 'svelte/reactivity';
 
 export interface DialogRequest {
   requestId: string;
-  sessionId: string;
+  conversationId: string;
   method: string;
   title?: string;
   message?: string;
@@ -37,9 +37,9 @@ const editorDrafts = $state<Record<string, string | AnswerDraft>>({});
 const dismissedQuestions = new Map<string, { request: DialogRequest }>();
 let _initialized = false;
 
-/** Draft keys include the session because request IDs are only session-scoped. */
-function requestKey(sessionId: string, requestId: string): string {
-  return `${sessionId}\u0000${requestId}`;
+/** Draft keys include the conversation because request IDs are only conversation-scoped. */
+function requestKey(conversationId: string, requestId: string): string {
+  return `${conversationId}\u0000${requestId}`;
 }
 
 function hasEditorDraft(key: string): boolean {
@@ -50,13 +50,13 @@ const pendingResponses = new SvelteMap<string, ResponseAttempt>();
 
 interface ResponseAttempt {
   key: string;
-  sessionId: string;
+  conversationId: string;
   requestId: string;
 }
 
-function invalidateSessionResponses(sessionId: string): void {
+function invalidateConversationResponses(conversationId: string): void {
   for (const [key, attempt] of pendingResponses) {
-    if (attempt.sessionId === sessionId) {
+    if (attempt.conversationId === conversationId) {
       pendingResponses.delete(key);
     }
   }
@@ -70,15 +70,15 @@ function responseIsCurrent(attempt: ResponseAttempt): boolean {
   return pendingResponses.get(attempt.key) === attempt;
 }
 
-function removeEditorDraft(sessionId: string, requestId: string): void {
-  const key = requestKey(sessionId, requestId);
+function removeEditorDraft(conversationId: string, requestId: string): void {
+  const key = requestKey(conversationId, requestId);
   if (hasEditorDraft(key)) {
     delete editorDrafts[key];
   }
 }
 
-function removeSessionEditorDrafts(sessionId: string, replayed: Set<string>): void {
-  const prefix = `${sessionId}\u0000`;
+function removeConversationEditorDrafts(conversationId: string, replayed: Set<string>): void {
+  const prefix = `${conversationId}\u0000`;
   for (const key of Object.keys(editorDrafts)) {
     if (key.startsWith(prefix) && !replayed.has(key)) {
       delete editorDrafts[key];
@@ -93,8 +93,8 @@ interface RestoreState {
 
 const restores = new SvelteMap<string, RestoreState>();
 
-function removeSessionDismissals(sessionId: string, replayed?: Set<string>): void {
-  const prefix = `${sessionId}\u0000`;
+function removeConversationDismissals(conversationId: string, replayed?: Set<string>): void {
+  const prefix = `${conversationId}\u0000`;
   for (const key of dismissedQuestions.keys()) {
     if (key.startsWith(prefix) && !replayed?.has(key)) {
       dismissedQuestions.delete(key);
@@ -102,17 +102,17 @@ function removeSessionDismissals(sessionId: string, replayed?: Set<string>): voi
   }
 }
 
-function discardSession(sessionId: string): void {
-  queue = queue.filter((r) => r.sessionId !== sessionId);
-  removeSessionEditorDrafts(sessionId, new Set());
-  removeSessionDismissals(sessionId);
-  restores.delete(sessionId);
-  invalidateSessionResponses(sessionId);
+function discardConversation(conversationId: string): void {
+  queue = queue.filter((r) => r.conversationId !== conversationId);
+  removeConversationEditorDrafts(conversationId, new Set());
+  removeConversationDismissals(conversationId);
+  restores.delete(conversationId);
+  invalidateConversationResponses(conversationId);
 }
 
 async function sendQuestionResponse(entry: DialogRequest, data: ResponseData): Promise<boolean> {
-  const { sessionId, requestId } = entry;
-  const key = requestKey(sessionId, requestId);
+  const { conversationId, requestId } = entry;
+  const key = requestKey(conversationId, requestId);
   const dismissal = data.cancelled ? { request: entry } : undefined;
   if (dismissal) {
     dismissedQuestions.set(key, dismissal);
@@ -121,14 +121,14 @@ async function sendQuestionResponse(entry: DialogRequest, data: ResponseData): P
 
   let accepted = false;
   try {
-    const response = await connection.send({ type: 'extension_ui_response', sessionId, requestId, ...data });
+    const response = await connection.send({ type: 'extension_ui_response', conversationId, requestId, ...data });
     accepted = response.success;
   } catch (error) {
     console.warn('[extension-ui] failed to send question response', error);
   }
   if (!accepted && dismissal && dismissedQuestions.get(key) === dismissal) {
     dismissedQuestions.delete(key);
-    const restore = restores.get(sessionId);
+    const restore = restores.get(conversationId);
     if (!restore || restore.replayed.has(key)) {
       queue = [...queue, dismissal.request];
     }
@@ -143,14 +143,14 @@ function ensureListener() {
   _initialized = true;
 
   connection.onEvent((event) => {
-    if (event.type === 'session_closed' || event.type === 'session_replaced') {
-      discardSession(event.type === 'session_closed' ? event.sessionId : event.oldSessionId);
+    if (event.type === 'conversation_closed' || event.type === 'conversation_replaced') {
+      discardConversation(event.type === 'conversation_closed' ? event.conversationId : event.oldConversationId);
       return;
     }
     if (event.type === 'extension_ui_resolved') {
-      queue = queue.filter((r) => !(r.sessionId === event.sessionId && r.requestId === event.requestId));
-      removeEditorDraft(event.sessionId, event.requestId);
-      const key = requestKey(event.sessionId, event.requestId);
+      queue = queue.filter((r) => !(r.conversationId === event.conversationId && r.requestId === event.requestId));
+      removeEditorDraft(event.conversationId, event.requestId);
+      const key = requestKey(event.conversationId, event.requestId);
       dismissedQuestions.delete(key);
       invalidateResponse(key);
       return;
@@ -159,22 +159,22 @@ function ensureListener() {
     // local copies first: another observer may have answered one while this
     // client was offline, and extension_ui_resolved is not replayed. Drafts
     // stay in the separate buffer until the restore completes.
-    if (event.type === 'session_restore') {
+    if (event.type === 'conversation_restore') {
       if (event.status === 'started') {
-        queue = queue.filter((r) => r.sessionId !== event.sessionId);
-        invalidateSessionResponses(event.sessionId);
+        queue = queue.filter((r) => r.conversationId !== event.conversationId);
+        invalidateConversationResponses(event.conversationId);
         // A second start replaces the replay set, but never drops drafts. This
         // keeps an interrupted restore safe until its eventual completion.
-        restores.set(event.sessionId, { replayed: new Set() });
+        restores.set(event.conversationId, { replayed: new Set() });
         return;
       }
-      const restore = restores.get(event.sessionId);
+      const restore = restores.get(event.conversationId);
       if (restore) {
-        removeSessionEditorDrafts(event.sessionId, restore.replayed);
+        removeConversationEditorDrafts(event.conversationId, restore.replayed);
         // A response attempt for a request that was replayed remains valid. An
         // attempt for a stale request must not re-add it after completion.
         for (const [key, attempt] of pendingResponses) {
-          if (attempt.sessionId === event.sessionId && !restore.replayed.has(key)) {
+          if (attempt.conversationId === event.conversationId && !restore.replayed.has(key)) {
             pendingResponses.delete(key);
           }
         }
@@ -188,8 +188,8 @@ function ensureListener() {
     if (FIRE_AND_FORGET.has(req.method)) {
       return;
     }
-    const key = requestKey(req.sessionId, req.requestId);
-    const restore = restores.get(req.sessionId);
+    const key = requestKey(req.conversationId, req.requestId);
+    const restore = restores.get(req.conversationId);
     if (restore) {
       restore.replayed.add(key);
     }
@@ -198,7 +198,7 @@ function ensureListener() {
       dismissal.request = req;
       return;
     }
-    const existing = queue.find((r) => r.sessionId === req.sessionId && r.requestId === req.requestId);
+    const existing = queue.find((r) => r.conversationId === req.conversationId && r.requestId === req.requestId);
     if (!existing) {
       queue = [...queue, req];
     } else if (req.question) {
@@ -207,15 +207,15 @@ function ensureListener() {
   });
 
   // The server replays pending UI after the wire restore completion event.
-  connection.onSessionRestoreComplete?.((sessionId) => {
-    const restore = restores.get(sessionId);
+  connection.onConversationRestoreComplete?.((conversationId) => {
+    const restore = restores.get(conversationId);
     if (!restore) {
       return;
     }
-    removeSessionDismissals(sessionId, restore.replayed);
-    restores.delete(sessionId);
+    removeConversationDismissals(conversationId, restore.replayed);
+    restores.delete(conversationId);
   });
-  connection.onSessionUnavailable?.(discardSession);
+  connection.onConversationUnavailable?.(discardConversation);
 }
 
 export function getExtensionUiQueue() {
@@ -225,22 +225,22 @@ export function getExtensionUiQueue() {
       return queue;
     },
     get inlineCurrent(): DialogRequest | null {
-      const surfaceId = sessionRegistry.viewedSurfaceSessionId;
-      return queue.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
+      const surfaceId = conversationRegistry.viewedSurfaceConversationId;
+      return queue.find((r) => INLINE_METHODS.has(r.method) && r.conversationId === surfaceId) ?? null;
     },
     get modalCurrent(): DialogRequest | null {
-      const surfaceId = sessionRegistry.viewedSurfaceSessionId;
-      return queue.find((r) => !INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
+      const surfaceId = conversationRegistry.viewedSurfaceConversationId;
+      return queue.find((r) => !INLINE_METHODS.has(r.method) && r.conversationId === surfaceId) ?? null;
     },
-    hasRequestForSession(sessionId: string): boolean {
-      return queue.some((r) => r.sessionId === sessionId);
+    hasRequestForConversation(conversationId: string): boolean {
+      return queue.some((r) => r.conversationId === conversationId);
     },
     getAnswerDraft(request: DialogRequest): AnswerDraft | null {
-      const draft = editorDrafts[requestKey(request.sessionId, request.requestId)];
+      const draft = editorDrafts[requestKey(request.conversationId, request.requestId)];
       return typeof draft === 'object' ? draft : null;
     },
     setAnswerDraft(request: DialogRequest, draft: AnswerDraft | null): void {
-      const key = requestKey(request.sessionId, request.requestId);
+      const key = requestKey(request.conversationId, request.requestId);
       if (draft) {
         editorDrafts[key] = draft;
       } else {
@@ -249,7 +249,7 @@ export function getExtensionUiQueue() {
     },
     /** Return an editor draft, or its original prefill when no draft exists. */
     getEditorValue(request: DialogRequest): string {
-      const draft = editorDrafts[requestKey(request.sessionId, request.requestId)];
+      const draft = editorDrafts[requestKey(request.conversationId, request.requestId)];
       return typeof draft === 'string' ? draft : (request.prefill ?? '');
     },
     /** Store only an editor value that differs from the original prefill. */
@@ -257,7 +257,7 @@ export function getExtensionUiQueue() {
       if (request.method !== 'editor') {
         return;
       }
-      const key = requestKey(request.sessionId, request.requestId);
+      const key = requestKey(request.conversationId, request.requestId);
       if (value === (request.prefill ?? '')) {
         if (hasEditorDraft(key)) {
           delete editorDrafts[key];
@@ -268,9 +268,9 @@ export function getExtensionUiQueue() {
         editorDrafts[key] = value;
       }
     },
-    sendResponse(requestId: string, sessionId: string, data: ResponseData): Promise<boolean> {
-      const key = requestKey(sessionId, requestId);
-      const entry = queue.find((r) => r.requestId === requestId && r.sessionId === sessionId);
+    sendResponse(requestId: string, conversationId: string, data: ResponseData): Promise<boolean> {
+      const key = requestKey(conversationId, requestId);
+      const entry = queue.find((r) => r.requestId === requestId && r.conversationId === conversationId);
       if (entry?.question) {
         return sendQuestionResponse(entry, data);
       }
@@ -278,13 +278,13 @@ export function getExtensionUiQueue() {
         return Promise.resolve(false);
       }
       // Optimistically remove so the dialog closes immediately…
-      queue = queue.filter((r) => !(r.requestId === requestId && r.sessionId === sessionId));
-      const attempt: ResponseAttempt = { key, sessionId, requestId };
+      queue = queue.filter((r) => !(r.requestId === requestId && r.conversationId === conversationId));
+      const attempt: ResponseAttempt = { key, conversationId, requestId };
       pendingResponses.set(key, attempt);
       return connection
         .send({
           type: 'extension_ui_response',
-          sessionId,
+          conversationId,
           requestId,
           ...data,
         })
@@ -296,20 +296,20 @@ export function getExtensionUiQueue() {
               return true;
             }
             pendingResponses.delete(key);
-            removeEditorDraft(sessionId, requestId);
+            removeEditorDraft(conversationId, requestId);
             return true;
           },
           (error: unknown) => {
             // …but if the send fails (e.g. WS down), re-queue the entry so the
             // user keeps an affordance to answer once reconnected, and don't
-            // leak an unhandled rejection. An intervening resolution, session
+            // leak an unhandled rejection. An intervening resolution, conversation
             // close, or restore lifecycle event invalidates this attempt.
             console.warn('[extension-ui] failed to send response; re-queuing', error);
             if (!responseIsCurrent(attempt)) {
               return false;
             }
             pendingResponses.delete(key);
-            if (entry && !queue.some((r) => r.sessionId === sessionId && r.requestId === requestId)) {
+            if (entry && !queue.some((r) => r.conversationId === conversationId && r.requestId === requestId)) {
               queue = [...queue, entry];
             }
             return false;

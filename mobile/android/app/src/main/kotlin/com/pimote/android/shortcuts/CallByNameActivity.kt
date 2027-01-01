@@ -10,7 +10,7 @@ import com.pimote.android.app.pimoteContainer
 import com.pimote.android.car.CarTarget
 import com.pimote.android.car.VoiceDirectory
 import com.pimote.android.net.WsState
-import com.pimote.android.session.CallDirectory
+import com.pimote.android.conversation.CallDirectory
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
@@ -58,7 +58,7 @@ class CallByNameActivity : ComponentActivity() {
                     combine(source.ws.state, source.repository.directory) { connection, directory ->
                         directory.takeIf {
                             connection == WsState.Connected && it.profileLoaded && it.voiceSupported != null &&
-                                (it.workspacesLoaded || it.workspaceLoadFailed) && it.openSessions.none { session -> session.loading }
+                                (it.workspacesLoaded || it.workspaceLoadFailed) && it.openConversations.none { conversation -> conversation.loading }
                         }
                     }.first { it != null || blocker() != null }
                 }
@@ -70,8 +70,8 @@ class CallByNameActivity : ComponentActivity() {
                     blocked != null -> toast(blocked)
                     book == null -> toast("Couldn’t connect to Pimote")
                     book.voiceSupported != true -> toast("Voice mode is off")
-                    target == null || target.loading -> toast("Choose a session or workspace in Pimote")
-                    target.busy -> toast("This session is working. Open Pimote to interrupt it.")
+                    target == null || target.loading -> toast("Choose a conversation or workspace in Pimote")
+                    target.busy -> toast("This conversation is working. Open Pimote to interrupt it.")
                     confirm(config.label, target.title) -> {
                         val placed = container.dialer.placeCall(source.calls, target.uri) {
                             source.ws.state.value == WsState.Connected && blocker() == null &&
@@ -105,6 +105,6 @@ internal fun CallDirectory.assistantTarget(name: String): CarTarget? {
         ShortcutsSync.FALLBACK_SYNONYMS.any { it.equals(name, ignoreCase = true) }
     val contacts = VoiceDirectory(this)
     fun match(words: String) = contacts.choices(words, workspaces = false, limit = 1).direct
-    if (fallback) return match("resume") ?: match("call manager")
+    if (fallback) return match("resume")
     return match(name) ?: match("new in $name")
 }

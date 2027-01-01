@@ -4,7 +4,7 @@ import { basename, dirname, join, resolve, sep } from 'node:path';
 import { TextDecoder } from 'node:util';
 import type { TaskGitStatus, TaskRequest } from '../../shared/dist/index.js';
 import { RecorderGitError, runRecorderGit } from './git-process.js';
-import { resolveCwdCheckout, sameCheckout } from './session-change-history/git.js';
+import { resolveCwdCheckout, sameCheckout } from './conversation-change-history/git.js';
 
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const gitOptions = ['--no-replace-objects', '-c', 'submodule.recurse=false'];
@@ -353,7 +353,7 @@ async function removalRisk(source: string, path: string, head: string, landed?: 
     return undefined;
   }
   const refs = ['--branches', '--remotes'];
-  // A backup protects only the approved history. Session shutdown may have added more reflog entries.
+  // A backup protects only the approved history. Conversation shutdown may have added more reflog entries.
   if (preservedTask) {
     refs.push(`--glob=${archiveRefs(preservedTask)}/*`);
   }

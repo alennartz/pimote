@@ -1,22 +1,22 @@
 <script lang="ts">
   import Lock from '@lucide/svelte/icons/lock';
   import X from '@lucide/svelte/icons/x';
-  import { getSessionDisplayName } from '#lib/session-summary.js';
+  import { getConversationDisplayName } from '#lib/conversation-summary.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, type PerSessionState } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, type PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { questionFromToolData } from '#lib/tool-call-rendering.js';
 
   const queue = getExtensionUiQueue();
-  const session = $derived(sessionRegistry.viewed);
-  const visit = $derived(sessionRegistry.automaticVisit);
-  const blocked = $derived(!!session && queue.hasRequestForSession(session.sessionId));
+  const conversation = $derived(conversationRegistry.viewed);
+  const visit = $derived(conversationRegistry.automaticVisit);
+  const blocked = $derived(!!conversation && queue.hasRequestForConversation(conversation.conversationId));
   let reminder = $state<HTMLDivElement>();
   let dismissed = $state<number>();
   let seconds = $state(0);
 
-  const interaction = $derived(session && visit !== undefined && dismissed !== visit ? lastInteraction(session) : undefined);
+  const interaction = $derived(conversation && visit !== undefined && dismissed !== visit ? lastInteraction(conversation) : undefined);
   const reminderMs = $derived(readingTimeMs(interaction?.text ?? ''));
 
   function readingTimeMs(text: string) {
@@ -48,7 +48,7 @@
     return () => clearInterval(timer);
   });
 
-  function lastInteraction(current: PerSessionState) {
+  function lastInteraction(current: PerConversationState) {
     const username = userIdentity.connectionName;
     for (let i = current.messages.length - 1; i >= 0; i--) {
       const message = current.messages[i];
@@ -95,10 +95,10 @@
         <span class="flex items-center gap-1 font-semibold"><Lock size={14} />Lock here</span>
       </button>
     </div>
-  {:else if session && visit !== undefined && dismissed !== visit}
+  {:else if conversation && visit !== undefined && dismissed !== visit}
     {#key visit}
-      {@const task = rotation.snapshot.tasks.find((item) => item.path === session?.workspacePath)}
-      {#if interaction?.createdAtMs !== undefined && sessionRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
+      {@const task = rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath)}
+      {#if interaction?.createdAtMs !== undefined && conversationRegistry.automaticVisitAtMs - interaction.createdAtMs > 60_000}
         <div class="pointer-events-none absolute inset-0 z-20 grid place-items-center overflow-hidden p-4">
           <div
             bind:this={reminder}
@@ -108,17 +108,17 @@
           >
             <button
               type="button"
-              aria-label="Dismiss session reminder"
+              aria-label="Dismiss conversation reminder"
               class="text-muted-foreground hover:bg-accent hover:text-foreground pointer-events-auto absolute top-1 right-1 grid size-11 place-items-center rounded-full"
               onclick={dismiss}
             >
               <X size={18} />
             </button>
             <p class="text-muted-foreground truncate pr-8 text-sm">
-              {task?.name ?? session.workspaceName}{#if task}
+              {task?.name ?? conversation.workspaceName}{#if task}
                 · from {task.primary.split('/').at(-1)}{/if}
             </p>
-            <p class="mt-1 truncate pr-8 text-xl font-semibold">{getSessionDisplayName(session) ?? 'Untitled session'}</p>
+            <p class="mt-1 truncate pr-8 text-xl font-semibold">{getConversationDisplayName(conversation) ?? 'Untitled conversation'}</p>
             <p class="text-muted-foreground mt-4 text-xs font-medium">Your last interaction</p>
             <p class="mt-1 line-clamp-3 text-sm break-words">{interaction.text}</p>
           </div>

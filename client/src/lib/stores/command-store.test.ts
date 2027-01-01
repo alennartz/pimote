@@ -17,62 +17,62 @@ describe('CommandStore', () => {
   });
 
   describe('initial state', () => {
-    it('returns empty array for unknown session', () => {
+    it('returns empty array for unknown conversation', () => {
       expect(store.getCommands('nonexistent')).toEqual([]);
     });
   });
 
   describe('setCommands / getCommands', () => {
-    it('keeps commands separate per session', () => {
+    it('keeps commands separate per conversation', () => {
       const otherCommands: Array<CommandInfo> = [{ name: 'test', description: 'Run tests', hasArgCompletions: false }];
 
-      store.setCommands('session-1', sampleCommands);
-      store.setCommands('session-2', otherCommands);
+      store.setCommands('conversation-1', sampleCommands);
+      store.setCommands('conversation-2', otherCommands);
 
-      expect(store.getCommands('session-1')).toEqual(sampleCommands);
-      expect(store.getCommands('session-2')).toEqual(otherCommands);
+      expect(store.getCommands('conversation-1')).toEqual(sampleCommands);
+      expect(store.getCommands('conversation-2')).toEqual(otherCommands);
     });
 
-    it('overwrites previous commands for the same session', () => {
-      store.setCommands('session-1', sampleCommands);
+    it('overwrites previous commands for the same conversation', () => {
+      store.setCommands('conversation-1', sampleCommands);
 
       const updated: Array<CommandInfo> = [{ name: 'new-cmd', description: 'New', hasArgCompletions: false }];
-      store.setCommands('session-1', updated);
+      store.setCommands('conversation-1', updated);
 
-      expect(store.getCommands('session-1')).toEqual(updated);
+      expect(store.getCommands('conversation-1')).toEqual(updated);
     });
   });
 
-  describe('removeSession', () => {
-    it('removes cached commands for a session', () => {
-      store.setCommands('session-1', sampleCommands);
-      store.removeSession('session-1');
-      expect(store.getCommands('session-1')).toEqual([]);
+  describe('removeConversation', () => {
+    it('removes cached commands for a conversation', () => {
+      store.setCommands('conversation-1', sampleCommands);
+      store.removeConversation('conversation-1');
+      expect(store.getCommands('conversation-1')).toEqual([]);
     });
 
-    it('does not affect other sessions', () => {
-      store.setCommands('session-1', sampleCommands);
-      store.setCommands('session-2', [{ name: 'other', description: 'Other', hasArgCompletions: false }]);
+    it('does not affect other conversations', () => {
+      store.setCommands('conversation-1', sampleCommands);
+      store.setCommands('conversation-2', [{ name: 'other', description: 'Other', hasArgCompletions: false }]);
 
-      store.removeSession('session-1');
+      store.removeConversation('conversation-1');
 
-      expect(store.getCommands('session-2')).toHaveLength(1);
+      expect(store.getCommands('conversation-2')).toHaveLength(1);
     });
 
-    it('is a no-op for unknown session', () => {
-      expect(() => store.removeSession('nonexistent')).not.toThrow();
+    it('is a no-op for unknown conversation', () => {
+      expect(() => store.removeConversation('nonexistent')).not.toThrow();
     });
   });
 
   describe('clear', () => {
     it('removes all cached commands', () => {
-      store.setCommands('session-1', sampleCommands);
-      store.setCommands('session-2', [{ name: 'x', description: 'X', hasArgCompletions: false }]);
+      store.setCommands('conversation-1', sampleCommands);
+      store.setCommands('conversation-2', [{ name: 'x', description: 'X', hasArgCompletions: false }]);
 
       store.clear();
 
-      expect(store.getCommands('session-1')).toEqual([]);
-      expect(store.getCommands('session-2')).toEqual([]);
+      expect(store.getCommands('conversation-1')).toEqual([]);
+      expect(store.getCommands('conversation-2')).toEqual([]);
     });
   });
 });

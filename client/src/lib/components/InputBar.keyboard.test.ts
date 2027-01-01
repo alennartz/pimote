@@ -3,16 +3,16 @@ import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } 
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
-import type { openNewSession as OpenNewSession } from '#lib/stores/session-registry.svelte.js';
-import type { sessionRegistry as SessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { openNewConversation as OpenNewConversation } from '#lib/stores/conversation-registry.svelte.js';
+import type { conversationRegistry as ConversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import type InputBarComponent from './InputBar.svelte';
 import { commandStore } from '#lib/stores/command-store.svelte.js';
-import { conversations } from '#lib/stores/conversations.svelte.js';
+import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
 import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
 
 const requests = vi.hoisted(() => new Set<string>());
 vi.mock('#lib/stores/extension-ui-queue.svelte.js', () => ({
-  getExtensionUiQueue: () => ({ hasRequestForSession: (sessionId: string) => requests.has(sessionId) }),
+  getExtensionUiQueue: () => ({ hasRequestForConversation: (conversationId: string) => requests.has(conversationId) }),
 }));
 
 type ChangeListener = (event: { matches: boolean }) => void;
@@ -30,15 +30,15 @@ vi.stubGlobal(
 );
 
 let connection!: typeof ConnectionStore;
-let openNewSession!: typeof OpenNewSession;
-let sessionRegistry!: typeof SessionRegistry;
+let openNewConversation!: typeof OpenNewConversation;
+let conversationRegistry!: typeof ConversationRegistry;
 let InputBar: typeof InputBarComponent;
 const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeAll(async () => {
   Element.prototype.scrollIntoView ??= () => {};
   ({ connection } = await import('#lib/stores/connection.svelte.js'));
-  ({ openNewSession, sessionRegistry } = await import('#lib/stores/session-registry.svelte.js'));
+  ({ openNewConversation, conversationRegistry } = await import('#lib/stores/conversation-registry.svelte.js'));
   ({ default: InputBar } = await import('./InputBar.svelte'));
 });
 
@@ -53,9 +53,9 @@ function userMessage(ageMs: number, text = 'Include dates') {
   return { role: 'user', createdAtMs: Date.now() - ageMs, content: [{ type: 'text' as const, text }] };
 }
 
-function setupSession(sessionId = 's1') {
-  sessionRegistry.addSession(sessionId, `/workspace/${sessionId}`, sessionId);
-  sessionRegistry.switchTo(sessionId);
+function setupConversation(conversationId = 's1') {
+  conversationRegistry.addConversation(conversationId, `/workspace/${conversationId}`, conversationId);
+  conversationRegistry.switchTo(conversationId);
   connection.ready = true;
 }
 
@@ -74,7 +74,7 @@ async function render(props: { draft?: boolean } = {}) {
 }
 
 function composer(target: HTMLElement): HTMLTextAreaElement {
-  return target.querySelector<HTMLTextAreaElement>('#session-composer')!;
+  return target.querySelector<HTMLTextAreaElement>('#conversation-composer')!;
 }
 
 async function enter(target: HTMLElement, text: string) {
@@ -112,8 +112,8 @@ afterEach(async () => {
   requests.clear();
   recapDialog.setEligible('s1', false);
   commandStore.clear();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
 });
 
@@ -128,7 +128,7 @@ describe('composer files', () => {
   }
 
   it('keeps small pastes inline and lets a large paste replace the original selection on request', async () => {
-    setupSession();
+    setupConversation();
     const target = await render();
     const input = await enter(target, 'Before ___ after');
     input.setSelectionRange(7, 10);
@@ -145,11 +145,11 @@ describe('composer files', () => {
     await settle();
     expect(input.value).toBe('Before ' + text + ' after');
     expect(target.textContent).not.toContain('pasted.txt');
-    expect(sessionRegistry.viewed?.draftText).toBe(input.value);
+    expect(conversationRegistry.viewed?.draftText).toBe(input.value);
   });
 
   it('sends only references, retries only the failed upload and keeps the draft intact until ready', async () => {
-    setupSession();
+    setupConversation();
     const target = await render();
     const input = await enter(target, 'Review these');
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
@@ -203,19 +203,19 @@ describe('composer files', () => {
     expect(uploads).toHaveLength(3);
   });
 
-  it('keeps shared files with their session and leaves the dedicated mobile slash button alone', async () => {
+  it('keeps shared files with their conversation and leaves the dedicated mobile slash button alone', async () => {
     setMobile(true);
-    setupSession();
+    setupConversation();
     const target = await render();
-    sessionRegistry.sessions.s1.draftFiles.add([new File(['a'], 'report.pdf')]);
+    conversationRegistry.conversations.s1.draftFiles.add([new File(['a'], 'report.pdf')]);
     await settle();
     expect(target.querySelector('button[title="Slash commands"]')).not.toBeNull();
     expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
     expect(target.textContent).toContain('report.pdf');
-    setupSession('s2');
+    setupConversation('s2');
     await settle();
     expect(target.textContent).not.toContain('report.pdf');
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await settle();
     target.querySelector<HTMLButtonElement>('[aria-label="Remove report.pdf"]')!.click();
     await settle();
@@ -225,34 +225,38 @@ describe('composer files', () => {
 
 describe('desktop composer controls', () => {
   it('offers model and thinking controls in a direct Agent chat without enabling attachments or Team run settings', async () => {
-    setupSession();
-    const session = sessionRegistry.sessions.s1;
-    session.durable = true;
-    session.model = { provider: 'test', id: 'chat', name: 'Chat model' };
-    session.thinkingLevel = 'high';
+    setupConversation();
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.durable = true;
+    conversation.model = { provider: 'test', id: 'chat', name: 'Chat model' };
+    conversation.thinkingLevel = 'high';
     const target = await render();
     expect(target.textContent).toContain('Chat model');
     expect(target.textContent).toContain('High');
     expect(target.querySelector('[aria-label="Add context"]')).toBeNull();
-    session.team = true;
+    conversation.team = true;
     await settle();
     expect(target.textContent).not.toContain('Chat model');
     expect(target.textContent).not.toContain('High');
   });
 
-  it('offers voice only on desktop when the server advertises it', async () => {
+  it('offers desktop voice only when both the server and the conversation support it', async () => {
     const { serverCapabilities } = await import('#lib/stores/server-capabilities.svelte.js');
-    setupSession();
+    setupConversation();
     const target = await render();
     const call = () => target.querySelector('button[aria-label="Start voice call"]');
     expect(call()).toBeNull();
     serverCapabilities.handleEvent({ type: 'server_capabilities', voice: true, tagSnippets: [] });
     await settle();
     expect(call()).not.toBeNull();
-    setupSession('other~remote');
+    conversationRegistry.conversations.s1.features = [];
     await settle();
     expect(call()).toBeNull();
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.conversations.s1.features = ['voice'];
+    setupConversation('other~remote');
+    await settle();
+    expect(call()).toBeNull();
+    conversationRegistry.switchTo('s1');
     setMobile(true);
     await settle();
     expect(call()).toBeNull();
@@ -275,7 +279,7 @@ describe('desktop composer controls', () => {
   }
 
   it('searches the workspace and inserts the quoted file at the selected draft range', async () => {
-    setupSession();
+    setupConversation();
     const send = vi.spyOn(connection, 'send').mockResolvedValue({
       id: 'files',
       success: true,
@@ -288,7 +292,7 @@ describe('desktop composer controls', () => {
     input.value = 'a b';
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await vi.waitFor(() => expect(document.body.textContent).toContain('a b.ts'));
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ sessionId: 's1', type: 'complete_file_refs', prefix: '@a b' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ conversationId: 's1', type: 'complete_file_refs', prefix: '@a b' }));
     expect(editor.value).toBe('Review this now');
     keydown(input, 'Enter');
     await vi.waitFor(() => expect(editor.value).toBe('Review @"src/a b.ts" now'));
@@ -296,8 +300,34 @@ describe('desktop composer controls', () => {
     expect(editor.selectionStart).toBe(editor.value.indexOf(' now'));
   });
 
-  it('uses the session commands and replaces only the command, leaving the arguments intact', async () => {
-    setupSession();
+  it('offers external prompt commands without native actions or workspace file lookup', async () => {
+    setupConversation();
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.features = ['promptCommands'];
+    conversation.promptCommands = [{ name: 'review', description: 'Review changes', argumentHint: '<target>' }];
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
+    const target = await render();
+    const editor = await enter(target, 'branch');
+    const input = await openPicker(target, 'commands');
+    keydown(input, 'Enter');
+    await vi.waitFor(() => expect(editor.value).toBe('/review branch'));
+    expect(target.textContent).toContain('<target>');
+    keydown(editor, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', message: '/review branch' })));
+
+    conversation.features = [];
+    await settle();
+    const add = target.querySelector<HTMLButtonElement>('[aria-label="Add context"]')!;
+    add.focus();
+    keydown(add, 'Enter');
+    await settle();
+    expect(document.activeElement?.textContent).toContain('Attach files');
+    expect(document.body.textContent).not.toContain('Reference workspace file');
+    expect(document.body.textContent).not.toContain('Slash commands');
+  });
+
+  it('uses the conversation commands and replaces only the command, leaving the arguments intact', async () => {
+    setupConversation();
     commandStore.setCommands('s1', [
       { name: 'alpha', description: 'First', hasArgCompletions: false },
       { name: 'beta', description: 'Second', hasArgCompletions: false },
@@ -312,9 +342,9 @@ describe('desktop composer controls', () => {
     expect(editor.selectionStart).toBe('/beta '.length);
   });
 
-  it('backs out of search and closes the menu before Escape can stop a running session', async () => {
-    setupSession();
-    sessionRegistry.sessions.s1.isStreaming = true;
+  it('backs out of search and closes the menu before Escape can stop a running conversation', async () => {
+    setupConversation();
+    conversationRegistry.conversations.s1.isStreaming = true;
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'ack', success: true });
     const target = await render();
     const editor = await enter(target, 'Draft');
@@ -329,11 +359,11 @@ describe('desktop composer controls', () => {
   });
 
   it('opens live context and lifetime usage without disturbing the draft', async () => {
-    setupSession();
-    const session = sessionRegistry.sessions.s1;
-    session.contextUsage = { percent: 37, contextWindow: 100_000 };
-    session.lifetimeCostUsd = 2;
-    session.usageBreakdown = {
+    setupConversation();
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.contextUsage = { percent: 37, contextWindow: 100_000 };
+    conversation.lifetimeCostUsd = 2;
+    conversation.usageBreakdown = {
       tokens: { input: 1200, output: 300, cacheRead: 0, cacheWrite: 0, total: 1500 },
       cost: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
     };
@@ -357,20 +387,20 @@ describe('conversation mentions', () => {
   const tom = { kind: 'human', id: 'Tom', handle: 'tom', name: 'Tom' } as const;
 
   beforeEach(() => {
-    setupSession();
-    conversations.conversationId = 's1';
-    conversations.members = [coding, ren];
-    conversations.agents = [iris, sage];
-    conversations.humans = [ren, tom];
-    conversations.affinity = [sage.id];
+    setupConversation();
+    conversationDirectory.conversationId = 's1';
+    conversationDirectory.members = [coding, ren];
+    conversationDirectory.agents = [iris, sage];
+    conversationDirectory.humans = [ren, tom];
+    conversationDirectory.affinity = [sage.id];
   });
 
   afterEach(() => {
-    conversations.conversationId = undefined;
-    conversations.members = [];
-    conversations.agents = [];
-    conversations.humans = [];
-    conversations.affinity = [];
+    conversationDirectory.conversationId = undefined;
+    conversationDirectory.members = [];
+    conversationDirectory.agents = [];
+    conversationDirectory.humans = [];
+    conversationDirectory.affinity = [];
   });
 
   it('completes a typed mention on mobile without a dedicated button', async () => {
@@ -406,7 +436,28 @@ describe('conversation mentions', () => {
     expect(document.activeElement).toBe(field);
     expect(field.selectionStart).toBe('@sage '.length);
     expect(target.querySelector('mark')?.textContent).toBe('@sage');
-    expect(sessionRegistry.viewed?.draftText).toBe(field.value);
+    expect(conversationRegistry.viewed?.draftText).toBe(field.value);
+  });
+
+  it('posts directly to a guest while an external harness can only queue coding prompts', async () => {
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.harnessId = 'external';
+    conversation.features = ['sharedChat', 'queuedPrompts'];
+    conversation.chat = { participants: ['Ren'], pending: [] };
+    conversation.isStreaming = true;
+    const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, 'Review this @sa');
+    keydown(field, 'Tab');
+    await settle();
+    expect(field.value).toBe('Review this @sage ');
+    expect(target.querySelector('[aria-label="Send"]')).not.toBeNull();
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @sage', delivery: 'steer' })));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'complete_file_refs' }));
+    await enter(target, 'Run the checks');
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Run the checks', delivery: 'followUp' })));
   });
 
   it('recognizes a typed non-affinity Agent without suggesting it or letting a matching file take over Enter', async () => {
@@ -423,19 +474,19 @@ describe('conversation mentions', () => {
     expect(target.querySelector('mark')?.textContent).toBe('@Iris');
     keydown(field, 'Enter');
     await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'Review this @Iris' })));
-    conversations.members = [coding, ren, iris];
+    conversationDirectory.members = [coding, ren, iris];
     await enter(target, 'Again @ir');
     expect(target.textContent).toContain('@iris');
   });
 
-  it('keeps a selected file distinct from an Agent with the same handle, including after a session reference', async () => {
+  it('keeps a selected file distinct from an Agent with the same handle, including after a conversation reference', async () => {
     const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => ({
       id: 'r',
       success: true,
       data: command.type === 'complete_file_refs' ? { items: [{ label: 'iris', value: '@iris' }] } : { outcome: 'handled' },
     }));
     const target = await render();
-    const field = await enter(target, '[#Case](session:case) ask @ren');
+    const field = await enter(target, '[#Case](conversation:case) ask @ren');
     keydown(field, 'Tab');
     await settle();
     await enter(target, field.value + 'about @iris');
@@ -446,13 +497,15 @@ describe('conversation mentions', () => {
     expect(field.value).toBe('#Case ask @ren about @"iris"');
     expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@ren']);
     keydown(field, 'Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '[#Case](session:case) ask @ren about @"iris"' })));
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '[#Case](conversation:case) ask @ren about @"iris"' })),
+    );
   });
 
   it.each([{ ctrlKey: true }, { metaKey: true }])('queues a follow-up in a running Agent chat with modified Enter (%o)', async (modifier) => {
-    const session = sessionRegistry.sessions.s1;
-    session.durable = true;
-    session.isStreaming = true;
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.durable = true;
+    conversation.isStreaming = true;
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'queued' } });
     const field = await enter(await render(), 'Check the results afterwards');
     keydown(field, 'Enter', modifier);
@@ -467,9 +520,9 @@ describe('conversation mentions', () => {
     onTestFinished(() => {
       rotation.snapshot = previous;
     });
-    rotation.snapshot = { ...previous, rows: [{ sessionId: 's1', workspacePath: '/workspace/s1', durable: true, phase: 'done', since: 1, revision: 'first' }] };
-    sessionRegistry.sessions.s1.durable = true;
-    conversations.members = [{ ...iris, id: 's1' }, ren];
+    rotation.snapshot = { ...previous, rows: [{ conversationId: 's1', workspacePath: '/workspace/s1', durable: true, phase: 'done', since: 1, revision: 'first' }] };
+    conversationRegistry.conversations.s1.durable = true;
+    conversationDirectory.members = [{ ...iris, id: 's1' }, ren];
     vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
     const target = await render();
     const field = await enter(target, '@ren Please review.');
@@ -486,10 +539,10 @@ describe('conversation mentions', () => {
   });
 
   it('ignores other Agents in a direct chat but supports humans and the resident', async () => {
-    const session = sessionRegistry.sessions.s1;
-    session.durable = true;
-    session.isStreaming = true;
-    conversations.members = [{ ...iris, id: 's1' }, ren];
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.durable = true;
+    conversation.isStreaming = true;
+    conversationDirectory.members = [{ ...iris, id: 's1' }, ren];
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
     const target = await render();
     const field = await enter(target, 'Review this @');
@@ -514,11 +567,11 @@ describe('conversation mentions', () => {
   });
 
   it('restricts a Team to its roster, posts without a model or a workspace and does not recall guest posts', async () => {
-    const session = sessionRegistry.sessions.s1;
-    session.team = session.durable = true;
-    session.sessionName = 'Review';
-    session.messages = [{ role: 'user', author: iris, content: [{ type: 'text', text: 'From Iris' }] }];
-    conversations.members = [ren, iris];
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.team = conversation.durable = true;
+    conversation.conversationName = 'Review';
+    conversation.messages = [{ role: 'user', author: iris, content: [{ type: 'text', text: 'From Iris' }] }];
+    conversationDirectory.members = [ren, iris];
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
     const target = await render();
     const field = await enter(target, 'What changed, @');
@@ -548,22 +601,25 @@ describe('conversation mentions', () => {
 });
 
 describe('composer autocomplete keyboard behavior', () => {
-  it('keeps the selected session ID through edits, copying and delivery', async () => {
-    setupSession('office~abc-123');
-    sessionRegistry.sessions['office~abc-123'].sessionName = 'Auth migration';
-    setupSession();
+  it.each(['submit_chat_message', 'prompt'])('keeps the selected conversation ID through edits, copying and %s delivery', async (type) => {
+    setupConversation('office~abc-123');
+    conversationRegistry.conversations['office~abc-123'].conversationName = 'Auth migration';
+    setupConversation();
+    if (type === 'prompt') {
+      conversationRegistry.conversations.s1.features = [];
+    }
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'started' } });
     const target = await render();
     const field = await enter(target, 'Ask #amig');
     expect(keydown(field, 'Enter').defaultPrevented).toBe(true);
     await settle();
     expect(field.value).toBe('Ask #Auth migration ');
-    expect(target.querySelector('a[href="/sessions/office~abc-123"]')?.textContent).toBe('#Auth migration');
+    expect(target.querySelector('a[href="/conversations/office~abc-123"]')?.textContent).toBe('#Auth migration');
     await enter(target, field.value + 'about login');
-    sessionRegistry.switchTo('office~abc-123');
+    conversationRegistry.switchTo('office~abc-123');
     await settle();
-    sessionRegistry.sessions['office~abc-123'].sessionName = 'Login';
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.conversations['office~abc-123'].conversationName = 'Login';
+    conversationRegistry.switchTo('s1');
     await settle();
     expect(field.value).toBe('Ask #Auth migration about login');
     field.select();
@@ -571,28 +627,28 @@ describe('composer autocomplete keyboard behavior', () => {
     const setData = vi.fn();
     Object.defineProperty(copy, 'clipboardData', { value: { setData } });
     field.dispatchEvent(copy);
-    const message = 'Ask [#Auth migration](session:office~abc-123) about login';
+    const message = 'Ask [#Auth migration](conversation:office~abc-123) about login';
     expect(setData).toHaveBeenCalledWith('text/plain', message);
     keydown(field, 'Enter');
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message })));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith(expect.objectContaining({ type, message })));
   });
 
   it('pastes two identically named references and removes only the first destination', async () => {
-    setupSession();
+    setupConversation();
     const target = await render();
-    const field = await enter(target, 'Ask [#Review](session:one) and [#Review](session:two)');
+    const field = await enter(target, 'Ask [#Review](conversation:one) and [#Review](conversation:two)');
     expect(field.value).toBe('Ask #Review and #Review');
     field.setSelectionRange(11, 11);
     field.dispatchEvent(new InputEvent('beforeinput', { inputType: 'deleteContentBackward', cancelable: true, bubbles: true }));
     await settle();
     expect(field.value).toBe('Ask  and #Review');
-    expect(sessionRegistry.viewed?.draftText).toBe('Ask  and [#Review](session:two)');
+    expect(conversationRegistry.viewed?.draftText).toBe('Ask  and [#Review](conversation:two)');
   });
 
   it('closes an empty draft on Escape but ignores composition and held keys', async () => {
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
     const close = vi.spyOn(rotation, 'close').mockImplementation(() => {});
-    setupSession();
+    setupConversation();
     const textarea = composer(await render({ draft: true }));
     textarea.focus();
     keydown(textarea, 'Escape', { isComposing: true });
@@ -606,19 +662,19 @@ describe('composer autocomplete keyboard behavior', () => {
   it('keeps drafts with text or attachments open on Escape', async () => {
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
     const close = vi.spyOn(rotation, 'close').mockImplementation(() => {});
-    setupSession();
+    setupConversation();
     const target = await render({ draft: true });
     keydown(await enter(target, 'Keep this'), 'Escape');
     await enter(target, '');
-    sessionRegistry.sessions.s1.chatDraftImages = ['data:image/png;base64,AAA'];
+    conversationRegistry.conversations.s1.chatDraftImages = ['data:image/png;base64,AAA'];
     await settle();
     keydown(composer(target), 'Escape');
     expect(close).not.toHaveBeenCalled();
   });
 
-  it('dismisses autocomplete before Escape aborts a streaming session', async () => {
-    setupSession();
-    sessionRegistry.sessions.s1.isStreaming = true;
+  it('dismisses autocomplete before Escape aborts a streaming conversation', async () => {
+    setupConversation();
+    conversationRegistry.conversations.s1.isStreaming = true;
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First command', hasArgCompletions: false }]);
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort', success: true, data: { steering: [], followUp: [] } });
     const target = await render();
@@ -632,23 +688,23 @@ describe('composer autocomplete keyboard behavior', () => {
 
     keydown(textarea, 'Escape');
     await settle();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', sessionId: 's1' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', conversationId: 's1' }));
   });
 
   it.each(['/unmatched', 'inspect @missing'])('aborts on the first Escape when %s has no visible suggestions', async (draft) => {
-    setupSession();
-    sessionRegistry.sessions.s1.isStreaming = true;
+    setupConversation();
+    conversationRegistry.conversations.s1.isStreaming = true;
     const send = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'abort', success: true, data: { steering: [], followUp: [] } });
     const target = await render();
     const textarea = await enter(target, draft);
 
     keydown(textarea, 'Escape');
     await settle();
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', sessionId: 's1' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort', conversationId: 's1' }));
   });
 
   it('lets Tab and Shift+Tab pass and submits text when no commands match', async () => {
-    setupSession();
+    setupConversation();
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);
     const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'handled' } });
     const target = await render();
@@ -661,11 +717,95 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(keydown(textarea, 'Enter').defaultPrevented).toBe(true);
     await settle();
 
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: '/unmatched' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', conversationId: 's1', message: '/unmatched' }));
+  });
+
+  it('offers file references without exposing slash commands', async () => {
+    setupConversation();
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.harnessId = 'registered-tool';
+    conversation.features = ['fileReferences'];
+    commandStore.setCommands('s1', [{ name: 'alpha', description: 'First command', hasArgCompletions: false }]);
+    vi.useFakeTimers();
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'references', success: true, data: { items: [{ label: 'guide.md', value: 'guide.md' }] } });
+    const target = await render();
+
+    await enter(target, '/alpha');
+    expect(target.textContent).not.toContain('First command');
+
+    await enter(target, 'Read @gui');
+    await vi.runOnlyPendingTimersAsync();
+    await settle();
+    expect(target.textContent).toContain('guide.md');
+  });
+
+  it('updates an open slash query when prompt command suggestions arrive or clear', async () => {
+    setupConversation();
+    conversationRegistry.conversations.s1.features = [];
+    commandStore.setCommands('s1', [{ name: 'native', description: 'Native command', hasArgCompletions: false }]);
+    const target = await render();
+    const textarea = await enter(target, '/');
+
+    expect(target.textContent).not.toContain('Native command');
+    expect(keydown(textarea, 'Tab').defaultPrevented).toBe(false);
+
+    conversationRegistry.handleEvent({
+      type: 'conversation_prompt_commands',
+      conversationId: 's1',
+      cursor: 1,
+      features: ['promptCommands'],
+      promptCommands: [{ name: 'review', description: 'Review changes' }],
+    });
+    await settle();
+    expect(target.textContent).toContain('Review changes');
+    expect(target.textContent).not.toContain('Native command');
+
+    conversationRegistry.handleEvent({ type: 'conversation_prompt_commands', conversationId: 's1', cursor: 2, features: ['promptCommands'], promptCommands: [] });
+    await settle();
+    expect(target.textContent).not.toContain('Review changes');
+    expect(keydown(textarea, 'Tab').defaultPrevented).toBe(false);
+
+    await enter(target, '');
+    expect(target.querySelector('button[title="Slash commands"]')).toBeNull();
+  });
+
+  it('picks a prompt command with the slash shortcut and sends it with the user’s arguments', async () => {
+    setupConversation();
+    setMobile(true);
+    vi.useFakeTimers();
+    commandStore.setCommands('s1', [{ name: 'new', description: 'Native command', hasArgCompletions: true }]);
+    conversationRegistry.handleEvent({
+      type: 'conversation_prompt_commands',
+      conversationId: 's1',
+      cursor: 1,
+      features: ['pimoteNewConversation', 'promptCommands'],
+      promptCommands: [{ name: 'new', description: 'Create a workspace', argumentHint: '<workspace>' }],
+    });
+    const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
+    const target = await render();
+    target.querySelector<HTMLButtonElement>('button[title="Slash commands"]')!.click();
+    await settle();
+
+    const choice = Array.from(target.querySelectorAll('button')).find((button) => button.textContent?.includes('Create a workspace'));
+    expect(choice).toBeDefined();
+    expect(target.textContent).not.toContain('Start a new conversation');
+    choice!.click();
+    await settle();
+    const textarea = composer(target);
+    expect(textarea.value).toBe('/new ');
+    expect(target.textContent).toContain('<workspace>');
+
+    await enter(target, '/new demo');
+    await vi.runOnlyPendingTimersAsync();
+    expect(sent).not.toHaveBeenCalled();
+
+    keydown(textarea, 'Enter');
+    await settle();
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'prompt', conversationId: 's1', message: '/new demo' }));
   });
 
   it('does not trap Tab or Enter while file suggestions are loading', async () => {
-    setupSession();
+    setupConversation();
     vi.useFakeTimers();
     const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
     const target = await render();
@@ -676,11 +816,11 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(keydown(textarea, 'Enter').defaultPrevented).toBe(true);
     await settle();
 
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's1', message: 'inspect @missing' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', conversationId: 's1', message: 'inspect @missing' }));
   });
 
   it('selects a highlighted completion while leaving Shift+Tab available', async () => {
-    setupSession();
+    setupConversation();
     commandStore.setCommands('s1', [
       { name: 'alpha', description: 'First', hasArgCompletions: false },
       { name: 'beta', description: 'Second', hasArgCompletions: false },
@@ -702,7 +842,7 @@ describe('composer autocomplete keyboard behavior', () => {
   });
 
   it('accepts a visible completion with Tab', async () => {
-    setupSession();
+    setupConversation();
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);
     const target = await render();
     const textarea = await enter(target, '/');
@@ -713,36 +853,36 @@ describe('composer autocomplete keyboard behavior', () => {
     expect(document.activeElement).toBe(textarea);
   });
 
-  it('clears the previous session autocomplete when switching sessions', async () => {
-    setupSession();
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    sessionRegistry.sessions.s2.draftText = 'next draft';
+  it('clears the previous conversation autocomplete when switching conversations', async () => {
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
+    conversationRegistry.conversations.s2.draftText = 'next draft';
     commandStore.setCommands('s1', [{ name: 'alpha', description: 'First', hasArgCompletions: false }]);
     const sent = vi.spyOn(connection, 'send').mockResolvedValue({ id: 'prompt', success: true, data: { outcome: 'started' } });
     const target = await render();
     await enter(target, '/');
 
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await settle();
     const textarea = composer(target);
     expect(textarea.value).toBe('next draft');
     keydown(textarea, 'Enter');
     await settle();
-    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', sessionId: 's2', message: 'next draft' }));
+    expect(sent).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', conversationId: 's2', message: 'next draft' }));
   });
 });
 
 describe('composer recap', () => {
   it.each([false, true])('lists the local command and preserves the remaining draft and attachment (mobile: %s)', async (mobile) => {
     setMobile(mobile);
-    setupSession();
+    setupConversation();
     recapDialog.setEligible('s1', true);
     const send = vi.spyOn(connection, 'send');
-    sessionRegistry.sessions.s1.isStreaming = true;
+    conversationRegistry.conversations.s1.isStreaming = true;
     const target = await render();
-    sessionRegistry.sessions.s1.chatDraftImages = ['data:image/png;base64,AAA'];
+    conversationRegistry.conversations.s1.chatDraftImages = ['data:image/png;base64,AAA'];
     const textarea = await enter(target, '/');
-    const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the session recap'));
+    const option = [...target.querySelectorAll('button')].find((button) => button.textContent?.includes('Open the conversation recap'));
     expect(option).toBeDefined();
     option!.click();
     await settle();
@@ -755,17 +895,17 @@ describe('composer recap', () => {
     expect(recapDialog.take('s1')).toBe(true);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
     expect(textarea.value).toBe('keep this draft');
-    expect(sessionRegistry.sessions.s1.draftText).toBe('keep this draft');
+    expect(conversationRegistry.conversations.s1.draftText).toBe('keep this draft');
     expect(target.querySelector('img[alt="Staged"]')).not.toBeNull();
   });
 
   it('hides an unavailable recap and never dispatches its name as a Pi command', async () => {
-    setupSession();
+    setupConversation();
     const send = vi.spyOn(connection, 'send');
     commandStore.setCommands('s1', [{ name: 'recap', description: 'Remote recap', hasArgCompletions: true }]);
     const target = await render();
     const textarea = await enter(target, '/recap');
-    expect(target.textContent).not.toMatch(/remote recap|session recap/i);
+    expect(target.textContent).not.toMatch(/remote recap|conversation recap/i);
     keydown(textarea, 'Enter');
     await settle();
 
@@ -775,8 +915,8 @@ describe('composer recap', () => {
   });
 
   it('does not abort an active run when Escape comes from a modal', async () => {
-    setupSession();
-    sessionRegistry.sessions.s1.isStreaming = true;
+    setupConversation();
+    conversationRegistry.conversations.s1.isStreaming = true;
     const send = vi.spyOn(connection, 'send');
     await render();
     const modal = document.createElement('div');
@@ -792,38 +932,38 @@ describe('composer recap', () => {
   });
 });
 
-describe('composer on session navigation', () => {
-  it('leaves the composer blank between sessions', async () => {
-    setupSession();
+describe('composer on conversation navigation', () => {
+  it('leaves the composer blank between conversations', async () => {
+    setupConversation();
     const target = await render();
     await enter(target, '!pwd');
 
-    sessionRegistry.goHome();
+    conversationRegistry.goHome();
     await settle();
     expect(composer(target).value).toBe('');
     expect(target.querySelector('textarea:placeholder-shown')).toBeNull();
 
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await settle();
     expect(composer(target).value).toBe('!pwd');
   });
 
-  it('focuses the composer when a session view opens', async () => {
-    setupSession();
+  it('focuses the composer when a conversation view opens', async () => {
+    setupConversation();
     const target = await render();
     expect(document.activeElement).toBe(composer(target));
   });
 
-  it('focuses the active editor when switching to an open session', async () => {
-    setupSession();
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
-    sessionRegistry.sessions.s2.draftText = '!git status';
+  it('focuses the active editor when switching to an open conversation', async () => {
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
+    conversationRegistry.conversations.s2.draftText = '!git status';
     const target = await render();
-    const sessionButton = document.createElement('button');
-    document.body.append(sessionButton);
-    sessionButton.focus();
+    const conversationButton = document.createElement('button');
+    document.body.append(conversationButton);
+    conversationButton.focus();
 
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await settle();
 
     expect(composer(target).getAttribute('aria-label')).toBe('Bash command');
@@ -833,14 +973,14 @@ describe('composer on session navigation', () => {
   it('gives the composer focus through an automatic arrival and dismisses context on the first keystroke', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
-    setupSession();
-    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s2.sessionName = 'Write CSV';
-    sessionRegistry.sessions.s2.messages = [userMessage(61_000), { role: 'user', username: 'Other', content: [{ type: 'text', text: 'Not my message' }] }];
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    conversationRegistry.conversations.s2.conversationName = 'Write CSV';
+    conversationRegistry.conversations.s2.messages = [userMessage(61_000), { role: 'user', username: 'Other', content: [{ type: 'text', text: 'Not my message' }] }];
     rotation.snapshot = { ...rotation.snapshot, tasks: [{ id: 'export', name: 'Export', path: '/tasks/export', primary: '/repos/reports' }] };
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(document.activeElement).toBe(composer(target));
     expect(target.textContent).toMatch(/Export.*reports.*Write CSV.*Include dates/s);
@@ -853,43 +993,43 @@ describe('composer on session navigation', () => {
   it('only shows a reminder when the latest interaction is over a minute old at arrival', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     vi.useFakeTimers();
-    setupSession();
+    setupConversation();
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s2.messages = [userMessage(90_000), userMessage(60_000)];
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    conversationRegistry.conversations.s2.messages = [userMessage(90_000), userMessage(60_000)];
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(target.textContent).not.toContain('Export');
     await vi.advanceTimersByTimeAsync(1);
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     await settle();
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(target.textContent).toContain('Include dates');
   });
 
-  it('dismisses the session reminder without typing and shows the next automatic arrival', async () => {
+  it('dismisses the conversation reminder without typing and shows the next automatic arrival', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
-    setupSession();
+    setupConversation();
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s1.messages = [userMessage(61_000)];
-    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    conversationRegistry.conversations.s1.messages = [userMessage(61_000)];
+    conversationRegistry.conversations.s2.messages = [userMessage(61_000)];
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
-    target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss session reminder"]')!.click();
+    target.querySelector<HTMLButtonElement>('button[aria-label="Dismiss conversation reminder"]')!.click();
     await settle();
     expect(target.textContent).not.toContain('Export');
-    sessionRegistry.switchTo('s1', { automatic: true });
+    conversationRegistry.switchTo('s1', { automatic: true });
     await settle();
     target.querySelector<HTMLElement>('[role="status"]')!.click();
     await settle();
-    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).not.toBeNull();
+    expect(target.querySelector('button[aria-label="Dismiss conversation reminder"]')).not.toBeNull();
     composer(target).click();
     await settle();
-    expect(target.querySelector('button[aria-label="Dismiss session reminder"]')).toBeNull();
+    expect(target.querySelector('button[aria-label="Dismiss conversation reminder"]')).toBeNull();
   });
 
   it.each([
@@ -899,12 +1039,12 @@ describe('composer on session navigation', () => {
   ])('dismisses automatic context after %i ms', async (duration, text) => {
     const { default: Transition } = await import('./RotationTransition.svelte');
     vi.useFakeTimers();
-    setupSession();
+    setupConversation();
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s2.messages = [userMessage(61_000, text)];
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    conversationRegistry.conversations.s2.messages = [userMessage(61_000, text)];
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
     await vi.advanceTimersByTimeAsync(duration - 1);
     expect(target.textContent).toContain('Export');
@@ -914,28 +1054,28 @@ describe('composer on session navigation', () => {
 
   it('skips automatic context when a question is open', async () => {
     const { default: Transition } = await import('./RotationTransition.svelte');
-    setupSession();
+    setupConversation();
     const target = await render();
     mounted.push(mount(Transition, { target }));
-    sessionRegistry.addSession('s2', '/tasks/export', 'Export');
-    sessionRegistry.sessions.s2.messages = [userMessage(61_000)];
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    conversationRegistry.conversations.s2.messages = [userMessage(61_000)];
     requests.add('s2');
-    sessionRegistry.sessions.s2.sessionName = 'Pending question';
-    sessionRegistry.switchTo('s2', { automatic: true });
+    conversationRegistry.conversations.s2.conversationName = 'Pending question';
+    conversationRegistry.switchTo('s2', { automatic: true });
     await settle();
     expect(target.textContent).not.toContain('Pending question');
   });
 
   it('does not focus the composer over an extension question', async () => {
-    setupSession();
+    setupConversation();
     requests.add('s1');
     const target = await render();
     expect(document.activeElement).not.toBe(composer(target));
   });
 
-  it('does not take focus from an open modal when switching sessions', async () => {
-    setupSession();
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
+  it('does not take focus from an open modal when switching conversations', async () => {
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
     const target = await render();
     const modal = document.createElement('div');
     modal.setAttribute('role', 'dialog');
@@ -945,30 +1085,30 @@ describe('composer on session navigation', () => {
     document.body.append(modal);
     input.focus();
 
-    sessionRegistry.switchTo('s2');
+    conversationRegistry.switchTo('s2');
     await settle();
     expect(document.activeElement).toBe(input);
     expect(document.activeElement).not.toBe(composer(target));
   });
 
   it('does not steal focus from another control on updates or remote replacement', async () => {
-    setupSession();
+    setupConversation();
     const target = await render();
     const other = document.createElement('button');
     document.body.append(other);
     other.focus();
-    sessionRegistry.sessions.s1.isStreaming = true;
+    conversationRegistry.conversations.s1.isStreaming = true;
     await settle();
     expect(document.activeElement).toBe(other);
 
-    sessionRegistry.replaceSession('s1', 's2', '/workspace/s2', 's2');
+    conversationRegistry.replaceConversation('s1', 's2', '/workspace/s2', 's2');
     await settle();
     expect(document.activeElement).toBe(other);
     expect(composer(target).disabled).toBe(false);
   });
 
-  it.each([false, true])('focuses a new session only if the user has not moved focus while it opens (moved=%s)', async (moved) => {
-    setupSession();
+  it.each([false, true])('focuses a new conversation only if the user has not moved focus while it opens (moved=%s)', async (moved) => {
+    setupConversation();
     const target = await render();
     const start = document.createElement('button');
     const other = document.createElement('button');
@@ -976,20 +1116,20 @@ describe('composer on session navigation', () => {
     start.focus();
     const response = deferred<PimoteResponse>();
     vi.spyOn(connection, 'send').mockImplementation((request) => {
-      if (request.type === 'open_session') {
+      if (request.type === 'open_conversation') {
         return response.promise;
       }
       return Promise.resolve({ id: 'background', success: false });
     });
 
-    const opening = openNewSession('/workspace/new');
+    const opening = openNewConversation('/workspace/new');
     await settle();
     expect(document.activeElement).toBe(composer(target));
     await enter(target, 'draft while starting');
     if (moved) {
       other.focus();
     }
-    response.resolve({ id: 'open', success: true, data: { sessionId: 'new-session' } });
+    response.resolve({ id: 'open', success: true, data: { conversationId: 'new-conversation' } });
     await opening;
     await settle();
 
@@ -998,39 +1138,39 @@ describe('composer on session navigation', () => {
     expect(document.activeElement).toBe(moved ? other : composer(target));
   });
 
-  it('recovers typing on retry without overwriting the previous session draft', async () => {
-    setupSession();
+  it('recovers typing on retry without overwriting the previous conversation draft', async () => {
+    setupConversation();
     const target = await render();
-    await enter(target, 'previous session');
+    await enter(target, 'previous conversation');
     const first = deferred<PimoteResponse>();
     vi.spyOn(connection, 'send')
-      .mockResolvedValue({ id: 'retry', success: true, data: { sessionId: 'retry' } })
+      .mockResolvedValue({ id: 'retry', success: true, data: { conversationId: 'retry' } })
       .mockReturnValueOnce(first.promise);
-    const opening = openNewSession('/workspace/new');
+    const opening = openNewConversation('/workspace/new');
     await settle();
-    await enter(target, 'new session');
+    await enter(target, 'new conversation');
     first.resolve({ id: 'open', success: false, error: 'failed' });
     await opening;
     await settle();
-    expect(composer(target).value).toBe('previous session');
+    expect(composer(target).value).toBe('previous conversation');
 
-    await openNewSession('/workspace/new');
+    await openNewConversation('/workspace/new');
     await settle();
-    expect(composer(target).value).toBe('new session');
+    expect(composer(target).value).toBe('new conversation');
   });
 
-  it('focuses an existing session when switching away from a pending session', async () => {
-    setupSession();
+  it('focuses an existing conversation when switching away from a pending conversation', async () => {
+    setupConversation();
     const target = await render();
     const response = deferred<PimoteResponse>();
     vi.spyOn(connection, 'send').mockReturnValue(response.promise);
-    const opening = openNewSession('/workspace/new');
+    const opening = openNewConversation('/workspace/new');
     await settle();
 
-    const sessionButton = document.createElement('button');
-    document.body.append(sessionButton);
-    sessionButton.focus();
-    sessionRegistry.switchTo('s1');
+    const conversationButton = document.createElement('button');
+    document.body.append(conversationButton);
+    conversationButton.focus();
+    conversationRegistry.switchTo('s1');
     await settle();
     expect(document.activeElement).toBe(composer(target));
 
@@ -1038,22 +1178,22 @@ describe('composer on session navigation', () => {
     await opening;
   });
 
-  it('does not open the mobile keyboard on session open or switch', async () => {
+  it('does not open the mobile keyboard on conversation open or switch', async () => {
     setMobile(true);
-    setupSession();
-    sessionRegistry.addSession('s2', '/workspace/s2', 's2');
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/workspace/s2', 's2');
     const target = await render();
     expect(document.activeElement).not.toBe(composer(target));
 
-    const sessionButton = document.createElement('button');
-    document.body.append(sessionButton);
-    sessionButton.focus();
-    sessionRegistry.switchTo('s2');
+    const conversationButton = document.createElement('button');
+    document.body.append(conversationButton);
+    conversationButton.focus();
+    conversationRegistry.switchTo('s2');
     await settle();
-    expect(document.activeElement).toBe(sessionButton);
+    expect(document.activeElement).toBe(conversationButton);
 
     composer(target).focus();
-    sessionRegistry.switchTo('s1', { automatic: true });
+    conversationRegistry.switchTo('s1', { automatic: true });
     await settle();
     expect(document.activeElement).not.toBe(composer(target));
   });
@@ -1061,14 +1201,14 @@ describe('composer on session navigation', () => {
 
 describe('composer history recall', () => {
   function seedUserMessages(...texts: Array<string>) {
-    sessionRegistry.sessions.s1.messages = texts.map((text) => ({
+    conversationRegistry.conversations.s1.messages = texts.map((text) => ({
       role: 'user',
       content: [{ type: 'text', text }],
     }));
   }
 
   it('does not intercept ArrowUp when no history exists', async () => {
-    setupSession();
+    setupConversation();
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -1078,7 +1218,7 @@ describe('composer history recall', () => {
   });
 
   it('walks transcript user messages with ArrowUp and ArrowDown, restoring the draft', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('first prompt', 'second prompt');
     const target = await render();
     const textarea = composer(target);
@@ -1103,7 +1243,7 @@ describe('composer history recall', () => {
   });
 
   it('recalls a queued steering message with ArrowUp and dequeues it', async () => {
-    setupSession();
+    setupConversation();
     const sent: Array<Record<string, unknown>> = [];
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       const payload = command as unknown as Record<string, unknown>;
@@ -1113,7 +1253,7 @@ describe('composer history recall', () => {
       }
       return { id: 'r', success: true };
     });
-    sessionRegistry.sessions.s1.pendingSteeringMessages = ['queued one', 'queued two'];
+    conversationRegistry.conversations.s1.pendingSteeringMessages = ['queued one', 'queued two'];
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -1130,7 +1270,7 @@ describe('composer history recall', () => {
   });
 
   it('keeps multiline caret navigation and stashes the draft at the first-line boundary', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message');
     const target = await render();
     const textarea = await enter(target, 'line one\nline two');
@@ -1150,7 +1290,7 @@ describe('composer history recall', () => {
   });
 
   it('exits history mode when the user edits the recalled text', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message');
     const target = await render();
     const textarea = composer(target);
@@ -1169,7 +1309,7 @@ describe('composer history recall', () => {
   });
 
   it('shows history chevrons while navigating and hides them back at the draft', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message', 'newer message');
     const target = await render();
     const textarea = composer(target);
@@ -1198,9 +1338,9 @@ describe('composer history recall', () => {
   });
 
   it('drops straight to the draft with End from the end of a recalled entry', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message', 'newer message');
-    sessionRegistry.sessions.s1.draftText = 'draft in progress';
+    conversationRegistry.conversations.s1.draftText = 'draft in progress';
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -1221,9 +1361,9 @@ describe('composer history recall', () => {
   });
 
   it('keeps End native while the caret sits before the end of a recalled entry', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message');
-    sessionRegistry.sessions.s1.draftText = 'my draft';
+    conversationRegistry.conversations.s1.draftText = 'my draft';
     const target = await render();
     const textarea = composer(target);
     textarea.focus();
@@ -1237,7 +1377,7 @@ describe('composer history recall', () => {
   });
 
   it('leaves plain End native outside history mode', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('older message');
     const target = await render();
     const textarea = await enter(target, 'typed text');
@@ -1247,7 +1387,7 @@ describe('composer history recall', () => {
   });
 
   it('resizes the composer when a recalled entry has more lines than the draft', async () => {
-    setupSession();
+    setupConversation();
     seedUserMessages('alpha\nbeta');
     const target = await render();
 

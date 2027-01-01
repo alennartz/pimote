@@ -28,7 +28,7 @@ interface BaseField {
 
 export type Field = BaseField &
   (
-    | { type: 'text' | 'paragraph' | 'provider' | 'model' | 'modelRef'; placeholder?: string }
+    | { type: 'text' | 'paragraph' | 'modelRef' | 'harnessModel'; placeholder?: string }
     | { type: 'number'; placeholder: string; min: number; max?: number; unit?: string }
     | { type: 'switch'; fallback: boolean }
     | { type: 'list'; item: string; placeholder: string }
@@ -81,19 +81,26 @@ const pimote: Array<Section> = [
     ],
   },
   {
-    title: 'Sessions',
+    title: 'Conversations',
     icon: MessagesSquare,
     fields: [
-      { type: 'modelRef', key: 'recapModel', label: 'Recap model', hint: 'Model for session recaps. Append :level to set thinking effort.', placeholder: 'Session model' },
+      { type: 'harnessModel', key: 'defaultModel', label: 'Default model', hint: 'Harness, model and thinking effort for new conversations.' },
+      {
+        type: 'modelRef',
+        key: 'recapModel',
+        label: 'Recap model',
+        hint: 'Model for conversation recaps. Append :level to set thinking effort.',
+        placeholder: 'Conversation model',
+      },
       {
         type: 'paragraph',
-        key: 'sessionDoneCriteria',
+        key: 'conversationDoneCriteria',
         label: 'Completion criteria',
-        hint: 'Tell root agents when to mark a session done. Applies to new sessions.',
+        hint: 'Tell root agents when to mark a conversation done. Applies to new conversations.',
         placeholder: 'When requested work is complete with no plausible follow-ups, or the user says you’re done.',
       },
-      amount('idleTimeout', 'Idle timeout', 'Time before Pimote closes an idle session.', 1_800_000, 'ms'),
-      amount('bufferSize', 'Replay buffer', 'Events kept for reconnecting clients in each new session.', 1000, 'events', 1),
+      amount('idleTimeout', 'Idle timeout', 'Time before Pimote closes an idle conversation.', 1_800_000, 'ms'),
+      amount('bufferSize', 'Replay buffer', 'Events kept for reconnecting clients in each new conversation.', 1000, 'events', 1),
     ],
   },
   {
@@ -107,7 +114,7 @@ const pimote: Array<Section> = [
     title: 'Voice',
     icon: AudioLines,
     fields: [
-      { type: 'modelRef', key: 'defaultVoiceModel', label: 'Voice model', hint: 'Only during calls. Append :level to set thinking effort.', placeholder: 'Session model' },
+      { type: 'modelRef', key: 'defaultVoiceModel', label: 'Voice model', hint: 'Only during calls. Append :level to set thinking effort.', placeholder: 'Conversation model' },
       text('voice.speechmuxSignalUrl', 'Signalling URL', 'Public WebSocket endpoint for voice calls.', 'wss://…'),
       text('voice.speechmuxLlmWsUrl', 'Speechmux URL', 'Internal WebSocket endpoint for the Speechmux LLM protocol.', 'ws://…'),
     ],
@@ -142,17 +149,6 @@ const pi: Array<Section> = [
     title: 'Model & thinking',
     icon: Cpu,
     fields: [
-      { type: 'provider', key: 'defaultProvider', label: 'Default provider', hint: 'Provider Pi uses at startup.', placeholder: 'Automatic' },
-      { type: 'model', key: 'defaultModel', label: 'Default model', hint: 'Choose a model or enter its ID.', placeholder: 'Automatic' },
-      choice('defaultThinkingLevel', 'Thinking level', 'Default reasoning effort for new sessions.', 'medium', [
-        ['off', 'Off'],
-        ['minimal', 'Minimal'],
-        ['low', 'Low'],
-        ['medium', 'Medium'],
-        ['high', 'High'],
-        ['xhigh', 'Extra high'],
-        ['max', 'Maximum'],
-      ]),
       choice('cacheWarming', 'Cache warming', 'Keep eligible prompt caches warm during runs or for up to 30 minutes between runs.', 'idle', [
         ['off', 'Off'],
         ['streaming', 'During runs'],
@@ -169,7 +165,7 @@ const pi: Array<Section> = [
     ],
   },
   {
-    title: 'Sessions & context',
+    title: 'Conversations & context',
     icon: MessagesSquare,
     fields: [
       toggle('compaction.enabled', 'Automatic compaction', 'Summarize older messages as context fills up.', true),

@@ -3,34 +3,36 @@
   import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { ArrowLeft } from '@lucide/svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import SessionControls from './SessionControls.svelte';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import ConversationControls from './ConversationControls.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { getSessionDisplayName, getWorkingDirectoryName } from '#lib/session-summary.js';
-  import { sessionPrice } from '#lib/session-price.js';
+  import { getConversationDisplayName, getWorkingDirectoryName } from '#lib/conversation-summary.js';
+  import { conversationPrice } from '#lib/conversation-price.js';
+  import { getHarnessLabel, hasConversationFeature } from '#lib/conversation-harness.js';
+  import { conversationUsage } from '#lib/usage-summary.js';
   import { createDelayedIndicator } from '#lib/navigation-indicator.svelte.js';
   import { gitLabel } from '#lib/change-history/git-label.js';
-  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
+  import ConversationChangesButton from '#lib/change-history/ConversationChangesButton.svelte';
   import CostBreakdownPopover from './CostBreakdownPopover.svelte';
-  import DesktopSessionTitle from './DesktopSessionTitle.svelte';
-  import SessionRotationControls from './SessionRotationControls.svelte';
+  import DesktopConversationTitle from './DesktopConversationTitle.svelte';
+  import ConversationRotationControls from './ConversationRotationControls.svelte';
   import BrowserLink from './BrowserLink.svelte';
 
   let { browserPreview = false }: { browserPreview?: boolean } = $props();
-  const rootId = $derived(sessionRegistry.viewedSessionId);
-  const conversation = $derived(sessionRegistry.viewedConversation);
-  const activeChild = $derived(sessionRegistry.viewedSubagentAttachment);
+  const rootId = $derived(conversationRegistry.viewedConversationId);
+  const conversation = $derived(conversationRegistry.viewedConversation);
+  const activeChild = $derived(conversationRegistry.viewedSubagentAttachment);
   const entry = $derived(!activeChild && conversationEntry(rootId));
-  const selectedChildPath = $derived(rootId ? sessionRegistry.getSelectedSubagentPath(rootId) : null);
-  const sessionDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getSessionDisplayName(conversation) ?? 'New session'));
-  const workspace = $derived(sessionRegistry.viewed?.workspace);
+  const selectedChildPath = $derived(rootId ? conversationRegistry.getSelectedSubagentPath(rootId) : null);
+  const conversationDisplayName = $derived(activeChild ? activeChild.path.join('/') : (getConversationDisplayName(conversation) ?? 'New conversation'));
+  const workspace = $derived(conversationRegistry.viewed?.workspace);
   const directoryName = $derived(
     connection.managerLabel(conversation?.workspacePath) ?? getWorkingDirectoryName(conversation?.cwd, workspace) ?? (activeChild ? null : workspace?.name),
   );
   const task = $derived(activeChild ? undefined : rotation.snapshot.tasks.find((item) => item.path === conversation?.workspacePath));
   const primaryName = $derived(getWorkingDirectoryName(task?.primary));
-  const cost = $derived(activeChild ? (activeChild.lifetimeCostUsd ?? sessionRegistry.viewedSubagentNode?.usage.cost) : conversation?.lifetimeCostUsd);
-  const price = $derived(sessionPrice(cost, rotation.snapshot.costBands));
+  const { totalCostUsd, breakdown, tokenBreakdown, tokenTotal } = $derived(conversationUsage(conversation, conversationRegistry.viewedSubagentNode));
+  const price = $derived(conversationPrice(totalCostUsd, rotation.snapshot.costBands));
 
   const navigationIndicator = createDelayedIndicator(() => conversation?.isNavigatingTree ?? false);
   $effect(() => {
@@ -45,14 +47,14 @@
   async function closeChildSurface(): Promise<void> {
     const id = rootId;
     if (!id || !selectedChildPath) return;
-    await sessionRegistry.closeSubagentView(id, selectedChildPath);
-    sessionRegistry.selectSubagentView(id, null);
+    await conversationRegistry.closeSubagentView(id, selectedChildPath);
+    conversationRegistry.selectSubagentView(id, null);
   }
 
   const icon = 'hover:bg-accent hover:text-foreground relative flex size-8 shrink-0 items-center justify-center rounded-md transition-colors';
 </script>
 
-<div data-session-navigation class="text-muted-foreground @container relative z-30 shrink-0 text-[13px]">
+<div data-conversation-navigation class="text-muted-foreground @container relative z-30 shrink-0 text-[13px]">
   <div class="flex min-h-14 items-center gap-0.5 px-2 @max-[440px]:flex-wrap @max-[440px]:py-1 @2xl:gap-1 @2xl:px-[18px]">
     {#if activeChild}
       <button type="button" class={icon} title="Close child view" aria-label="Close child view" onclick={() => void closeChildSurface()}>
@@ -88,20 +90,23 @@
           {entry.name}
         </button>
       {:else if activeChild || conversation?.durable}
-        <span class="text-foreground truncate font-semibold" title={sessionDisplayName}>{sessionDisplayName}</span>
+        <span class="text-foreground truncate font-semibold" title={conversationDisplayName}>{conversationDisplayName}</span>
       {:else if conversation}
-        {#key conversation.sessionId}
-          <DesktopSessionTitle
-            sessionId={conversation.sessionId}
+        {#key conversation.conversationId}
+          <DesktopConversationTitle
+            conversationId={conversation.conversationId}
             workspacePath={conversation.workspacePath}
-            sessionName={conversation.sessionName}
-            displayName={sessionDisplayName}
+            conversationName={conversation.conversationName}
+            displayName={conversationDisplayName}
           />
         {/key}
       {/if}
     </div>
+    {#if conversation && !conversation.durable}
+      <span class="mx-1 max-w-32 truncate text-xs">{getHarnessLabel(conversation)}</span>
+    {/if}
     {#key rootId}
-      <SessionRotationControls />
+      <ConversationRotationControls />
     {/key}
     <div class="flex-1"></div>
     {#if activity}
@@ -115,30 +120,33 @@
         class="mx-1 shrink-0 text-[15px] font-[640] tracking-tight whitespace-nowrap tabular-nums @2xl:mx-3"
         data-band={price.band}
         style:color={price.color}
-        title={activeChild ? 'Child cost' : 'Total session cost'}
+        title={activeChild ? 'Child cost' : 'Total conversation cost'}
       >
         {#if activeChild}
           {price.label}
         {:else}
           <CostBreakdownPopover
-            totalCostUsd={cost}
-            breakdown={conversation?.usageBreakdown}
-            contextLabel="Session"
+            {totalCostUsd}
+            {breakdown}
+            {tokenBreakdown}
+            contextLabel="Conversation"
             align="end"
-            triggerLabel={`Session: ${price.label}. Show cost breakdown`}
+            triggerLabel={`Conversation: ${price.label}. Show cost breakdown`}
             triggerClass="hover:bg-accent cursor-pointer rounded-md px-1 py-1"
           >
             {#snippet trigger()}{price.label}{/snippet}
           </CostBreakdownPopover>
         {/if}
       </span>
+    {:else if tokenTotal !== undefined}
+      <CostBreakdownPopover {totalCostUsd} {tokenBreakdown} contextLabel="Conversation" align="end" />
     {/if}
-    {#if !conversation?.team && (!selectedChildPath || activeChild)}
-      {#key conversation?.sessionId}
-        <SessionChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
+    {#if (!selectedChildPath || activeChild) && hasConversationFeature(conversation, 'changeHistory')}
+      {#key conversation?.conversationId}
+        <ConversationChangesButton desktop branch={gitLabel(conversation?.gitBranch, conversation?.gitScope)} workspace={directoryName ?? undefined} />
       {/key}
     {/if}
     {#if !browserPreview}<BrowserLink />{/if}
-    {#key rootId}<SessionControls />{/key}
+    {#key rootId}<ConversationControls />{/key}
   </div>
 </div>

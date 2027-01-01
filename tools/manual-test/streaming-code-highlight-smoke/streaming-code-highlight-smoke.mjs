@@ -33,7 +33,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
-import { revealHomeSession } from '../lib/browser.mjs';
+import { revealHomeConversation } from '../lib/browser.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
@@ -336,14 +336,14 @@ async function main() {
 
     const baseUrl = `http://127.0.0.1:${port}`;
 
-    section('Open the session in the PWA (Journey 1 + 2 entry)');
+    section('Open the conversation in the PWA (Journey 1 + 2 entry)');
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
     // Mandatory-reuse: snapshot + a real find/click against a snapshot element.
     const idxSnap = (await abCmd(['snapshot', '-i'])).stdout;
     log('index snapshot excerpt:\n' + idxSnap.slice(0, 1200));
-    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, FIRST_PROMPT)]);
+    await abCmd(['click', await revealHomeConversation(abCmd, workspaceDir, FIRST_PROMPT)]);
     await abCmd(['wait', '3000']);
 
     // Expand every write block so the CodeBlock bodies mount. Write blocks

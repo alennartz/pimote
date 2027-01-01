@@ -34,7 +34,7 @@ function responseFrom(data: unknown): { provider: SubagentPresentationProvider |
 }
 
 /**
- * Publish one provider on a session EventBus.
+ * Publish one provider on a Pi session’s EventBus.
  *
  * The registration answers discovery requests until the returned function
  * runs. That function stops answering and publishes `{ provider: undefined }`,
@@ -63,7 +63,7 @@ export function registerProvider(owner: SubagentEventBusOwner | ExtensionAPI, pr
 }
 
 /**
- * Track the provider on a session EventBus: the current one, every later
+ * Track the provider on a Pi session’s EventBus: the current one, every later
  * registration or replacement, and removal. Discovery installs its listener
  * before it asks, so a provider registered earlier cannot be missed.
  */

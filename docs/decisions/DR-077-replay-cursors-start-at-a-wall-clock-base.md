@@ -6,9 +6,9 @@ Accepted. The original wall-clock-only check was superseded by the replay ID in 
 
 ## Context
 
-A session ID outlives its live `EventBuffer`. An idle slot can be reaped, a restart drops the old slots, and a voice call can reopen a dormant session. Another observer may already have advanced the new buffer by the time a prior observer returns. A cursor from the retired buffer can fall within the new buffer’s numeric range. Replaying from that position can silently apply unrelated events, or falsely report that the client is caught up.
+A conversation ID outlives its live `EventBuffer`. An idle slot can be reaped, a restart drops the old slots, and a voice call can reopen a dormant conversation. Another observer may already have advanced the new buffer by the time a prior observer returns. A cursor from the retired buffer can fall within the new buffer’s numeric range. Replaying from that position can silently apply unrelated events, or falsely report that the client is caught up.
 
-The original wall-clock base reduced collisions but could not rule them out, for example after a backward clock adjustment. A process counter resets on restart, and persisting cursors with the session would add writes to solve a reconnect-only problem.
+The original wall-clock base reduced collisions but could not rule them out, for example after a backward clock adjustment. A process counter resets on restart, and persisting cursors with the conversation would add writes to solve a reconnect-only problem.
 
 ## Decision
 

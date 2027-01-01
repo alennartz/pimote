@@ -13,8 +13,8 @@ export class VoiceCallControls {
   state: VoiceCallState = $derived.by(() => this.phoneCall ?? this.browser.state);
   readonly takeOver = $derived.by(() => (!phone.connected && !phone.requiresNativeCall ? this.browser.takeOver : undefined));
 
-  startCall(sessionId: string): Promise<void> {
-    return this.start({ sessionId });
+  startCall(conversationId: string): Promise<void> {
+    return this.start({ conversationId });
   }
 
   startQueueCall(): Promise<void> {
@@ -27,7 +27,7 @@ export class VoiceCallControls {
         this.state = { ...this.state, lastError: 'phone_unreachable' };
         return;
       }
-      return target.queue ? this.browser.startQueueCall() : this.browser.startCall(target.sessionId);
+      return target.queue ? this.browser.startQueueCall() : this.browser.startCall(target.conversationId);
     }
     if (this.state.phase !== 'idle') {
       throw new Error('voice_call_already_in_progress');

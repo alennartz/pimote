@@ -1,8 +1,8 @@
-# DR-062: Small manager toolset for workspaces and sessions
+# DR-062: Small manager toolset for workspaces and conversations
 
 ## Status
 
-Accepted. [DR-074](DR-074-manager-find-tools-filtered-first-no-fresh-no-limit.md) records the read-tool revision. [DR-065](DR-065-docs-ship-as-package-files-with-injected-section.md) records how documentation ships. [DR-085](DR-085-disband-closes-idle-sessions-before-removal.md) records worktree-hub disband.
+Accepted. [DR-074](DR-074-manager-find-tools-filtered-first-no-fresh-no-limit.md) records the read-tool revision. [DR-065](DR-065-docs-ship-as-package-files-with-injected-section.md) records how documentation ships. [DR-085](DR-085-disband-closes-idle-conversations-before-removal.md) records worktree-hub disband.
 
 ## Context
 
@@ -10,7 +10,7 @@ The manager could not perform several workspace operations available in the dash
 
 ## Decision
 
-**Capability symmetry on a small surface.** Give manager sessions tool counterparts for dashboard workspace mutations. Provide one search for workspaces and another for sessions. The wire carries client-sync concerns such as windows, pins, and epochs. Mirroring every wire command would add tools without adding manager capabilities.
+**Capability symmetry on a small surface.** Give manager conversations tool counterparts for dashboard workspace mutations. Provide one search for workspaces and another for conversations. The wire carries client-sync concerns such as windows, pins, and epochs. Mirroring every wire command would add tools without adding manager capabilities.
 
 **One creation tool for directories.** Under [DR-103](DR-103-share-agent-memory-not-conversation-context.md), `pimote_create_workspace` creates repositories, Agent homes and hubs under an existing parent inside a scan root. Teams have no directory. Canonical containment checks reject symlink escapes. The dashboard limits the choices to plain scan roots and scanned folders.
 

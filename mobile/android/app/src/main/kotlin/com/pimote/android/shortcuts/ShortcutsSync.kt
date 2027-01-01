@@ -1,6 +1,6 @@
 package com.pimote.android.shortcuts
 
-import com.pimote.android.session.SessionWorkspaceGroup
+import com.pimote.android.conversation.ConversationWorkspaceGroup
 import com.pimote.android.telephony.PhoneAccountRules
 
 /**
@@ -57,7 +57,7 @@ object ShortcutsSync {
      *  - rank 1..N-1: top (maxShortcuts - 1) workspaces by recency
      */
     fun computeDesiredShortcuts(
-        groups: List<SessionWorkspaceGroup>,
+        groups: List<ConversationWorkspaceGroup>,
         maxShortcuts: Int,
         serverId: String? = null,
     ): List<DesiredShortcut> {

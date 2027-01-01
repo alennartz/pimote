@@ -46,7 +46,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -119,7 +119,7 @@ describe('workspace creation', () => {
     }
   });
 
-  it('sends create_workspace with the chosen root and name, then opens the session', async () => {
+  it('sends create_workspace with the chosen root and name, then opens the conversation', async () => {
     vi.mocked(connection.send).mockImplementation(async (command) => {
       if (command.type === 'list_workspace_parents') {
         return { id: '1', success: true, data: { paths: ['/roots'] } };
@@ -147,7 +147,7 @@ describe('workspace creation', () => {
     await tick();
     button('Create').click();
     await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'create_workspace', root: '/roots', name: 'beta' })));
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: '/roots/beta' }));
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: '/roots/beta' }));
   });
 
   it('falls back to workspace vocabulary on creation failure', async () => {
@@ -178,7 +178,7 @@ describe('workspace creation', () => {
     await tick();
     button('Create').click();
     await vi.waitFor(() => expect(shows('Failed to create workspace')).toBe(true));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 });
 

@@ -1,4 +1,4 @@
-import type { ConversationMember, SaveTeamInput } from './conversations.js';
+import type { ConversationId, ConversationMember, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
@@ -98,7 +98,7 @@ export interface WorkspaceMemberInfo {
 /**
  * A discovered workspace of interest plus its curation state (workspace-model
  * foundation). The live wire workspace row: list_workspaces, workspaces_changed, and
- * the session workspace payloads all serve this shape.
+ * the conversation workspace payloads all serve this shape.
  */
 export interface WorkspaceInfo {
   /** Canonical path — curation key. */
@@ -131,27 +131,115 @@ export interface WorkspaceInfo {
   repo?: RepoInfo;
   /** Own-path user tags — the subset of `tags` that is user-removable. */
   userTags?: Array<string>;
-  /** Epoch ms of the row's most recent session activity — the ordering fact
+  /** Epoch ms of the row's most recent conversation activity — the ordering fact
    *  the pinned order sorts on. Display-only: shipping it lets the client's
-   *  live re-sort mirror the server order before lazy session lists load. */
+   *  live re-sort mirror the server order before lazy conversation lists load. */
   lastActivity?: number;
-  /** Session ids matched by a server-side search — present when the row matched
-   *  via the session tier (narrows the lazily-loaded session list to just these);
-   *  absent on workspace-tier matches (all sessions shown). */
-  matchedSessionIds?: Array<string>;
+  /** Conversation ids matched by a server-side search — present when the row matched
+   *  via the conversation tier (narrows the lazily-loaded conversation list to just these);
+   *  absent on workspace-tier matches (all conversations shown). */
+  matchedConversationIds?: Array<string>;
   /** Present for task-capable primaries. The active count includes ready tasks. */
   taskCount?: number;
   archivedTaskCount?: number;
-  /** Distinct root sessions in users' open sets, independent of live runtimes. */
-  openSessionCount?: number;
+  /** Distinct root conversations in users' open sets, independent of live runtimes. */
+  openConversationCount?: number;
   openUsers?: Array<string>;
-  activeSessionCount: number;
+  activeConversationCount: number;
   externalProcessCount: number;
 }
 
-export interface SessionInfo {
-  durable?: true;
+/** Native conversation features implicit on versions before capability advertisement. */
+export const LEGACY_CONVERSATION_FEATURES = [
+  'modelSelection',
+  'thinkingLevel',
+  'imageInput',
+  'promptWhileRunning',
+  'configureWhileRunning',
+  'conversationMetadata',
+  'sharedChat',
+  'chatTyping',
+  'recap',
+  'queuedPrompts',
+  'shell',
+  'commands',
+  'fileReferences',
+  'treeNavigation',
+  'fork',
+  'changeHistory',
+  'delete',
+  'usage',
+  'contextUsage',
+  'voice',
+  'folderInstructions',
+  'autoCompaction',
+  'cancel',
+] as const;
+
+export type ConversationFeature =
+  | (typeof LEGACY_CONVERSATION_FEATURES)[number]
+  | 'promptCommands'
+  | 'forkConversation'
+  | 'pimoteNewConversation'
+  | 'stageContext'
+  | 'manualCompaction'
+  | 'switchHarness'
+  | 'handoff';
+
+export const AGENT_CONVERSATION_FEATURES: ReadonlyArray<ConversationFeature> = [
+  'modelSelection',
+  'thinkingLevel',
+  'configureWhileRunning',
+  'voice',
+  'usage',
+  'contextUsage',
+  'folderInstructions',
+  'changeHistory',
+  'cancel',
+  'promptWhileRunning',
+  'queuedPrompts',
+];
+
+export interface HarnessModelInfo {
+  availableThinkingLevels?: ReadonlyArray<string>;
+  provider: string;
   id: string;
+  name: string;
+}
+
+export interface DefaultModelConfig {
+  thinkingLevel?: string;
+  harnessId: string;
+  provider?: string;
+  modelId: string;
+}
+
+export interface HarnessSwitchDetails {
+  fromHarnessId: string;
+  toHarnessId: string;
+  toHarnessLabel: string;
+  toModel?: string;
+  freshSessionOnly?: boolean;
+}
+
+export interface ConversationHarnessDescriptor {
+  id: string;
+  label: string;
+  /** Trusted inline SVG markup or built-in icon identifier. */
+  icon?: string;
+  default?: boolean;
+  /** Features known before open. Live state supplies the negotiated features. */
+  features?: ReadonlyArray<ConversationFeature>;
+  /** Known models for this harness (live for Pi, cached/discovered for external harnesses). */
+  models?: ReadonlyArray<HarnessModelInfo>;
+}
+
+export interface ConversationInfo {
+  durable?: true;
+  id: ConversationId;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<ConversationFeature>;
   openUsers?: Array<string>;
   name?: string;
   /** ISO 8601 date string */
@@ -161,13 +249,19 @@ export interface SessionInfo {
   messageCount: number;
   firstMessage?: string;
   archived?: boolean;
-  /** Live status if this is an active in-memory session, null otherwise */
+  /** Live status if this is an active in-memory conversation, null otherwise */
   liveStatus?: 'working' | 'idle' | null;
-  /** Session working directory (may differ from the parent workspace path) */
+  /** Conversation working directory (may differ from the parent workspace path) */
   cwd?: string;
 }
 
-export interface SessionState {
+export interface ConversationState {
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<ConversationFeature>;
+  contextUsage?: ConversationMeta['contextUsage'];
+  tokenUsage?: PimoteTokenTotals;
+  promptCommands?: ReadonlyArray<PromptCommandInfo>;
   model: { provider: string; id: string; name: string } | null;
   thinkingLevel: string;
   /**
@@ -183,10 +277,10 @@ export interface SessionState {
   /** Whether the in-progress tree navigation will produce a branch summary. */
   treeNavigationSummarizing?: boolean;
   sessionFile: string | undefined;
-  sessionId: string;
+  conversationId: ConversationId;
   /** Working directory of this conversation's runtime. */
   cwd?: string;
-  sessionName?: string;
+  conversationName?: string;
   autoCompactionEnabled: boolean;
   messageCount: number;
 }
@@ -260,7 +354,16 @@ export interface PimoteUsage {
   };
 }
 
-/** Token and category-dollar totals used by session and assistant-row disclosures. */
+export interface PimoteTokenTotals {
+  input: number;
+  output: number;
+  total: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+}
+
+/** Token and category-dollar totals used by conversation and assistant-row disclosures. */
 export interface PimoteUsageBreakdown {
   tokens: {
     input: number;
@@ -288,11 +391,11 @@ export interface AssistantRowUsage {
 }
 
 /** Two text blocks: sender attribution for the model, then the message body. */
-export const SESSION_MESSAGE_TYPE = 'pimote:session-message';
+export const CONVERSATION_MESSAGE_TYPE = 'pimote:conversation-message';
 
-export interface SessionMessageDetails {
-  sessionId: string;
-  sessionName?: string;
+export interface ConversationMessageDetails {
+  conversationId: string;
+  conversationName?: string;
   workspacePath: string;
 }
 
@@ -302,7 +405,11 @@ export interface PimoteAgentMessage {
   deferred?: boolean;
   role: string;
   content: Array<PimoteMessageContent>;
-  /** Stable session entry ID from the pi SDK, used for targeting specific messages. */
+  /** Reported usage for the entire turn, attached to its final assistant reply. */
+  turnTokenUsage?: PimoteTokenTotals;
+  /** True when an external harness recorded a fork cursor for this assistant message. */
+  canFork?: boolean;
+  /** Stable conversation entry ID from the pi SDK, used for targeting specific messages. */
   entryId?: string;
   /** Unix milliseconds when the user message or tool result was created. */
   createdAtMs?: number;
@@ -332,12 +439,14 @@ export interface PimoteAgentMessage {
   aborted?: boolean;
   /** Present on assistant messages whose turn failed before producing content. */
   errorMessage?: string;
+  /** Present on compactionSummary rows created by a harness switch or fresh-conversation fallback compaction. */
+  harnessSwitch?: HarnessSwitchDetails;
   /** Provider usage for assistant responses and nested tool-result model work. */
   usage?: PimoteUsage;
   /**
    * Present when role === 'system' — pi 0.87+ transcript system-prompt bookkeeping.
    * Named prompt-section updates keyed by section name; `null` marks a removed section.
-   * The session's leading system message (the full base prompt) is omitted by the
+   * The conversation's leading system message (the full base prompt) is omitted by the
    * server mapper; later section deltas surface as collapsed chips in the client.
    */
   sections?: Record<string, string | null>;
@@ -357,7 +466,7 @@ export interface PimoteAgentMessage {
   excludeFromContext?: boolean;
 }
 
-/** Session tree node transferred over the wire. */
+/** Conversation tree node transferred over the wire. */
 export interface PimoteTreeNode {
   id: string;
   type: string;
@@ -379,8 +488,8 @@ export type SubagentViewCursor = number;
 interface CommandBase {
   /** Correlation ID for request/response matching */
   id?: string;
-  /** Target session (required for session-scoped commands) */
-  sessionId?: string;
+  /** Target conversation (required for conversation-scoped commands) */
+  conversationId?: string;
 }
 
 export interface PromptCommand extends CommandBase {
@@ -474,14 +583,14 @@ export interface ChatKickoff {
   error?: string;
 }
 
-export interface SessionChatSnapshot {
+export interface ConversationChatSnapshot {
   participants: ReadonlyArray<string>;
   pending: ReadonlyArray<ChatPendingMessage>;
   typingUsers?: ReadonlyArray<string>;
   kickoff?: ChatKickoff;
 }
 
-/** Stop the active session operation and remove queued input before cancellation.
+/** Stop the active conversation operation and remove queued input before cancellation.
  * The response data contains the removed steering/followUp strings so the client
  * can restore them as an unsent draft, including on abort failure or timeout.
  */
@@ -493,9 +602,11 @@ export interface AbortCommand extends CommandBase {
 export interface AbortResponseData {
   steering: Array<string>;
   followUp: Array<string>;
+  /** Unsent attachments from the cleared queue. */
+  images?: Array<string>;
 }
 
-/** Execute shell text through the live Pi session. A leading `!!` sets
+/** Execute shell text through the live Pi conversation. A leading `!!` sets
  * `excludeFromContext` so Pi records the visible result without adding it to
  * the next model context. */
 export interface BashCommand extends CommandBase {
@@ -504,7 +615,7 @@ export interface BashCommand extends CommandBase {
   excludeFromContext?: boolean;
 }
 
-/** Cancel the currently running native bash execution for a session. */
+/** Cancel the currently running native bash execution for a conversation. */
 export interface AbortBashCommand extends CommandBase {
   type: 'abort_bash';
 }
@@ -587,21 +698,21 @@ export interface GetMessagesCommand extends CommandBase {
   type: 'get_messages';
 }
 
-export interface NewSessionCommand extends CommandBase {
-  type: 'new_session';
+export interface NewConversationCommand extends CommandBase {
+  type: 'new_conversation';
 }
 
-export interface GetSessionStatsCommand extends CommandBase {
-  type: 'get_session_stats';
+export interface GetConversationStatsCommand extends CommandBase {
+  type: 'get_conversation_stats';
 }
 
-export interface GetSessionMetaCommand extends CommandBase {
-  type: 'get_session_meta';
+export interface GetConversationMetaCommand extends CommandBase {
+  type: 'get_conversation_meta';
 }
 
 export type GitScope = 'checkout' | 'detached' | 'hub' | 'none' | 'unavailable';
 
-export interface SessionMeta {
+export interface ConversationMeta {
   team?: true;
   durable?: true;
   gitBranch: string | null;
@@ -610,8 +721,10 @@ export interface SessionMeta {
     percent: number | null;
     contextWindow: number;
   } | null;
-  /** Total USD cost from Pi's complete session statistics. */
-  lifetimeCostUsd: number;
+  /** Total USD cost, when the harness reports it. */
+  lifetimeCostUsd?: number;
+  /** Tokens reported without a cost breakdown. */
+  tokenUsage?: PimoteTokenTotals;
   /** Agent memory and other background work, excluded from the conversation cost. */
   backgroundCostUsd?: number;
   /** Category rollup from persisted usage entries. Absent on older servers. */
@@ -632,7 +745,7 @@ export interface CompleteArgsCommand extends CommandBase {
  * `@`-file-path autocomplete request (client → server). Mirrors pi's interactive
  * TUI `@` behavior: the client extracts the `@`-token immediately before the
  * cursor (including `@"…"` quoted tokens) and asks the server for `fd`-backed
- * path suggestions resolved against the session's working directory. The
+ * path suggestions resolved against the conversation's working directory. The
  * response reuses the generic `AutocompleteResponseItem` shape. This is
  * autocomplete-only — there is no server-side `@`-reference expansion.
  */
@@ -640,6 +753,12 @@ export interface CompleteFileRefsCommand extends CommandBase {
   type: 'complete_file_refs';
   /** The client-extracted `@`-token as typed, including the leading `@` (and opening quote if quoted), e.g. `@src/`, `@"my dir/`. */
   prefix: string;
+}
+
+export interface PromptCommandInfo {
+  name: string;
+  description: string;
+  argumentHint?: string;
 }
 
 export interface CommandInfo {
@@ -656,15 +775,15 @@ export interface AutocompleteResponseItem {
   description?: string;
 }
 
-export interface SetSessionNameCommand extends CommandBase {
-  type: 'set_session_name';
+export interface SetConversationNameCommand extends CommandBase {
+  type: 'set_conversation_name';
   name: string;
 }
 
-export interface RenameSessionCommand extends CommandBase {
-  type: 'rename_session';
+export interface RenameConversationCommand extends CommandBase {
+  type: 'rename_conversation';
   workspacePath: string;
-  sessionId: string;
+  conversationId: string;
   name: string;
 }
 
@@ -677,8 +796,47 @@ export interface DequeueSteeringCommand extends CommandBase {
 export interface ForkCommand extends CommandBase {
   type: 'fork';
   entryId: string;
-  /** Absolute working directory of the new session. Defaults to the source workspace. */
+  /** Absolute working directory of the new conversation. Defaults to the source workspace. */
   workspacePath?: string;
+}
+
+export interface ForkConversationCommand extends CommandBase {
+  type: 'fork_conversation';
+  conversationId: string;
+  /** Current final assistant entry. Reject if the transcript has moved on. */
+  entryId: string;
+}
+
+export interface ForkConversationResponseData {
+  conversationId: string;
+  workspacePath: string;
+}
+
+export interface SwitchHarnessCommand extends CommandBase {
+  type: 'switch_harness';
+  conversationId: string;
+  harnessId: string;
+  modelId?: string;
+  provider?: string;
+  compactionPrompt?: string;
+}
+
+export interface SwitchHarnessResponseData {
+  conversationId: string;
+  harnessId: string;
+  harnessLabel: string;
+  model: ConversationState['model'];
+}
+
+export interface HandoffCommand extends CommandBase {
+  type: 'handoff';
+  conversationId: string;
+  prompt: string;
+  harnessId?: string;
+  modelId?: string;
+  provider?: string;
+  workspacePath?: string;
+  fromEntryId?: string;
 }
 
 export interface GetTreeCommand extends CommandBase {
@@ -692,15 +850,15 @@ export interface GetTreeResponseData {
 
 export interface ListChangeHistoriesCommand extends CommandBase {
   type: 'list_change_histories';
-  sessionId: string;
-  childSessionId?: string;
+  conversationId: string;
+  childConversationId?: string;
 }
 
 export interface GetChangeHistoryPreviewCommand extends CommandBase {
   type: 'get_change_history_preview';
   details?: boolean;
-  sessionId: string;
-  childSessionId?: string;
+  conversationId: string;
+  childConversationId?: string;
 }
 
 export interface ChangeHistoryPreviewDetails {
@@ -745,7 +903,7 @@ export interface ChangeHistoryRevision {
 
 export interface GetChangeHistoryCommand extends CommandBase {
   type: 'get_change_history';
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   initialComparison?: { repoIds?: ReadonlyArray<string> };
   known?: ChangeHistoryRevision;
@@ -753,7 +911,7 @@ export interface GetChangeHistoryCommand extends CommandBase {
 
 export interface CompareChangeHistoryCommand extends CommandBase {
   type: 'compare_change_history';
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   from: number;
   to: number;
@@ -762,7 +920,7 @@ export interface CompareChangeHistoryCommand extends CommandBase {
 
 export interface GetChangePatchCommand extends CommandBase {
   type: 'get_change_patch';
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   from: number;
   to: number;
@@ -783,7 +941,7 @@ export interface ChangeQuoteRef {
 
 export interface CheckChangeQuotesCommand extends CommandBase {
   type: 'check_change_quotes';
-  sessionId: string;
+  conversationId: string;
   quotes: ReadonlyArray<ChangeQuoteRef>;
 }
 
@@ -794,7 +952,7 @@ export interface CheckChangeQuotesResponseData {
 
 export interface GetChangeTranscriptCommand extends CommandBase {
   type: 'get_change_transcript';
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   pointId: number;
 }
@@ -832,7 +990,7 @@ export type ChangeHistoryRepositoryComparison =
   | { kind: 'unavailable'; checkoutId: string };
 
 export type ChangeHistoryAnchor =
-  { kind: 'none' | 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; turnEndEntryId?: string; branch: 'current' | 'abandoned' };
+  { kind: 'none' | 'unavailable' } | { kind: 'available'; conversationId: string; entryId: string; turnEndEntryId?: string; branch: 'current' | 'abandoned' };
 
 export interface ChangeHistoryData {
   id: string;
@@ -862,11 +1020,11 @@ export interface GetChangePatchResponseData {
 }
 
 export type GetChangeTranscriptResponseData =
-  { kind: 'unavailable' } | { kind: 'available'; sessionId: string; entryId: string; branch: 'current' | 'abandoned'; messages: ReadonlyArray<PimoteAgentMessage> };
+  { kind: 'unavailable' } | { kind: 'available'; conversationId: string; entryId: string; branch: 'current' | 'abandoned'; messages: ReadonlyArray<PimoteAgentMessage> };
 
 export interface ChangeHistoryChangedEvent {
   type: 'change_history_changed';
-  sessionId: string;
+  conversationId: string;
   historyId: string;
 }
 
@@ -888,7 +1046,7 @@ export interface SetTreeLabelCommand extends CommandBase {
 
 export interface TaskWorkspaceCommand extends CommandBase {
   type: 'task_workspace';
-  sessionId?: never;
+  conversationId?: never;
   request: TaskRequest;
 }
 
@@ -951,14 +1109,14 @@ export interface RemoveHubMemberCommand extends CommandBase {
 
 export interface LauncherContextRow {
   workspacePath: string;
-  sessionId: string;
+  conversationId: string;
   phase: RotationPhase | 'current' | 'parked';
   since: number;
 }
 
-export type LauncherSearchScope = 'all' | 'workspaces' | 'sessions';
+export type LauncherSearchScope = 'all' | 'workspaces' | 'conversations';
 
-/** Search cached workspaces and session summaries for the global launcher without
+/** Search cached workspaces and conversation summaries for the global launcher without
  *  mutating connection pins or dashboard filter state. resp: SearchLauncherResponseData */
 export interface SearchLauncherCommand extends CommandBase {
   type: 'search_launcher';
@@ -976,8 +1134,11 @@ export interface SearchLauncherCommand extends CommandBase {
   includeArchived?: boolean;
 }
 
-export interface LauncherSessionHit {
-  sessionId: string;
+export interface LauncherConversationHit {
+  conversationId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<ConversationFeature>;
   /** Task conversations can be previewed but not opened after checkout retirement. */
   taskId?: string;
   primary?: string;
@@ -988,11 +1149,11 @@ export interface LauncherSessionHit {
   workspace?: Pick<WorkspaceInfo, 'nature' | 'shortcutCount' | 'hub' | 'agent'>;
   name?: string;
   firstMessage: string;
-  /** Ranking context for empty searches, including the viewer's current or parked session. */
+  /** Ranking context for empty searches, including the viewer's current or parked conversation. */
   phase?: LauncherContextRow['phase'];
   /** Open in at least one profile on the owning server. */
   open?: { phase: RotationPhase; otherUsers: Array<string> };
-  /** Epoch ms from session summary modification time. */
+  /** Epoch ms from conversation summary modification time. */
   modified: number;
   archived: boolean;
 }
@@ -1000,11 +1161,11 @@ export interface LauncherSessionHit {
 export interface SearchLauncherResponseData {
   /** Primary and task paths in combined relevance order. */
   workspaceOrder?: Array<string>;
-  /** Read-only results for Home; never offered as new-session destinations. */
+  /** Read-only results for Home; never offered as new-conversation destinations. */
   archivedTasks?: Array<{ id: string; name: string; primary: string }>;
-  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean; unarchivedSessionCount?: number }>;
-  workspaces: Array<WorkspaceInfo & { unarchivedSessionCount?: number }>;
-  sessions: Array<LauncherSessionHit>;
+  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean; unarchivedConversationCount?: number }>;
+  workspaces: Array<WorkspaceInfo & { unarchivedConversationCount?: number }>;
+  conversations: Array<LauncherConversationHit>;
 }
 
 /** List discovered workspaces (merged scan + registry curation) — one window of a
@@ -1015,7 +1176,7 @@ export interface ListWorkspacesCommand extends CommandBase {
   offset?: number; // default 0
   /** Window size; server-clamped to [1, 200]. */
   limit?: number; // default 100
-  /** Two-tier search (workspace text, then non-archived sessions unless
+  /** Two-tier search (workspace text, then non-archived conversations unless
    *  `includeArchived`), case-insensitive substring. */
   query?: string;
   includeArchived?: boolean; // default false
@@ -1060,14 +1221,14 @@ export interface RemoteManager {
   /** Stable origin server ID and its display name. */
   id: string;
   name: string;
-  /** Routed path for open_session and list_sessions. */
+  /** Routed path for open_conversation and list_conversations. */
   managerRoot: string;
 }
 
 export interface ListWorkspacesResponseData {
   /** Epoch observed while computing this window. */
   epoch: number;
-  /** Rows may carry matchedSessionIds?: string[] (session-tier search matches). */
+  /** Rows may carry matchedConversationIds?: string[] (conversation-tier search matches). */
   workspaces: Array<WorkspaceInfo>;
   roots: Array<string>;
   /** Local Manager path, separate from scan roots. */
@@ -1104,15 +1265,15 @@ export interface CreateAgentWorkspaceResponseData {
   workspacePath: string;
 }
 
-export interface ListSessionsCommand extends CommandBase {
-  type: 'list_sessions';
+export interface ListConversationsCommand extends CommandBase {
+  type: 'list_conversations';
   workspacePath: string;
   includeArchived?: boolean;
 }
 
 export interface TranscriptQuery {
   anchor: { kind: 'tail' } | { kind: 'before' | 'after' | 'around'; entryId: string } | { kind: 'previous'; role: string; entryId?: string };
-  /** Select a path without navigating the session. Defaults to the active leaf. */
+  /** Select a path without navigating the conversation. Defaults to the active leaf. */
   leafId?: string;
   /** Visible conversation items, not raw entries. */
   count: number;
@@ -1155,115 +1316,121 @@ export interface TranscriptSyncEvent extends Omit<FullResyncEvent, 'type' | 'mes
   window?: TranscriptWindow;
 }
 
-export interface OpenSessionCommand extends CommandBase {
+export interface OpenConversationCommand extends CommandBase {
   /** Presence selects windowed delivery. An empty object attaches without history. */
   transcript?: TranscriptAttachment;
-  type: 'open_session';
+  type: 'open_conversation';
+  /** External harness to use at creation. Omit for the configured default. */
+  harnessId?: string;
+  /** Initial model provider when creating a new conversation. */
+  provider?: string;
+  /** Initial model ID when creating a new conversation. */
+  modelId?: string;
   /**
-   * Workspace to open the session in. Required when creating a new session;
-   * optional when `sessionId` names an existing one — the server then resolves
-   * the workspace by searching its known workspaces for the session record.
+   * Workspace to open the conversation in. Required when creating a new conversation;
+   * optional when `conversationId` names an existing one — the server then resolves
+   * the workspace by searching its known workspaces for the conversation record.
    */
   workspacePath?: string;
-  sessionId?: string;
+  conversationId?: string;
   /** Last cursor seen by the client; when present the server may attempt incremental replay. */
   lastCursor?: number;
   /** Identity of the replay buffer that issued lastCursor. */
   lastReplayId?: string;
 }
 
-/** Rejection reasons for `open_session` on an existing session. Consumers must
- *  treat `session_not_found` as definitive: the session is neither live on the
- *  server nor persisted on disk (for example a new session never persisted
+/** Rejection reasons for `open_conversation` on an existing conversation. Consumers must
+ *  treat `conversation_not_found` as definitive: the conversation is neither live on the
+ *  server nor persisted on disk (for example a new conversation never persisted
  *  before an idle reap), so no retry can succeed. */
-export type OpenSessionErrorCode = 'session_archived' | 'session_not_found';
+export type OpenConversationErrorCode = 'conversation_archived' | 'conversation_not_found';
 
 export type RestoreMode = 'transcript_sync' | 'incremental_replay' | 'full_resync_no_cursor' | 'full_resync_cursor_stale' | 'disk_full_resync';
 
-export interface OpenSessionResponseData {
-  sessionId: string;
+export interface OpenConversationResponseData {
+  conversationId: ConversationId;
   workspacePath?: string;
   restoreMode?: RestoreMode;
-  /** Initial supplemental session state, included to avoid extra reads. */
-  meta?: SessionMeta;
+  /** Initial supplemental conversation state, included to avoid extra reads. */
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
-  /** New-session transcript snapshot; existing-session snapshots use the event stream. */
+  /** New-conversation transcript snapshot; existing-conversation snapshots use the event stream. */
   initialSnapshot?: FullResyncEvent;
-  /** The session's workspace row. New sessions also receive it in the
-   *  session_opened event; existing-session restores (live reclaim, disk
-   *  reopen) emit no session_opened, so this is the only wire moment their
+  /** The conversation's workspace row. New conversations also receive it in the
+   *  conversation_opened event; existing-conversation restores (live reclaim, disk
+   *  reopen) emit no conversation_opened, so this is the only wire moment their
    *  client gets the workspace facts (nature, shortcutCount) from. */
   workspace?: WorkspaceInfo;
 }
 
 /** Client → server. WAS socket-scoped observer detach; NOW user-level unlink:
- *  the requesting user's link to the session drops everywhere. The user's other
- *  connections detach from the session; other users' links are untouched. */
-export interface DetachSessionCommand extends CommandBase {
-  type: 'detach_session';
-  sessionId: string;
+ *  the requesting user's link to the conversation drops everywhere. The user's other
+ *  connections detach from the conversation; other users' links are untouched. */
+export interface DetachConversationCommand extends CommandBase {
+  type: 'detach_conversation';
+  conversationId: string;
 }
 
 /** Request a guarded user-level detach, never runtime disposal. */
 export interface ExpireDraftCommand extends CommandBase {
   type: 'expire_draft';
-  sessionId: string;
+  conversationId: string;
 }
 
-export interface CloseSessionCommand extends CommandBase {
-  type: 'close_session';
+export interface CloseConversationCommand extends CommandBase {
+  type: 'close_conversation';
 }
 
-/** List every user profile on the server with its open-session count.
+/** List every user profile on the server with its open-conversation count.
  *  Backs the settings pane's profile chips. resp: ListUsersResponseData */
 export interface ListUsersCommand extends CommandBase {
   type: 'list_users';
 }
 
-/** Profile names with open-session counts, alphabetically. */
+/** Profile names with open-conversation counts, alphabetically. */
 export interface UserSummary {
   name: string;
-  sessionCount: number;
+  conversationCount: number;
 }
 
 export interface ListUsersResponseData {
   users: Array<UserSummary>;
 }
 
-export interface ListSessionInviteesCommand extends CommandBase {
-  type: 'list_session_invitees';
-  sessionId: string;
+export interface ListConversationInviteesCommand extends CommandBase {
+  type: 'list_conversation_invitees';
+  conversationId: string;
 }
 
-export interface ListSessionInviteesResponseData {
+export interface ListConversationInviteesResponseData {
   users: Array<string>;
 }
 
-export interface InviteToSessionCommand extends CommandBase {
-  type: 'invite_to_session';
-  sessionId: string;
+export interface InviteToConversationCommand extends CommandBase {
+  type: 'invite_to_conversation';
+  conversationId: string;
   user: string;
 }
 
-/** Direct notification to the invited user's online clients with `sessionInvites=1`. */
-export interface SessionInvitationEvent {
-  type: 'session_invitation';
-  sessionId: string;
+/** Direct notification to the invited user's online clients with `conversationInvites=1`. */
+export interface ConversationInvitationEvent {
+  type: 'conversation_invitation';
+  conversationId: string;
   workspacePath: string;
-  sessionName: string;
+  conversationName: string;
   fromUser: string;
 }
 
-export interface DeleteSessionCommand extends CommandBase {
-  type: 'delete_session';
+export interface DeleteConversationCommand extends CommandBase {
+  type: 'delete_conversation';
   workspacePath: string;
-  sessionId: string;
+  conversationId: string;
 }
 
-export interface ArchiveSessionCommand extends CommandBase {
-  type: 'archive_session';
+export interface ArchiveConversationCommand extends CommandBase {
+  type: 'archive_conversation';
   workspacePath: string;
-  sessionIds: Array<string>;
+  conversationIds: Array<string>;
   archived: boolean;
   abort?: true;
 }
@@ -1273,12 +1440,12 @@ export interface TakeoverWorkspaceCommand extends CommandBase {
   workspacePath: string;
 }
 
-export interface ViewSessionCommand extends CommandBase {
-  type: 'view_session';
+export interface ViewConversationCommand extends CommandBase {
+  type: 'view_conversation';
   automatic?: boolean;
-  sessionId: string;
-  /** Workspace the client believes holds the session. Lets the server link a
-   *  session the user's profile does not hold yet without scanning every
+  conversationId: string;
+  /** Workspace the client believes holds the conversation. Lets the server link a
+   *  conversation the user's profile does not hold yet without scanning every
    *  workspace. Omitted, the server resolves it by search. */
   workspacePath?: string;
 }
@@ -1287,16 +1454,16 @@ export interface ViewSessionCommand extends CommandBase {
  *  owns the order, the server persists it. Whole-order writes do not commute,
  *  so the list is versioned: a write based on a superseded version is
  *  rejected and the actor is handed the current facts. */
-export interface ReorderSessionsCommand extends CommandBase {
-  type: 'reorder_sessions';
-  /** Session ids in chip order. Ids outside the user's set are dropped, and
+export interface ReorderConversationsCommand extends CommandBase {
+  type: 'reorder_conversations';
+  /** Conversation ids in chip order. Ids outside the user's set are dropped, and
    *  set members missing from the list append in set order. */
   order: Array<string>;
   /** The `orderVersion` this order was computed against. */
   baseVersion: number;
 }
 
-export interface ReorderSessionsResponseData {
+export interface ReorderConversationsResponseData {
   accepted: boolean;
   orderVersion: number;
 }
@@ -1314,8 +1481,10 @@ export interface GetGlobalSettingsCommand extends CommandBase {
 
 export interface GetGlobalSettingsResponseData {
   files: Array<GlobalSettingsFile>;
-  /** Available models from the local Pi runtime's last snapshot. */
-  models?: Array<{ provider: string; id: string; name: string }>;
+  /** Available models from the local Pi runtime's last snapshot (with optional harness metadata). */
+  models?: Array<{ provider: string; id: string; name: string; harnessId?: string; harnessLabel?: string }>;
+  /** Full harness descriptors including cached models and icons. */
+  harnesses?: Array<ConversationHarnessDescriptor>;
 }
 
 export interface GetIntegrationsCommand extends CommandBase {
@@ -1324,7 +1493,7 @@ export interface GetIntegrationsCommand extends CommandBase {
 
 export interface GetIntegrationsResponseData {
   browser: { status: 'available' | 'missing' | 'incompatible'; version?: string };
-  /** Providers register per session. Without a bound session there is nothing to inspect. */
+  /** Providers register per conversation. Without a bound conversation there is nothing to inspect. */
   subagents: 'available' | 'missing' | 'unknown';
 }
 
@@ -1390,7 +1559,7 @@ export interface FilePutResponseData {
 
 export interface AcknowledgeNotificationCommand extends CommandBase {
   type: 'acknowledge_notification';
-  sessionId: string;
+  conversationId: string;
   notificationId: number;
 }
 
@@ -1411,30 +1580,30 @@ export interface UnregisterPushCommand extends CommandBase {
 
 export interface KillConflictingProcessesCommand extends CommandBase {
   type: 'kill_conflicting_processes';
-  sessionId: string;
+  conversationId: string;
   pids: Array<number>;
 }
 
-export interface KillConflictingSessionsCommand extends CommandBase {
-  type: 'kill_conflicting_sessions';
-  sessionIds: Array<string>;
+export interface KillConflictingConversationsCommand extends CommandBase {
+  type: 'kill_conflicting_conversations';
+  conversationIds: Array<string>;
 }
 
 /** Stop the resident's response without ending the holder's call. */
 export interface CallAbortCommand extends CommandBase {
   type: 'call_abort';
   id: string;
-  sessionId: string;
+  conversationId: string;
 }
 
 /** Only a queue call asks the local Manager to follow the caller's work queue. */
-export type CallTarget = { queue: true; sessionId?: never } | { queue?: false; sessionId: string };
+export type CallTarget = { queue: true; conversationId?: never } | { queue?: false; conversationId: string };
 
-/** A call can reopen a dormant session without attaching an observer. */
+/** A call can reopen a dormant conversation without attaching an observer. */
 export type CallBindCommand = CallTarget & {
   type: 'call_bind';
   id: string;
-  /** If true, displace an existing call owner on this session. */
+  /** If true, displace an existing call owner on this conversation. */
   force?: boolean;
   /** Opt this call into hands-free Android Auto voice controls. */
   car?: boolean;
@@ -1444,30 +1613,30 @@ export type CallBindCommand = CallTarget & {
 export interface CallConnectedCommand extends CommandBase {
   type: 'call_connected';
   id: string;
-  sessionId: string;
+  conversationId: string;
   bindId: string;
 }
 
 export interface CallEndCommand extends CommandBase {
   type: 'call_end';
   id: string;
-  sessionId: string;
+  conversationId: string;
   /** Release only this client's matching call_bind id. Always acknowledged without a call_ended event. */
   bindId?: string;
 }
 
 /** Reason codes returned in PimoteResponse.error for a failed call_bind.
- *  `call_bind_failed_session_not_found` is definitive: no live slot exists
- *  and no unarchived session record was found — no retry can succeed, so
- *  clients should drop any local reference to the session. */
-export type CallBindErrorCode = 'call_bind_failed_session_not_found' | 'call_bind_failed_owned' | 'call_bind_failed_internal';
+ *  `call_bind_failed_conversation_not_found` is definitive: no live slot exists
+ *  and no unarchived conversation record was found — no retry can succeed, so
+ *  clients should drop any local reference to the conversation. */
+export type CallBindErrorCode = 'call_bind_failed_conversation_not_found' | 'call_bind_failed_owned' | 'call_bind_failed_internal' | 'call_bind_failed_unsupported_conversation';
 
 /** Reason code returned when an extension attempts a UI bridge call during a voice call. */
 export const UI_BRIDGE_DISABLED_IN_VOICE_MODE = 'ui_bridge_disabled_in_voice_mode';
 
 //
 // Interactive OAuth provider login (`/login` equivalent). These commands are
-// global — login is not session-scoped, so they carry no `sessionId`. They do
+// global — login is not conversation-scoped, so they carry no `conversationId`. They do
 // carry the usual `id` for request/response correlation.
 
 /** A single OAuth provider's logged-in status, for the login picker. */
@@ -1541,9 +1710,9 @@ export interface ExtensionUiResponseCommand extends CommandBase {
   questionControl?: QuestionControl;
 }
 
-/** Commands addressed to a root session's borrowed child view. */
+/** Commands addressed to a root conversation's borrowed child view. */
 interface SubagentCommandBase extends CommandBase {
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   /** Opaque identity of the child incarnation captured by the view. */
   incarnation: string;
@@ -1552,14 +1721,14 @@ interface SubagentCommandBase extends CommandBase {
 /** Watch one running step on this connection without opening a child conversation. */
 export interface SubagentWatchStepCommand extends SubagentCommandBase {
   type: 'subagent_watch_step';
-  expectedSessionId: string;
+  expectedConversationId: string;
   watchId: string;
   enabled: boolean;
 }
 
 export interface SubagentOpenViewCommand extends CommandBase {
   type: 'subagent_open_view';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   /** Last child cursor this client applied. Replay resumes after it, or a
    *  snapshot arrives when the cursor is stale. */
@@ -1570,15 +1739,15 @@ export interface SubagentOpenViewCommand extends CommandBase {
 
 export interface SubagentCloseViewCommand extends CommandBase {
   type: 'subagent_close_view';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
 }
 
-type SubagentSurfaceCommand<C extends { type: string }> = Omit<C, 'type' | 'sessionId'> &
+type SubagentSurfaceCommand<C extends { type: string }> = Omit<C, 'type' | 'conversationId'> &
   SubagentCommandBase & {
     type: `subagent_${C['type']}`;
-    /** Native child session the view rendered. The server rejects the command when the runtime changed. */
-    expectedSessionId: string;
+    /** Native child conversation the view rendered. The server rejects the command when the runtime changed. */
+    expectedConversationId: string;
   };
 
 export type SubagentPromptCommand = SubagentSurfaceCommand<PromptCommand>;
@@ -1595,8 +1764,8 @@ export type SubagentCompactCommand = SubagentSurfaceCommand<CompactCommand>;
 export type SubagentSetAutoCompactionCommand = SubagentSurfaceCommand<SetAutoCompactionCommand>;
 export type SubagentGetStateCommand = SubagentSurfaceCommand<GetStateCommand>;
 export type SubagentGetMessagesCommand = SubagentSurfaceCommand<GetMessagesCommand>;
-export type SubagentGetSessionStatsCommand = SubagentSurfaceCommand<GetSessionStatsCommand>;
-export type SubagentGetSessionMetaCommand = SubagentSurfaceCommand<GetSessionMetaCommand>;
+export type SubagentGetConversationStatsCommand = SubagentSurfaceCommand<GetConversationStatsCommand>;
+export type SubagentGetConversationMetaCommand = SubagentSurfaceCommand<GetConversationMetaCommand>;
 export type SubagentGetCommandsCommand = SubagentSurfaceCommand<GetCommandsCommand>;
 export type SubagentCompleteArgsCommand = SubagentSurfaceCommand<CompleteArgsCommand>;
 export type SubagentCompleteFileRefsCommand = SubagentSurfaceCommand<CompleteFileRefsCommand>;
@@ -1609,15 +1778,15 @@ export type SubagentAbortCommand = SubagentSurfaceCommand<AbortCommand>;
 
 export interface SubagentStopCommand extends CommandBase {
   type: 'subagent_stop';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   incarnation: string;
-  expectedSessionId: string;
+  expectedConversationId: string;
 }
 
 export interface SubagentTeardownCommand extends CommandBase {
   type: 'subagent_teardown';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   /** Incarnation captured when the confirmation dialog opened. */
   incarnation: string;
@@ -1628,17 +1797,17 @@ export interface SubagentTeardownCommand extends CommandBase {
 /** Set or clear the user hold on one child. A held child's settlements reach no one until release. */
 export interface SubagentSetHoldCommand extends CommandBase {
   type: 'subagent_set_hold';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   incarnation: string;
   held: boolean;
 }
 
-/** Restore a saved child session under a root-relative parent path. */
+/** Restore a saved child conversation under a root-relative parent path. */
 export interface SubagentResurrectCommand extends CommandBase {
   type: 'subagent_resurrect';
-  sessionId: string;
-  savedSessionId: string;
+  conversationId: string;
+  savedConversationId: string;
   parentPath: AgentPath;
   localId: string;
   task: string;
@@ -1649,7 +1818,7 @@ export interface SubagentResurrectCommand extends CommandBase {
 
 export interface SubagentBoardReadCommand extends CommandBase {
   type: 'subagent_board_read';
-  sessionId: string;
+  conversationId: string;
   boardId: string;
   /** Exclusive board sequence. Omit for the most recent page. */
   before?: number;
@@ -1660,7 +1829,7 @@ export const SUBAGENT_BOARD_MESSAGE_LIMIT = 8000;
 
 export interface SubagentBoardPostCommand extends CommandBase {
   type: 'subagent_board_post';
-  sessionId: string;
+  conversationId: string;
   boardId: string;
   message: string;
 }
@@ -1686,7 +1855,7 @@ export interface AppInfo {
   url: string;
   createdAt: string;
   updatedAt: string;
-  createdBySessionId?: string;
+  createdByConversationId?: string;
   workspacePath?: string;
 }
 
@@ -1758,12 +1927,12 @@ export interface AppsChangedEvent {
   sync: AppsSyncState;
 }
 
-export interface SessionRecapAnchor {
+export interface ConversationRecapAnchor {
   anchorId: string | null;
   eligible: boolean;
 }
 
-export interface SessionRecapResult {
+export interface ConversationRecapResult {
   text: string;
   sources: Array<{ entryId: string; label: string }>;
   throughId: string | null;
@@ -1772,7 +1941,7 @@ export interface SessionRecapResult {
 export type RecapCommand =
   (CommandBase & { type: 'get_recap_anchor' }) | (CommandBase & { type: 'request_recap'; anchorId: string | null }) | (CommandBase & { type: 'mark_caught_up'; throughId: string });
 
-export type PimoteSessionSurfaceCommand =
+export type PimoteConversationSurfaceCommand =
   | RecapCommand
   | PromptCommand
   | SteerCommand
@@ -1790,12 +1959,12 @@ export type PimoteSessionSurfaceCommand =
   | SetAutoCompactionCommand
   | GetStateCommand
   | GetMessagesCommand
-  | GetSessionStatsCommand
-  | GetSessionMetaCommand
+  | GetConversationStatsCommand
+  | GetConversationMetaCommand
   | GetCommandsCommand
   | CompleteArgsCommand
   | CompleteFileRefsCommand
-  | SetSessionNameCommand
+  | SetConversationNameCommand
   | DequeueSteeringCommand
   | GetTreeCommand
   | NavigateTreeCommand
@@ -1804,19 +1973,19 @@ export type PimoteSessionSurfaceCommand =
 type PrefixedSubagentSurfaceCommand<C> = C extends { type: string } ? SubagentSurfaceCommand<C> : never;
 
 export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
-  Exclude<PimoteSessionSurfaceCommand, SetSessionNameCommand | ChatCommand> | SubmitChatMessageCommand
+  Exclude<PimoteConversationSurfaceCommand, SetConversationNameCommand | ChatCommand> | SubmitChatMessageCommand
 >;
 
 export type PimoteCommand =
   | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
-  | (CommandBase & { type: 'get_transcript_window'; sessionId: string; query: TranscriptQuery })
-  | (CommandBase & { type: 'get_entry_content'; sessionId: string; entryIds: Array<string>; leafId?: string })
-  | (CommandBase & { type: 'get_session_browsers'; sessionId: string })
+  | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })
+  | (CommandBase & { type: 'get_entry_content'; conversationId: string; entryIds: Array<string>; leafId?: string })
+  | (CommandBase & { type: 'get_conversation_browsers'; conversationId: string })
   | (CommandBase & { type: 'get_rotation' })
   | (CommandBase & { type: 'rotation_action'; action: RotationAction })
-  | PimoteSessionSurfaceCommand
+  | PimoteConversationSurfaceCommand
   | ClientLogCommand
   | GetChangeHistoryPreviewCommand
   | ListChangeHistoriesCommand
@@ -1825,8 +1994,11 @@ export type PimoteCommand =
   | GetChangePatchCommand
   | CheckChangeQuotesCommand
   | GetChangeTranscriptCommand
-  | NewSessionCommand
+  | NewConversationCommand
   | ForkCommand
+  | ForkConversationCommand
+  | SwitchHarnessCommand
+  | HandoffCommand
   | CreateWorkspaceCommand
   | TaskWorkspaceCommand
   | ListWorkspaceParentsCommand
@@ -1839,20 +2011,20 @@ export type PimoteCommand =
   | AddHubMemberCommand
   | RemoveHubMemberCommand
   | DisbandHubCommand
-  | RenameSessionCommand
-  | ListSessionsCommand
-  | OpenSessionCommand
-  | DetachSessionCommand
+  | RenameConversationCommand
+  | ListConversationsCommand
+  | OpenConversationCommand
+  | DetachConversationCommand
   | ExpireDraftCommand
-  | CloseSessionCommand
+  | CloseConversationCommand
   | ListUsersCommand
-  | ListSessionInviteesCommand
-  | InviteToSessionCommand
-  | DeleteSessionCommand
-  | ArchiveSessionCommand
+  | ListConversationInviteesCommand
+  | InviteToConversationCommand
+  | DeleteConversationCommand
+  | ArchiveConversationCommand
   | TakeoverWorkspaceCommand
-  | ViewSessionCommand
-  | ReorderSessionsCommand
+  | ViewConversationCommand
+  | ReorderConversationsCommand
   | GetGlobalSettingsCommand
   | GetIntegrationsCommand
   | GetThemeCatalogCommand
@@ -1870,7 +2042,7 @@ export type PimoteCommand =
   | RegisterPushCommand
   | UnregisterPushCommand
   | KillConflictingProcessesCommand
-  | KillConflictingSessionsCommand
+  | KillConflictingConversationsCommand
   | ExtensionUiResponseCommand
   | CallAbortCommand
   | CallBindCommand
@@ -1895,9 +2067,9 @@ export type PimoteCommand =
 /** All root-scoped subagent commands. */
 export type SubagentCommand = Extract<PimoteCommand, { type: `subagent_${string}` }>;
 
-interface SessionEventBase {
-  /** Which session produced this event */
-  sessionId: string;
+interface ConversationEventBase {
+  /** Which conversation produced this event */
+  conversationId: string;
   /** Monotonically increasing cursor for reconnect replay */
   cursor: number;
   /** ISO 8601 server-side timestamp */
@@ -1905,18 +2077,18 @@ interface SessionEventBase {
 }
 
 /** Base for live-only events that never enter the replay cursor stream. */
-interface EphemeralSessionEventBase {
-  /** Which session produced this event */
-  sessionId: string;
+interface EphemeralConversationEventBase {
+  /** Which conversation produced this event */
+  conversationId: string;
   /** ISO 8601 server-side timestamp */
   timestamp?: string;
 }
 
-export interface AgentStartEvent extends SessionEventBase {
+export interface AgentStartEvent extends ConversationEventBase {
   type: 'agent_start';
 }
 
-export interface AgentEndEvent extends SessionEventBase {
+export interface AgentEndEvent extends ConversationEventBase {
   leafId?: string | null;
   type: 'agent_end';
   error?: string;
@@ -1926,56 +2098,68 @@ export interface AgentEndEvent extends SessionEventBase {
    *  consumers must not treat it as the run finishing (no idle transition,
    *  no "needs attention", no completion notification). */
   willRetry?: boolean;
-  /** Entry IDs for all messages, zipped 1:1 with the session message list.
+  /** Entry IDs for all messages, zipped 1:1 with the conversation message list.
    *  Sent so the client can target messages received via streaming events
    *  (which don't carry entry IDs individually). */
   messageEntryIds?: Array<string>;
 }
 
-/** The session has fully settled — no active agent run, retry, auto-compaction,
+/** The conversation has fully settled — no active agent run, retry, auto-compaction,
  *  or queued continuation. This is the authoritative idle boundary, raised after
  *  the terminal `agent_end` and after any awaited `agent_end` listeners settle.
  *  Unlike `agent_end` (a per-attempt content boundary that can be followed by a
- *  queued continuation or compaction), this fires only when the session is
+ *  queued continuation or compaction), this fires only when the conversation is
  *  genuinely quiescent. Drives the idle UI transition + completion notification. */
-export interface AgentSettledEvent extends SessionEventBase {
+export interface AgentSettledEvent extends ConversationEventBase {
   type: 'agent_settled';
   /** True when the run ended via user abort rather than completing.
    *  Absent on events from older servers. */
   aborted?: boolean;
-  /** Session metadata after this completed turn, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  /** Conversation metadata after this completed turn, avoiding a follow-up request. */
+  meta?: ConversationMeta;
 }
 
 /** Authoritative pending input snapshot, including explicit abort queue removal. */
-export interface QueueUpdateEvent extends SessionEventBase {
+export interface QueueUpdateEvent extends ConversationEventBase {
   type: 'queue_update';
   steering: Array<string>;
   followUp: Array<string>;
 }
 
-export interface SessionChatEvent extends SessionEventBase {
-  type: 'session_chat';
-  chat: SessionChatSnapshot;
+export interface ConversationChatEvent extends ConversationEventBase {
+  type: 'conversation_chat';
+  chat: ConversationChatSnapshot;
 }
 
-export interface TurnStartEvent extends SessionEventBase {
+export interface TurnStartEvent extends ConversationEventBase {
   type: 'turn_start';
 }
 
-export interface TurnEndEvent extends SessionEventBase {
+export interface TurnEndEvent extends ConversationEventBase {
   type: 'turn_end';
-  /** Session metadata persisted for this turn, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  /** Conversation metadata persisted for this turn, avoiding a follow-up request. */
+  meta?: ConversationMeta;
 }
 
-/** Authoritative session metadata updated independently of turn boundaries. */
-export interface SessionMetaUpdatedEvent extends SessionEventBase {
-  type: 'session_meta_updated';
-  meta: SessionMeta;
+/** Authoritative conversation metadata updated independently of turn boundaries. */
+export interface ConversationMetaUpdatedEvent extends ConversationEventBase {
+  type: 'conversation_meta_updated';
+  meta: ConversationMeta;
 }
 
-export interface MessageStartEvent extends SessionEventBase {
+export interface ConversationPromptCommandsEvent extends ConversationEventBase {
+  type: 'conversation_prompt_commands';
+  features: ReadonlyArray<ConversationFeature>;
+  promptCommands: ReadonlyArray<PromptCommandInfo>;
+}
+
+export interface ConversationContextUsageEvent extends ConversationEventBase {
+  type: 'conversation_context_usage';
+  features: ReadonlyArray<ConversationFeature>;
+  contextUsage: NonNullable<ConversationMeta['contextUsage']>;
+}
+
+export interface MessageStartEvent extends ConversationEventBase {
   type: 'message_start';
   role: string;
   /** Cumulative usage snapshot for the in-flight assistant message, when available. */
@@ -1988,7 +2172,7 @@ export interface MessageStartEvent extends SessionEventBase {
   clientMessageId?: string;
 }
 
-export interface MessageUpdateEvent extends SessionEventBase {
+export interface MessageUpdateEvent extends ConversationEventBase {
   type: 'message_update';
   contentIndex: number;
   subtype: 'start' | 'delta' | 'end';
@@ -2020,7 +2204,7 @@ export interface StreamingMessage {
   display?: boolean;
 }
 
-export interface MessageEndEvent extends SessionEventBase {
+export interface MessageEndEvent extends ConversationEventBase {
   entry?: Omit<TranscriptEntry, 'message'>;
   type: 'message_end';
   message: PimoteAgentMessage;
@@ -2036,20 +2220,20 @@ export interface MessageEndEvent extends SessionEventBase {
  * visibility rule: entries without a renderer are state markers and stay
  * invisible. The message carries fromEntry: true and never re-enters LLM context.
  */
-export interface CustomEntryEvent extends SessionEventBase {
+export interface CustomEntryEvent extends ConversationEventBase {
   entry?: Omit<TranscriptEntry, 'message'>;
   type: 'custom_entry';
   message: PimoteAgentMessage;
 }
 
-export interface ToolExecutionStartEvent extends SessionEventBase {
+export interface ToolExecutionStartEvent extends ConversationEventBase {
   type: 'tool_execution_start';
   toolName: string;
   toolCallId: string;
   args: unknown;
 }
 
-export interface ToolExecutionUpdateEvent extends SessionEventBase {
+export interface ToolExecutionUpdateEvent extends ConversationEventBase {
   type: 'tool_execution_update';
   toolCallId: string;
   content: string;
@@ -2057,7 +2241,7 @@ export interface ToolExecutionUpdateEvent extends SessionEventBase {
   replace?: boolean;
 }
 
-export interface ToolExecutionEndEvent extends SessionEventBase {
+export interface ToolExecutionEndEvent extends ConversationEventBase {
   type: 'tool_execution_end';
   toolCallId: string;
   result: unknown;
@@ -2090,14 +2274,14 @@ export interface PimoteCodemodeExecution {
 }
 
 /** Replace or append one row under the parent script. */
-export interface CodemodeCallUpdateEvent extends SessionEventBase {
+export interface CodemodeCallUpdateEvent extends ConversationEventBase {
   type: 'codemode_call_update';
   parentToolCallId: string;
   call: PimoteCodemodeCall;
 }
 
 /** Live output chunk emitted while a native user bash command is running. */
-export interface BashExecutionUpdateEvent extends EphemeralSessionEventBase {
+export interface BashExecutionUpdateEvent extends EphemeralConversationEventBase {
   type: 'bash_execution_update';
   /** The originating bash command ID when the SDK supplied one. */
   id?: string;
@@ -2112,7 +2296,7 @@ export type PresentationPatchOp = { op: 'set'; path: ReadonlyArray<string | numb
  * call starts carries the full `presentation`. Later updates carry `ops`
  * against the last value sent. Snapshots carry full presentations instead.
  */
-export interface PresentationUpdateEvent extends EphemeralSessionEventBase {
+export interface PresentationUpdateEvent extends EphemeralConversationEventBase {
   type: 'presentation_update';
   /** The following persisted tool result also carries this presentation. */
   final?: boolean;
@@ -2121,22 +2305,22 @@ export interface PresentationUpdateEvent extends EphemeralSessionEventBase {
   ops?: ReadonlyArray<PresentationPatchOp>;
 }
 
-export interface AutoCompactionStartEvent extends SessionEventBase {
+export interface AutoCompactionStartEvent extends ConversationEventBase {
   type: 'auto_compaction_start';
   reason: 'manual' | 'threshold' | 'overflow';
 }
 
-export interface AutoCompactionEndEvent extends SessionEventBase {
+export interface AutoCompactionEndEvent extends ConversationEventBase {
   type: 'auto_compaction_end';
   result: unknown;
   aborted: boolean;
   willRetry: boolean;
   errorMessage?: string;
-  /** Session metadata after compaction, avoiding a follow-up request. */
-  meta?: SessionMeta;
+  /** Conversation metadata after compaction, avoiding a follow-up request. */
+  meta?: ConversationMeta;
 }
 
-export interface AutoRetryStartEvent extends SessionEventBase {
+export interface AutoRetryStartEvent extends ConversationEventBase {
   type: 'auto_retry_start';
   attempt: number;
   maxAttempts: number;
@@ -2144,39 +2328,41 @@ export interface AutoRetryStartEvent extends SessionEventBase {
   errorMessage: string;
 }
 
-export interface AutoRetryEndEvent extends SessionEventBase {
+export interface AutoRetryEndEvent extends ConversationEventBase {
   type: 'auto_retry_end';
   success: boolean;
   attempt: number;
   finalError?: string;
 }
 
-export interface ExtensionErrorEvent extends SessionEventBase {
+export interface ExtensionErrorEvent extends ConversationEventBase {
   type: 'extension_error';
   error: string;
   extensionName?: string;
 }
 
-export interface TreeNavigationStartEvent extends SessionEventBase {
+export interface TreeNavigationStartEvent extends ConversationEventBase {
   type: 'tree_navigation_start';
   targetId: string;
   summarizing: boolean;
 }
 
-export interface TreeNavigationEndEvent extends SessionEventBase {
+export interface TreeNavigationEndEvent extends ConversationEventBase {
   type: 'tree_navigation_end';
 }
 
-/** All session-scoped events (mirror of pi SDK's AgentSessionEvent) */
-export type PimoteSessionEvent =
+/** All conversation-scoped events (mirror of pi SDK's AgentSessionEvent) */
+export type PimoteConversationEvent =
   | AgentStartEvent
   | AgentEndEvent
   | AgentSettledEvent
   | QueueUpdateEvent
-  | SessionChatEvent
+  | ConversationChatEvent
   | TurnStartEvent
   | TurnEndEvent
-  | SessionMetaUpdatedEvent
+  | ConversationMetaUpdatedEvent
+  | ConversationContextUsageEvent
+  | ConversationPromptCommandsEvent
   | MessageStartEvent
   | MessageUpdateEvent
   | MessageEndEvent
@@ -2198,28 +2384,26 @@ export type PimoteSessionEvent =
   | SubagentBoardPostEvent;
 
 /** Sent to each other sender when an abort clears the shared queue. The client restores these texts as drafts. */
-export interface QueuedDraftsRestoredEvent {
+export interface QueuedDraftsRestoredEvent extends AbortResponseData {
   type: 'queued_drafts_restored';
-  sessionId: string;
-  steering: Array<string>;
-  followUp: Array<string>;
+  conversationId: string;
 }
 
-export interface SessionConflictEvent {
-  type: 'session_conflict';
-  sessionId: string;
+export interface ConversationConflictEvent {
+  type: 'conversation_conflict';
+  conversationId: string;
   processes: Array<{ pid: number; command: string }>;
 }
 
 export interface ExtensionUiResolvedEvent {
   type: 'extension_ui_resolved';
-  sessionId: string;
+  conversationId: string;
   requestId: string;
 }
 
 export interface ExtensionUiRequestEvent {
   type: 'extension_ui_request';
-  sessionId: string;
+  conversationId: string;
   requestId: string;
   method: string;
   /** A select request accepts a custom answer or a note on a choice. */
@@ -2231,99 +2415,106 @@ export interface ExtensionUiRequestEvent {
   [key: string]: unknown;
 }
 
-/** Broadcast when a live session becomes available to clients. This covers
+/** Broadcast when a live conversation becomes available to clients. This covers
  * new UI or manager creation, manager resume, and takeover. */
-export interface SessionOpenedEvent {
-  type: 'session_opened';
-  sessionId: string;
+export interface ConversationOpenedEvent {
+  type: 'conversation_opened';
+  conversationId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<ConversationFeature>;
   workspace: WorkspaceInfo;
 }
 
-export interface SessionClosedEvent {
-  type: 'session_closed';
-  sessionId: string;
+export interface ConversationClosedEvent {
+  type: 'conversation_closed';
+  conversationId: string;
   reason?: 'archived' | 'killed' | 'replaced';
 }
 
-export interface SessionDeletedEvent {
-  type: 'session_deleted';
-  sessionId: string;
+export interface ConversationDeletedEvent {
+  type: 'conversation_deleted';
+  conversationId: string;
   workspacePath: string;
 }
 
-export interface SessionRenamedEvent {
-  type: 'session_renamed';
-  sessionId: string;
+export interface ConversationRenamedEvent {
+  type: 'conversation_renamed';
+  conversationId: string;
   workspacePath: string;
   name: string;
 }
 
-export interface SessionArchivedEvent {
-  type: 'session_archived';
-  sessionId: string;
+export interface ConversationArchivedEvent {
+  type: 'conversation_archived';
+  conversationId: string;
   workspacePath: string;
   archived: boolean;
 }
 
-export interface SessionReplacedEvent {
-  type: 'session_replaced';
-  oldSessionId: string;
-  newSessionId: string;
+export interface ConversationReplacedEvent {
+  type: 'conversation_replaced';
+  oldConversationId: string;
+  newConversationId: string;
   workspace: WorkspaceInfo;
   /** Supplemental state piggybacked with the replacement snapshot. */
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
 }
 
-export interface SessionStateChangedEvent {
-  type: 'session_state_changed';
-  sessionId: string;
+export interface ConversationStateChangedEvent {
+  type: 'conversation_state_changed';
+  conversationId: string;
+  harnessId?: string;
+  harnessLabel?: string;
+  features?: ReadonlyArray<ConversationFeature>;
   workspacePath: string;
   liveStatus: 'working' | 'idle' | null;
   connectedClientId: string | null;
-  workspaceActiveSessionCount: number;
+  workspaceActiveConversationCount: number;
   workspaceActiveStatus: 'working' | 'idle' | 'attention' | null;
-  /** Current git branch for the session workspace (null when unavailable). */
+  /** Current git branch for the conversation workspace (null when unavailable). */
   gitBranch?: string | null;
   gitScope?: GitScope;
-  /** Session display name (from setSessionName). */
-  sessionName?: string;
+  /** Conversation display name (from setSessionName). */
+  conversationName?: string;
   /** First user message text, for sidebar display. */
   firstMessage?: string;
   /** Total message count. */
   messageCount?: number;
 }
 
-/** Session settings changed without replacing transcript or observer-local state. */
-export interface SessionSettingsChangedEvent {
-  type: 'session_settings_changed';
-  sessionId: string;
-  model: SessionState['model'];
+/** Conversation settings changed without replacing transcript or observer-local state. */
+export interface ConversationSettingsChangedEvent {
+  type: 'conversation_settings_changed';
+  conversationId: string;
+  features?: ReadonlyArray<ConversationFeature>;
+  model: ConversationState['model'];
   thinkingLevel: string;
   availableThinkingLevels: Array<string>;
   autoCompactionEnabled: boolean;
 }
 
-/** Slash-command sources changed after a session resource reload. */
-export interface SessionCommandsChangedEvent {
-  type: 'session_commands_changed';
-  sessionId: string;
+/** Slash-command sources changed after a conversation resource reload. */
+export interface ConversationCommandsChangedEvent {
+  type: 'conversation_commands_changed';
+  conversationId: string;
   commands: Array<CommandInfo>;
 }
 
 export interface ConnectionRestoredEvent {
   type: 'connection_restored';
-  sessionId: string;
+  conversationId: string;
   cursor?: number;
   replayId?: string;
-  state?: SessionState;
+  state?: ConversationState;
 }
 
 /** Broadcast after a workspace registry/discovery mutation — a delta over the
  *  windowed listing (created/updated rows, removed paths), never the full list. */
 export interface WorkspacesChangedEvent {
   type: 'workspaces_changed';
-  /** Created/updated rows, fully populated + session-count enrichment. */
+  /** Created/updated rows, fully populated + conversation-count enrichment. */
   changed: Array<WorkspaceInfo>;
   removedPaths: Array<string>;
   /** Refresh the Manager destinations via list_workspaces. */
@@ -2339,7 +2530,7 @@ export interface ThemeCatalogChangedEvent {
 }
 
 export interface PendingNotification {
-  sessionId: string;
+  conversationId: string;
   notificationId: number;
   reason: 'idle' | 'interaction' | 'download';
   itemId?: string;
@@ -2356,31 +2547,31 @@ export interface NotificationStateEvent {
 
 /** One child view a user holds open. `path` is root-relative. */
 export interface UserOpenViewRef {
-  /** Child session id — the session the view renders. */
-  sessionId: string;
-  /** Root session that owns the borrowed runtime. */
-  rootSessionId: string;
+  /** Child conversation id — the conversation the view renders. */
+  conversationId: string;
+  /** Root conversation that owns the borrowed runtime. */
+  rootConversationId: string;
   path: AgentPath;
   /** Workspace of the root, used to route without a workspace scan. */
   workspacePath: string;
 }
 
 /** Server → client. Sent in the connect burst and after any change to this
- *  user's profile. Recipients replace their local view with `sessions`. */
-export interface UserSessionsChangedEvent {
-  type: 'user_sessions_changed';
+ *  user's profile. Recipients replace their local view with `conversations`. */
+export interface UserConversationsChangedEvent {
+  type: 'user_conversations_changed';
   automatic?: boolean;
-  /** The user's full open-session set — server truth, not a delta. */
-  sessions: Array<{ sessionId: string; workspacePath: string }>;
+  /** The user's full open-conversation set — server truth, not a delta. */
+  conversations: Array<{ conversationId: string; workspacePath: string }>;
   /** The user's open child views. Addressed by root and path, never chips. */
   views: Array<UserOpenViewRef>;
-  /** Every open session id in chip order — always the same members as
-   *  `sessions`. */
+  /** Every open conversation id in chip order — always the same members as
+   *  `conversations`. */
   order: Array<string>;
-  /** The user's selected session: shared across their connections, so every
+  /** The user's selected conversation: shared across their connections, so every
    *  one of them highlights it and navigates to it. Null when nothing is
-   *  selected, and never an id outside `sessions`. */
-  selectedSessionId: string | null;
+   *  selected, and never an id outside `conversations`. */
+  selectedConversationId: string | null;
   /** Epoch of `order`, bumped on every accepted reorder. Clients send it back
    *  as `baseVersion` so a whole-order write computed against a superseded
    *  order is refused instead of silently clobbering it. */
@@ -2394,17 +2585,17 @@ export interface UserSessionsChangedEvent {
   fresh: boolean;
 }
 
-export interface SessionRestoreEvent {
-  type: 'session_restore';
-  sessionId: string;
+export interface ConversationRestoreEvent {
+  type: 'conversation_restore';
+  conversationId: string;
   mode: RestoreMode;
   status: 'started' | 'completed';
 }
 
 export interface BufferedEventsEvent {
   type: 'buffered_events';
-  sessionId: string;
-  events: Array<PimoteSessionEvent>;
+  conversationId: string;
+  events: Array<PimoteConversationEvent>;
 }
 
 /** Live transport envelope for several adjacent streaming events. */
@@ -2416,14 +2607,14 @@ export interface EventBatchEvent {
 export interface FullResyncEvent {
   hasOlder?: boolean;
   type: 'full_resync';
-  sessionId: string;
+  conversationId: string;
   cursor?: number;
   replayId?: string;
-  /** Compaction changes the transcript without replacing the running session. */
+  /** Compaction changes the transcript without replacing the running conversation. */
   reason?: 'compaction';
   pendingSteeringMessages?: ReadonlyArray<string>;
-  chat?: SessionChatSnapshot;
-  state: SessionState;
+  chat?: ConversationChatSnapshot;
+  state: ConversationState;
   messages: Array<PimoteAgentMessage>;
   /** Current native branch, including hidden and metadata-only entries. */
   branchEntryIds?: ReadonlyArray<string>;
@@ -2432,7 +2623,7 @@ export interface FullResyncEvent {
   streamingMessage?: StreamingMessage;
   /** Tool calls executing at snapshot time; their updates and ends follow live. */
   runningToolCallIds?: Array<string>;
-  /** Calls captured by this live runtime, not read from the session file. */
+  /** Calls captured by this live runtime, not read from the conversation file. */
   codemodeExecutions?: Array<PimoteCodemodeExecution>;
 }
 
@@ -2441,7 +2632,7 @@ export interface FullResyncEvent {
 export interface FullResyncStartEvent {
   hasOlder?: boolean;
   type: 'full_resync_start';
-  sessionId: string;
+  conversationId: string;
   cursor?: number;
   replayId?: string;
   snapshotId: string;
@@ -2453,8 +2644,8 @@ export interface FullResyncStartEvent {
   hasChat?: boolean;
   reason?: FullResyncEvent['reason'];
   pendingSteeringMessages?: ReadonlyArray<string>;
-  chat?: SessionChatSnapshot;
-  state: SessionState;
+  chat?: ConversationChatSnapshot;
+  state: ConversationState;
   branchEntryIds?: ReadonlyArray<string>;
   streamingMessage?: StreamingMessage;
   runningToolCallIds?: Array<string>;
@@ -2464,7 +2655,7 @@ export interface FullResyncStartEvent {
 /** Ordered transcript page for an in-progress full resync. */
 export interface FullResyncChunkEvent {
   type: 'full_resync_chunk';
-  sessionId: string;
+  conversationId: string;
   snapshotId: string;
   offset: number;
   messages: Array<PimoteAgentMessage>;
@@ -2473,7 +2664,7 @@ export interface FullResyncChunkEvent {
 /** Ordered native branch-id page for an in-progress full resync. */
 export interface FullResyncBranchChunkEvent {
   type: 'full_resync_branch_chunk';
-  sessionId: string;
+  conversationId: string;
   snapshotId: string;
   offset: number;
   ids: Array<string>;
@@ -2482,7 +2673,7 @@ export interface FullResyncBranchChunkEvent {
 /** UTF-8-safe fragment of the serialized root message array. */
 export interface FullResyncJsonChunkEvent {
   type: 'full_resync_json_chunk';
-  sessionId: string;
+  conversationId: string;
   snapshotId: string;
   offset: number;
   data: string;
@@ -2492,7 +2683,7 @@ export interface FullResyncJsonChunkEvent {
 /** UTF-8-safe fragment of a large resync field. */
 export interface FullResyncDataChunkEvent {
   type: 'full_resync_data_chunk';
-  sessionId: string;
+  conversationId: string;
   snapshotId: string;
   field: 'streamingMessage' | 'runningToolCallIds' | 'codemodeExecutions' | 'chat';
   offset: number;
@@ -2500,16 +2691,16 @@ export interface FullResyncDataChunkEvent {
   final: boolean;
 }
 
-/** Transcript, settings, recovery, and resync frames for one session surface. */
+/** Transcript, settings, recovery, and resync frames for one conversation surface. */
 export type PimoteSurfaceEvent =
   | TranscriptSyncEvent
-  | PimoteSessionEvent
+  | PimoteConversationEvent
   | BufferedEventsEvent
   | ConnectionRestoredEvent
-  | SessionSettingsChangedEvent
-  | SessionStateChangedEvent
+  | ConversationSettingsChangedEvent
+  | ConversationStateChangedEvent
   | QueuedDraftsRestoredEvent
-  | SessionRestoreEvent
+  | ConversationRestoreEvent
   | FullResyncEvent
   | FullResyncStartEvent
   | FullResyncChunkEvent
@@ -2520,12 +2711,12 @@ export type PimoteSurfaceEvent =
 /** Root-scoped board directory, refreshed on attach or membership changes. History is fetched separately. */
 export interface SubagentBoardsEvent {
   type: 'subagent_boards';
-  sessionId: string;
+  conversationId: string;
   boards: ReadonlyArray<SubagentBoard>;
 }
 
 /** A live or replayed board post. Its sequence is local to the board, not the root replay cursor. */
-export interface SubagentBoardPostEvent extends SessionEventBase {
+export interface SubagentBoardPostEvent extends ConversationEventBase {
   type: 'subagent_board_post';
   post: SubagentBoardPost;
 }
@@ -2533,7 +2724,7 @@ export interface SubagentBoardPostEvent extends SessionEventBase {
 /** A live preview without replay cursors or child-view state. */
 export interface SubagentStepEvent {
   type: 'subagent_step';
-  sessionId: string;
+  conversationId: string;
   watchId: string;
   step: {
     block: PimoteMessageContent;
@@ -2546,7 +2737,7 @@ export interface SubagentStepEvent {
 }
 
 /** Root-scoped hierarchy snapshot. Topology events at or below its `sequence` are already included. */
-export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; sessionId: string } & SubagentTopologySnapshot;
+export type SubagentSnapshotEvent = { type: 'subagent_snapshot'; conversationId: string } & SubagentTopologySnapshot;
 
 /**
  * Error codes of a failed subagent_open_view. `subagent_view_unavailable` is
@@ -2566,15 +2757,15 @@ export interface SubagentOpenViewResponseData {
   viewCursor: SubagentViewCursor;
   /** `events` when the supplied cursor replayed, `snapshot` otherwise. */
   mode: 'events' | 'snapshot';
-  meta?: SessionMeta;
+  meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
 }
 
 /** Full child transcript and state at an independent view cursor. */
-export interface SubagentViewSnapshot extends Omit<FullResyncEvent, 'type' | 'sessionId'> {
+export interface SubagentViewSnapshot extends Omit<FullResyncEvent, 'type' | 'conversationId'> {
   type: 'subagent_view_snapshot';
-  sessionId: string;
-  childSessionId: string;
+  conversationId: string;
+  childConversationId: string;
   path: AgentPath;
   incarnation: string;
   viewCursor: SubagentViewCursor;
@@ -2585,8 +2776,8 @@ export interface SubagentViewSnapshot extends Omit<FullResyncEvent, 'type' | 'se
 /** Identifies the child surface used by a view before its state arrives. */
 export interface SubagentViewGenerationEvent {
   type: 'subagent_view_generation';
-  sessionId: string;
-  childSessionId: string;
+  conversationId: string;
+  childConversationId: string;
   path: AgentPath;
   incarnation: string;
   viewGeneration: string;
@@ -2595,8 +2786,8 @@ export interface SubagentViewGenerationEvent {
 /** Native Pi event on a child-view cursor. */
 export interface SubagentViewEvent {
   type: 'subagent_view_event';
-  sessionId: string;
-  childSessionId: string;
+  conversationId: string;
+  childConversationId: string;
   path: AgentPath;
   incarnation: string;
   viewCursor: SubagentViewCursor;
@@ -2608,18 +2799,18 @@ export interface SubagentViewEvent {
  *  or was torn down. The last observer leaving closes the view silently. */
 export interface SubagentViewClosedEvent {
   type: 'subagent_view_closed';
-  sessionId: string;
+  conversationId: string;
   path: AgentPath;
   incarnation: string;
   reason: 'replaced' | 'unavailable' | 'teardown';
 }
 
 /** Provider topology change in the parent replay stream. `sequence` is the provider's; `cursor` is the root surface's. */
-export type SubagentTopologyEvent = SessionEventBase & { type: 'subagent_event' } & SdkSubagentTopologyEvent;
+export type SubagentTopologyEvent = ConversationEventBase & { type: 'subagent_event' } & SdkSubagentTopologyEvent;
 
 export interface PanelUpdateEvent {
   type: 'panel_update';
-  sessionId: string;
+  conversationId: string;
   cards: Array<Card>;
 }
 
@@ -2640,7 +2831,7 @@ export interface DownloadItem {
 /** An offered snapshot identifies the exact newly offered item without relying on list order. */
 export interface DownloadOfferedUpdateEvent {
   type: 'download_update';
-  sessionId: string;
+  conversationId: string;
   cause: 'offered';
   offeredDownloadId: string;
   downloads: Array<DownloadItem>;
@@ -2649,12 +2840,12 @@ export interface DownloadOfferedUpdateEvent {
 /** A silent full replacement snapshot after restore, consumption, or revocation. */
 export interface DownloadSnapshotUpdateEvent {
   type: 'download_update';
-  sessionId: string;
+  conversationId: string;
   cause: Exclude<DownloadUpdateCause, 'offered'>;
   downloads: Array<DownloadItem>;
 }
 
-/** Full replacement snapshot of a session's pending file downloads. */
+/** Full replacement snapshot of a conversation's pending file downloads. */
 export type DownloadUpdateEvent = DownloadOfferedUpdateEvent | DownloadSnapshotUpdateEvent;
 
 /**
@@ -2662,13 +2853,13 @@ export type DownloadUpdateEvent = DownloadOfferedUpdateEvent | DownloadSnapshotU
  * register a new same-origin surface (e.g. `pimote_static_host`). The client
  * opens static reports in a new tab on desktop and in the current tab on
  * mobile. The client decides whether to act — the static-host extension emits
- * this only when the session is the one that issued the tool call, but clients
- * should still ignore the event when the targeted `sessionId` is not the
- * currently viewed session to avoid yanking users browsing elsewhere.
+ * this only when the conversation is the one that issued the tool call, but clients
+ * should still ignore the event when the targeted `conversationId` is not the
+ * currently viewed conversation to avoid yanking users browsing elsewhere.
  */
 export interface NavigateEvent {
   type: 'pimote_navigate';
-  sessionId: string;
+  conversationId: string;
   /** Same-origin URL to navigate to. */
   url: string;
 }
@@ -2677,7 +2868,7 @@ export interface NavigateEvent {
  * Success response to a CallBindCommand. Carries the per-call WebRTC
  * signalling endpoint the client should connect to. The PWA obtains
  * Cloudflare Realtime TURN credentials directly from speechmux in its
- * `/signal` `session` response; pimote no longer mints or proxies either
+ * `/signal` `conversation` response; pimote no longer mints or proxies either
  * the per-call auth token (Cloudflare Access is the auth boundary on
  * `/signal`) or TURN creds.
  *
@@ -2688,23 +2879,23 @@ export interface CallBindResponse {
   type: 'call_bind_response';
   /** Correlates with the originating CallBindCommand.id */
   id: string;
-  /** Canonical session ID for call controls and events, including queue calls. */
-  sessionId: string;
+  /** Canonical conversation ID for call controls and events, including queue calls. */
+  conversationId: string;
   webrtcSignalUrl: string;
 }
 
 /** The peer connection to speechmux has been established. */
 export interface CallReadyEvent {
   type: 'call_ready';
-  sessionId: string;
+  conversationId: string;
 }
 
 export type CallEndReason = 'user_hangup' | 'displaced' | 'server_ended' | 'error';
 
 export interface CallEndedEvent {
   type: 'call_ended';
-  sessionId: string;
-  /** The original call_bind request, even if a replacement now holds the same session. */
+  conversationId: string;
+  /** The original call_bind request, even if a replacement now holds the same conversation. */
   bindId?: string;
   reason: CallEndReason;
 }
@@ -2713,7 +2904,7 @@ export type CallStatus = 'binding' | 'ringing' | 'connected' | 'ended';
 
 export interface CallStatusEvent {
   type: 'call_status';
-  sessionId: string;
+  conversationId: string;
   status: CallStatus;
 }
 
@@ -2730,8 +2921,8 @@ export interface VoiceInterruptEntryData {
  * A single step in an interactive login flow, server → client. Rendered
  * generically by the login modal. `prompt`/`select` steps carry a `requestId`
  * the client echoes back via `login_input` to resolve the pending input. The
- * `done` step is terminal. Login is global (not session-scoped), so this event
- * carries no `sessionId`.
+ * `done` step is terminal. Login is global (not conversation-scoped), so this event
+ * carries no `conversationId`.
  */
 export type LoginStep =
   | { kind: 'auth'; url: string; instructions?: string }
@@ -2754,12 +2945,14 @@ export interface LoginStepEvent {
  */
 export interface ServerCapabilitiesEvent {
   type: 'server_capabilities';
-  /** Local origin for qualifying legacy session IDs. */
+  /** Local origin for qualifying legacy conversation IDs. */
   serverId?: string;
   /** Voice calling is configured (speechmux signalling + LLM WS URLs). */
   voice: boolean;
   /** Durable Apps gateway is configured (publicUrlTemplate + caddyAdminUrl). */
   apps?: boolean;
+  /** Harnesses available for conversation creation, including the native default. */
+  harnesses?: Array<ConversationHarnessDescriptor>;
   /** Always empty. Required by cached prerelease browser clients. */
   tagSnippets: Array<string>;
 }
@@ -2783,30 +2976,30 @@ export type PimoteEvent =
   | { type: 'conversations_changed' }
   | TranscriptSyncEvent
   | RotationEvent
-  | PimoteSessionEvent
+  | PimoteConversationEvent
   | EventBatchEvent
   | ExtensionUiRequestEvent
   | ExtensionUiResolvedEvent
-  | SessionConflictEvent
+  | ConversationConflictEvent
   | QueuedDraftsRestoredEvent
-  | SessionOpenedEvent
-  | SessionClosedEvent
-  | SessionDeletedEvent
-  | SessionRenamedEvent
-  | SessionArchivedEvent
-  | SessionReplacedEvent
-  | SessionStateChangedEvent
-  | SessionSettingsChangedEvent
-  | SessionCommandsChangedEvent
+  | ConversationOpenedEvent
+  | ConversationClosedEvent
+  | ConversationDeletedEvent
+  | ConversationRenamedEvent
+  | ConversationArchivedEvent
+  | ConversationReplacedEvent
+  | ConversationStateChangedEvent
+  | ConversationSettingsChangedEvent
+  | ConversationCommandsChangedEvent
   | ConnectionRestoredEvent
   | WorkspacesChangedEvent
   | ThemeCatalogChangedEvent
   | AppsChangedEvent
   | ChangeHistoryChangedEvent
   | NotificationStateEvent
-  | UserSessionsChangedEvent
-  | SessionInvitationEvent
-  | SessionRestoreEvent
+  | UserConversationsChangedEvent
+  | ConversationInvitationEvent
+  | ConversationRestoreEvent
   | BufferedEventsEvent
   | FullResyncEvent
   | FullResyncStartEvent

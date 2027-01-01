@@ -1,26 +1,30 @@
-import { constants } from 'node:fs';
-import { open } from 'node:fs/promises';
-import { parseSessionEntries, SessionManager } from '@earendil-works/pi-coding-agent';
-import type { ExtensionFactory, FileEntry } from '@earendil-works/pi-coding-agent';
+import type { ExtensionFactory, SessionManager } from '@earendil-works/pi-coding-agent';
 import { arr, bool, obj, opt, str } from '@earendil-works/pi-schema';
-import type { TaskResult, TaskWorkspace } from '../../shared/dist/index.js';
+import type { Static } from '@earendil-works/pi-schema';
+import type { TaskWorkspace } from '../../shared/dist/index.js';
 import { DEFAULT_DONE_CRITERIA } from './config.js';
 import type { GoalAssessment } from './rotation-facts.js';
-import { checkedBranch } from './session-change-history/transcript.js';
-import { piConversationMessages } from './conversation-history.js';
 import { toolObject } from './tool-parameters.js';
 import { errorToolResult, jsonToolResult } from './tool-result.js';
 
-function goalVersion(task?: TaskWorkspace) {
+export function goalVersion(task?: TaskWorkspace) {
   return task?.goal ? (task.goalUpdatedAt ?? 0) : undefined;
 }
 
+export function taskGoalInstruction(goal?: string): string | undefined {
+  if (!goal) {
+    return undefined;
+  }
+  return [
+    'This goal is context shared across Conversations, not an assignment to finish it in this Conversation. Follow the user’s request, even if it covers only part of the goal.',
+    goal,
+  ].join('\n\n');
+}
+
 function applyTaskGoal(sections: Record<string, string>, goal?: string): void {
-  if (goal) {
-    sections['task-goal'] = [
-      'This goal is context shared across sessions, not an assignment to finish it in this session. Follow the user’s request, even if it covers only part of the goal.',
-      goal,
-    ].join('\n\n');
+  const instruction = taskGoalInstruction(goal);
+  if (instruction) {
+    sections['task-goal'] = instruction;
   } else {
     delete sections['task-goal'];
   }
@@ -34,7 +38,78 @@ export function createTaskGoalExtension(getGoal: () => string | undefined): Exte
   };
 }
 
-export function createSessionDoneExtension(
+export type ConversationDoneInput = Static<ReturnType<typeof conversationDoneToolSchema>>;
+
+export function conversationDoneToolSchema(assessedGoalVersion: number | undefined) {
+  const landed = opt(
+    arr(
+      obj({
+        name: str({ minLength: 1, maxLength: 255, description: 'Checkout basename, or the primary repository name for the root.' }),
+        commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full commit ID on the target branch.' }),
+      }),
+      { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
+    ),
+  );
+  return toolObject({
+    ...(assessedGoalVersion !== undefined && {
+      taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
+    }),
+    landed,
+  });
+}
+
+export function conversationDoneToolDefinition(assessedGoalVersion: number | undefined, extra?: { criteria?: string; taskGoal?: string }) {
+  const baseDescription =
+    assessedGoalVersion !== undefined
+      ? 'Marks this Conversation Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
+      : 'Records a declaration for this root Conversation only; Done takes effect when the run settles. Does not archive Conversations or remove workspaces.';
+  const contextParts = [
+    baseDescription,
+    extra?.criteria ? `Completion criteria: ${extra.criteria}` : undefined,
+    extra?.taskGoal ? `Shared task goal: ${extra.taskGoal}` : undefined,
+  ].filter(Boolean);
+  return {
+    name: 'pimote_conversation_done',
+    label: 'Declare Conversation complete',
+    exposure: 'model-only' as const,
+    executionMode: 'sequential' as const,
+    promptSnippet: 'Declare the current assignment complete.',
+    promptGuidelines: ['When the Conversation completion criteria are met, you must call pimote_conversation_done before your final response.'],
+    description: contextParts.join(' '),
+    parameters: conversationDoneToolSchema(assessedGoalVersion),
+  };
+}
+
+export interface ParsedConversationDone {
+  landed: Record<string, string>;
+  assessment?: GoalAssessment;
+}
+
+export function parseConversationDoneParams(params: ConversationDoneInput, assessedGoalVersion: number | undefined): ParsedConversationDone {
+  const landed = new Map<string, string>();
+  for (const { name, commit } of params.landed ?? []) {
+    if (!name.trim() || landed.has(name)) {
+      throw new Error('Supply a unique checkout name for each landed commit.');
+    }
+    landed.set(name, commit.toLowerCase());
+  }
+  const assessment =
+    assessedGoalVersion !== undefined && typeof params.taskGoalComplete === 'boolean' ? { taskGoalComplete: params.taskGoalComplete, assessedGoalVersion } : undefined;
+  return { landed: Object.fromEntries(landed), assessment };
+}
+
+export function validateLandedCheckouts(task: TaskWorkspace | undefined, landed: Readonly<Record<string, string>>): void {
+  if (!task) {
+    return;
+  }
+  for (const name of Object.keys(landed)) {
+    if (!task.checkouts.some((checkout) => checkout.name === name && checkout.mode === 'worktree')) {
+      throw new Error(`Unknown worktree: ${name}`);
+    }
+  }
+}
+
+export function createConversationDoneExtension(
   root: SessionManager,
   declare: (landed: Readonly<Record<string, string>>, assessment?: GoalAssessment) => void,
   getTask: () => TaskWorkspace | undefined,
@@ -53,52 +128,22 @@ export function createSessionDoneExtension(
         }
         const { sections } = event.systemPromptOptions;
         applyTaskGoal(sections, task?.goal);
-        sections['session-completion-criteria'] = criteria;
+        sections['conversation-completion-criteria'] = criteria;
       }
     });
 
     function registerDone(assessedGoalVersion: number | undefined) {
+      const def = conversationDoneToolDefinition(assessedGoalVersion);
       pi.registerTool({
-        name: 'pimote_session_done',
-        label: 'Declare session complete',
-        exposure: 'model-only',
-        executionMode: 'sequential',
-        promptSnippet: 'Declare the current assignment complete.',
-        promptGuidelines: ['When the session completion criteria are met, you must call pimote_session_done before your final response.'],
-        description:
-          assessedGoalVersion !== undefined
-            ? 'Marks this session Done when the run settles. Your assessment of the shared task goal guides archive suggestions only; nothing is archived.'
-            : 'Records a declaration for this root session only; Done takes effect when the run settles. Does not archive sessions or remove workspaces.',
-        parameters: toolObject({
-          ...(assessedGoalVersion !== undefined && {
-            taskGoalComplete: opt(bool({ description: 'True if the entire task goal has been achieved, false if work remains. Omit if unsure.' })),
-          }),
-          landed: opt(
-            arr(
-              obj({
-                name: str({ minLength: 1, maxLength: 255, description: 'Checkout basename, or the primary repository name for the root.' }),
-                commit: str({ pattern: '^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$', description: 'Full commit ID on the target branch.' }),
-              }),
-              { maxItems: 128, description: 'Resulting commits for merged checkouts, especially squash merges.' },
-            ),
-          ),
-        }),
+        ...def,
         execute: async (_id, params, signal, _onUpdate, ctx) => {
           signal?.throwIfAborted();
           if (ctx.sessionManager !== root) {
-            return errorToolResult('Only the root agent can declare session completion.');
-          }
-          const landed = new Map<string, string>();
-          for (const { name, commit } of params.landed ?? []) {
-            if (!name.trim() || landed.has(name)) {
-              return errorToolResult('Supply a unique checkout name for each landed commit.');
-            }
-            landed.set(name, commit.toLowerCase());
+            return errorToolResult('Only the root agent can declare conversation completion.');
           }
           try {
-            const assessment =
-              assessedGoalVersion !== undefined && typeof params.taskGoalComplete === 'boolean' ? { taskGoalComplete: params.taskGoalComplete, assessedGoalVersion } : undefined;
-            declare(Object.fromEntries(landed), assessment);
+            const { landed, assessment } = parseConversationDoneParams(params, assessedGoalVersion);
+            declare(landed, assessment);
             return jsonToolResult({ declared: true });
           } catch (error) {
             return errorToolResult(error instanceof Error ? error.message : String(error));
@@ -109,63 +154,4 @@ export function createSessionDoneExtension(
   };
 }
 
-const MAX_SESSION_BYTES = 64 * 1024 * 1024;
-const MAX_SESSION_LINES = 100_000;
-const MAX_TRANSCRIPT_TEXT_BYTES = 8 * 1024 * 1024;
-
-async function transcriptEntries(path: string): Promise<Array<FileEntry>> {
-  const file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-  try {
-    const info = await file.stat();
-    if (!info.isFile() || !info.size) {
-      throw new Error('Invalid session file');
-    }
-    if (info.size > MAX_SESSION_BYTES) {
-      throw new Error('Session file is too large to read as a transcript');
-    }
-    const entries: Array<FileEntry> = [];
-    const ids = new Set<string>();
-    let lines = 0;
-    for await (const line of file.readLines({ end: info.size - 1, autoClose: false })) {
-      if (++lines > MAX_SESSION_LINES) {
-        throw new Error('Session file is too large to read as a transcript');
-      }
-      if (!line.trim()) {
-        continue;
-      }
-      // A skipped malformed line can silently select an abandoned leaf.
-      const [entry] = parseSessionEntries(line);
-      if (!entry?.type || !entry.id || typeof entry.id !== 'string' || ids.has(entry.id) || (entries.length && entry.type === 'session')) {
-        throw new Error('Invalid session entry');
-      }
-      ids.add(entry.id);
-      entries.push(entry);
-    }
-    return entries;
-  } finally {
-    await file.close();
-  }
-}
-
-export async function readTaskTranscript(path: string, cwd: string, id: string): Promise<NonNullable<TaskResult['transcript']>> {
-  const entries = await transcriptEntries(path);
-  const header = entries[0];
-  if (header?.type !== 'session' || header.id !== id || header.cwd !== cwd) {
-    throw new Error('Session does not belong to this task');
-  }
-  const manager = SessionManager.inMemory(undefined, undefined, entries);
-  const branch = checkedBranch(manager, manager.getLeafId());
-  if (!branch) {
-    throw new Error('Invalid session branch');
-  }
-  const transcript: NonNullable<TaskResult['transcript']> = [];
-  let bytes = 0;
-  for (const message of piConversationMessages(branch, 'oldestFirst')) {
-    bytes += Buffer.byteLength(message.text);
-    if (bytes > MAX_TRANSCRIPT_TEXT_BYTES) {
-      throw new Error('Conversation is too large for a transcript');
-    }
-    transcript.push(message);
-  }
-  return transcript;
-}
+export { readTaskTranscript, taskTranscript } from './conversation-history.js';

@@ -20,7 +20,7 @@ acceptance checks.
 
 ## Shared helpers
 
-Shared reporting, sandbox, WebSocket, browser, and session-fixture helpers
+Shared reporting, sandbox, WebSocket, browser, and conversation-fixture helpers
 live in [`lib/`](lib/). Read each module for its API.
 
 ## Tools
@@ -40,11 +40,11 @@ node tools/manual-test/client-themes-smoke/client-themes-smoke.mjs
 CT_SHOTS=/tmp/client-themes-shots node tools/manual-test/client-themes-smoke/client-themes-smoke.mjs
 ```
 
-**Inputs:** none. The tool creates an isolated HOME, XDG directories, project, seeded session, and static report bundles. `CT_SHOTS` optionally chooses a persistent screenshot directory. `CT_KEEP=1` preserves the sandbox on a passing run.
+**Inputs:** none. The tool creates an isolated HOME, XDG directories, project, seeded conversation, and static report bundles. `CT_SHOTS` optionally chooses a persistent screenshot directory. `CT_KEEP=1` preserves the sandbox on a passing run.
 
 **Outputs:** per-check `✓/✗` lines, desktop/mobile/report screenshots, and a non-zero exit on hard assertion failure. On failure, the sandbox and server log remain available from the tool output.
 
-**Prerequisites:** workspaces built (`npm run build`), `agent-browser` on `PATH`, writable `os.tmpdir()`. No live LLM, persistent user theme/config, or live session is used.
+**Prerequisites:** workspaces built (`npm run build`), `agent-browser` on `PATH`, writable `os.tmpdir()`. No live LLM, persistent user theme/config, or live conversation is used.
 
 ### voice-mock-smoke
 
@@ -69,18 +69,18 @@ the PWA. See the [driver instructions](static-host-pwa-smoke/README.md).
 
 ### cost-accumulation-smoke
 
-**Purpose:** Verify per-assistant and complete-session cost disclosures.
+**Purpose:** Verify per-assistant and complete-conversation cost disclosures.
 Covers the full server + client path without a live LLM: fabricates pi
 session JSONLs with assistant, matching tool-result, compaction,
 branch-summary, and usage entries, then asserts:
-(1) `get_session_meta` preserves Pi's authoritative `lifetimeCostUsd`
+(1) `get_conversation_meta` preserves Pi's authoritative `lifetimeCostUsd`
 and exposes input, output, cache-read, and cache-write categories; (2)
-the PWA renders separate assistant-row and session cost buttons with
+the PWA renders separate assistant-row and conversation cost buttons with
 nested tool correlation, positive Unknown remainder, and no synthetic
 Tools category; (3) partial snapshots replace each other, terminal
 fallbacks appear only in the active view, and full resync/reload retain
 persisted usage while dropping transient fallback; (4) zero-spend
-sessions render no cost button. Exercises the status bar and transcript
+conversations render no cost button. Exercises the status bar and transcript
 cost disclosures within the connect-and-open primary journey.
 
 **Location:** `tools/manual-test/cost-accumulation-smoke/cost-accumulation-smoke.mjs`
@@ -95,8 +95,8 @@ node tools/manual-test/cost-accumulation-smoke/cost-accumulation-smoke.mjs
 **Inputs:** none. Builds a fresh sandbox under `os.tmpdir()` (its own
 `HOME` + XDG dirs), fabricates two pi session JSONLs (priced +
 zero-spend), boots `bin/pimote.js` on a free local port, checks
-`get_session_meta` directly over the WebSocket, and drives the PWA via
-`agent-browser` to assert the transcript and session disclosures.
+`get_conversation_meta` directly over the WebSocket, and drives the PWA via
+`agent-browser` to assert the transcript and conversation disclosures.
 
 **Outputs:** per-test ✓/✗ lines + priced, reloaded, and zero-spend cost
 screenshots in the sandbox; non-zero exit on any failure. On failure the
@@ -220,9 +220,9 @@ no pattern-based `pkill`. No real LLM, speechmux, or network required.
 
 **Purpose:** Exercise the PWA file-download journey against a real sandboxed
 pimote server: an offered multi-item snapshot produces one exact-item toast,
-dismissing it leaves a session-local inbox, the native link downloads live
+dismissing it leaves a conversation-local inbox, the native link downloads live
 bytes and consumes its opaque id once, sibling registrations survive, another
-session cannot see the inbox, and a server restart/reopen silently restores the
+conversation cannot see the inbox, and a server restart/reopen silently restores the
 pending item. The harness uses a tiny sandbox-only pi extension to emit the
 same typed offer event a live `pimote_send_file` call would publish; the
 manager, HTTP route, WebSocket reducer, and PWA are real.
@@ -269,9 +269,9 @@ UN_SHOTS=/tmp/update-notification-shots node tools/manual-test/update-notificati
 
 **Prerequisites:** workspaces built (`npm run build`), `agent-browser` on `PATH`, writable `os.tmpdir()`. No real npm registry, LLM, or push subscription is required; `fake-registry.mjs` intercepts only the npm latest-version URL in the child server process.
 
-### session-observers-smoke
+### conversation-observers-smoke
 
-**Purpose:** Exercise the session-ownership redesign against a real sandboxed
+**Purpose:** Exercise the conversation-ownership redesign against a real sandboxed
 pimote server and PWA. Two WebSocket observers and two agent-browser sessions
 cover shared transcript/send fan-out, disconnect retention, live bash deltas
 and late-join final replay, first-answer extension-dialog dismissal, archive
@@ -279,15 +279,15 @@ close/unarchive/soft-open semantics, stale archived restore cleanup, the
 single-holder voice call transfer, external pi conflict detection, and the
 absence of takeover UI.
 
-**Location:** `tools/manual-test/session-observers-smoke/session-observers-smoke.mjs`
+**Location:** `tools/manual-test/conversation-observers-smoke/conversation-observers-smoke.mjs`
 
 **Invocation:**
 
 ```bash
 npm run build
-node tools/manual-test/session-observers-smoke/session-observers-smoke.mjs
+node tools/manual-test/conversation-observers-smoke/conversation-observers-smoke.mjs
 # Keep the coherence screenshot outside the disposable sandbox:
-SO_SHOTS=/tmp/session-observers-shots node tools/manual-test/session-observers-smoke/session-observers-smoke.mjs
+SO_SHOTS=/tmp/conversation-observers-shots node tools/manual-test/conversation-observers-smoke/conversation-observers-smoke.mjs
 ```
 
 **Inputs:** none. The tool creates an isolated HOME, project, session JSONL,
@@ -330,7 +330,7 @@ does not send prompts to Agents.
 
 **Outputs:** per-check ✓/✗/⊝ lines, coherence screenshots, and a non-zero
 exit on hard failure. On failure the sandbox and server log are preserved.
-The wizard session-surface waits also log their mount latency and, on
+The wizard conversation-surface waits also log their mount latency and, on
 timeout, dump the client state (URL, open dialog, page head).
 
 **Prerequisites:** workspaces built (`npm run build`), `agent-browser` on
@@ -349,19 +349,19 @@ skipped rows), pin contract (token adoption, omitted-token reuse,
 cross-owner rejection, limit clamping, fresh-token repin, favorites-first),
 curation edits resolving at query time without pin reordering, two-tier
 search semantics (workspace name, tag and Agent display name,
-session name/firstMessage tier with exact `matchedSessionIds`, full-set
+conversation name/firstMessage tier with exact `matchedConversationIds`, full-set
 filtering, `includeArchived` × rows and totals), `file_put` updates for
 `SOUL.md` and `.pimote/agent.json` (global instructions → no delta), and
 new workspaces surfacing through `workspaces_changed`.
 Browser tier (virtualized `WorkspaceList` + socket instrumentation): bounded
-rendered rows and lazy session loading (rendered rows only), deep-scroll
+rendered rows and lazy conversation loading (rendered rows only), deep-scroll
 window continuity, curation edits mid-scroll (favorite/tag/archive) with no
-silent skips, mid-scroll query-match shrink (archive + session delete),
+silent skips, mid-scroll query-match shrink (archive + conversation delete),
 server-authoritative search incl. debounced typing bursts and
-`matchedSessionIds` session-list narrowing, explicit refresh (`repin`) and
+`matchedConversationIds` conversation-list narrowing, explicit refresh (`repin`) and
 reconnect cache-replace (no phantom rows, lost deltas heal), delta-arrived
 rows findable by search, and the archive toggle reloading only
-loaded/rendered session lists.
+loaded/rendered conversation lists.
 
 **Location:** `tools/manual-test/workspace-paging-smoke/workspace-paging-smoke.mjs`
 (shared boot/probe/browser helpers from `tools/manual-test/lib/`).
@@ -425,7 +425,7 @@ required.
 `~/.local/state/pimote/manager`. User edits and Manager’s direct chat ID
 survive a restart. A Manager root that is or contains the home directory
 blocks boot. A root inside a scan root appears in the Agent directory but
-not the workspace listing. A separate coding session exercises transcript
+not the workspace listing. A separate coding conversation exercises transcript
 replay, disconnect during a run and resume after a full server restart.
 
 **Location:** `tools/manual-test/manager-lifecycle-smoke/manager-lifecycle-smoke.mjs`
@@ -481,8 +481,8 @@ spawns. No real LLM or network required.
 
 ### user-profiles-smoke
 
-**Purpose:** Exercise the per-user open-session state (the
-`per-user-open-session-state` topic) end-to-end against a real sandboxed
+**Purpose:** Exercise the per-user open-conversation state (the
+`per-user-open-conversation-state` topic) end-to-end against a real sandboxed
 pimote. User-aware WsProbes cover the wire contract (connect burst with
 `fresh`, no-echo broadcast, user-level detach isolation, socket-death
 stickiness, `list_users` counts); three agent-browser sessions cover the
@@ -493,7 +493,7 @@ device) while other users keep their links, the settings User pane
 rename starts empty, mobile header Save), migration adopt-once and the
 stale-second-browser reconcile-down, restart survival, and boot GC of
 dead entries. The rekey phase asserts that a disconnected holder follows the
-shared session to its new ID and can reopen it.
+shared conversation to its new ID and can reopen it.
 
 **Location:** `tools/manual-test/user-profiles-smoke/user-profiles-smoke.mjs`
 (shared boot/probe/browser helpers from `tools/manual-test/lib/`;

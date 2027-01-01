@@ -35,25 +35,39 @@ data class WorkspaceInfo(
     val favorite: Boolean = false,
     /** Curation flag; a row flipped to archived leaves the unarchived set the contact list mirrors. */
     val archived: Boolean = false,
-    /** Epoch ms of the row's most recent session activity (server-computed). */
+    /** Epoch ms of the row's most recent conversation activity (server-computed). */
     val lastActivity: Long? = null,
-    val activeSessionCount: Int = 0,
+    val activeConversationCount: Int = 0,
 )
 
 @Serializable
-data class UserSessionRef(
-    val sessionId: String,
+data class UserConversationRef(
+    val conversationId: String,
     val workspacePath: String,
 )
 
 @Serializable
 data class UserSummary(
     val name: String,
-    val sessionCount: Int,
+    val conversationCount: Int,
 )
 
 @Serializable
-data class SessionInfo(
+data class HarnessModelInfo(
+    val provider: String,
+    val id: String,
+    val name: String,
+)
+
+@Serializable
+data class HandoffOrigin(
+    val conversationId: String,
+    val entryId: String? = null,
+    val title: String? = null,
+)
+
+@Serializable
+data class ConversationInfo(
     val id: String,
     val name: String? = null,
     val created: String,
@@ -63,6 +77,20 @@ data class SessionInfo(
     val archived: Boolean? = null,
     val liveStatus: String? = null,
     val cwd: String? = null,
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
+    val handedOffFrom: HandoffOrigin? = null,
+)
+
+@Serializable
+data class ConversationHarnessDescriptor(
+    val id: String,
+    val label: String,
+    val default: Boolean? = null,
+    val features: List<String>? = null,
+    val icon: String? = null,
+    val models: List<HarnessModelInfo>? = null,
 )
 
 // Commands (client → server)
@@ -105,7 +133,7 @@ data class RotationSnapshot(val rows: List<RotationRow>)
 
 @Serializable
 data class RotationRow(
-    val sessionId: String,
+    val conversationId: String,
     val workspacePath: String,
     val phase: String,
     val park: JsonObject? = null,
@@ -119,34 +147,68 @@ data class ListUsersCommand(
 ) : PimoteCommand
 
 @Serializable
-@SerialName("list_sessions")
-data class ListSessionsCommand(
+@SerialName("list_conversations")
+data class ListConversationsCommand(
     override val id: String,
     val workspacePath: String,
     val includeArchived: Boolean? = null,
-    override val type: String = "list_sessions",
+    override val type: String = "list_conversations",
 ) : PimoteCommand
 
 @Serializable
-@SerialName("open_session")
-data class OpenSessionCommand(
+@SerialName("open_conversation")
+data class OpenConversationCommand(
     override val id: String,
     val workspacePath: String,
-    override val type: String = "open_session",
+    val provider: String? = null,
+    val modelId: String? = null,
+    override val type: String = "open_conversation",
 ) : PimoteCommand
+
+/**
+ * Mirrors `SwitchHarnessCommand` and `HandoffCommand` from `shared/src/protocol.ts`.
+ * Kept outside `sealed interface PimoteCommand` until the Android `WsClient` dispatches them,
+ * preserving exhaustive `when` matching in `WsClient.encodeCommand`.
+ */
+@Serializable
+@SerialName("switch_harness")
+data class SwitchHarnessCommand(
+    val id: String,
+    val conversationId: String,
+    val harnessId: String,
+    val modelId: String? = null,
+    val provider: String? = null,
+    val compactionPrompt: String? = null,
+    val type: String = "switch_harness",
+)
+
+@Serializable
+@SerialName("handoff")
+data class HandoffCommand(
+    val id: String,
+    val conversationId: String,
+    val prompt: String,
+    val harnessId: String? = null,
+    val modelId: String? = null,
+    val provider: String? = null,
+    val workspacePath: String? = null,
+    val fromEntryId: String? = null,
+    val openInComposer: Boolean? = null,
+    val type: String = "handoff",
+)
 
 @Serializable
 @SerialName("call_bind")
 data class CallBindCommand(
     override val id: String,
-    val sessionId: String? = null,
+    val conversationId: String? = null,
     val queue: Boolean? = null,
     val force: Boolean? = null,
     val car: Boolean? = null,
     override val type: String = "call_bind",
 ) : PimoteCommand {
     init {
-        require(if (queue == true) sessionId == null else queue == null && !sessionId.isNullOrBlank())
+        require(if (queue == true) conversationId == null else !conversationId.isNullOrBlank())
     }
 }
 
@@ -154,7 +216,7 @@ data class CallBindCommand(
 @SerialName("call_connected")
 data class CallConnectedCommand(
     override val id: String,
-    val sessionId: String,
+    val conversationId: String,
     val bindId: String,
     override val type: String = "call_connected",
 ) : PimoteCommand
@@ -163,7 +225,7 @@ data class CallConnectedCommand(
 @SerialName("call_abort")
 data class CallAbortCommand(
     override val id: String,
-    val sessionId: String,
+    val conversationId: String,
     override val type: String = "call_abort",
 ) : PimoteCommand
 
@@ -171,7 +233,7 @@ data class CallAbortCommand(
 @SerialName("call_end")
 data class CallEndCommand(
     override val id: String,
-    val sessionId: String,
+    val conversationId: String,
     val bindId: String? = null,
     override val type: String = "call_end",
 ) : PimoteCommand
@@ -188,8 +250,8 @@ data class PimoteResponse(
 )
 
 @Serializable
-data class OpenSessionResponseData(
-    val sessionId: String,
+data class OpenConversationResponseData(
+    val conversationId: String,
     val workspacePath: String? = null,
     val restoreMode: String? = null,
     val workspace: WorkspaceInfo? = null,
@@ -197,7 +259,7 @@ data class OpenSessionResponseData(
 
 @Serializable
 data class CallBindResponseData(
-    val sessionId: String,
+    val conversationId: String,
     val webrtcSignalUrl: String,
 )
 
@@ -217,11 +279,12 @@ data class ListWorkspacesResponseData(
 data class ListUsersResponseData(val users: List<UserSummary>)
 
 @Serializable
-data class ListSessionsResponseData(val sessions: List<SessionInfo>)
+data class ListConversationsResponseData(val conversations: List<ConversationInfo>)
 
 /** Reason codes the server returns in [PimoteResponse.error] for a failed call_bind. */
 object CallBindErrorCodes {
-    const val SESSION_NOT_FOUND = "call_bind_failed_session_not_found"
+    const val CONVERSATION_NOT_FOUND = "call_bind_failed_conversation_not_found"
+    const val UNSUPPORTED_CONVERSATION = "call_bind_failed_unsupported_conversation"
     const val OWNED = "call_bind_failed_owned"
     const val INTERNAL = "call_bind_failed_internal"
 }
@@ -237,85 +300,91 @@ sealed interface PimoteEvent {
 data class RotationChangedEvent(override val type: String = "rotation_changed") : PimoteEvent
 
 @Serializable
-@SerialName("session_opened")
-data class SessionOpenedEvent(
-    val sessionId: String,
+@SerialName("conversation_opened")
+data class ConversationOpenedEvent(
+    val conversationId: String,
     val workspace: WorkspaceInfo,
-    override val type: String = "session_opened",
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
+    override val type: String = "conversation_opened",
 ) : PimoteEvent
 
 @Serializable
-@SerialName("session_renamed")
-data class SessionRenamedEvent(
-    val sessionId: String,
+@SerialName("conversation_renamed")
+data class ConversationRenamedEvent(
+    val conversationId: String,
     val workspacePath: String,
     val name: String,
-    override val type: String = "session_renamed",
+    override val type: String = "conversation_renamed",
 ) : PimoteEvent
 
 @Serializable
-@SerialName("session_archived")
-data class SessionArchivedEvent(
-    val sessionId: String,
+@SerialName("conversation_archived")
+data class ConversationArchivedEvent(
+    val conversationId: String,
     val workspacePath: String,
     val archived: Boolean,
-    override val type: String = "session_archived",
+    override val type: String = "conversation_archived",
 ) : PimoteEvent
 
-/** Reason a session was closed by the server. */
-enum class SessionClosedReasonWire {
+/** Reason a conversation was closed by the server. */
+enum class ConversationClosedReasonWire {
     @SerialName("archived") ARCHIVED,
     @SerialName("killed") KILLED,
     @SerialName("replaced") REPLACED,
 }
 
 @Serializable
-@SerialName("session_closed")
-data class SessionClosedEvent(
-    val sessionId: String,
-    val reason: SessionClosedReasonWire? = null,
-    override val type: String = "session_closed",
+@SerialName("conversation_closed")
+data class ConversationClosedEvent(
+    val conversationId: String,
+    val reason: ConversationClosedReasonWire? = null,
+    override val type: String = "conversation_closed",
 ) : PimoteEvent
 
 @Serializable
-@SerialName("session_deleted")
-data class SessionDeletedEvent(
-    val sessionId: String,
+@SerialName("conversation_deleted")
+data class ConversationDeletedEvent(
+    val conversationId: String,
     val workspacePath: String,
-    override val type: String = "session_deleted",
+    override val type: String = "conversation_deleted",
 ) : PimoteEvent
 
 @Serializable
-@SerialName("session_replaced")
-data class SessionReplacedEvent(
-    val oldSessionId: String,
-    val newSessionId: String,
+@SerialName("conversation_replaced")
+data class ConversationReplacedEvent(
+    val oldConversationId: String,
+    val newConversationId: String,
     val workspace: WorkspaceInfo,
-    override val type: String = "session_replaced",
+    override val type: String = "conversation_replaced",
 ) : PimoteEvent
 
 @Serializable
-@SerialName("session_state_changed")
-data class SessionStateChangedEvent(
-    val sessionId: String,
+@SerialName("conversation_state_changed")
+data class ConversationStateChangedEvent(
+    val conversationId: String,
     val workspacePath: String,
     val liveStatus: String? = null,
-    val workspaceActiveSessionCount: Int? = null,
+    val workspaceActiveConversationCount: Int? = null,
     /** Display name; empty string explicitly clears a previously shown name. */
-    val sessionName: String? = null,
+    val conversationName: String? = null,
     val firstMessage: String? = null,
     val messageCount: Int? = null,
-    override val type: String = "session_state_changed",
+    val harnessId: String? = null,
+    val harnessLabel: String? = null,
+    val features: List<String>? = null,
+    override val type: String = "conversation_state_changed",
 ) : PimoteEvent
 
-/** Per-user open-session snapshot sent in the connect burst and after every profile mutation. */
+/** Per-user open-conversation snapshot sent in the connect burst and after every profile mutation. */
 @Serializable
-@SerialName("user_sessions_changed")
-data class UserSessionsChangedEvent(
-    val sessions: List<UserSessionRef>,
+@SerialName("user_conversations_changed")
+data class UserConversationsChangedEvent(
+    val conversations: List<UserConversationRef>,
     val order: List<String> = emptyList(),
-    val selectedSessionId: String? = null,
-    override val type: String = "user_sessions_changed",
+    val selectedConversationId: String? = null,
+    override val type: String = "user_conversations_changed",
     val selectedThemeId: String? = null,
 ) : PimoteEvent
 
@@ -329,6 +398,7 @@ data class ThemeCatalogChangedEvent(
 @SerialName("server_capabilities")
 data class ServerCapabilitiesEvent(
     val voice: Boolean = false,
+    val harnesses: List<ConversationHarnessDescriptor>? = null,
     val serverId: String? = null,
     override val type: String = "server_capabilities",
 ) : PimoteEvent
@@ -349,7 +419,7 @@ data class WorkspacesChangedEvent(
 @SerialName("call_bind_response")
 data class CallBindResponseEvent(
     val id: String,
-    val sessionId: String,
+    val conversationId: String,
     val webrtcSignalUrl: String,
     override val type: String = "call_bind_response",
 ) : PimoteEvent
@@ -357,7 +427,7 @@ data class CallBindResponseEvent(
 @Serializable
 @SerialName("call_ready")
 data class CallReadyEvent(
-    val sessionId: String,
+    val conversationId: String,
     override val type: String = "call_ready",
 ) : PimoteEvent
 
@@ -371,7 +441,7 @@ enum class CallEndReasonWire {
 @Serializable
 @SerialName("call_ended")
 data class CallEndedEvent(
-    val sessionId: String,
+    val conversationId: String,
     val reason: CallEndReasonWire,
     val bindId: String? = null,
     override val type: String = "call_ended",
@@ -387,7 +457,7 @@ enum class CallStatusWire {
 @Serializable
 @SerialName("call_status")
 data class CallStatusEvent(
-    val sessionId: String,
+    val conversationId: String,
     val status: CallStatusWire,
     override val type: String = "call_status",
 ) : PimoteEvent
@@ -395,7 +465,7 @@ data class CallStatusEvent(
 /**
  * Thrown when an event arrives whose `type` is not part of the native client
  * subset. WsClient catches it and drops the frame, so transcript, subagent,
- * and presentation events never reach call or session consumers.
+ * and presentation events never reach call or conversation consumers.
  */
 class UnknownPimoteEventTypeException(val eventType: String?) :
     IllegalArgumentException("Unknown PimoteEvent type: $eventType") {
@@ -407,15 +477,15 @@ class UnknownPimoteEventTypeException(val eventType: String?) :
 object PimoteEventSerializer : JsonContentPolymorphicSerializer<PimoteEvent>(PimoteEvent::class) {
     fun serializerForType(type: String?): KSerializer<out PimoteEvent>? =
         when (type) {
-            "session_opened" -> SessionOpenedEvent.serializer()
-            "session_renamed" -> SessionRenamedEvent.serializer()
-            "session_archived" -> SessionArchivedEvent.serializer()
-            "session_closed" -> SessionClosedEvent.serializer()
-            "session_deleted" -> SessionDeletedEvent.serializer()
-            "session_replaced" -> SessionReplacedEvent.serializer()
-            "session_state_changed" -> SessionStateChangedEvent.serializer()
+            "conversation_opened" -> ConversationOpenedEvent.serializer()
+            "conversation_renamed" -> ConversationRenamedEvent.serializer()
+            "conversation_archived" -> ConversationArchivedEvent.serializer()
+            "conversation_closed" -> ConversationClosedEvent.serializer()
+            "conversation_deleted" -> ConversationDeletedEvent.serializer()
+            "conversation_replaced" -> ConversationReplacedEvent.serializer()
+            "conversation_state_changed" -> ConversationStateChangedEvent.serializer()
             "rotation_changed" -> RotationChangedEvent.serializer()
-            "user_sessions_changed" -> UserSessionsChangedEvent.serializer()
+            "user_conversations_changed" -> UserConversationsChangedEvent.serializer()
             "theme_catalog_changed" -> ThemeCatalogChangedEvent.serializer()
             "server_capabilities" -> ServerCapabilitiesEvent.serializer()
             "workspaces_changed" -> WorkspacesChangedEvent.serializer()

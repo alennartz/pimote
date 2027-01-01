@@ -2,13 +2,13 @@
   import type { ChatKickoff } from '@pimote/shared';
   import { observeCountdown } from '#lib/countdown.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import Pause from '@lucide/svelte/icons/pause';
   import Play from '@lucide/svelte/icons/play';
   import SkipForward from '@lucide/svelte/icons/skip-forward';
   import CountdownTrack from './CountdownTrack.svelte';
 
-  let { kickoff, sessionId }: { kickoff: ChatKickoff; sessionId: string } = $props();
+  let { kickoff, conversationId }: { kickoff: ChatKickoff; conversationId: string } = $props();
   const timeId = $props.id();
   const countdown = observeCountdown(() => kickoff);
   let sending = $state(false);
@@ -23,7 +23,7 @@
     sending = true;
     failure = undefined;
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, action === 'run' ? { type: 'run_chat_now' } : { type: 'set_chat_hold', held: !manualHeld });
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, action === 'run' ? { type: 'run_chat_now' } : { type: 'set_chat_hold', held: !manualHeld });
       if (!response.success) failure = response.error ?? 'Could not update kickoff';
     } catch (error) {
       failure = error instanceof Error ? error.message : 'Could not update kickoff';

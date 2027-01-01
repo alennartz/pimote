@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import type { ListWorkspacesResponseData, WorkspaceInfo, SessionStateChangedEvent } from '@pimote/shared';
+import type { ListWorkspacesResponseData, WorkspaceInfo, ConversationStateChangedEvent } from '@pimote/shared';
 
 const { fakeConnection, eventListeners, disconnectListeners } = vi.hoisted(() => {
   const eventListeners = new Set<(event: unknown) => void>();
@@ -31,24 +31,24 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
 }
 
-function makeSession(id: string, modified: string) {
+function makeConversation(id: string, modified: string) {
   return { id, name: id, created: modified, modified, messageCount: 1 };
 }
 
-function makeSessionStateChange(overrides: Partial<SessionStateChangedEvent> = {}): SessionStateChangedEvent {
+function makeConversationStateChange(overrides: Partial<ConversationStateChangedEvent> = {}): ConversationStateChangedEvent {
   return {
-    type: 'session_state_changed',
+    type: 'conversation_state_changed',
     workspacePath: '/r/a',
-    sessionId: 'live',
+    conversationId: 'live',
     liveStatus: 'working',
     connectedClientId: 'other-client',
-    workspaceActiveSessionCount: 1,
+    workspaceActiveConversationCount: 1,
     workspaceActiveStatus: 'working',
     ...overrides,
   };
@@ -101,86 +101,100 @@ describe('WorkspaceStore', () => {
       workspaceStore.workspaces = [];
     });
 
-    it('a workspaces_changed delta does not wipe live session indicators', () => {
+    it('keeps the restored Pi identity in the tree when an older external listing arrives afterwards', async () => {
+      const path = '/r/switch';
+      const row = { ...makeConversation('switched', '2026-01-01T00:00:00Z'), harnessId: 'claude', harnessLabel: 'Claude', features: ['promptCommands'] as const };
+      workspaceStore.conversations.set(path, [row]);
+      fakeConnection.send.mockResolvedValue({ success: true, data: { conversations: [row] } });
+      const listing = workspaceStore.loadConversations(path);
+      const pi = { harnessId: 'pi', harnessLabel: 'Pi', features: ['shell'] };
       const listener = [...eventListeners].at(-1)!;
-      workspaceStore.sessions.delete('/r/live');
+      listener({ type: 'connection_restored', conversationId: row.id, state: { conversationId: row.id, ...pi } });
+      await listing;
+      expect(workspaceStore.conversations.get(path)).toEqual([expect.objectContaining(pi)]);
+      workspaceStore.conversations.delete(path);
+    });
 
-      // A live session seeds the sessions map while the user is away.
+    it('a workspaces_changed delta does not wipe live conversation indicators', () => {
+      const listener = [...eventListeners].at(-1)!;
+      workspaceStore.conversations.delete('/r/live');
+
+      // A live conversation seeds the conversations map while the user is away.
       listener({
-        type: 'session_state_changed',
+        type: 'conversation_state_changed',
         workspacePath: '/r/live',
-        sessionId: 's1',
+        conversationId: 's1',
         liveStatus: 'working',
         connectedClientId: 'other-client',
-        workspaceActiveSessionCount: 1,
+        workspaceActiveConversationCount: 1,
       });
 
-      // The delta carries the enriched row; the sessions map keeps its liveStatus entry.
+      // The delta carries the enriched row; the conversations map keeps its liveStatus entry.
       listener({
         type: 'workspaces_changed',
-        changed: [makeWorkspace({ path: '/r/live', name: 'live', activeSessionCount: 1 })],
+        changed: [makeWorkspace({ path: '/r/live', name: 'live', activeConversationCount: 1 })],
         removedPaths: [],
         epoch: 1,
       });
 
       expect(workspaceStore.workspaces).toHaveLength(1);
-      expect(workspaceStore.workspaces[0].activeSessionCount).toBe(1);
-      const sessions = workspaceStore.sessions.get('/r/live');
-      expect(sessions).toHaveLength(1);
-      expect(sessions![0]).toMatchObject({ id: 's1', liveStatus: 'working' });
-      workspaceStore.sessions.delete('/r/live');
+      expect(workspaceStore.workspaces[0].activeConversationCount).toBe(1);
+      const conversations = workspaceStore.conversations.get('/r/live');
+      expect(conversations).toHaveLength(1);
+      expect(conversations![0]).toMatchObject({ id: 's1', liveStatus: 'working' });
+      workspaceStore.conversations.delete('/r/live');
       workspaceStore.workspaces = [];
     });
 
-    it('session_state_changed seeds the sessions map while away from the dashboard', () => {
+    it('conversation_state_changed seeds the conversations map while away from the dashboard', () => {
       const listener = [...eventListeners].at(-1)!;
-      workspaceStore.sessions.delete('/r/away');
+      workspaceStore.conversations.delete('/r/away');
 
       listener({
-        type: 'session_state_changed',
+        type: 'conversation_state_changed',
         workspacePath: '/r/away',
-        sessionId: 's1',
+        conversationId: 's1',
         liveStatus: 'working',
         connectedClientId: 'other-client',
-        workspaceActiveSessionCount: 1,
+        workspaceActiveConversationCount: 1,
       });
 
-      const seeded = workspaceStore.sessions.get('/r/away');
+      const seeded = workspaceStore.conversations.get('/r/away');
       expect(seeded).toHaveLength(1);
       expect(seeded![0]).toMatchObject({ id: 's1', liveStatus: 'working' });
-      workspaceStore.sessions.delete('/r/away');
+      workspaceStore.conversations.delete('/r/away');
     });
 
-    it('session_deleted removes the session from its workspace', () => {
+    it('conversation_deleted removes the conversation from its workspace', () => {
       const listener = [...eventListeners].at(-1)!;
-      workspaceStore.sessions.set('/r/gone', [makeSession('s1', '2024-01-01T00:00:00Z'), makeSession('s2', '2024-01-02T00:00:00Z')]);
+      workspaceStore.conversations.set('/r/gone', [makeConversation('s1', '2024-01-01T00:00:00Z'), makeConversation('s2', '2024-01-02T00:00:00Z')]);
 
-      listener({ type: 'session_deleted', workspacePath: '/r/gone', sessionId: 's1' });
+      listener({ type: 'conversation_deleted', workspacePath: '/r/gone', conversationId: 's1' });
 
-      expect(workspaceStore.sessions.get('/r/gone')!.map((s) => s.id)).toEqual(['s2']);
-      workspaceStore.sessions.delete('/r/gone');
+      expect(workspaceStore.conversations.get('/r/gone')!.map((s) => s.id)).toEqual(['s2']);
+      workspaceStore.conversations.delete('/r/gone');
     });
 
-    it('session_renamed updates the session name in place', () => {
+    it('conversation_renamed updates the conversation name in place', () => {
       const listener = [...eventListeners].at(-1)!;
-      workspaceStore.sessions.set('/r/renamed', [makeSession('s1', '2024-01-01T00:00:00Z')]);
+      workspaceStore.conversations.set('/r/renamed', [makeConversation('s1', '2024-01-01T00:00:00Z')]);
 
-      listener({ type: 'session_renamed', workspacePath: '/r/renamed', sessionId: 's1', name: 'renamed' });
+      listener({ type: 'conversation_renamed', workspacePath: '/r/renamed', conversationId: 's1', name: 'renamed' });
 
-      expect(workspaceStore.sessions.get('/r/renamed')![0].name).toBe('renamed');
-      workspaceStore.sessions.delete('/r/renamed');
+      expect(workspaceStore.conversations.get('/r/renamed')![0].name).toBe('renamed');
+      workspaceStore.conversations.delete('/r/renamed');
     });
 
-    it('session_archived refetches that workspace’s sessions', async () => {
+    it('conversation_archived refetches that workspace’s conversations', async () => {
       const listener = [...eventListeners].at(-1)!;
-      workspaceStore.sessions.set('/r/archived', [makeSession('s1', '2024-01-01T00:00:00Z')]);
-      routeSends({ list_sessions: () => ({ success: true, data: { sessions: [] } }) });
+      workspaceStore.conversations.set('/r/archived', [makeConversation('s1', '2024-01-01T00:00:00Z')]);
+      routeSends({ list_conversations: () => ({ success: true, data: { conversations: [] } }) });
 
-      listener({ type: 'session_archived', workspacePath: '/r/archived', sessionId: 's1', archived: true });
+      listener({ type: 'conversation_archived', workspacePath: '/r/archived', conversationId: 's1', archived: true });
       await flush();
 
-      expect(workspaceStore.sessions.get('/r/archived')).toEqual([]);
-      workspaceStore.sessions.delete('/r/archived');
+      expect(workspaceStore.conversations.get('/r/archived')).toEqual([]);
+      workspaceStore.conversations.delete('/r/archived');
     });
 
     it('unknown events are ignored', () => {
@@ -240,13 +254,13 @@ describe('WorkspaceStore', () => {
     });
   });
 
-  describe('session state changes', () => {
+  describe('conversation state changes', () => {
     it.each([
       { loaded: false, withMetadata: false },
       { loaded: false, withMetadata: true },
       { loaded: true, withMetadata: false },
       { loaded: true, withMetadata: true },
-    ])('inserts a live session with loaded=$loaded and metadata=$withMetadata', async ({ loaded, withMetadata }) => {
+    ])('inserts a live conversation with loaded=$loaded and metadata=$withMetadata', async ({ loaded, withMetadata }) => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date('2026-04-11T10:00:00.000Z'));
       try {
@@ -254,22 +268,22 @@ describe('WorkspaceStore', () => {
         store.workspaces = [makeWorkspace({ path: '/r/a', name: 'a' })];
         if (loaded) {
           routeSends({
-            list_sessions: () => ({
+            list_conversations: () => ({
               success: true,
-              data: { sessions: [makeSession('later', '2028-01-01T00:00:00.000Z'), makeSession('earlier', '2024-01-01T00:00:00.000Z')] },
+              data: { conversations: [makeConversation('later', '2028-01-01T00:00:00.000Z'), makeConversation('earlier', '2024-01-01T00:00:00.000Z')] },
             }),
           });
-          await store.loadSessions('/r/a');
+          await store.loadConversations('/r/a');
         }
-        const metadata = withMetadata ? { sessionName: 'New session', firstMessage: 'Hello', messageCount: 3 } : {};
+        const metadata = withMetadata ? { conversationName: 'New conversation', firstMessage: 'Hello', messageCount: 3 } : {};
 
-        store.applySessionStateChange(makeSessionStateChange(metadata), 'test-client');
+        store.applyConversationStateChange(makeConversationStateChange(metadata), 'test-client');
 
-        const sessions = store.sessions.get('/r/a')!;
-        expect(sessions.map((session) => session.id)).toEqual(loaded ? ['later', 'live', 'earlier'] : ['live']);
-        const live = sessions.find((session) => session.id === 'live')!;
+        const conversations = store.conversations.get('/r/a')!;
+        expect(conversations.map((conversation) => conversation.id)).toEqual(loaded ? ['later', 'live', 'earlier'] : ['live']);
+        const live = conversations.find((conversation) => conversation.id === 'live')!;
         expect(live).toMatchObject({
-          name: withMetadata ? 'New session' : '',
+          name: withMetadata ? 'New conversation' : '',
           messageCount: withMetadata ? 3 : 0,
           created: '2026-04-11T10:00:00.000Z',
           modified: '2026-04-11T10:00:00.000Z',
@@ -277,51 +291,67 @@ describe('WorkspaceStore', () => {
           liveStatus: 'working',
         });
         expect(live.firstMessage).toBe(withMetadata ? 'Hello' : undefined);
-        expect(store.workspaces[0].activeSessionCount).toBe(1);
+        expect(store.workspaces[0].activeConversationCount).toBe(1);
       } finally {
         vi.useRealTimers();
       }
     });
 
-    it.each([false, true])('does not insert an inactive session with loaded=%s', (loaded) => {
+    it('keeps advertised conversation features until another update replaces them', () => {
       const store = new WorkspaceStore();
-      store.workspaces = [makeWorkspace({ path: '/r/a', name: 'a', activeSessionCount: 1 })];
-      const existing = makeSession('earlier', '2024-01-01T00:00:00.000Z');
+      store.applyConversationStateChange(
+        makeConversationStateChange({ harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }),
+        'test-client',
+      );
+      store.applyConversationStateChange(makeConversationStateChange({ liveStatus: 'idle' }), 'test-client');
+
+      expect(store.conversations.get('/r/a')).toContainEqual(
+        expect.objectContaining({ id: 'live', harnessId: 'registered-tool', harnessLabel: 'Registered Tool', features: ['imageInput', 'cancel'] }),
+      );
+
+      store.applyConversationCapabilities('live', { features: [] });
+      expect(store.conversations.get('/r/a')?.find((conversation) => conversation.id === 'live')?.features).toEqual([]);
+    });
+
+    it.each([false, true])('does not insert an inactive conversation with loaded=%s', (loaded) => {
+      const store = new WorkspaceStore();
+      store.workspaces = [makeWorkspace({ path: '/r/a', name: 'a', activeConversationCount: 1 })];
+      const existing = makeConversation('earlier', '2024-01-01T00:00:00.000Z');
       if (loaded) {
-        store.sessions.set('/r/a', [existing]);
+        store.conversations.set('/r/a', [existing]);
       }
 
-      store.applySessionStateChange(makeSessionStateChange({ liveStatus: null, workspaceActiveSessionCount: 0, workspaceActiveStatus: null }), 'test-client');
+      store.applyConversationStateChange(makeConversationStateChange({ liveStatus: null, workspaceActiveConversationCount: 0, workspaceActiveStatus: null }), 'test-client');
 
-      expect(store.sessions.has('/r/a')).toBe(loaded);
+      expect(store.conversations.has('/r/a')).toBe(loaded);
       if (loaded) {
-        expect(store.sessions.get('/r/a')).toEqual([existing]);
+        expect(store.conversations.get('/r/a')).toEqual([existing]);
       }
-      expect(store.workspaces[0].activeSessionCount).toBe(0);
+      expect(store.workspaces[0].activeConversationCount).toBe(0);
     });
 
     it('updates existing rows without changing their order or replacing omitted metadata', async () => {
       const store = new WorkspaceStore();
       routeSends({
-        list_sessions: () => ({
+        list_conversations: () => ({
           success: true,
           data: {
-            sessions: [
-              { ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Original', firstMessage: 'First', messageCount: 4 },
-              makeSession('earlier', '2024-01-01T00:00:00.000Z'),
+            conversations: [
+              { ...makeConversation('live', '2024-01-02T00:00:00.000Z'), name: 'Original', firstMessage: 'First', messageCount: 4 },
+              makeConversation('earlier', '2024-01-01T00:00:00.000Z'),
             ],
           },
         }),
       });
-      await store.loadSessions('/r/a');
+      await store.loadConversations('/r/a');
 
-      store.applySessionStateChange(makeSessionStateChange({ liveStatus: null, workspaceActiveStatus: null }), 'test-client');
-      expect(store.sessions.get('/r/a')!.map((session) => session.id)).toEqual(['live', 'earlier']);
-      expect(store.sessions.get('/r/a')![0]).toMatchObject({ name: 'Original', firstMessage: 'First', messageCount: 4, liveStatus: null });
+      store.applyConversationStateChange(makeConversationStateChange({ liveStatus: null, workspaceActiveStatus: null }), 'test-client');
+      expect(store.conversations.get('/r/a')!.map((conversation) => conversation.id)).toEqual(['live', 'earlier']);
+      expect(store.conversations.get('/r/a')![0]).toMatchObject({ name: 'Original', firstMessage: 'First', messageCount: 4, liveStatus: null });
 
-      store.applySessionStateChange(makeSessionStateChange({ liveStatus: 'idle', sessionName: '', firstMessage: '', messageCount: 0 }), 'test-client');
-      expect(store.sessions.get('/r/a')!.map((session) => session.id)).toEqual(['live', 'earlier']);
-      expect(store.sessions.get('/r/a')![0]).toMatchObject({ name: '', firstMessage: '', messageCount: 0, liveStatus: 'idle' });
+      store.applyConversationStateChange(makeConversationStateChange({ liveStatus: 'idle', conversationName: '', firstMessage: '', messageCount: 0 }), 'test-client');
+      expect(store.conversations.get('/r/a')!.map((conversation) => conversation.id)).toEqual(['live', 'earlier']);
+      expect(store.conversations.get('/r/a')![0]).toMatchObject({ name: '', firstMessage: '', messageCount: 0, liveStatus: 'idle' });
     });
   });
 
@@ -337,7 +367,7 @@ describe('WorkspaceStore', () => {
             resolveWorkspaces = res;
           });
         }
-        return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
       });
 
       const load = store.ensureLoaded();
@@ -369,35 +399,35 @@ describe('WorkspaceStore', () => {
       expect(store.roots).toEqual(['/fresh-roots']);
     });
 
-    it('a pending listing does not wipe sessions seeded by session_state_changed', async () => {
+    it('a pending listing does not wipe conversations seeded by conversation_state_changed', async () => {
       const store = new WorkspaceStore();
-      let resolveSessions!: (v: unknown) => void;
+      let resolveConversations!: (v: unknown) => void;
       fakeConnection.send.mockImplementation(
         () =>
           new Promise((res) => {
-            resolveSessions = res;
+            resolveConversations = res;
           }),
       );
 
-      const load = store.loadSessions('/r/a');
-      // The event seeds a session while the listing is in flight.
-      store.applySessionStateChange(
+      const load = store.loadConversations('/r/a');
+      // The event seeds a conversation while the listing is in flight.
+      store.applyConversationStateChange(
         {
-          type: 'session_state_changed',
+          type: 'conversation_state_changed',
           workspacePath: '/r/a',
-          sessionId: 'live1',
+          conversationId: 'live1',
           liveStatus: 'working',
           connectedClientId: 'other-client',
-          workspaceActiveSessionCount: 1,
-        } as Parameters<typeof store.applySessionStateChange>[0],
+          workspaceActiveConversationCount: 1,
+        } as Parameters<typeof store.applyConversationStateChange>[0],
         'test-client',
       );
 
       // The listing snapshot predates the event and lacks live1.
-      resolveSessions({ success: true, data: { sessions: [makeSession('s1', '2024-01-02T00:00:00Z')] } });
+      resolveConversations({ success: true, data: { conversations: [makeConversation('s1', '2024-01-02T00:00:00Z')] } });
       await load;
 
-      const rows = store.sessions.get('/r/a')!;
+      const rows = store.conversations.get('/r/a')!;
       expect(rows.map((s) => s.id).sort()).toEqual(['live1', 's1']);
     });
 
@@ -405,45 +435,56 @@ describe('WorkspaceStore', () => {
       const store = new WorkspaceStore();
       if (loaded) {
         routeSends({
-          list_sessions: () => ({
+          list_conversations: () => ({
             success: true,
-            data: { sessions: [{ ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Cached name', firstMessage: 'Cached message', liveStatus: 'idle' }] },
+            data: { conversations: [{ ...makeConversation('live', '2024-01-02T00:00:00.000Z'), name: 'Cached name', firstMessage: 'Cached message', liveStatus: 'idle' }] },
           }),
         });
-        await store.loadSessions('/r/a');
+        await store.loadConversations('/r/a');
       }
-      let resolveSessions!: (value: unknown) => void;
+      let resolveConversations!: (value: unknown) => void;
       fakeConnection.send.mockImplementation(
         () =>
           new Promise((resolve) => {
-            resolveSessions = resolve;
+            resolveConversations = resolve;
           }),
       );
 
-      const load = store.loadSessions('/r/a');
-      store.applySessionStateChange(makeSessionStateChange({ sessionName: 'Live name', firstMessage: 'Live message', messageCount: 5 }), 'test-client');
-      resolveSessions({
+      const load = store.loadConversations('/r/a');
+      store.applyConversationStateChange(makeConversationStateChange({ conversationName: 'Live name', firstMessage: 'Live message', messageCount: 5 }), 'test-client');
+      resolveConversations({
         success: true,
         data: {
-          sessions: [
-            { ...makeSession('live', '2024-01-02T00:00:00.000Z'), name: 'Stale name', firstMessage: 'Stale message', liveStatus: null },
-            makeSession('listing-only', '2024-01-01T00:00:00.000Z'),
+          conversations: [
+            {
+              ...makeConversation('live', '2024-01-02T00:00:00.000Z'),
+              name: 'Stale name',
+              firstMessage: 'Stale message',
+              liveStatus: null,
+              harnessId: 'registered-tool',
+              harnessLabel: 'Registered Tool',
+              features: ['cancel'],
+            },
+            makeConversation('listing-only', '2024-01-01T00:00:00.000Z'),
           ],
         },
       });
       await load;
 
-      const sessions = store.sessions.get('/r/a')!;
-      expect(sessions.map((session) => session.id).sort()).toEqual(['listing-only', 'live']);
-      expect(sessions.find((session) => session.id === 'live')).toMatchObject({
+      const conversations = store.conversations.get('/r/a')!;
+      expect(conversations.map((conversation) => conversation.id).sort()).toEqual(['listing-only', 'live']);
+      expect(conversations.find((conversation) => conversation.id === 'live')).toMatchObject({
         name: 'Live name',
         firstMessage: 'Live message',
         messageCount: 5,
         liveStatus: 'working',
+        harnessId: 'registered-tool',
+        harnessLabel: 'Registered Tool',
+        features: ['cancel'],
       });
     });
 
-    it('session_archived during an in-flight listing refetches instead of restoring the archived session', async () => {
+    it('conversation_archived during an in-flight listing refetches instead of restoring the archived conversation', async () => {
       const store = new WorkspaceStore();
       const responses: Array<(v: unknown) => void> = [];
       fakeConnection.send.mockImplementation(
@@ -453,23 +494,23 @@ describe('WorkspaceStore', () => {
           }),
       );
 
-      const s1 = makeSession('s1', '2024-01-01T00:00:00Z');
-      store.sessions.set('/r/a', [s1]);
+      const s1 = makeConversation('s1', '2024-01-01T00:00:00Z');
+      store.conversations.set('/r/a', [s1]);
 
-      const load = store.loadSessions('/r/a'); // request taken before the archive
-      store.applySessionArchived({ type: 'session_archived', workspacePath: '/r/a', sessionId: 's1', archived: true });
+      const load = store.loadConversations('/r/a'); // request taken before the archive
+      store.applyConversationArchived({ type: 'conversation_archived', workspacePath: '/r/a', conversationId: 's1', archived: true });
 
       // The pre-archive result still lists s1 — it must not be applied.
-      responses[0]({ success: true, data: { sessions: [{ ...s1, name: 'pre-archive' }] } });
+      responses[0]({ success: true, data: { conversations: [{ ...s1, name: 'pre-archive' }] } });
       await load;
       await flush();
-      expect(store.sessions.get('/r/a')![0].name).toBe('s1');
+      expect(store.conversations.get('/r/a')![0].name).toBe('s1');
 
       // A fresh request went out and its post-archive result applies.
       expect(responses).toHaveLength(2);
-      responses[1]({ success: true, data: { sessions: [] } });
+      responses[1]({ success: true, data: { conversations: [] } });
       await flush();
-      expect(store.sessions.get('/r/a')).toEqual([]);
+      expect(store.conversations.get('/r/a')).toEqual([]);
     });
 
     it('an unarchive event resets the archived filter and refetches without it', async () => {
@@ -480,27 +521,27 @@ describe('WorkspaceStore', () => {
       });
       try {
         const store = new WorkspaceStore();
-        const s1 = makeSession('s1', '2024-01-01T00:00:00Z');
-        store.sessions.set('/r/a', [s1]);
+        const s1 = makeConversation('s1', '2024-01-01T00:00:00Z');
+        store.conversations.set('/r/a', [s1]);
         const sends: Array<any> = [];
         fakeConnection.send.mockImplementation((cmd: any) => {
           sends.push(cmd);
-          return Promise.resolve({ success: true, data: { sessions: cmd.includeArchived ? [s1] : [] } });
+          return Promise.resolve({ success: true, data: { conversations: cmd.includeArchived ? [s1] : [] } });
         });
 
         store.setShowArchived(true);
         await flush();
         expect(store.showArchived).toBe(true);
 
-        store.applySessionArchived({ type: 'session_archived', workspacePath: '/r/a', sessionId: 's1', archived: false });
+        store.applyConversationArchived({ type: 'conversation_archived', workspacePath: '/r/a', conversationId: 's1', archived: false });
         await flush();
 
         expect(store.showArchived).toBe(false);
         expect(new WorkspaceStore().showArchived).toBe(false);
-        const refetch = sends.filter((c: any) => c.type === 'list_sessions');
+        const refetch = sends.filter((c: any) => c.type === 'list_conversations');
         expect(refetch.length).toBeGreaterThan(0);
         expect(refetch.at(-1)).toMatchObject({ workspacePath: '/r/a', includeArchived: false });
-        expect(store.sessions.get('/r/a')).toEqual([]);
+        expect(store.conversations.get('/r/a')).toEqual([]);
       } finally {
         vi.unstubAllGlobals();
       }
@@ -509,7 +550,7 @@ describe('WorkspaceStore', () => {
     it('an archive event leaves the archived filter alone', () => {
       const store = new WorkspaceStore();
       store.showArchived = true;
-      store.applySessionArchived({ type: 'session_archived', workspacePath: '/r/a', sessionId: 's1', archived: true });
+      store.applyConversationArchived({ type: 'conversation_archived', workspacePath: '/r/a', conversationId: 's1', archived: true });
       expect(store.showArchived).toBe(true);
     });
   });
@@ -528,16 +569,16 @@ describe('WorkspaceStore', () => {
       expect(store.visibleWorkspaces).toEqual([plain, archived]);
     });
 
-    it('sorts by most recent session activity, name as tiebreak (old-sidebar order)', () => {
+    it('sorts by most recent conversation activity, name as tiebreak (old-sidebar order)', () => {
       const store = new WorkspaceStore();
       const stale = makeWorkspace({ path: '/r/stale', name: 'stale' });
       const fresh = makeWorkspace({ path: '/r/fresh', name: 'zeta' });
       const mid = makeWorkspace({ path: '/r/mid', name: 'mid' });
       const untouched = makeWorkspace({ path: '/r/none', name: 'alpha' });
       store.workspaces = [stale, fresh, mid, untouched];
-      store.sessions.set('/r/stale', [makeSession('s1', '2026-01-01T00:00:00Z')]);
-      store.sessions.set('/r/fresh', [makeSession('s2', '2026-03-01T00:00:00Z')]);
-      store.sessions.set('/r/mid', [makeSession('s3', '2026-02-01T00:00:00Z')]);
+      store.conversations.set('/r/stale', [makeConversation('s1', '2026-01-01T00:00:00Z')]);
+      store.conversations.set('/r/fresh', [makeConversation('s2', '2026-03-01T00:00:00Z')]);
+      store.conversations.set('/r/mid', [makeConversation('s3', '2026-02-01T00:00:00Z')]);
 
       expect(store.visibleWorkspaces).toEqual([fresh, mid, stale, untouched]);
     });
@@ -548,29 +589,29 @@ describe('WorkspaceStore', () => {
       const staleStarred = makeWorkspace({ path: '/r/old-star', name: 'old-star', favorite: true });
       const freshPlain = makeWorkspace({ path: '/r/fresh', name: 'fresh' });
       store.workspaces = [freshPlain, staleStarred, starred];
-      store.sessions.set('/r/star', [makeSession('s1', '2026-03-01T00:00:00Z')]);
-      store.sessions.set('/r/old-star', [makeSession('s2', '2026-01-01T00:00:00Z')]);
-      store.sessions.set('/r/fresh', [makeSession('s3', '2026-02-01T00:00:00Z')]);
+      store.conversations.set('/r/star', [makeConversation('s1', '2026-03-01T00:00:00Z')]);
+      store.conversations.set('/r/old-star', [makeConversation('s2', '2026-01-01T00:00:00Z')]);
+      store.conversations.set('/r/fresh', [makeConversation('s3', '2026-02-01T00:00:00Z')]);
 
       expect(store.visibleWorkspaces).toEqual([starred, staleStarred, freshPlain]);
     });
 
-    it('ranks rows by the carried lastActivity fact before their session lists load', () => {
+    it('ranks rows by the carried lastActivity fact before their conversation lists load', () => {
       const store = new WorkspaceStore();
       const sink = makeWorkspace({ path: '/r/sink', name: 'a-sink' });
       const loaded = makeWorkspace({ path: '/r/loaded', name: 'b-loaded' });
       const carried = makeWorkspace({ path: '/r/carried', name: 'c-carried', lastActivity: Date.parse('2026-03-01T00:00:00Z') });
       store.workspaces = [sink, loaded, carried];
-      store.sessions.set('/r/loaded', [makeSession('s1', '2026-01-01T00:00:00Z')]);
+      store.conversations.set('/r/loaded', [makeConversation('s1', '2026-01-01T00:00:00Z')]);
 
       // The row's carried ordering fact outranks loaded-list activity — the
       // client re-sort mirrors the server's pinned order from row data alone.
       expect(store.visibleWorkspaces).toEqual([carried, loaded, sink]);
     });
 
-    it('rows with live sessions rank as most-recent regardless of file activity', () => {
+    it('rows with live conversations rank as most-recent regardless of file activity', () => {
       const store = new WorkspaceStore();
-      const active = makeWorkspace({ path: '/r/active', name: 'z-active', activeSessionCount: 1 });
+      const active = makeWorkspace({ path: '/r/active', name: 'z-active', activeConversationCount: 1 });
       const fresh = makeWorkspace({ path: '/r/fresh2', name: 'a-fresh2', lastActivity: Date.parse('2026-03-01T00:00:00Z') });
       store.workspaces = [fresh, active];
 
@@ -579,7 +620,7 @@ describe('WorkspaceStore', () => {
   });
 
   describe('loadWorkspaces', () => {
-    it('single-flights concurrent calls without enumerating sessions', async () => {
+    it('single-flights concurrent calls without enumerating conversations', async () => {
       const store = new WorkspaceStore();
       const workspaces = [makeWorkspace({ path: '/r/a', name: 'a' }), makeWorkspace({ path: '/r/b', name: 'b' })];
 
@@ -590,8 +631,8 @@ describe('WorkspaceStore', () => {
             resolveWorkspaces = res;
           });
         }
-        if (cmd.type === 'list_sessions') {
-          return Promise.resolve({ success: true, data: { sessions: [] } });
+        if (cmd.type === 'list_conversations') {
+          return Promise.resolve({ success: true, data: { conversations: [] } });
         }
         throw new Error(`Unexpected command: ${cmd.type}`);
       });
@@ -612,23 +653,23 @@ describe('WorkspaceStore', () => {
       expect(store.roots).toEqual(['/roots']);
       expect(store.loading).toBe(false);
 
-      const sessionCommands = fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_sessions');
-      expect(sessionCommands).toEqual([]);
+      const conversationCommands = fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_conversations');
+      expect(conversationCommands).toEqual([]);
     });
 
-    it('shows workspaces without loading any session lists until a visible row requests them', async () => {
+    it('shows workspaces without loading any conversation lists until a visible row requests them', async () => {
       const store = new WorkspaceStore();
       const workspaces = [makeWorkspace({ path: '/r/a', name: 'a' })];
       routeSends({
         list_workspaces: () => okListWorkspaces(workspaces),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
       await store.loadWorkspaces();
       expect(store.workspaces).toEqual(workspaces);
       expect(store.loading).toBe(false);
-      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_sessions')).toEqual([]);
-      await store.loadSessions('/r/a');
-      expect(store.sessions.get('/r/a')).toEqual([]);
+      expect(fakeConnection.send.mock.calls.filter(([c]: Array<any>) => c.type === 'list_conversations')).toEqual([]);
+      await store.loadConversations('/r/a');
+      expect(store.conversations.get('/r/a')).toEqual([]);
     });
 
     it('a failed load resets loading and leaves state intact', async () => {
@@ -646,7 +687,7 @@ describe('WorkspaceStore', () => {
       const store = new WorkspaceStore();
       routeSends({
         list_workspaces: () => okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })]),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
 
       await store.ensureLoaded();
@@ -659,7 +700,7 @@ describe('WorkspaceStore', () => {
     it('reconnect loads list_workspaces exactly once per connection', async () => {
       routeSends({
         list_workspaces: () => okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })]),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
       // The disconnect listeners reach the module-scope singleton only.
       for (const cb of disconnectListeners) {
@@ -681,7 +722,7 @@ describe('WorkspaceStore', () => {
     it('refetches after a disconnect invalidates the connection', async () => {
       routeSends({
         list_workspaces: () => okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })]),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
       expect(disconnectListeners.size).toBeGreaterThan(0);
       for (const cb of disconnectListeners) {
@@ -705,7 +746,7 @@ describe('WorkspaceStore', () => {
       fakeConnection.send.mockRejectedValueOnce(new Error('WebSocket closed'));
       routeSends({
         list_workspaces: () => okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })]),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
 
       await store.ensureLoaded();
@@ -719,7 +760,7 @@ describe('WorkspaceStore', () => {
       const store = new WorkspaceStore();
       routeSends({
         list_workspaces: () => okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })]),
-        list_sessions: () => ({ success: true, data: { sessions: [] } }),
+        list_conversations: () => ({ success: true, data: { conversations: [] } }),
       });
 
       await store.ensureLoaded();
@@ -740,7 +781,7 @@ describe('WorkspaceStore', () => {
         if (cmd.type === 'list_workspaces') {
           return Promise.resolve(okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })], ['/roots'], { total: 40, orderToken: 'tok-1', more: true }));
         }
-        return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
       });
 
       await store.ensureLoaded();
@@ -763,7 +804,7 @@ describe('WorkspaceStore', () => {
           // A mid-scroll re-pin: the window overlaps an already-cached row.
           return Promise.resolve(okListWorkspaces([a, b], ['/roots'], { total: 2, orderToken: 'tok-2', more: false }));
         }
-        return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
       });
 
       await store.ensureLoaded();
@@ -778,7 +819,7 @@ describe('WorkspaceStore', () => {
         if (cmd.type === 'list_workspaces') {
           return Promise.resolve(okListWorkspaces([makeWorkspace({ path: '/r/a', name: 'a' })], ['/roots'], { total: 1, orderToken: 'tok-1', more: false }));
         }
-        return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+        return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
       });
 
       await store.ensureLoaded();
@@ -800,7 +841,7 @@ describe('WorkspaceStore', () => {
         const extras = Array.from({ length: 47 }, (_, i) => makeWorkspace({ path: `/p/low${i}`, name: `low${i}`, lastActivity: 100 - i }));
         fakeConnection.send.mockImplementation((cmd: any) => {
           if (cmd.type !== 'list_workspaces') {
-            return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+            return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
           }
           if (cmd.query === 'low') {
             return Promise.resolve(okListWorkspaces(extras, ['/roots'], { total: 47, orderToken: 'tok-1', more: false }));
@@ -835,7 +876,7 @@ describe('WorkspaceStore', () => {
       const prefix = Array.from({ length: 100 }, (_, i) => makeWorkspace({ path: `/p/pad${i}`, name: `pad${i}`, lastActivity: 2000 - i }));
       fakeConnection.send.mockImplementation((cmd: any) => {
         if (cmd.type !== 'list_workspaces') {
-          return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+          return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
         }
         return Promise.resolve(okListWorkspaces(prefix, ['/roots'], { total: 300, orderToken: 'tok-1', more: true }));
       });
@@ -856,7 +897,7 @@ describe('WorkspaceStore', () => {
           if (cmd.type === 'list_workspaces') {
             return Promise.resolve(okListWorkspaces([makeWorkspace({ path: '/r/far', name: 'far' })], ['/roots'], { total: 1, orderToken: 'tok-1', more: false }));
           }
-          return Promise.resolve({ success: true, data: { sessions: [], repos: [] } });
+          return Promise.resolve({ success: true, data: { conversations: [], repos: [] } });
         });
 
         const searches = [store.search('alp'), store.search('alph')].map((p) => p.catch(() => {}));
@@ -896,14 +937,14 @@ describe('WorkspaceStore', () => {
   });
 
   describe('query views and recoverable errors', () => {
-    it('server-authoritative search filters the view while preserving accumulated cache and narrowing session-only matches', async () => {
+    it('server-authoritative search filters the view while preserving accumulated cache and narrowing conversation-only matches', async () => {
       vi.useFakeTimers();
       try {
         const store = new WorkspaceStore();
         const cached = makeWorkspace({ path: '/r/local', name: 'needle-local' });
-        const match = makeWorkspace({ path: '/r/far', name: 'unrelated', matchedSessionIds: ['matched'] });
+        const match = makeWorkspace({ path: '/r/far', name: 'unrelated', matchedConversationIds: ['matched'] });
         store.workspaces = [cached];
-        store.sessions.set(match.path, [makeSession('matched', '2024-01-01T00:00:00Z'), makeSession('other', '2024-01-01T00:00:00Z')]);
+        store.conversations.set(match.path, [makeConversation('matched', '2024-01-01T00:00:00Z'), makeConversation('other', '2024-01-01T00:00:00Z')]);
         routeSends({ list_workspaces: () => okListWorkspaces([match]) });
         const search = store.search('needle');
         void search.catch(() => {}); // attach immediately while fake timers advance
@@ -911,8 +952,8 @@ describe('WorkspaceStore', () => {
         await search;
         expect(store.workspaces.map((f) => f.path).sort()).toEqual(['/r/far', '/r/local']);
         expect(store.visibleWorkspaces.map((f) => f.path)).toEqual(['/r/far']);
-        expect(store.visibleSessions(match.path).map((s) => s.id)).toEqual(['matched']);
-        expect(fakeConnection.send.mock.calls.every(([c]: Array<any>) => c.type !== 'list_sessions')).toBe(true);
+        expect(store.visibleConversations(match.path).map((s) => s.id)).toEqual(['matched']);
+        expect(fakeConnection.send.mock.calls.every(([c]: Array<any>) => c.type !== 'list_conversations')).toBe(true);
         const clear = store.search('');
         void clear.catch(() => {});
         await vi.advanceTimersByTimeAsync(250);
@@ -920,7 +961,7 @@ describe('WorkspaceStore', () => {
         expect(store.visibleWorkspaces.map((f) => f.path)).toContain('/r/local');
         expect(
           store
-            .visibleSessions(match.path)
+            .visibleConversations(match.path)
             .map((s) => s.id)
             .sort(),
         ).toEqual(['matched', 'other']);
@@ -933,9 +974,9 @@ describe('WorkspaceStore', () => {
       vi.useFakeTimers();
       try {
         const store = new WorkspaceStore();
-        const a = makeWorkspace({ path: '/r/a', name: 'a', matchedSessionIds: ['a-session'] });
-        const b = makeWorkspace({ path: '/r/b', name: 'b', matchedSessionIds: ['b-session'] });
-        const c = makeWorkspace({ path: '/r/c', name: 'c', matchedSessionIds: ['c-session'] });
+        const a = makeWorkspace({ path: '/r/a', name: 'a', matchedConversationIds: ['a-conversation'] });
+        const b = makeWorkspace({ path: '/r/b', name: 'b', matchedConversationIds: ['b-conversation'] });
+        const c = makeWorkspace({ path: '/r/c', name: 'c', matchedConversationIds: ['c-conversation'] });
         fakeConnection.send
           .mockResolvedValueOnce(okListWorkspaces([a], [], { total: 2, more: true, window: { offset: 0, prefixToken: 'a-prefix' } }))
           .mockResolvedValueOnce(okListWorkspaces([b], [], { total: 2, more: true, window: { offset: 0, prefixToken: 'b-prefix' } }))
@@ -960,18 +1001,18 @@ describe('WorkspaceStore', () => {
       }
     });
 
-    it('workspace-tier query matches show all loaded sessions under an active query', async () => {
+    it('workspace-tier query matches show all loaded conversations under an active query', async () => {
       vi.useFakeTimers();
       try {
         const store = new WorkspaceStore();
         const workspace = makeWorkspace({ path: '/r/a', name: 'needle' });
-        store.sessions.set(workspace.path, [makeSession('one', '2024-01-01T00:00:00Z'), makeSession('two', '2024-01-01T00:00:00Z')]);
+        store.conversations.set(workspace.path, [makeConversation('one', '2024-01-01T00:00:00Z'), makeConversation('two', '2024-01-01T00:00:00Z')]);
         routeSends({ list_workspaces: () => okListWorkspaces([workspace]) });
         const search = store.search('needle');
         void search.catch(() => {});
         await vi.advanceTimersByTimeAsync(250);
         await search;
-        expect(store.visibleSessions(workspace.path).map((s) => s.id)).toEqual(['one', 'two']);
+        expect(store.visibleConversations(workspace.path).map((s) => s.id)).toEqual(['one', 'two']);
       } finally {
         vi.useRealTimers();
       }
@@ -1019,29 +1060,29 @@ describe('WorkspaceStore', () => {
     });
   });
 
-  describe('session loads', () => {
+  describe('conversation loads', () => {
     it('correlates by path: concurrent loads for one path single-flight', async () => {
       const store = new WorkspaceStore();
 
-      let resolveSessions!: (v: unknown) => void;
+      let resolveConversations!: (v: unknown) => void;
       fakeConnection.send.mockImplementation(
         () =>
           new Promise((res) => {
-            resolveSessions = res;
+            resolveConversations = res;
           }),
       );
 
-      const p1 = store.loadSessions('/r/a');
-      const p2 = store.loadSessions('/r/a');
+      const p1 = store.loadConversations('/r/a');
+      const p2 = store.loadConversations('/r/a');
 
       // Same flags → one in-flight request, one send.
       expect(fakeConnection.send).toHaveBeenCalledTimes(1);
 
-      const sessions = [makeSession('s1', '2024-01-02T00:00:00Z')];
-      resolveSessions({ success: true, data: { sessions } });
+      const conversations = [makeConversation('s1', '2024-01-02T00:00:00Z')];
+      resolveConversations({ success: true, data: { conversations } });
       await Promise.all([p1, p2]);
 
-      expect(store.sessions.get('/r/a')).toEqual(sessions);
+      expect(store.conversations.get('/r/a')).toEqual(conversations);
     });
 
     it('correlates by path: a stale response never clobbers a newer load', async () => {
@@ -1054,31 +1095,31 @@ describe('WorkspaceStore', () => {
           }),
       );
 
-      const stale = store.loadSessions('/r/a'); // includeArchived=false
+      const stale = store.loadConversations('/r/a'); // includeArchived=false
       store.showArchived = true;
-      const fresh = store.loadSessions('/r/a'); // new flags → new request
+      const fresh = store.loadConversations('/r/a'); // new flags → new request
 
       // Fresh request finishes first…
-      const freshSessions = [makeSession('s2', '2024-01-03T00:00:00Z')];
-      responses[1]({ success: true, data: { sessions: freshSessions } });
+      const freshConversations = [makeConversation('s2', '2024-01-03T00:00:00Z')];
+      responses[1]({ success: true, data: { conversations: freshConversations } });
       await fresh;
-      expect(store.sessions.get('/r/a')).toEqual(freshSessions);
+      expect(store.conversations.get('/r/a')).toEqual(freshConversations);
 
       // …then the stale response lands and must be dropped.
-      const staleSessions = [makeSession('s1', '2024-01-01T00:00:00Z')];
-      responses[0]({ success: true, data: { sessions: staleSessions } });
+      const staleConversations = [makeConversation('s1', '2024-01-01T00:00:00Z')];
+      responses[0]({ success: true, data: { conversations: staleConversations } });
       await stale;
-      expect(store.sessions.get('/r/a')).toEqual(freshSessions);
+      expect(store.conversations.get('/r/a')).toEqual(freshConversations);
 
       await flush();
       // In-flight entry cleaned up — a new load sends again and resolves fresh.
-      const third = store.loadSessions('/r/a');
-      responses[2]({ success: true, data: { sessions: freshSessions } });
+      const third = store.loadConversations('/r/a');
+      responses[2]({ success: true, data: { conversations: freshConversations } });
       await third;
       expect(fakeConnection.send).toHaveBeenCalledTimes(3);
     });
 
-    it('setShowArchived persists the preference and reloads only loaded session lists', async () => {
+    it('setShowArchived persists the preference and reloads only loaded conversation lists', async () => {
       const storage = new Map<string, string>();
       vi.stubGlobal('localStorage', {
         getItem: (key: string) => storage.get(key) ?? null,
@@ -1088,21 +1129,21 @@ describe('WorkspaceStore', () => {
         const store = new WorkspaceStore();
         expect(store.showArchived).toBe(false);
         store.workspaces = [makeWorkspace({ path: '/r/a', name: 'a' }), makeWorkspace({ path: '/r/b', name: 'b' })];
-        store.sessions.set('/r/a', []);
-        routeSends({ list_sessions: (cmd) => ({ success: true, data: { sessions: cmd.includeArchived ? [makeSession('s1', '2024-01-01T00:00:00Z')] : [] } }) });
+        store.conversations.set('/r/a', []);
+        routeSends({ list_conversations: (cmd) => ({ success: true, data: { conversations: cmd.includeArchived ? [makeConversation('s1', '2024-01-01T00:00:00Z')] : [] } }) });
 
         store.setShowArchived(true);
         await flush();
 
-        const cmd = fakeConnection.send.mock.calls.find(([c]: Array<any>) => c.type === 'list_sessions')?.[0];
-        expect(cmd).toMatchObject({ type: 'list_sessions', workspacePath: '/r/a', includeArchived: true });
-        expect(store.sessions.get('/r/a')).toHaveLength(1);
+        const cmd = fakeConnection.send.mock.calls.find(([c]: Array<any>) => c.type === 'list_conversations')?.[0];
+        expect(cmd).toMatchObject({ type: 'list_conversations', workspacePath: '/r/a', includeArchived: true });
+        expect(store.conversations.get('/r/a')).toHaveLength(1);
         expect(fakeConnection.send).toHaveBeenCalledTimes(1);
-        expect(store.sessions.has('/r/b')).toBe(false);
+        expect(store.conversations.has('/r/b')).toBe(false);
 
-        await store.loadSessions('/r/b');
-        expect(fakeConnection.send).toHaveBeenLastCalledWith({ type: 'list_sessions', workspacePath: '/r/b', includeArchived: true });
-        expect(store.sessions.get('/r/b')).toHaveLength(1);
+        await store.loadConversations('/r/b');
+        expect(fakeConnection.send).toHaveBeenLastCalledWith({ type: 'list_conversations', workspacePath: '/r/b', includeArchived: true });
+        expect(store.conversations.get('/r/b')).toHaveLength(1);
 
         // The preference round-trips into a fresh store instance.
         expect(new WorkspaceStore().showArchived).toBe(true);

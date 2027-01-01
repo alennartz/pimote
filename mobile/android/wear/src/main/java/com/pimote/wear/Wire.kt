@@ -67,7 +67,7 @@ internal class Wire(
             else -> {
                 when (frame.string("type")) {
                     "theme_catalog_changed" -> themeRevision.value++
-                    "user_sessions_changed" -> if (frame.has("selectedThemeId")) {
+                    "user_conversations_changed" -> if (frame.has("selectedThemeId")) {
                         val selected = frame.string("selectedThemeId")
                         // The initial profile snapshot accompanies the connection's theme read.
                         if (hasThemeBaseline && selected != selectedThemeId) themeRevision.value++
@@ -80,9 +80,9 @@ internal class Wire(
         }
     }
 
-    suspend fun request(type: String, session: String? = null, configure: JSONObject.() -> Unit = {}): JSONObject {
+    suspend fun request(type: String, conversation: String? = null, configure: JSONObject.() -> Unit = {}): JSONObject {
         val id = UUID.randomUUID().toString()
-        val command = JSONObject().put("id", id).put("type", type).put("sessionId", session).apply(configure)
+        val command = JSONObject().put("id", id).put("type", type).put("conversationId", conversation).apply(configure)
         val response = CompletableDeferred<JSONObject>()
         pending[id] = response
         try {

@@ -1,11 +1,11 @@
 <script lang="ts">
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import DesktopSidePane from './DesktopSidePane.svelte';
   import TeamPane from './TeamPane.svelte';
 
   let { visible }: { visible: boolean } = $props();
-  const rootId = $derived(sessionRegistry.viewedSessionId);
+  const rootId = $derived(conversationRegistry.viewedConversationId);
 
   $effect(() => desktopPanes.reconcile(visible));
 </script>
@@ -19,7 +19,7 @@
     onresize={(width) => (desktopPanes.rightWidth = width)}
   >
     <TeamPane
-      rootSessionId={rootId}
+      rootConversationId={rootId}
       agents={desktopPanes.agents}
       expanded={desktopPanes.expanded}
       onExpand={() => (desktopPanes.expanded = !desktopPanes.expanded)}

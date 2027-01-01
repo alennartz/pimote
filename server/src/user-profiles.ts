@@ -13,25 +13,30 @@ import {
   isParkMinutes,
   isQueuePriorityPosition,
   isRotationPark,
-  isTeamSessionId,
+  isTeamConversationId,
   isTranscriptWidth,
 } from '../../shared/dist/index.js';
-import type { CostBands, NotificationStateEvent, PendingNotification, QueuePriorityPosition, RotationPark, TranscriptWidth } from '../../shared/dist/index.js';
+import type {
+  ConversationId,
+  ConversationRef,
+  CostBands,
+  NotificationStateEvent,
+  PendingNotification,
+  QueuePriorityPosition,
+  RotationPark,
+  TranscriptWidth,
+} from '../../shared/dist/index.js';
 import { normalizeBuiltinThemeId } from './theme-ids.js';
-import { agentSessionId } from './agents/id.js';
+import { agentConversationId } from './agents/id.js';
 
-/** One open session in a user's profile. */
-export interface SessionRef {
-  sessionId: string;
-  workspacePath: string;
-}
+export type { ConversationRef } from '../../shared/dist/index.js';
 
 /** One open child view in a user's profile. */
 export interface ViewRef {
-  /** Child session id — the session the view renders. */
-  sessionId: string;
-  /** Root session that owns the borrowed runtime. */
-  rootSessionId: string;
+  /** Child conversation id — the conversation the view renders. */
+  conversationId: string;
+  /** Root conversation that owns the borrowed runtime. */
+  rootConversationId: string;
   /** Root-relative agent path. */
   path: Array<string>;
   /** Workspace of the root. */
@@ -40,8 +45,8 @@ export interface ViewRef {
 
 const DOCUMENT_VERSION = 1;
 
-export interface SessionSchedule {
-  sessionId: string;
+export interface ConversationSchedule {
+  conversationId: ConversationId;
   park?: RotationPark;
   followUp?: string;
   locked?: boolean;
@@ -51,16 +56,16 @@ export interface SessionSchedule {
 function releaseDependencies(profile: UserProfile, keep: (id: string) => boolean): boolean {
   let changed = false;
   profile.schedule = profile.schedule?.filter((row) => {
-    if (!row.park || !('sessionIds' in row.park)) {
+    if (!row.park || !('conversationIds' in row.park)) {
       return true;
     }
-    const sessionIds = row.park.sessionIds.filter(keep);
-    if (sessionIds.length === row.park.sessionIds.length) {
+    const conversationIds = row.park.conversationIds.filter(keep);
+    if (conversationIds.length === row.park.conversationIds.length) {
       return true;
     }
     changed = true;
     row.followUp = undefined;
-    row.park = archivePark(sessionIds, row.park.kind === 'mixed' ? row.park.taskIds : []);
+    row.park = archivePark(conversationIds, row.park.kind === 'mixed' ? row.park.taskIds : []);
     return !!row.park || !!row.locked;
   });
   return changed;
@@ -78,24 +83,24 @@ function parseCostBands(value: ProfileJsonValue | undefined): CostBands | undefi
   return isCostBands(extended) ? extended : undefined;
 }
 
-function parseSchedule(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<SessionSchedule> {
+function parseSchedule(input: ProfileJsonValue | undefined, conversations: Array<ConversationRef>): Array<ConversationSchedule> {
   if (!isProfileJsonArray(input)) {
     return [];
   }
-  const members = new Set(sessions.map((s) => s.sessionId));
+  const members = new Set(conversations.map((s) => s.conversationId));
   return input.flatMap((row) => {
     if (!isProfileJsonObject(row)) {
       return [];
     }
-    const sessionId = profileProperty(row, 'sessionId');
-    if (typeof sessionId !== 'string' || !members.delete(sessionId)) {
+    const conversationId = profileProperty(row, 'conversationId');
+    if (typeof conversationId !== 'string' || !members.delete(conversationId)) {
       return [];
     }
     const park = profileProperty(row, 'park');
     const locked = profileProperty(row, 'locked') === true;
     const message = profileProperty(row, 'followUp');
-    const followUp = isRotationPark(park) && park.kind === 'sessions' && typeof message === 'string' ? message : undefined;
-    return [{ sessionId, followUp, park: isRotationPark(park) ? park : undefined, locked, dispatched: locked && profileProperty(row, 'dispatched') === true }];
+    const followUp = isRotationPark(park) && park.kind === 'conversations' && typeof message === 'string' ? message : undefined;
+    return [{ conversationId, followUp, park: isRotationPark(park) ? park : undefined, locked, dispatched: locked && profileProperty(row, 'dispatched') === true }];
   });
 }
 
@@ -103,19 +108,19 @@ function isNotificationTick(value: ProfileJsonValue | undefined): value is numbe
   return typeof value === 'number' && Number.isSafeInteger(value) && value > 0;
 }
 
-function parseIdleNotifications(input: ProfileJsonValue | undefined, sessions: Array<SessionRef>): Array<PendingNotification> {
+function parseIdleNotifications(input: ProfileJsonValue | undefined, conversations: Array<ConversationRef>): Array<PendingNotification> {
   if (!isProfileJsonArray(input)) {
     return [];
   }
-  const members = new Set(sessions.map((session) => session.sessionId));
+  const members = new Set(conversations.map((conversation) => conversation.conversationId));
   const pending: Array<PendingNotification> = [];
   for (const item of input) {
     if (!isProfileJsonObject(item) || item.reason !== 'idle') {
       continue;
     }
-    const { sessionId, notificationId } = item;
-    if (typeof sessionId === 'string' && isNotificationTick(notificationId) && members.delete(sessionId)) {
-      pending.push({ sessionId, notificationId, reason: 'idle' });
+    const { conversationId, notificationId } = item;
+    if (typeof conversationId === 'string' && isNotificationTick(notificationId) && members.delete(conversationId)) {
+      pending.push({ conversationId, notificationId, reason: 'idle' });
     }
   }
   return pending;
@@ -132,7 +137,7 @@ function parseAttention(input: ProfileJsonValue | undefined): Record<string, Con
   }
   return Object.fromEntries(
     Object.entries(input).flatMap(([id, entry]) =>
-      isProfileJsonObject(entry) && isNotificationTick(entry.since) && (entry.mentioned === true || isTeamSessionId(id))
+      isProfileJsonObject(entry) && isNotificationTick(entry.since) && (entry.mentioned === true || isTeamConversationId(id))
         ? [[id, { since: entry.since, mentioned: entry.mentioned === true }]]
         : [],
     ),
@@ -154,14 +159,14 @@ function pruneHistory<T>(entries: Record<string, T> | undefined, keep: (id: stri
 }
 
 /** One user's persisted profile. `order` is always the same members as
- *  `sessions`; `selectedSessionId` is always one of them or null. */
+ *  `conversations`; `selectedConversationId` is always one of them or null. */
 interface UserProfile {
-  sessions: Array<SessionRef>;
+  conversations: Array<ConversationRef>;
   /** Open child views. Chip order and selection stay root-only. */
   views: Array<ViewRef>;
-  /** Session ids in chip order — the client owns the order, this stores it. */
+  /** Conversation ids in chip order — the client owns the order, this stores it. */
   order: Array<string>;
-  selectedSessionId: string | null;
+  selectedConversationId: string | null;
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
   autoAdvance?: boolean;
@@ -170,7 +175,7 @@ interface UserProfile {
   queuePriorityPosition?: QueuePriorityPosition;
   transcriptWidth?: TranscriptWidth;
   costBands?: CostBands;
-  schedule?: Array<SessionSchedule>;
+  schedule?: Array<ConversationSchedule>;
   participation?: Record<string, string>;
   attention?: Record<string, ConversationAttention>;
   /** Only idle notifications outlive the runtime. */
@@ -192,8 +197,8 @@ interface ProfileJsonObject {
   [key: string]: ProfileJsonValue;
 }
 
-interface StoredSessionRef extends ProfileJsonObject {
-  sessionId: string;
+interface StoredConversationRef extends ProfileJsonObject {
+  conversationId: string;
   workspacePath: string;
 }
 
@@ -258,12 +263,12 @@ function profileEntries(value: ProfileJsonObject): Array<ObjectEntry> {
   return Object.entries(value).map(([key, entryValue]) => ({ key, value: entryValue }));
 }
 
-function isSessionRef(value: ProfileJsonValue): value is StoredSessionRef {
-  return isProfileJsonObject(value) && typeof profileProperty(value, 'sessionId') === 'string' && typeof profileProperty(value, 'workspacePath') === 'string';
+function isConversationRef(value: ProfileJsonValue): value is StoredConversationRef {
+  return isProfileJsonObject(value) && typeof profileProperty(value, 'conversationId') === 'string' && typeof profileProperty(value, 'workspacePath') === 'string';
 }
 
-function isSessionRefArray(value: ProfileJsonValue | undefined): value is Array<StoredSessionRef> {
-  return isProfileJsonArray(value) && value.every(isSessionRef);
+function isConversationRefArray(value: ProfileJsonValue | undefined): value is Array<StoredConversationRef> {
+  return isProfileJsonArray(value) && value.every(isConversationRef);
 }
 
 function isStringArray(value: ProfileJsonValue | undefined): value is Array<string> {
@@ -276,7 +281,7 @@ function isStringArray(value: ProfileJsonValue | undefined): value is Array<stri
 function parseDocument(raw: string): ProfileDocument {
   try {
     const rawParsed: unknown = JSON.parse(raw, (_key, value: unknown) => {
-      if (typeof value === 'object' && value !== null && 'sessionId' in value && 'folderPath' in value && !('workspacePath' in value)) {
+      if (typeof value === 'object' && value !== null && 'conversationId' in value && 'folderPath' in value && !('workspacePath' in value)) {
         const { folderPath, ...ref } = value;
         return { ...ref, workspacePath: folderPath };
       }
@@ -299,24 +304,24 @@ function parseDocument(raw: string): ProfileDocument {
       if (!isProfileJsonObject(candidate)) {
         return emptyDocument();
       }
-      const rawSessions = profileProperty(candidate, 'sessions');
-      if (!isSessionRefArray(rawSessions)) {
+      const rawConversations = profileProperty(candidate, 'conversations');
+      if (!isConversationRefArray(rawConversations)) {
         return emptyDocument();
       }
       const rawOrder = profileProperty(candidate, 'order');
-      const selectedSessionId = profileProperty(candidate, 'selectedSessionId');
+      const selectedConversationId = profileProperty(candidate, 'selectedConversationId');
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
       const parkMinutes = profileProperty(candidate, 'parkMinutes');
       const queuePriorityPosition = profileProperty(candidate, 'queuePriorityPosition');
       const transcriptWidth = profileProperty(candidate, 'transcriptWidth');
-      const pending = parseIdleNotifications(profileProperty(candidate, 'pending'), rawSessions);
+      const pending = parseIdleNotifications(profileProperty(candidate, 'pending'), rawConversations);
       for (const item of pending) {
         document.notificationClock = Math.max(document.notificationClock, item.notificationId);
       }
       document.users[name] = {
-        sessions: rawSessions,
+        conversations: rawConversations,
         pending,
         delaySeconds: isAdvanceDelay(delay) ? delay : defaultAdvanceDelay,
         parkMinutes: isParkMinutes(parkMinutes) ? parkMinutes : defaultParkMinutes,
@@ -324,12 +329,12 @@ function parseDocument(raw: string): ProfileDocument {
         transcriptWidth: isTranscriptWidth(transcriptWidth) ? transcriptWidth : defaultTranscriptWidth,
         costBands: parseCostBands(profileProperty(candidate, 'costBands')),
         autoAdvance: profileProperty(candidate, 'autoAdvance') !== false,
-        schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawSessions),
+        schedule: parseSchedule(profileProperty(candidate, 'schedule'), rawConversations),
         views: parseViews(profileProperty(candidate, 'views')),
         participation: parseParticipation(profileProperty(candidate, 'participation')),
         attention: parseAttention(profileProperty(candidate, 'attention')),
-        order: normalizeOrder(rawSessions, isStringArray(rawOrder) ? rawOrder : undefined),
-        selectedSessionId: normalizeSelection(rawSessions, selectedSessionId),
+        order: normalizeOrder(rawConversations, isStringArray(rawOrder) ? rawOrder : undefined),
+        selectedConversationId: normalizeSelection(rawConversations, selectedConversationId),
         selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
         orderVersion: typeof orderVersion === 'number' && orderVersion >= 0 ? orderVersion : 0,
       };
@@ -342,12 +347,12 @@ function parseDocument(raw: string): ProfileDocument {
 
 /** A reorder never changes membership. Unknown and duplicate IDs drop;
  * omitted members append in set order. */
-export function sessionOrder(members: ReadonlySet<string>, requested: ReadonlyArray<string> = []): Array<string> {
+export function conversationOrder(members: ReadonlySet<string>, requested: ReadonlyArray<string> = []): Array<string> {
   return [...new Set([...requested.filter((id) => members.has(id)), ...members])];
 }
 
-function normalizeOrder(sessions: ReadonlyArray<SessionRef>, order: ReadonlyArray<string> | undefined): Array<string> {
-  return sessionOrder(new Set(sessions.map((session) => session.sessionId)), order);
+function normalizeOrder(conversations: ReadonlyArray<ConversationRef>, order: ReadonlyArray<string> | undefined): Array<string> {
+  return conversationOrder(new Set(conversations.map((conversation) => conversation.conversationId)), order);
 }
 
 /** Drop malformed view entries and duplicates of the same root-relative path. */
@@ -361,22 +366,22 @@ function parseViews(raw: ProfileJsonValue | undefined): Array<ViewRef> {
     if (!isProfileJsonObject(entry)) {
       continue;
     }
-    const sessionId = profileProperty(entry, 'sessionId');
-    const rootSessionId = profileProperty(entry, 'rootSessionId');
+    const conversationId = profileProperty(entry, 'conversationId');
+    const rootConversationId = profileProperty(entry, 'rootConversationId');
     const workspacePath = profileProperty(entry, 'workspacePath');
     const path = profileProperty(entry, 'path');
-    if (typeof sessionId !== 'string' || typeof rootSessionId !== 'string' || typeof workspacePath !== 'string') {
+    if (typeof conversationId !== 'string' || typeof rootConversationId !== 'string' || typeof workspacePath !== 'string') {
       continue;
     }
     if (!isStringArray(path)) {
       continue;
     }
-    const key = `${rootSessionId}\u0000${JSON.stringify(path)}`;
+    const key = `${rootConversationId}\u0000${JSON.stringify(path)}`;
     if (seen.has(key)) {
       continue;
     }
     seen.add(key);
-    views.push({ sessionId, rootSessionId, path: [...path], workspacePath });
+    views.push({ conversationId, rootConversationId, path: [...path], workspacePath });
   }
   return views;
 }
@@ -388,25 +393,25 @@ function parseParticipation(raw: ProfileJsonValue | undefined): Record<string, s
   return Object.fromEntries(Object.entries(raw).flatMap(([id, entry]) => (typeof entry === 'string' ? [[id, entry]] : [])));
 }
 
-/** Selection is either an open session or nothing — never a stale id. */
-function normalizeSelection(sessions: ReadonlyArray<SessionRef>, selected: ProfileJsonValue | undefined): string | null {
+/** Selection is either an open conversation or nothing — never a stale id. */
+function normalizeSelection(conversations: ReadonlyArray<ConversationRef>, selected: ProfileJsonValue | undefined): string | null {
   if (typeof selected !== 'string') {
     return null;
   }
-  return sessions.some((session) => session.sessionId === selected) ? selected : null;
+  return conversations.some((conversation) => conversation.conversationId === selected) ? selected : null;
 }
 
 /** Longest client-presented user name honored before capping. */
 const MAX_USER_NAME_LENGTH = 64;
 
 /**
- * The per-user open-session profile store. Owns profile truth, persistence,
+ * The per-user open-conversation profile store. Owns profile truth, persistence,
  * and boot GC. Knows nothing about sockets or observers; callers translate
  * wire traffic into link/unlink calls.
  *
  * Storage: single JSON document, atomic temp-write-then-rename on every
  * mutation. User names are honor-system identity: no auth, no reserved names.
- * A user key persists even when its session list is empty — emptiness is
+ * A user key persists even when its conversation list is empty — emptiness is
  * meaningful state, and recycling absent keys would reopen the migration
  * adoption window. The `fresh` notion is derived, not stored: a user is fresh
  * when no key exists for it yet; the first link ends freshness forever.
@@ -435,54 +440,54 @@ export class UserProfiles {
     }
   }
 
-  /** Prune missing and archived sessions at boot.
+  /** Prune missing and archived conversations at boot.
    *  Throws on persist failure — a boot sweep that cannot be written aborts
    *  coherently; runtime mutators use persistOrLog instead. */
-  async gc(validSessionIds: Set<string>, archivedSessionIds: ReadonlySet<string> = new Set()): Promise<void> {
+  async gc(validConversationIds: Set<string>, archivedConversationIds: ReadonlySet<string> = new Set()): Promise<void> {
     // Scheduled drafts intentionally have no transcript until their first run.
-    validSessionIds = new Set(validSessionIds);
+    validConversationIds = new Set(validConversationIds);
     for (const profile of Object.values(this.document.users)) {
       for (const row of profile.schedule ?? []) {
         if (row.followUp) {
-          validSessionIds.add(row.sessionId);
+          validConversationIds.add(row.conversationId);
         }
       }
     }
-    for (const id of archivedSessionIds) {
-      validSessionIds.delete(id);
+    for (const id of archivedConversationIds) {
+      validConversationIds.delete(id);
     }
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
       // A legacy transcript can still exist on disk but no longer be openable in a pinned workspace.
       const retired = new Set<string>();
-      for (const ref of profile.sessions) {
-        const pin = agentSessionId(ref.workspacePath);
-        if (pin !== ref.sessionId && validSessionIds.has(pin)) {
-          retired.add(ref.sessionId);
+      for (const ref of profile.conversations) {
+        const pin = agentConversationId(ref.workspacePath);
+        if (pin !== ref.conversationId && validConversationIds.has(pin)) {
+          retired.add(ref.conversationId);
         }
       }
-      const canOpen = (id: string) => validSessionIds.has(id) && !retired.has(id);
-      const kept = profile.sessions.filter((ref) => canOpen(ref.sessionId));
+      const canOpen = (id: string) => validConversationIds.has(id) && !retired.has(id);
+      const kept = profile.conversations.filter((ref) => canOpen(ref.conversationId));
       // A view whose root is gone can never be served again: the borrowed
       // runtime died with the root slot.
-      const views = profile.views.filter((view) => kept.some((ref) => ref.sessionId === view.rootSessionId));
-      const participationChanged = pruneHistory(profile.participation, (id) => validSessionIds.has(id));
+      const views = profile.views.filter((view) => kept.some((ref) => ref.conversationId === view.rootConversationId));
+      const participationChanged = pruneHistory(profile.participation, (id) => validConversationIds.has(id));
       const attentionChanged = pruneHistory(profile.attention, canOpen);
       const released = releaseDependencies(profile, canOpen);
-      if (!released && kept.length === profile.sessions.length && views.length === profile.views.length && !participationChanged && !attentionChanged) {
+      if (!released && kept.length === profile.conversations.length && views.length === profile.views.length && !participationChanged && !attentionChanged) {
         continue;
       }
       const order = normalizeOrder(kept, profile.order);
-      const selectedSessionId = normalizeSelection(kept, profile.selectedSessionId);
+      const selectedConversationId = normalizeSelection(kept, profile.selectedConversationId);
       this.document.users[name] = {
         ...profile,
-        sessions: kept,
+        conversations: kept,
         views,
         order,
-        selectedSessionId,
-        schedule: profile.schedule?.filter((row) => canOpen(row.sessionId)),
+        selectedConversationId,
+        schedule: profile.schedule?.filter((row) => canOpen(row.conversationId)),
       };
-      this.removeNotifications(name, (item) => !canOpen(item.sessionId));
+      this.removeNotifications(name, (item) => !canOpen(item.conversationId));
       pruned = true;
     }
     if (pruned) {
@@ -491,7 +496,7 @@ export class UserProfiles {
   }
 
   /** Drop every persisted child view. A view needs a live borrowed runtime, and
-   *  the root session that owns one does not rebuild it at boot. */
+   *  the root conversation that owns one does not rebuild it at boot. */
   async dropAllViews(): Promise<void> {
     let pruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
@@ -506,41 +511,41 @@ export class UserProfiles {
     }
   }
 
-  /** The user's full open-session set; empty for an unknown user. */
-  get(user: string): Array<SessionRef> {
-    return (this.document.users[user]?.sessions ?? []).map((s) => ({ ...s }));
+  /** The user's full open-conversation set; empty for an unknown user. */
+  get(user: string): Array<ConversationRef> {
+    return (this.document.users[user]?.conversations ?? []).map((s) => ({ ...s }));
   }
 
   /** A listing uses one snapshot. Connections and borrowed child views never
-   * contribute additional sessions, and shared roots count only once. */
-  openSessions() {
+   * contribute additional conversations, and shared roots count only once. */
+  openConversations() {
     const byWorkspace = new Map<string, Map<string, Set<string>>>();
     for (const [user, profile] of Object.entries(this.document.users)) {
-      for (const { workspacePath, sessionId } of profile.sessions) {
-        const sessions = byWorkspace.get(workspacePath) ?? new Map<string, Set<string>>();
-        const users = sessions.get(sessionId) ?? new Set<string>();
+      for (const { workspacePath, conversationId } of profile.conversations) {
+        const conversations = byWorkspace.get(workspacePath) ?? new Map<string, Set<string>>();
+        const users = conversations.get(conversationId) ?? new Set<string>();
         users.add(user);
-        sessions.set(sessionId, users);
-        byWorkspace.set(workspacePath, sessions);
+        conversations.set(conversationId, users);
+        byWorkspace.set(workspacePath, conversations);
       }
     }
     return {
       users: (path: string, id: string) => [...(byWorkspace.get(path)?.get(id) ?? [])].sort(),
       summary: (path: string) => {
-        const sessions = byWorkspace.get(path);
+        const conversations = byWorkspace.get(path);
         const users = new Set<string>();
-        for (const holders of sessions?.values() ?? []) {
+        for (const holders of conversations?.values() ?? []) {
           for (const user of holders) {
             users.add(user);
           }
         }
-        return { openSessionCount: sessions?.size ?? 0, openUsers: [...users].sort() };
+        return { openConversationCount: conversations?.size ?? 0, openUsers: [...users].sort() };
       },
     };
   }
 
-  hasOpenSession(user: string, sessionId: string): boolean {
-    return this.document.users[user]?.sessions.some((session) => session.sessionId === sessionId) ?? false;
+  hasOpenConversation(user: string, conversationId: string): boolean {
+    return this.document.users[user]?.conversations.some((conversation) => conversation.conversationId === conversationId) ?? false;
   }
 
   onNotificationChange?: (state: NotificationStateEvent) => void;
@@ -565,14 +570,14 @@ export class UserProfiles {
     return { type: 'notification_state', user, version: this.nextNotificationId(), pending };
   }
 
-  recordNotification({ sessionId, reason, itemId }: Omit<PendingNotification, 'notificationId'>): number {
+  recordNotification({ conversationId, reason, itemId }: Omit<PendingNotification, 'notificationId'>): number {
     const notificationId = this.nextNotificationId();
-    const notification = { sessionId, notificationId, reason, ...(itemId !== undefined && { itemId }) };
+    const notification = { conversationId, notificationId, reason, ...(itemId !== undefined && { itemId }) };
     for (const [user, profile] of Object.entries(this.document.users)) {
-      if (!this.hasOpenSession(user, sessionId)) {
+      if (!this.hasOpenConversation(user, conversationId)) {
         continue;
       }
-      const kept = profile.pending.filter((item) => item.sessionId !== sessionId || item.reason !== reason || item.itemId !== itemId);
+      const kept = profile.pending.filter((item) => item.conversationId !== conversationId || item.reason !== reason || item.itemId !== itemId);
       const replaced = kept.length !== profile.pending.length;
       kept.push(notification);
       profile.pending = kept;
@@ -584,24 +589,24 @@ export class UserProfiles {
     return notificationId;
   }
 
-  acknowledgeNotification(user: string, sessionId: string, notificationId: number): void {
-    if (this.removeNotifications(user, (item) => item.reason === 'idle' && item.sessionId === sessionId && item.notificationId === notificationId)) {
+  acknowledgeNotification(user: string, conversationId: string, notificationId: number): void {
+    if (this.removeNotifications(user, (item) => item.reason === 'idle' && item.conversationId === conversationId && item.notificationId === notificationId)) {
       void this.persistOrLog();
     }
   }
 
-  invalidateIdle(sessionId: string): void {
-    if (this.removeNotificationsForAll((item) => item.reason === 'idle' && item.sessionId === sessionId)) {
+  invalidateIdle(conversationId: string): void {
+    if (this.removeNotificationsForAll((item) => item.reason === 'idle' && item.conversationId === conversationId)) {
       void this.persistOrLog();
     }
   }
 
-  resolveInteraction(sessionId: string, requestId: string): void {
-    this.removeNotificationsForAll((item) => item.reason === 'interaction' && item.sessionId === sessionId && item.itemId === requestId);
+  resolveInteraction(conversationId: string, requestId: string): void {
+    this.removeNotificationsForAll((item) => item.reason === 'interaction' && item.conversationId === conversationId && item.itemId === requestId);
   }
 
-  retainDownloads(sessionId: string, ids: ReadonlySet<string>): void {
-    this.removeNotificationsForAll((item) => item.reason === 'download' && item.sessionId === sessionId && (item.itemId === undefined || !ids.has(item.itemId)));
+  retainDownloads(conversationId: string, ids: ReadonlySet<string>): void {
+    this.removeNotificationsForAll((item) => item.reason === 'download' && item.conversationId === conversationId && (item.itemId === undefined || !ids.has(item.itemId)));
   }
 
   private removeNotificationsForAll(remove: (item: PendingNotification) => boolean): boolean {
@@ -628,7 +633,7 @@ export class UserProfiles {
     return this.document.users[user]?.autoAdvance !== false;
   }
 
-  schedule(user: string): ReadonlyArray<SessionSchedule> {
+  schedule(user: string): ReadonlyArray<ConversationSchedule> {
     return this.document.users[user]?.schedule ?? [];
   }
 
@@ -689,13 +694,13 @@ export class UserProfiles {
     }
   }
 
-  async scheduleSession(user: string, next: SessionSchedule): Promise<void> {
-    if (!this.hasOpenSession(user, next.sessionId)) {
-      throw new Error('Session is no longer open');
+  async scheduleConversation(user: string, next: ConversationSchedule): Promise<void> {
+    if (!this.hasOpenConversation(user, next.conversationId)) {
+      throw new Error('Conversation is no longer open');
     }
     const profile = this.document.users[user];
-    const previous = profile.schedule?.find((row) => row.sessionId === next.sessionId);
-    const rows = profile.schedule?.filter((row) => row.sessionId !== next.sessionId) ?? [];
+    const previous = profile.schedule?.find((row) => row.conversationId === next.conversationId);
+    const rows = profile.schedule?.filter((row) => row.conversationId !== next.conversationId) ?? [];
     if (next.park || next.locked) {
       rows.push(next);
     }
@@ -703,9 +708,9 @@ export class UserProfiles {
     try {
       await this.persist();
     } catch (error) {
-      const current = profile.schedule?.find((row) => row.sessionId === next.sessionId);
-      if (this.hasOpenSession(user, next.sessionId) && (current === next || (!current && !rows.includes(next)))) {
-        const restored = profile.schedule.filter((row) => row.sessionId !== next.sessionId);
+      const current = profile.schedule?.find((row) => row.conversationId === next.conversationId);
+      if (this.hasOpenConversation(user, next.conversationId) && (current === next || (!current && !rows.includes(next)))) {
+        const restored = profile.schedule.filter((row) => row.conversationId !== next.conversationId);
         if (previous) {
           restored.push(previous);
         }
@@ -715,14 +720,14 @@ export class UserProfiles {
     }
   }
 
-  /** Every open session id in chip order; empty for an unknown user. */
+  /** Every open conversation id in chip order; empty for an unknown user. */
   order(user: string): Array<string> {
     return [...(this.document.users[user]?.order ?? [])];
   }
 
-  /** The user's selected session, or null. Always a member of the set. */
+  /** The user's selected conversation, or null. Always a member of the set. */
   selection(user: string): string | null {
-    return this.document.users[user]?.selectedSessionId ?? null;
+    return this.document.users[user]?.selectedConversationId ?? null;
   }
 
   /** Epoch of the stored order, for the client's `baseVersion`. */
@@ -743,12 +748,12 @@ export class UserProfiles {
   /** Idempotent view add by root-relative path. Returns true when the profile changed. */
   async linkView(user: string, ref: ViewRef): Promise<boolean> {
     const profile = this.ensureProfile(user);
-    const existing = profile.views.find((view) => view.rootSessionId === ref.rootSessionId && samePath(view.path, ref.path));
+    const existing = profile.views.find((view) => view.rootConversationId === ref.rootConversationId && samePath(view.path, ref.path));
     if (existing) {
-      if (existing.sessionId === ref.sessionId && existing.workspacePath === ref.workspacePath) {
+      if (existing.conversationId === ref.conversationId && existing.workspacePath === ref.workspacePath) {
         return false;
       }
-      existing.sessionId = ref.sessionId;
+      existing.conversationId = ref.conversationId;
       existing.workspacePath = ref.workspacePath;
     } else {
       profile.views.push({ ...ref, path: [...ref.path] });
@@ -758,12 +763,12 @@ export class UserProfiles {
   }
 
   /** Remove one view by root-relative path. Returns true when changed. */
-  async unlinkView(user: string, rootSessionId: string, path: ReadonlyArray<string>): Promise<boolean> {
+  async unlinkView(user: string, rootConversationId: string, path: ReadonlyArray<string>): Promise<boolean> {
     const profile = this.document.users[user];
     if (!profile) {
       return false;
     }
-    const kept = profile.views.filter((view) => !(view.rootSessionId === rootSessionId && samePath(view.path, path)));
+    const kept = profile.views.filter((view) => !(view.rootConversationId === rootConversationId && samePath(view.path, path)));
     if (kept.length === profile.views.length) {
       return false;
     }
@@ -773,36 +778,36 @@ export class UserProfiles {
   }
 
   /** Synchronous: a removed root must stop receiving queued data before persistence. */
-  onOpenSessionsChange?: (user: string) => void;
-  onFollowUp?: (user: string, ref: SessionRef, message: string) => void;
+  onOpenConversationsChange?: (user: string) => void;
+  onFollowUp?: (user: string, ref: ConversationRef, message: string) => void;
 
-  hasFollowUp(sessionId: string): boolean {
-    return Object.values(this.document.users).some((profile) => profile.schedule?.some((row) => row.sessionId === sessionId && row.followUp));
+  hasFollowUp(conversationId: string): boolean {
+    return Object.values(this.document.users).some((profile) => profile.schedule?.some((row) => row.conversationId === conversationId && row.followUp));
   }
 
-  async linkFollowUp(user: string, ref: SessionRef, source: string, message: string): Promise<void> {
+  async linkFollowUp(user: string, ref: ConversationRef, source: string, message: string): Promise<void> {
     const profile = this.ensureProfile(user);
-    if (!profile.sessions.some((item) => item.sessionId === source && item.workspacePath === ref.workspacePath)) {
-      throw new Error('The original session is no longer open.');
+    if (!profile.conversations.some((item) => item.conversationId === source && item.workspacePath === ref.workspacePath)) {
+      throw new Error('The original conversation is no longer open.');
     }
-    profile.sessions.push(ref);
-    profile.order = normalizeOrder(profile.sessions, profile.order);
+    profile.conversations.push(ref);
+    profile.order = normalizeOrder(profile.conversations, profile.order);
     try {
-      await this.scheduleSession(user, { sessionId: ref.sessionId, park: { kind: 'sessions', sessionIds: [source] }, followUp: message });
+      await this.scheduleConversation(user, { conversationId: ref.conversationId, park: { kind: 'conversations', conversationIds: [source] }, followUp: message });
     } catch (error) {
-      this.removeSession(user, profile, ref.sessionId);
+      this.removeConversation(user, profile, ref.conversationId);
       throw error;
     }
     this.openSetsChanged?.([ref.workspacePath]);
   }
 
-  attention(user: string, sessionId: string): ConversationAttention | undefined {
+  attention(user: string, conversationId: string): ConversationAttention | undefined {
     const attention = this.document.users[user]?.attention;
-    return attention && Object.hasOwn(attention, sessionId) ? attention[sessionId] : undefined;
+    return attention && Object.hasOwn(attention, conversationId) ? attention[conversationId] : undefined;
   }
 
-  private clearPark(profile: UserProfile, sessionId: string): boolean {
-    const pref = profile.schedule?.find((row) => row.sessionId === sessionId);
+  private clearPark(profile: UserProfile, conversationId: string): boolean {
+    const pref = profile.schedule?.find((row) => row.conversationId === conversationId);
     if (!pref?.park) {
       return false;
     }
@@ -815,16 +820,16 @@ export class UserProfiles {
     return true;
   }
 
-  async messageSent(user: string, sessionId: string): Promise<boolean> {
+  async messageSent(user: string, conversationId: string): Promise<boolean> {
     const profile = this.document.users[user];
     if (!profile) {
       return false;
     }
-    const unparked = this.clearPark(profile, sessionId);
-    if (isTeamSessionId(sessionId)) {
-      profile.attention = { ...profile.attention, [sessionId]: { since: Date.now(), mentioned: false } };
-    } else if (this.attention(user, sessionId)) {
-      delete profile.attention?.[sessionId];
+    const unparked = this.clearPark(profile, conversationId);
+    if (isTeamConversationId(conversationId)) {
+      profile.attention = { ...profile.attention, [conversationId]: { since: Date.now(), mentioned: false } };
+    } else if (this.attention(user, conversationId)) {
+      delete profile.attention?.[conversationId];
     } else if (!unparked) {
       return false;
     }
@@ -833,15 +838,15 @@ export class UserProfiles {
   }
 
   /** Link and mark a mention in one mutation, before any other post can arrive. Returns whether membership changed. */
-  async link(user: string, ref: SessionRef, mentioned = false): Promise<boolean> {
+  async link(user: string, ref: ConversationRef, mentioned = false): Promise<boolean> {
     const profile = this.ensureProfile(user);
-    if (mentioned || (isTeamSessionId(ref.sessionId) && !this.attention(user, ref.sessionId))) {
-      profile.attention = { ...profile.attention, [ref.sessionId]: { since: Date.now(), mentioned } };
+    if (mentioned || (isTeamConversationId(ref.conversationId) && !this.attention(user, ref.conversationId))) {
+      profile.attention = { ...profile.attention, [ref.conversationId]: { since: Date.now(), mentioned } };
     }
     if (mentioned) {
-      this.clearPark(profile, ref.sessionId);
+      this.clearPark(profile, ref.conversationId);
     }
-    const existing = profile.sessions.find((s) => s.sessionId === ref.sessionId);
+    const existing = profile.conversations.find((s) => s.conversationId === ref.conversationId);
     const previous = existing?.workspacePath;
     if (existing) {
       if (existing.workspacePath === ref.workspacePath) {
@@ -852,78 +857,78 @@ export class UserProfiles {
       }
       existing.workspacePath = ref.workspacePath;
     } else {
-      profile.sessions.push({ ...ref });
+      profile.conversations.push({ ...ref });
     }
-    // A new session appends to the persisted order; the order is never re-sorted.
-    profile.order = normalizeOrder(profile.sessions, profile.order);
-    this.onOpenSessionsChange?.(user);
+    // A new conversation appends to the persisted order; the order is never re-sorted.
+    profile.order = normalizeOrder(profile.conversations, profile.order);
+    this.onOpenConversationsChange?.(user);
     await this.persistOrLog();
     this.openSetsChanged?.(previous ? [previous, ref.workspacePath] : [ref.workspacePath]);
     return true;
   }
 
-  private removeSession(user: string, profile: UserProfile, sessionId: string): boolean {
-    const sessions = profile.sessions.filter((session) => session.sessionId !== sessionId);
-    const views = profile.views.filter((view) => view.rootSessionId !== sessionId);
-    if (sessions.length === profile.sessions.length && views.length === profile.views.length) {
+  private removeConversation(user: string, profile: UserProfile, conversationId: string): boolean {
+    const conversations = profile.conversations.filter((conversation) => conversation.conversationId !== conversationId);
+    const views = profile.views.filter((view) => view.rootConversationId !== conversationId);
+    if (conversations.length === profile.conversations.length && views.length === profile.views.length) {
       return false;
     }
-    profile.sessions = sessions;
-    profile.schedule = profile.schedule?.filter((row) => row.sessionId !== sessionId);
+    profile.conversations = conversations;
+    profile.schedule = profile.schedule?.filter((row) => row.conversationId !== conversationId);
     profile.views = views;
-    profile.order = normalizeOrder(sessions, profile.order);
-    profile.selectedSessionId = normalizeSelection(sessions, profile.selectedSessionId);
-    this.removeNotifications(user, (item) => item.sessionId === sessionId);
-    this.onOpenSessionsChange?.(user);
+    profile.order = normalizeOrder(conversations, profile.order);
+    profile.selectedConversationId = normalizeSelection(conversations, profile.selectedConversationId);
+    this.removeNotifications(user, (item) => item.conversationId === conversationId);
+    this.onOpenConversationsChange?.(user);
     return true;
   }
 
-  async unlink(user: string, sessionId: string): Promise<boolean> {
+  async unlink(user: string, conversationId: string): Promise<boolean> {
     const profile = this.document.users[user];
-    const session = profile?.sessions.find((s) => s.sessionId === sessionId);
-    if (!profile || !this.removeSession(user, profile, sessionId)) {
+    const conversation = profile?.conversations.find((s) => s.conversationId === conversationId);
+    if (!profile || !this.removeConversation(user, profile, conversationId)) {
       return false;
     }
     await this.persistOrLog();
-    if (session) {
-      this.openSetsChanged?.([session.workspacePath]);
+    if (conversation) {
+      this.openSetsChanged?.([conversation.workspacePath]);
     }
     return true;
   }
 
-  /** Remove a session from all users; returns affected user names. */
-  async unlinkAll(sessionId: string, reason: 'close' | 'archive' | 'delete' = 'close'): Promise<Array<string>> {
+  /** Remove a conversation from all users; returns affected user names. */
+  async unlinkAll(conversationId: string, reason: 'close' | 'archive' | 'delete' = 'close'): Promise<Array<string>> {
     const affected: Array<string> = [];
     const paths = new Set<string>();
     const launches: Array<() => void> = [];
     let historyPruned = false;
     for (const [name, profile] of Object.entries(this.document.users)) {
-      if (profile.participation && Object.hasOwn(profile.participation, sessionId)) {
-        const { [sessionId]: _removed, ...rest } = profile.participation;
+      if (profile.participation && Object.hasOwn(profile.participation, conversationId)) {
+        const { [conversationId]: _removed, ...rest } = profile.participation;
         profile.participation = rest;
         historyPruned = true;
       }
-      if (reason !== 'close' && profile.attention && Object.hasOwn(profile.attention, sessionId)) {
-        delete profile.attention[sessionId];
+      if (reason !== 'close' && profile.attention && Object.hasOwn(profile.attention, conversationId)) {
+        delete profile.attention[conversationId];
         historyPruned = true;
       }
-      const session = profile.sessions.find((s) => s.sessionId === sessionId);
-      if (session) {
-        paths.add(session.workspacePath);
+      const conversation = profile.conversations.find((s) => s.conversationId === conversationId);
+      if (conversation) {
+        paths.add(conversation.workspacePath);
       }
       if (reason === 'archive') {
-        for (const { sessionId: id, park, followUp } of profile.schedule ?? []) {
-          if (!followUp || park?.kind !== 'sessions' || !park.sessionIds.includes(sessionId)) {
+        for (const { conversationId: id, park, followUp } of profile.schedule ?? []) {
+          if (!followUp || park?.kind !== 'conversations' || !park.conversationIds.includes(conversationId)) {
             continue;
           }
-          const ref = profile.sessions.find((item) => item.sessionId === id);
+          const ref = profile.conversations.find((item) => item.conversationId === id);
           if (ref) {
             launches.push(() => this.onFollowUp?.(name, ref, followUp));
           }
         }
       }
-      const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== sessionId);
-      if (this.removeSession(name, profile, sessionId) || released) {
+      const released = reason !== 'close' && releaseDependencies(profile, (id) => id !== conversationId);
+      if (this.removeConversation(name, profile, conversationId) || released) {
         affected.push(name);
       }
     }
@@ -943,7 +948,7 @@ export class UserProfiles {
    *  so `baseVersion` must still be current: a write computed against a
    *  superseded order is refused and the caller re-reads the truth. Ids the
    *  set does not hold drop, and members the list omits append, so a reorder
-   *  can never change which sessions are open. */
+   *  can never change which conversations are open. */
   async reorder(user: string, nextOrder: ReadonlyArray<string>, baseVersion: number): Promise<{ accepted: boolean; version: number }> {
     const profile = this.document.users[user];
     if (!profile) {
@@ -952,38 +957,38 @@ export class UserProfiles {
     if (profile.orderVersion !== baseVersion) {
       return { accepted: false, version: profile.orderVersion };
     }
-    profile.order = normalizeOrder(profile.sessions, nextOrder);
+    profile.order = normalizeOrder(profile.conversations, nextOrder);
     profile.orderVersion += 1;
     await this.persistOrLog();
     return { accepted: true, version: profile.orderVersion };
   }
 
-  /** Select one of the user's open sessions. Returns true when the selection
-   *  changed. A session outside the set is ignored — the caller links first. */
-  async select(user: string, sessionId: string): Promise<boolean> {
+  /** Select one of the user's open conversations. Returns true when the selection
+   *  changed. A conversation outside the set is ignored — the caller links first. */
+  async select(user: string, conversationId: string): Promise<boolean> {
     const profile = this.document.users[user];
     if (!profile) {
       return false;
     }
-    if (profile.selectedSessionId === sessionId) {
+    if (profile.selectedConversationId === conversationId) {
       return false;
     }
-    if (!profile.sessions.some((session) => session.sessionId === sessionId)) {
+    if (!profile.conversations.some((conversation) => conversation.conversationId === conversationId)) {
       return false;
     }
-    profile.selectedSessionId = sessionId;
+    profile.selectedConversationId = conversationId;
     await this.persistOrLog();
     return true;
   }
 
-  participationAnchor(user: string, sessionId: string): string | null {
+  participationAnchor(user: string, conversationId: string): string | null {
     const anchors = this.document.users[user]?.participation;
-    return anchors && Object.hasOwn(anchors, sessionId) ? anchors[sessionId] : null;
+    return anchors && Object.hasOwn(anchors, conversationId) ? anchors[conversationId] : null;
   }
 
-  async recordParticipation(user: string, sessionId: string, entryId: string): Promise<void> {
+  async recordParticipation(user: string, conversationId: string, entryId: string): Promise<void> {
     const profile = this.ensureProfile(user);
-    profile.participation = { ...profile.participation, [sessionId]: entryId };
+    profile.participation = { ...profile.participation, [conversationId]: entryId };
     await this.persist();
   }
 
@@ -1035,20 +1040,20 @@ export class UserProfiles {
   }
 
   holders(ids: ReadonlySet<string>, workspacePath?: string): Array<string> {
-    return Object.keys(this.document.users).filter((name) => this.document.users[name].sessions.some((s) => ids.has(s.sessionId) || workspacePath === s.workspacePath));
+    return Object.keys(this.document.users).filter((name) => this.document.users[name].conversations.some((s) => ids.has(s.conversationId) || workspacePath === s.workspacePath));
   }
 
   /** Alphabetical names with counts, for listusers. */
-  summaries(): Array<{ name: string; sessionCount: number }> {
+  summaries(): Array<{ name: string; conversationCount: number }> {
     return Object.keys(this.document.users)
       .sort()
-      .map((name) => ({ name, sessionCount: this.document.users[name].sessions.length }));
+      .map((name) => ({ name, conversationCount: this.document.users[name].conversations.length }));
   }
 
   private ensureProfile(user: string): UserProfile {
     let profile = this.document.users[user];
     if (!profile) {
-      profile = { sessions: [], views: [], pending: [], order: [], selectedSessionId: null, selectedThemeId: null, orderVersion: 0 };
+      profile = { conversations: [], views: [], pending: [], order: [], selectedConversationId: null, selectedThemeId: null, orderVersion: 0 };
       this.document.users[user] = profile;
     }
     return profile;

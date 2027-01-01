@@ -226,9 +226,9 @@ export function createRenderer(
         value = '/api/images/file?' + new URLSearchParams({ url: value.trim() });
       }
       const node = data.nodes[data.index];
-      if (type === Attr.Href && /^session:[\w~-]+$/.test(value) && node.textContent?.startsWith('#')) {
-        const id = value.slice('session:'.length);
-        node.setAttribute('href', resolve('/sessions/[sessionId]', { sessionId: encodeURIComponent(id) }));
+      if (type === Attr.Href && /^conversation:[\w~-]+$/.test(value) && node.textContent?.startsWith('#')) {
+        const id = value.slice('conversation:'.length);
+        node.setAttribute('href', resolve('/conversations/[conversationId]', { conversationId: encodeURIComponent(id) }));
         node.setAttribute('title', id);
         node.classList.add('rounded', 'bg-(--link)/15');
         return;

@@ -2,18 +2,18 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import MessageList from './MessageList.svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 
-function setupSession(kind: 'repository' | 'manager' = 'repository') {
+function setupConversation(kind: 'repository' | 'manager' = 'repository') {
   const name = kind === 'manager' ? 'manager-root' : 'repository';
   const workspacePath = `/workspace/${name}`;
   if (kind === 'manager') {
     connection.managerRoot = workspacePath;
   }
-  sessionRegistry.addSession('s1', workspacePath, name);
-  sessionRegistry.switchTo('s1');
-  return sessionRegistry.sessions.s1;
+  conversationRegistry.addConversation('s1', workspacePath, name);
+  conversationRegistry.switchTo('s1');
+  return conversationRegistry.conversations.s1;
 }
 
 function render(readOnly = false) {
@@ -43,16 +43,16 @@ async function submitFork(form: HTMLFormElement) {
 
 afterEach(() => {
   vi.restoreAllMocks();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.managerRoot = null;
 });
 
 describe('MessageList native bash display boundary', () => {
-  it.each(['repository', 'manager'] as const)('persists redone message text in the %s session draft', async (kind) => {
-    const session = setupSession(kind);
-    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Redo point' }] }];
-    session.messageKeys = ['msg-1'];
+  it.each(['repository', 'manager'] as const)('persists redone message text in the %s conversation draft', async (kind) => {
+    const conversation = setupConversation(kind);
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Redo point' }] }];
+    conversation.messageKeys = ['msg-1'];
     vi.spyOn(connection, 'send').mockImplementation(async (command) => {
       if (command.type === 'get_tree') {
         return {
@@ -94,15 +94,31 @@ describe('MessageList native bash display boundary', () => {
     await Promise.resolve();
     await tick();
 
-    expect(sessionRegistry.viewedSessionId).toBe('s1');
-    expect(sessionRegistry.sessions.s1.draftText).toBe('redone message');
+    expect(conversationRegistry.viewedConversationId).toBe('s1');
+    expect(conversationRegistry.conversations.s1.draftText).toBe('redone message');
+    view.destroy();
+  });
+
+  it.each(['fork', 'treeNavigation'] as const)('exposes only the advertised %s message action', async (feature) => {
+    const conversation = setupConversation();
+    conversation.harnessId = 'transcript-test-harness';
+    conversation.features = [feature];
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Saved prompt' }] }];
+    conversation.messageKeys = ['msg-1'];
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'tree', success: true, data: { tree: [], currentLeafId: null } });
+    const view = render();
+    view.target.querySelector<HTMLButtonElement>('button[aria-label="Message actions"]')!.click();
+    await tick();
+
+    expect(!!view.target.querySelector('button[aria-label="Fork from this message"]')).toBe(feature === 'fork');
+    expect(!!view.target.querySelector('button[aria-label="Redo from here"]')).toBe(feature === 'treeNavigation');
     view.destroy();
   });
 
   it('does not offer a fork action in a read-only transcript', async () => {
-    const session = setupSession();
-    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-    session.messageKeys = ['msg-1'];
+    const conversation = setupConversation();
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
+    conversation.messageKeys = ['msg-1'];
     const send = vi.spyOn(connection, 'send');
     const view = render(true);
     await tick();
@@ -117,42 +133,42 @@ describe('MessageList native bash display boundary', () => {
     view.destroy();
   });
 
-  it.each(['repository', 'manager'] as const)('forks an assistant message into a separate %s session', async (kind) => {
-    const session = setupSession(kind);
-    session.draftText = 'Continue from this answer';
-    session.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
-    session.messageKeys = ['msg-1'];
+  it.each(['repository', 'manager'] as const)('forks an assistant message into a separate %s conversation', async (kind) => {
+    const conversation = setupConversation(kind);
+    conversation.draftText = 'Continue from this answer';
+    conversation.messages = [{ role: 'assistant', entryId: 'answer', content: [{ type: 'text', text: 'Saved answer' }] }];
+    conversation.messageKeys = ['msg-1'];
     const send = vi
       .spyOn(connection, 'send')
       .mockImplementation(async (command) =>
         command.type === 'fork'
-          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', workspacePath: session.workspacePath } }
+          ? { id: 'fork-1', success: true, data: { cancelled: false, conversationId: 's2', workspacePath: conversation.workspacePath } }
           : { id: 'other', success: false },
       );
 
     const view = render();
     const form = await openForkDialog(view.target, 'assistant');
-    expect(form.querySelector('input')?.value).toBe(session.workspacePath);
+    expect(form.querySelector('input')?.value).toBe(conversation.workspacePath);
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'fork' }));
     await submitFork(form);
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'answer', workspacePath: session.workspacePath }));
-    expect(sessionRegistry.viewedSessionId).toBe('s2');
-    expect(sessionRegistry.sessions.s1.draftText).toBe('Continue from this answer');
-    expect(sessionRegistry.sessions.s2.draftText).toBe('Continue from this answer');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', conversationId: 's1', entryId: 'answer', workspacePath: conversation.workspacePath }));
+    expect(conversationRegistry.viewedConversationId).toBe('s2');
+    expect(conversationRegistry.conversations.s1.draftText).toBe('Continue from this answer');
+    expect(conversationRegistry.conversations.s2.draftText).toBe('Continue from this answer');
     view.destroy();
   });
 
   it('opens a user-message fork in the chosen workspace and restores the selected text', async () => {
-    const session = setupSession();
-    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-    session.messageKeys = ['msg-1'];
+    const conversation = setupConversation();
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
+    conversation.messageKeys = ['msg-1'];
     const destination = '/worktrees/feature';
     const send = vi
       .spyOn(connection, 'send')
       .mockImplementation(async (command) =>
         command.type === 'fork'
-          ? { id: 'fork-1', success: true, data: { cancelled: false, sessionId: 's2', workspacePath: destination, selectedText: 'forked message text' } }
+          ? { id: 'fork-1', success: true, data: { cancelled: false, conversationId: 's2', workspacePath: destination, selectedText: 'forked message text' } }
           : { id: 'other', success: false },
       );
 
@@ -163,18 +179,18 @@ describe('MessageList native bash display boundary', () => {
     input.dispatchEvent(new Event('input', { bubbles: true }));
     await submitFork(form);
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', sessionId: 's1', entryId: 'entry-1', workspacePath: destination }));
-    expect(sessionRegistry.viewedSessionId).toBe('s2');
-    expect(sessionRegistry.sessions.s1.messages).toHaveLength(1);
-    expect(sessionRegistry.sessions.s2.workspacePath).toBe(destination);
-    expect(sessionRegistry.sessions.s2.draftText).toBe('forked message text');
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'fork', conversationId: 's1', entryId: 'entry-1', workspacePath: destination }));
+    expect(conversationRegistry.viewedConversationId).toBe('s2');
+    expect(conversationRegistry.conversations.s1.messages).toHaveLength(1);
+    expect(conversationRegistry.conversations.s2.workspacePath).toBe(destination);
+    expect(conversationRegistry.conversations.s2.draftText).toBe('forked message text');
     view.destroy();
   });
 
   it('does not fork when the working directory dialog is cancelled', async () => {
-    const session = setupSession();
-    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-    session.messageKeys = ['msg-1'];
+    const conversation = setupConversation();
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
+    conversation.messageKeys = ['msg-1'];
     const send = vi.spyOn(connection, 'send');
     const view = render();
     const form = await openForkDialog(view.target, 'user');
@@ -183,17 +199,19 @@ describe('MessageList native bash display boundary', () => {
     await tick();
 
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'fork' }));
-    expect(sessionRegistry.viewedSessionId).toBe('s1');
+    expect(conversationRegistry.viewedConversationId).toBe('s1');
     view.destroy();
   });
 
   it('combines drafts only on the fork', async () => {
-    const session = setupSession();
-    session.draftText = 'existing draft';
-    session.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
-    session.messageKeys = ['msg-1'];
+    const conversation = setupConversation();
+    conversation.draftText = 'existing draft';
+    conversation.messages = [{ role: 'user', entryId: 'entry-1', content: [{ type: 'text', text: 'Fork point' }] }];
+    conversation.messageKeys = ['msg-1'];
     vi.spyOn(connection, 'send').mockImplementation(async (command) =>
-      command.type === 'fork' ? { id: 'fork-2', success: true, data: { cancelled: false, sessionId: 's2', selectedText: 'forked message text' } } : { id: 'other', success: false },
+      command.type === 'fork'
+        ? { id: 'fork-2', success: true, data: { cancelled: false, conversationId: 's2', selectedText: 'forked message text' } }
+        : { id: 'other', success: false },
     );
 
     const view = render();
@@ -204,17 +222,17 @@ describe('MessageList native bash display boundary', () => {
     replace!.click();
     await tick();
 
-    expect(sessionRegistry.sessions.s1.draftText).toBe('existing draft');
-    expect(sessionRegistry.sessions.s2.draftText).toBe('forked message text');
+    expect(conversationRegistry.conversations.s1.draftText).toBe('existing draft');
+    expect(conversationRegistry.conversations.s2.draftText).toBe('forked message text');
     view.destroy();
   });
 
   it('renders a running bash entry after persisted chat and cancels it without aborting the model', async () => {
-    const session = setupSession();
-    session.messages = [{ role: 'user', content: [{ type: 'text', text: 'Inspect the repository' }] }];
-    session.messageKeys = ['msg-1'];
-    session.isStreaming = true;
-    session.bashExecutions = {
+    const conversation = setupConversation();
+    conversation.messages = [{ role: 'user', content: [{ type: 'text', text: 'Inspect the repository' }] }];
+    conversation.messageKeys = ['msg-1'];
+    conversation.isStreaming = true;
+    conversation.bashExecutions = {
       'bash-1': {
         id: 'bash-1',
         command: 'pwd',
@@ -237,15 +255,15 @@ describe('MessageList native bash display boundary', () => {
     cancel!.click();
     await tick();
 
-    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort_bash', sessionId: 's1' }));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'abort_bash', conversationId: 's1' }));
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'abort' }));
 
     view.destroy();
   });
 
   it('keeps a failed dispatch visible as a non-context bash entry', () => {
-    const session = setupSession();
-    session.bashExecutions = {
+    const conversation = setupConversation();
+    conversation.bashExecutions = {
       'bash-error': {
         id: 'bash-error',
         command: 'pwd',
@@ -264,8 +282,8 @@ describe('MessageList native bash display boundary', () => {
   });
 
   it('renders a finalized persisted bashExecution through the dedicated presenter', () => {
-    const session = setupSession();
-    session.messages = [
+    const conversation = setupConversation();
+    conversation.messages = [
       {
         role: 'bashExecution',
         content: [{ type: 'text', text: '$ git status --short\n M src/index.ts' }],
@@ -276,7 +294,7 @@ describe('MessageList native bash display boundary', () => {
         truncated: false,
       },
     ];
-    session.messageKeys = ['msg-bash'];
+    conversation.messageKeys = ['msg-bash'];
     const view = render();
 
     expect(view.target.querySelector('[data-testid="bash-execution"]')).not.toBeNull();

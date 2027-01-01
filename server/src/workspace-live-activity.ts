@@ -1,19 +1,21 @@
-import type { SessionStateChangedEvent } from '../../shared/dist/index.js';
+import type { ConversationStateChangedEvent } from '../../shared/dist/index.js';
 
-export interface WorkspaceLiveSession {
+export interface WorkspaceLiveConversation {
   status: 'idle' | 'working';
   needsAttention: boolean;
 }
 
-export function summarizeWorkspaceActivity(sessions: ReadonlyArray<WorkspaceLiveSession>): Pick<SessionStateChangedEvent, 'workspaceActiveSessionCount' | 'workspaceActiveStatus'> {
-  const count = sessions.length;
-  let status: SessionStateChangedEvent['workspaceActiveStatus'] = null;
-  if (sessions.some((session) => session.status === 'working')) {
+export function summarizeWorkspaceActivity(
+  conversations: ReadonlyArray<WorkspaceLiveConversation>,
+): Pick<ConversationStateChangedEvent, 'workspaceActiveConversationCount' | 'workspaceActiveStatus'> {
+  const count = conversations.length;
+  let status: ConversationStateChangedEvent['workspaceActiveStatus'] = null;
+  if (conversations.some((conversation) => conversation.status === 'working')) {
     status = 'working';
-  } else if (sessions.some((session) => session.needsAttention)) {
+  } else if (conversations.some((conversation) => conversation.needsAttention)) {
     status = 'attention';
   } else if (count > 0) {
     status = 'idle';
   }
-  return { workspaceActiveSessionCount: count, workspaceActiveStatus: status };
+  return { workspaceActiveConversationCount: count, workspaceActiveStatus: status };
 }

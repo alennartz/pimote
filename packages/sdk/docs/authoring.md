@@ -1,8 +1,8 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It can add workspace sources, Settings files, and themes, or react to session archives.
+A Pimote extension is a process-global module. It can add workspace sources, Settings files, themes, and external coding harnesses. It can also react when a Pi conversation is archived.
 
-A Pimote extension has no live session or UI. For live session behaviour, write a pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
+The factory runs outside any conversation. To extend a Pi session, use a Pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
 ## Where modules load
 
@@ -73,16 +73,17 @@ A default export that is not a function fails the entry.
 
 ## Factory context
 
-Use the factory context to register contributions and event handlers or query session configuration:
+Use the factory context to register contributions and event handlers or query conversation configuration:
 
-| Member                                   | Contract                                                                                          |
-| ---------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| `workspaces.registerSource(source)`      | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.       |
-| `settings.registerFile(path)`            | Adds a file to the global Settings catalog.                                                       |
-| `themes.registerFile(path)`              | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                           |
-| `sessions.additionalExtensionPaths(cwd)` | Resolves to `[]` for every working directory. Pimote adds no extension paths to Pi sessions.      |
-| `on('shutdown', handler)`                | Runs a handler before the extension runtime stops. The host awaits it.                            |
-| `on('session_archived', handler)`        | Runs a handler after a saved session becomes archived. See [Session archives](#session-archives). |
+| Member                                        | Contract                                                                                                       |
+| --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `workspaces.registerSource(source)`           | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.                    |
+| `settings.registerFile(path)`                 | Adds a file to the global Settings catalog.                                                                    |
+| `themes.registerFile(path)`                   | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                                        |
+| `conversations.registerHarness(harness)`      | Adds an external coding harness. See [External harnesses](external-harnesses.md).                              |
+| `conversations.additionalExtensionPaths(cwd)` | Resolves to `[]` for every working directory. Pimote adds no extension paths to Pi sessions.                   |
+| `on('shutdown', handler)`                     | Runs a handler before the extension runtime stops. The host awaits it.                                         |
+| `on('conversation_archived', handler)`        | Runs a handler after a saved Pi conversation is archived. See [Conversation archives](#conversation-archives). |
 
 `registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
 
@@ -92,9 +93,9 @@ Both `on` calls accept a handler that returns nothing or a promise. Each call re
 
 Extensions contribute to discovery. Pimote creates repositories, hubs and Agent homes. Teams are groups of participants, not workspace entries.
 
-## Session archives
+## Conversation archives
 
-`context.on('session_archived', handler)` passes the absolute path to the saved pi JSONL transcript. Pimote notifies after the archive succeeds, the live runtime closes, and the transcript is ready to read. Both the dashboard and manager tool can trigger it. Failed archives, repeated archives, unarchive, ordinary close, and idle reaping do not notify.
+`context.on('conversation_archived', handler)` passes the absolute path to the saved Pi JSONL transcript. Pimote notifies after the archive succeeds, the live runtime closes, and the transcript is ready to read. Both the dashboard and manager tool can trigger it. Failed archives, repeated archives, unarchive, ordinary close, and idle reaping do not notify.
 
 Archive handlers run independently. Pimote does not wait for them or retry them. The path is not a snapshot. A later resume or deletion can change what you read.
 
@@ -118,7 +119,7 @@ async function later(context: PimoteExtensionContext) {
 }
 ```
 
-Await any work needed for registration before you return. The read-only session query also works in event handlers.
+Await any work needed for registration before you return. The read-only conversation query also works in event handlers.
 
 ## Failure isolation
 
@@ -133,7 +134,7 @@ A valid module with one invalid registration fails the same way, because the thr
 
 ## Reload and shutdown
 
-`/reload` in any session reloads the host. This is the only trigger. A run in progress defers it.
+`/reload` in a Pi session reloads the host. This is the only trigger. A run in progress defers it.
 
 Reload runs these steps in order:
 
@@ -146,7 +147,7 @@ A module that fails on reload does not block it. The previous registry stays in 
 
 A shutdown handler has no timeout. If it does not settle, reload or graceful shutdown waits.
 
-Server shutdown runs the same handlers, in registration order, after the voice subsystem stops and before the sessions close.
+Server shutdown runs the same handlers, in registration order, after the voice subsystem stops and before the conversations close.
 
 ## Diagnostics
 
@@ -182,7 +183,7 @@ export default (async (context) => {
 ## Try it
 
 1. Put the module in `$XDG_CONFIG_HOME/pimote/extensions/team.ts`.
-2. Run Pimote, or `/reload` in a session.
+2. Run Pimote, or `/reload` in a Pi session.
 3. Search the dashboard for the repository it lists, or open the Settings tab and find the file.
 4. If nothing appears, read the server log for a `[pimote-extensions]` diagnostic.
 

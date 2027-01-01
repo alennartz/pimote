@@ -5,7 +5,7 @@ import android.util.Log
 /**
  * Tiny logging facade so logcat output is consistent and greppable.
  *
- *     adb logcat -s Pimote:* PimoteWS:* PimoteCall:* PimoteSession:* PimoteTel:*
+ *     adb logcat -s Pimote:* PimoteWS:* PimoteCall:* PimoteConversation:* PimoteTel:*
  *
  * All Pimote tags share the `Pimote` prefix so a single `Pimote.*` filter
  * captures everything.

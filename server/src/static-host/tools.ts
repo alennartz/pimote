@@ -1,21 +1,54 @@
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, resolve } from 'node:path';
+import { oneOf, opt, str } from '@earendil-works/pi-schema';
+import type { Static } from '@earendil-works/pi-schema';
 import { Type } from 'typebox';
-import type { CardColor } from '../../../shared/dist/index.js';
+import { toolObject } from '../tool-parameters.js';
+import {
+  STATIC_HOST_TOOL_DESCRIPTION,
+  STATIC_HOST_TOOL_GUIDELINES,
+  STATIC_HOST_TOOL_SNIPPET,
+  STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
+  STATIC_HOST_REMOVE_TOOL_SNIPPET,
+} from './prompt.js';
 import type { StaticHostRegistry } from './registry.js';
 import type { StaticHostStore, StaticHostStoreEntry, StaticHostStoreFile } from './store.js';
 
-/** Input to the `pimote_static_host` tool. */
-export interface RegisterToolInput {
-  /** Required; `[a-z0-9-]+` with no leading/trailing dash; reasonable length cap (validated). */
-  slug: string;
-  /** Absolute path; must exist; must be a directory; must contain index.html. */
-  folder: string;
-  /** Panel card title. */
-  title: string;
-  tag?: string;
-  color?: CardColor;
-}
+export const reportTools = {
+  host: {
+    name: 'pimote_static_host',
+    label: 'Host static bundle',
+    description: STATIC_HOST_TOOL_DESCRIPTION,
+    promptSnippet: STATIC_HOST_TOOL_SNIPPET,
+    promptGuidelines: STATIC_HOST_TOOL_GUIDELINES,
+    annotations: { idempotentHint: true },
+    parameters: toolObject({
+      slug: str({ description: 'Requested URL identifier of 1–64 characters, using lowercase letters, digits, and single separating hyphens.' }),
+      folder: str({ description: 'Absolute path to a bundle directory containing index.html.' }),
+      title: str({ description: 'Title displayed on the panel card.' }),
+      tag: opt(str({ description: 'Short tag beside the title, with no tag displayed when omitted or empty.' })),
+      color: opt(
+        oneOf(['accent', 'active', 'success', 'warning', 'error', 'muted'], {
+          description:
+            'Semantic card accent: active while work is in flight, success when settled without an error, warning for caution, error for failure, muted for low priority, or accent for general emphasis. Omit for an ordinary border.',
+        }),
+      ),
+    }),
+  },
+  remove: {
+    name: 'pimote_static_host_remove',
+    label: 'Remove hosted bundle',
+    description: STATIC_HOST_REMOVE_TOOL_DESCRIPTION,
+    promptSnippet: STATIC_HOST_REMOVE_TOOL_SNIPPET,
+    promptGuidelines: [],
+    parameters: toolObject({
+      slug: str({ description: 'Resolved slug returned by pimote_static_host.' }),
+    }),
+    annotations: { destructiveHint: true },
+  },
+};
+
+export type RegisterToolInput = Static<typeof reportTools.host.parameters>;
 
 /** Successful output from the `pimote_static_host` tool. */
 export interface RegisterToolOutput {
@@ -37,14 +70,11 @@ export const RegisterToolOutputSchema = Type.Object({
   message: Type.Optional(Type.String({ description: 'Explains the existing slug and that live source updates need no rehosting.' })),
 });
 
-/** Input to the `pimote_static_host_remove` tool. */
-export interface RemoveToolInput {
-  slug: string;
-}
+export type RemoveToolInput = Static<typeof reportTools.remove.parameters>;
 
 /** Output from the `pimote_static_host_remove` tool. */
 export interface RemoveToolOutput {
-  /** True if a registration was removed, false if the slug was unknown / not owned by this session. */
+  /** True if a registration was removed, false if the slug was unknown / not owned by this conversation. */
   removed: boolean;
 }
 
@@ -56,10 +86,10 @@ export const RemoveToolOutputSchema = Type.Object({
 export interface ToolDeps {
   registry: StaticHostRegistry;
   store: StaticHostStore;
-  sessionId: string;
-  /** Recheck that the session is open before changing the registry or store. */
+  conversationId: string;
+  /** Recheck that the conversation is open before changing the registry or store. */
   assertOpen?: () => void;
-  /** Publish the current panel-card snapshot for this session. */
+  /** Publish the current panel-card snapshot for this conversation. */
   emitPanelCards: () => void;
   /**
    * Request that the client open `url`. Fired once per successful
@@ -152,7 +182,7 @@ function statFailure(kind: 'folder' | 'index.html', path: string, error: unknown
  * Throws on validation failure (invalid slug, missing folder, no index.html).
  * On success: if the folder is already actively hosted, returns its existing
  * slug and URL without creating another registration. Otherwise it updates the
- * in-memory list for the session, atomically rewrites the persistence file,
+ * in-memory list for the conversation, atomically rewrites the persistence file,
  * calls `registry.register(...)`, and emits the panel snapshot. The complete
  * read-modify-write, registry, and emission transaction runs under the
  * process-wide registry mutation queue.
@@ -216,15 +246,15 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
     }
 
     const resolved = resolveSlugCollision(validSlug, deps.registry);
-    const existing = (await deps.store.read(deps.sessionId)) ?? { version: 1 as const, entries: [] };
+    const existing = (await deps.store.read(deps.conversationId)) ?? { version: 1 as const, entries: [] };
     const entries: Array<StaticHostStoreEntry> = [...existing.entries, { slug: resolved, folderPath: folder, cardMetadata }];
     const file: StaticHostStoreFile = { version: 1, entries };
-    await deps.store.write(deps.sessionId, file);
+    await deps.store.write(deps.conversationId, file);
 
     deps.registry.register({
       slug: resolved,
       folderPath: folder,
-      sessionId: deps.sessionId,
+      conversationId: deps.conversationId,
       cardMetadata,
     });
 
@@ -239,20 +269,20 @@ export async function executeRegisterTool(input: RegisterToolInput, deps: ToolDe
 
 /**
  * Execute the `pimote_static_host_remove` tool body. Returns `{ removed: false }`
- * when the slug is not owned by this session. Lookup, persistence, registry,
+ * when the slug is not owned by this conversation. Lookup, persistence, registry,
  * and panel emission run as one process-wide registry transaction.
  */
 export async function executeRemoveTool(input: RemoveToolInput, deps: ToolDeps): Promise<RemoveToolOutput> {
   return withStaticHostMutation(deps.registry, async () => {
     deps.assertOpen?.();
     const existing = deps.registry.lookup(input.slug);
-    if (!existing || existing.sessionId !== deps.sessionId) {
+    if (!existing || existing.conversationId !== deps.conversationId) {
       return { removed: false };
     }
 
-    const file = (await deps.store.read(deps.sessionId)) ?? { version: 1 as const, entries: [] };
+    const file = (await deps.store.read(deps.conversationId)) ?? { version: 1 as const, entries: [] };
     const entries = file.entries.filter((e) => e.slug !== input.slug);
-    await deps.store.write(deps.sessionId, { version: 1, entries });
+    await deps.store.write(deps.conversationId, { version: 1, entries });
 
     deps.registry.unregister(input.slug);
     deps.emitPanelCards();

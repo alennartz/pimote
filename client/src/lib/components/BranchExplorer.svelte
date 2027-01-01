@@ -4,7 +4,7 @@
   import { SvelteSet } from 'svelte/reactivity';
   import type { PimoteTreeNode } from '@pimote/shared';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { buildBranchMap, type BranchMapRow } from '#lib/branch-tree.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -53,7 +53,7 @@
       selectedNode.type === 'message' &&
       (selectedNode.role === 'user' || selectedNode.role === 'assistant') &&
       !branchTreeStore.state.busy &&
-      branchTreeStore.state.sessionId !== null,
+      branchTreeStore.state.conversationId !== null,
   );
   const showFullSearch = $derived(branchTreeStore.state.searchQuery.trim().length > 0 && branchTreeStore.state.searchScope === 'anchors' && searchMatches.length === 0);
   const scopeLabel = $derived(
@@ -106,8 +106,8 @@
       compactionOpen = false;
       return;
     }
-    const sessionId = branchTreeStore.state.sessionId;
-    if (sessionId && sessionRegistry.viewedConversation?.sessionId !== sessionId) branchTreeStore.close();
+    const conversationId = branchTreeStore.state.conversationId;
+    if (conversationId && conversationRegistry.viewedConversation?.conversationId !== conversationId) branchTreeStore.close();
   });
 
   $effect(() => {
@@ -224,11 +224,11 @@
 
   async function resume(compactionPromptValue?: string): Promise<void> {
     if (!canResume || !selectedId) return;
-    const sessionId = branchTreeStore.state.sessionId;
-    if (!sessionId) return;
+    const conversationId = branchTreeStore.state.conversationId;
+    if (!conversationId) return;
     const result = await branchTreeStore.navigate(selectedId, compactionPromptValue === undefined ? undefined : { compactionPrompt: compactionPromptValue });
     if (result && !result.cancelled && typeof result.editorText === 'string') {
-      sessionRegistry.setDraftText(sessionId, result.editorText);
+      conversationRegistry.setDraftText(conversationId, result.editorText);
     }
   }
 

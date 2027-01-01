@@ -24,4 +24,4 @@ Rejected alternatives: `details` = full rows so the client's generic renderer sh
 
 ## Consequences
 
-Codemode scripts receive complete rows and never touch the spill file. The pimote client renders `content` text for pimote tools (compact JSON, not the pretty typed view) — accepted; the spill metadata in `details` keeps the truncation visible. Full rows persist in the session transcript via `structuredContent` — disk, not model context; the same trade pi's MCP bridge makes. The client's text-equals-details dedupe in `ToolCall.svelte` becomes near-dead code, kept for third-party tools that do duplicate.
+Codemode scripts receive complete rows and never touch the spill file. The pimote client renders `content` text for pimote tools (compact JSON, not the pretty typed view) — accepted; the spill metadata in `details` keeps the truncation visible. Full rows persist in the conversation transcript via `structuredContent` — disk, not model context; the same trade pi's MCP bridge makes. The client's text-equals-details dedupe in `ToolCall.svelte` becomes near-dead code, kept for third-party tools that do duplicate.

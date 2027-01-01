@@ -40,6 +40,13 @@ jobs:
       - run: npm run test:types --workspace=@pimote/sdk
       - run: npm run test --workspace=@pimote/sdk -- --run
       - run: make test
+      - name: Test external harness adapters
+        run: npm ci --prefix adapters && npm test --prefix adapters
+      - name: Build and test the opt-in Claude adapter
+        working-directory: adapters/claude
+        run: |
+          npm ci --ignore-scripts
+          npm test
 
       - name: Pack SDK and smoke test the packaged app
         run: |

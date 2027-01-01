@@ -32,7 +32,7 @@ function viewport(spec) {
   return match.slice(1).map(Number);
 }
 
-async function openMockSession(url, workspaceDir) {
+async function openMockConversation(url, workspaceDir) {
   const probe = new WsProbe(Number(new URL(url).port), randomUUID());
   await probe.open();
   async function request(command) {
@@ -43,12 +43,12 @@ async function openMockSession(url, workspaceDir) {
     return result.data;
   }
   try {
-    const { sessionId } = await request({ type: 'open_session', workspacePath: workspaceDir });
-    const { state } = await request({ type: 'get_state', sessionId });
+    const { conversationId } = await request({ type: 'open_conversation', workspacePath: workspaceDir });
+    const { state } = await request({ type: 'get_state', conversationId });
     if (state.model?.provider !== 'mock' || state.model.id !== 'mock') {
       throw new Error(`Expected mock/mock, got ${JSON.stringify(state.model)}. No prompt sent.`);
     }
-    return `${url}/sessions/${encodeURIComponent(sessionId)}`;
+    return `${url}/conversations/${encodeURIComponent(conversationId)}`;
   } finally {
     probe.close();
   }
@@ -57,16 +57,16 @@ async function openMockSession(url, workspaceDir) {
 function sceneContext({ url, workspaceDir }, browser) {
   let chatUrl;
   async function openChat() {
-    chatUrl ??= await openMockSession(url, workspaceDir);
+    chatUrl ??= await openMockConversation(url, workspaceDir);
     await browser('open', chatUrl);
-    await browser('wait', '#session-composer:not(:disabled)');
+    await browser('wait', '#conversation-composer:not(:disabled)');
   }
   async function turn(prompt, directives) {
     if (!chatUrl) {
       await openChat();
     }
     await writeFile(join(workspaceDir, '.ux-prompts.json'), JSON.stringify({ prompt, script: `mock:\n${directives}` }));
-    await browser('fill', '#session-composer', prompt);
+    await browser('fill', '#conversation-composer', prompt);
     await browser('click', 'button[title="Send"]');
   }
   return { url, workspaceDir, browser, openChat, turn };

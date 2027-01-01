@@ -1,14 +1,14 @@
 <script lang="ts">
   import type { AgentPath, SubagentAgentOutcome } from '@pimote/shared';
   import WorkspaceNatureIcon from './WorkspaceNatureIcon.svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import Bot from '@lucide/svelte/icons/bot';
   import User from '@lucide/svelte/icons/user';
 
   let {
     id,
     path,
-    rootSessionId = '',
+    rootConversationId = '',
     name = undefined,
     persona = undefined,
     personaIcon = undefined,
@@ -19,7 +19,7 @@
   }: {
     id?: string;
     path: AgentPath;
-    rootSessionId?: string;
+    rootConversationId?: string;
     name?: string;
     persona?: string;
     personaIcon?: string;
@@ -31,8 +31,8 @@
     title?: string;
   } = $props();
 
-  let node = $derived(rootSessionId && path.length > 0 ? sessionRegistry.getSubagentNode(rootSessionId, path) : null);
-  let closedNode = $derived(rootSessionId && path.length > 0 ? sessionRegistry.getSubagentViewClosedNotice(rootSessionId, path)?.node : undefined);
+  let node = $derived(rootConversationId && path.length > 0 ? conversationRegistry.getSubagentNode(rootConversationId, path) : null);
+  let closedNode = $derived(rootConversationId && path.length > 0 ? conversationRegistry.getSubagentViewClosedNotice(rootConversationId, path)?.node : undefined);
   let displayName = $derived(name ?? path.at(-1) ?? 'root');
   let displayPersona = $derived(persona ?? node?.persona ?? closedNode?.persona);
   let displayPersonaIcon = $derived(personaIcon ?? node?.personaIcon ?? closedNode?.personaIcon);

@@ -40,12 +40,12 @@ interface SpeechmuxPeer {
     val state: StateFlow<PeerState>
 
     /**
-     * Connect to [signalUrl] and negotiate the peer for [sessionId]. Suspends
+     * Connect to [signalUrl] and negotiate the peer for [conversationId]. Suspends
      * until [PeerState.Connected] or throws [PeerConnectionFailed]. Idempotent
      * only in the sense that calling [connect] twice in a row on the same
      * peer instance is a programming error (state must be [PeerState.Idle]).
      */
-    suspend fun connect(signalUrl: String, sessionId: String)
+    suspend fun connect(signalUrl: String, conversationId: String)
 
     /**
      * Tear down the peer, signaling socket, and mic capture. Idempotent and

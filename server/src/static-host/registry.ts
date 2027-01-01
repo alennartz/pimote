@@ -1,18 +1,18 @@
 import { resolve } from 'node:path';
 import type { CardColor } from '../../../shared/dist/index.js';
 
-/** Card metadata captured at registration time and replayed on every session load. */
+/** Card metadata captured at registration time and replayed on every conversation load. */
 export interface StaticHostCardMetadata {
   title: string;
   tag?: string;
   color?: CardColor;
 }
 
-/** A single active static-host registration, owned by a pimote session. */
+/** A single active static-host registration, owned by a pimote conversation. */
 export interface StaticHostRegistration {
   slug: string;
   folderPath: string;
-  sessionId: string;
+  conversationId: string;
   cardMetadata: StaticHostCardMetadata;
 }
 
@@ -31,8 +31,8 @@ export interface StaticHostRegistry {
   /** Unregister by slug. No-op if absent. */
   unregister(slug: string): void;
 
-  /** Remove every registration owned by a session. Used on extension dispose. */
-  unregisterAllForSession(sessionId: string): void;
+  /** Remove every registration owned by a conversation. Used on extension dispose. */
+  unregisterAllForConversation(conversationId: string): void;
 
   /** Synchronous lookup for the HTTP handler. */
   lookup(slug: string): StaticHostRegistration | undefined;
@@ -43,17 +43,17 @@ export interface StaticHostRegistry {
   /** Find the active registration serving this folder, if any. */
   findByFolderPath(folderPath: string): StaticHostRegistration | undefined;
 
-  /** Snapshot of all registrations for a session. */
-  listForSession(sessionId: string): Array<StaticHostRegistration>;
+  /** Snapshot of all registrations for a conversation. */
+  listForConversation(conversationId: string): Array<StaticHostRegistration>;
 }
 
 /**
  * Default in-memory implementation backed by a `Map<slug, StaticHostRegistration>`
- * with a secondary `Map<sessionId, Set<slug>>` for fast `unregisterAllForSession`.
+ * with a secondary `Map<conversationId, Set<slug>>` for fast `unregisterAllForConversation`.
  */
 export class InMemoryStaticHostRegistry implements StaticHostRegistry {
   private readonly bySlug = new Map<string, StaticHostRegistration>();
-  private readonly bySession = new Map<string, Set<string>>();
+  private readonly byConversation = new Map<string, Set<string>>();
 
   register(reg: StaticHostRegistration): void {
     if (this.bySlug.has(reg.slug)) {
@@ -64,10 +64,10 @@ export class InMemoryStaticHostRegistry implements StaticHostRegistry {
       throw new Error(`static-host folder already registered at slug ${existingFolder.slug}: ${reg.folderPath}`);
     }
     this.bySlug.set(reg.slug, reg);
-    let set = this.bySession.get(reg.sessionId);
+    let set = this.byConversation.get(reg.conversationId);
     if (!set) {
       set = new Set();
-      this.bySession.set(reg.sessionId, set);
+      this.byConversation.set(reg.conversationId, set);
     }
     set.add(reg.slug);
   }
@@ -78,24 +78,24 @@ export class InMemoryStaticHostRegistry implements StaticHostRegistry {
       return;
     }
     this.bySlug.delete(slug);
-    const set = this.bySession.get(entry.sessionId);
+    const set = this.byConversation.get(entry.conversationId);
     if (set) {
       set.delete(slug);
       if (set.size === 0) {
-        this.bySession.delete(entry.sessionId);
+        this.byConversation.delete(entry.conversationId);
       }
     }
   }
 
-  unregisterAllForSession(sessionId: string): void {
-    const set = this.bySession.get(sessionId);
+  unregisterAllForConversation(conversationId: string): void {
+    const set = this.byConversation.get(conversationId);
     if (!set) {
       return;
     }
     for (const slug of set) {
       this.bySlug.delete(slug);
     }
-    this.bySession.delete(sessionId);
+    this.byConversation.delete(conversationId);
   }
 
   lookup(slug: string): StaticHostRegistration | undefined {
@@ -116,8 +116,8 @@ export class InMemoryStaticHostRegistry implements StaticHostRegistry {
     return undefined;
   }
 
-  listForSession(sessionId: string): Array<StaticHostRegistration> {
-    const set = this.bySession.get(sessionId);
+  listForConversation(conversationId: string): Array<StaticHostRegistration> {
+    const set = this.byConversation.get(conversationId);
     if (!set) {
       return [];
     }

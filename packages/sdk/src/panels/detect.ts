@@ -1,7 +1,7 @@
 import type { EventBus } from '@earendil-works/pi-coding-agent';
 import type { PanelHandle } from './types.js';
 
-/** Any object that exposes the shared session event bus, so tests and hosts skip the full ExtensionAPI. */
+/** Any object that exposes the shared Pi event bus, so tests and hosts skip the full ExtensionAPI. */
 export type PanelHost = { readonly events: Pick<EventBus, 'on' | 'emit'> };
 
 const handlesByApi = new WeakMap<object, Map<string, { active: boolean }>>();

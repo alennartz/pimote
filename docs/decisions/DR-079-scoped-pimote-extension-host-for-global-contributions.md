@@ -23,7 +23,7 @@ Rejected alternatives:
 
 - **Keep one symmetric source-and-creator loader.** Rejected because custom creators would bypass the core workspace wizard's invariants, and the loader would still mix project discovery with server-global settings.
 - **Pass all Pi entries or scan project-local packages.** Rejected because session extensions would gain global effects and project configuration would alter the server-wide registry.
-- **Restart the server for every extension change.** Rejected because source and settings contributions need an explicit `/reload` boundary without dropping active sessions.
+- **Restart the server for every extension change.** Rejected because source and settings contributions need an explicit `/reload` boundary without dropping active conversations.
 - **Sandbox or move modules out of process.** Rejected because the operator already trusts in-process Pi extensions, and isolation would add deployment and lifecycle cost without protecting that operator.
 
 ## Consequences

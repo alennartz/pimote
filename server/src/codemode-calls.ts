@@ -72,7 +72,7 @@ function isPendingNamespaceCall(parentId: string, call: PimoteCodemodeCall): boo
   return call.id.startsWith(`${parentId}/pending/`);
 }
 
-/** Live call details belong to a session surface, not its transcript. */
+/** Live call details belong to a conversation surface, not its transcript. */
 export class CodemodeCalls {
   private readonly executions = new Map<string, Execution>();
   private readonly retainedDetails = new Set<CallRecord>();

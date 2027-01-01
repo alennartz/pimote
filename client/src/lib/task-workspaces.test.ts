@@ -29,7 +29,7 @@ describe('taskWorkspace', () => {
     const list: TaskRequest = { op: 'list', primary: '/repo' };
     send.mockResolvedValueOnce({ id: 'a', success: false, error: 'Primary no longer available' });
     await expect(taskWorkspace(list)).rejects.toThrow('Primary no longer available');
-    for (const data of [undefined, { choices: [] }, { tasks: [{ sessions: [] }] }]) {
+    for (const data of [undefined, { choices: [] }, { tasks: [{ conversations: [] }] }]) {
       send.mockResolvedValueOnce({ id: 'b', success: true, data });
       await expect(taskWorkspace(list)).rejects.toThrow();
     }

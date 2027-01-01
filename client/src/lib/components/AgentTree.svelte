@@ -2,10 +2,10 @@
   import { onDestroy, type Snippet } from 'svelte';
   import { SvelteSet } from 'svelte/reactivity';
   import type { AgentPath, SubagentNodeSnapshot as Agent } from '@pimote/shared';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { agentTree, cwdOverride, foldedSummary, failed, isWorking, type AgentBranch } from '#lib/subagent-view-state.js';
   import { openAgentChat } from '#lib/open-agent-chat.js';
-  import { getContextTone, getSessionDisplayName } from '#lib/session-summary.js';
+  import { getContextTone, getConversationDisplayName } from '#lib/conversation-summary.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { groupStatus } from './rotation-view.js';
@@ -28,19 +28,19 @@
   } from '@lucide/svelte';
 
   interface Props {
-    rootSessionId: string;
+    rootConversationId: string;
     showRoot?: boolean;
     onOpenChat?: (path: AgentPath) => void;
     header?: Snippet<[Snippet]>;
   }
 
-  let { rootSessionId, showRoot = true, onOpenChat, header }: Props = $props();
+  let { rootConversationId, showRoot = true, onOpenChat, header }: Props = $props();
   const paneId = $props.id();
-  const rootSession = $derived(sessionRegistry.sessions[rootSessionId]);
-  const rootState = $derived(sessionRegistry.subagentRoots[rootSessionId]);
-  const rootLabel = $derived(getSessionDisplayName(rootSession) ?? rootSession?.workspaceName ?? 'Root session');
-  const viewing = $derived(sessionRegistry.viewedSessionId === rootSessionId);
-  const selectedPath = $derived(viewing ? sessionRegistry.getSelectedSubagentPath(rootSessionId) : null);
+  const rootConversation = $derived(conversationRegistry.conversations[rootConversationId]);
+  const rootState = $derived(conversationRegistry.subagentRoots[rootConversationId]);
+  const rootLabel = $derived(getConversationDisplayName(rootConversation) ?? rootConversation?.workspaceName ?? 'Root conversation');
+  const viewing = $derived(conversationRegistry.viewedConversationId === rootConversationId);
+  const selectedPath = $derived(viewing ? conversationRegistry.getSelectedSubagentPath(rootConversationId) : null);
 
   const nodes = $derived(rootState?.nodes ?? []);
   const tree = $derived(agentTree(nodes));
@@ -62,22 +62,22 @@
   $effect(() => {
     if (!confirmation) return;
     const { root, node } = confirmation;
-    const current = sessionRegistry.getSubagentNode(rootSessionId, node.path);
-    if (root !== rootSessionId || current?.incarnation !== node.incarnation || current.sessionId !== node.sessionId || failed(current)) confirmation = undefined;
+    const current = conversationRegistry.getSubagentNode(rootConversationId, node.path);
+    if (root !== rootConversationId || current?.incarnation !== node.incarnation || current.conversationId !== node.conversationId || failed(current)) confirmation = undefined;
   });
 
   let openMenuKey = $state<string | null>(null);
   let copiedKey = $state<string | null>(null);
   let copiedKeyTimer: ReturnType<typeof setTimeout> | null = null;
 
-  /** Copy a child session id and hold the menu open for the confirmation. */
-  async function copyIdentity(key: string, sessionId: string | undefined, event?: Event): Promise<void> {
-    if (!sessionId) return;
+  /** Copy a child conversation id and hold the menu open for the confirmation. */
+  async function copyIdentity(key: string, conversationId: string | undefined, event?: Event): Promise<void> {
+    if (!conversationId) return;
     event?.preventDefault();
     try {
-      await navigator.clipboard.writeText(sessionId);
+      await navigator.clipboard.writeText(conversationId);
     } catch {
-      actionError = 'Could not copy session ID.';
+      actionError = 'Could not copy conversation ID.';
       return;
     }
     copiedKey = key;
@@ -107,31 +107,31 @@
 
   async function openChat(path: AgentPath): Promise<void> {
     if (onOpenChat) return onOpenChat(path);
-    if (!path.length) return openAgentChat(rootSessionId, path);
+    if (!path.length) return openAgentChat(rootConversationId, path);
     busy = true;
     try {
-      await openAgentChat(rootSessionId, path);
+      await openAgentChat(rootConversationId, path);
     } finally {
       busy = false;
     }
   }
 
   async function runAction(agents: Agent[], action: 'interrupt' | 'teardown') {
-    const root = rootSessionId;
+    const root = rootConversationId;
     busy = true;
     actionError = '';
     confirmation = undefined;
     try {
       const results = await Promise.allSettled(
-        agents.map(({ path, incarnation, sessionId }) =>
-          action === 'interrupt' ? sessionRegistry.stopSubagent(root, path, incarnation, sessionId) : sessionRegistry.teardownSubagentView(root, path, incarnation),
+        agents.map(({ path, incarnation, conversationId }) =>
+          action === 'interrupt' ? conversationRegistry.stopSubagent(root, path, incarnation, conversationId) : conversationRegistry.teardownSubagentView(root, path, incarnation),
         ),
       );
       const errors = results.flatMap((result, i) => {
         if (result.status === 'fulfilled' && result.value.success) return [];
         return [agents[i].path.join('/')];
       });
-      if (errors.length && root === rootSessionId) actionError = `Could not ${action === 'interrupt' ? 'interrupt' : 'remove'} ${errors.join(', ')}.`;
+      if (errors.length && root === rootConversationId) actionError = `Could not ${action === 'interrupt' ? 'interrupt' : 'remove'} ${errors.join(', ')}.`;
     } finally {
       busy = false;
     }
@@ -139,25 +139,25 @@
 </script>
 
 {#snippet identityMenuItems(key: string, node: Agent)}
-  {@const sessionId = node.sessionId}
+  {@const conversationId = node.conversationId}
   <ContextMenu.Portal>
     <ContextMenu.Content class="bg-popover text-popover-foreground ring-foreground/10 z-[70] min-w-36 overflow-hidden rounded-lg p-1 shadow-md ring-1">
       <ContextMenu.Item
         class="focus:bg-accent focus:text-accent-foreground flex cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm outline-hidden select-none"
-        onSelect={(event) => void copyIdentity(key, sessionId, event)}
+        onSelect={(event) => void copyIdentity(key, conversationId, event)}
       >
         {#if copiedKey === key}
           <Check class="size-4" />
-          Copied session ID
+          Copied conversation ID
         {:else}
           <Copy class="size-4" />
-          Copy session ID
+          Copy conversation ID
         {/if}
       </ContextMenu.Item>
       {#if viewing && selectedPath?.join('/') === key}
         <ContextMenu.Item
           class="focus:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-sm"
-          onSelect={() => void sessionRegistry.closeSubagentView(rootSessionId, node.path)}
+          onSelect={() => void conversationRegistry.closeSubagentView(rootConversationId, node.path)}
         >
           <X class="size-4" />Close view
         </ContextMenu.Item>
@@ -166,7 +166,7 @@
         <ContextMenu.Item
           class="focus:bg-accent flex items-center gap-2 rounded-md px-2 py-1.5 text-sm text-(--error-foreground)"
           disabled={busy}
-          onSelect={() => (confirmation = { root: rootSessionId, node })}
+          onSelect={() => (confirmation = { root: rootConversationId, node })}
         >
           <Trash2 class="size-4" />Remove subagent
         </ContextMenu.Item>
@@ -181,8 +181,8 @@
   {@const current = viewing && selectedPath?.join('/') === path}
   {@const collapsed = children.length > 0 && folded.has(path)}
   {@const status = states[node.state]}
-  {@const parent = node.path.length > 1 ? sessionRegistry.getSubagentNode(rootSessionId, node.path.slice(0, -1)) : undefined}
-  {@const model = rootSession?.model}
+  {@const parent = node.path.length > 1 ? conversationRegistry.getSubagentNode(rootConversationId, node.path.slice(0, -1)) : undefined}
+  {@const model = rootConversation?.model}
   {@const differentModel = node.model && (parent ? node.model !== parent.model : ![model?.name, model?.id, model && model.provider + '/' + model.id].includes(node.model))}
   {@const cwd = cwdOverride(node.cwd, node.path.length === 1 ? rootState?.rootCwd : parent?.cwd)}
   <ContextMenu.Root open={openMenuKey === path} onOpenChange={(open) => setMenuOpen(path, open)}>
@@ -288,7 +288,7 @@
       <button
         type="button"
         class="root"
-        aria-label="Show root session"
+        aria-label="Show root conversation"
         aria-describedby={`${paneId}-root`}
         aria-current={viewing && !selectedPath ? 'page' : undefined}
         title={rootLabel}
@@ -319,7 +319,9 @@
       overlayClass="z-[70]"
     >
       <Dialog.Title>{label}?</Dialog.Title>
-      <Dialog.Description>This stops the subagent and removes it from the live session. The saved chat stays available through Resurrect on its subagent card.</Dialog.Description>
+      <Dialog.Description>
+        This stops the subagent and removes it from the live conversation. The saved chat stays available through Resurrect on its subagent card.
+      </Dialog.Description>
       <div class="flex justify-end gap-3">
         <Button variant="secondary" class="max-md:min-h-12" onclick={() => (confirmation = undefined)}>Cancel</Button>
         <Button variant="destructive" class="max-md:min-h-12" aria-label={label} disabled={busy} onclick={() => void runAction([node], 'teardown')}>Remove subagent</Button>

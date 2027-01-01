@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import type { EventBus, ExtensionFactory } from '@earendil-works/pi-coding-agent';
 import { callPrompt } from './call-prompt.js';
 import { createPiResident } from './pi-resident.js';
-import type { VoiceSessionControl } from './pi-resident.js';
+import type { VoiceConversationControl } from './pi-resident.js';
 import type { ResidentEvent, SpeechCorrection, VoiceResident } from './resident.js';
 import { SpeechStream } from './speech-stream.js';
 import { createDefaultSpeechmuxClientFactory } from './speechmux-client.js';
@@ -10,9 +10,9 @@ import type { IncomingFrame, OutgoingFrame, SpeechmuxClient, SpeechmuxClientFact
 import { isVoiceActivateMessage, isVoiceDeactivateMessage, VOICE_CALL_STARTED_SENTINEL } from './state-machine.js';
 import type { VoiceActivateMessage, VoiceDeactivateMessage } from './state-machine.js';
 
-export function createVoiceExtension(options: { getSession: () => VoiceSessionControl; speechmuxClientFactory?: SpeechmuxClientFactory }): ExtensionFactory {
+export function createVoiceExtension(options: { getConversation: () => VoiceConversationControl; speechmuxClientFactory?: SpeechmuxClientFactory }): ExtensionFactory {
   return (pi) => {
-    const resident = createPiResident(pi, options.getSession);
+    const resident = createPiResident(pi, options.getConversation);
     const dispose = bindResidentVoice(pi.events, resident, options.speechmuxClientFactory);
     pi.on('session_shutdown', dispose);
   };
@@ -25,7 +25,7 @@ export function bindResidentVoice(bus: EventBus, resident: VoiceResident, connec
       return;
     }
     call = new VoiceCall(data, resident, (reason) => {
-      const message: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', sessionId: data.sessionId };
+      const message: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', conversationId: data.conversationId };
       if (reason) {
         message.reason = reason;
       }
@@ -34,7 +34,7 @@ export function bindResidentVoice(bus: EventBus, resident: VoiceResident, connec
     call.start(connect);
   });
   const offDeactivate = bus.on('pimote:voice:deactivate', (data) => {
-    if (call && isVoiceDeactivateMessage(data) && call.activation.sessionId === data.sessionId) {
+    if (call && isVoiceDeactivateMessage(data) && call.activation.conversationId === data.conversationId) {
       const ending = call;
       call = undefined;
       ending.close();
@@ -43,7 +43,7 @@ export function bindResidentVoice(bus: EventBus, resident: VoiceResident, connec
   const offCancel = bus.on('pimote:voice:cancel-pending', () => call?.cancelPending());
   return () => {
     call?.end();
-    // The session may have cleared its bus before disposing the adapter.
+    // The conversation may have cleared its bus before disposing the adapter.
     call?.close();
     call = undefined;
     offActivate();

@@ -62,8 +62,8 @@ function provider() {
 
 async function start(directory: string, folder: string) {
   const { createServer } = await import('../server.js');
-  const { PimoteSessionManager } = await import('../session-manager.js');
-  const { FileSessionMetadataStore } = await import('../session-metadata.js');
+  const { PimoteConversationManager } = await import('../conversation-manager.js');
+  const { FileConversationMetadataStore } = await import('../conversation-metadata.js');
   const { UserProfiles } = await import('../user-profiles.js');
   const { models, faux } = provider();
   const config = {
@@ -80,8 +80,8 @@ async function start(directory: string, folder: string) {
     embedder: { embed: async (input) => vector(input), embedBatch: async (inputs) => inputs.map(vector) },
   });
   const push = {} as never;
-  const manager = await PimoteSessionManager.create(config, push, { agents, agentFolders: async () => [folder] });
-  const metadata = new FileSessionMetadataStore(join(directory, 'metadata.json'));
+  const manager = await PimoteConversationManager.create(config, push, { agents, agentFolders: async () => [folder] });
+  const metadata = new FileConversationMetadataStore(join(directory, 'metadata.json'));
   await metadata.initialize();
   const server = await createServer(
     config,
@@ -101,7 +101,7 @@ async function start(directory: string, folder: string) {
   );
   const port = await server.start(0, '127.0.0.1');
   const socket = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=continuity`);
-  const frames: Array<{ id?: string; type: string; success?: boolean; data?: { sessionId: string } }> = [];
+  const frames: Array<{ id?: string; type: string; success?: boolean; data?: { conversationId: string } }> = [];
   socket.on('message', (data) => frames.push(JSON.parse(data.toString())));
   await once(socket, 'open');
 
@@ -114,13 +114,13 @@ async function start(directory: string, folder: string) {
     return response.data;
   }
   return {
-    async open(sessionId?: string) {
-      const data = await request({ type: 'open_session', ...(sessionId ? { sessionId } : { workspacePath: folder }) });
-      expect(data).toMatchObject({ sessionId: sessionId ?? expect.any(String), meta: { durable: true } });
-      return data!.sessionId;
+    async open(conversationId?: string) {
+      const data = await request({ type: 'open_conversation', ...(conversationId ? { conversationId } : { workspacePath: folder }) });
+      expect(data).toMatchObject({ conversationId: conversationId ?? expect.any(String), meta: { durable: true } });
+      return data!.conversationId;
     },
     frames,
-    async submit(sessionId: string, message: string, respond: FauxResponseFactory) {
+    async submit(conversationId: string, message: string, respond: FauxResponseFactory) {
       const step: FauxResponseFactory = async (...args) => {
         const response = await respond(...args);
         if (response.stopReason === 'toolUse') {
@@ -129,7 +129,7 @@ async function start(directory: string, folder: string) {
         return response;
       };
       faux.setResponses([step]);
-      await request({ type: 'submit_chat_message', sessionId, message, delivery: 'followUp', clientMessageId: randomUUID() });
+      await request({ type: 'submit_chat_message', conversationId, message, delivery: 'followUp', clientMessageId: randomUUID() });
       await vi.waitUntil(() => frames.some((frame) => frame.type === 'agent_end'), { timeout: 10_000 });
     },
     async close() {

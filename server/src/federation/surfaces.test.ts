@@ -36,7 +36,7 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
   const relay = serverId(join(home, 'relay'));
   const owner = serverId(join(home, 'owner'));
   const key = randomUUID();
-  const viewer = { canViewBrowser: (id: string, protocol: string) => id === 'session' && protocol === key } as WsHandler;
+  const viewer = { canViewBrowser: (id: string, protocol: string) => id === 'conversation' && protocol === key } as WsHandler;
   const browsers = browserSockets(new Map([[`${gateway}:tab`, viewer]]));
   onTestFinished(() => browsers.close());
 
@@ -54,7 +54,7 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
       },
     );
     const surfaces = new Surfaces(topology, control);
-    const sessions = new WebSocketServer({ noServer: true });
+    const conversations = new WebSocketServer({ noServer: true });
     const server = http.createServer((req, res) => {
       if (!surfaces.http(req, res, paths.get(req.socket))) {
         if (handler && topology.id === owner) {
@@ -68,14 +68,14 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
       const path = paths.get(socket);
       const url = new URL(req.url!, 'http://localhost');
       if (!path && url.pathname === controlPath) {
-        sessions.handleUpgrade(req, socket, head, (ws) => control.transport.accept(ws));
+        conversations.handleUpgrade(req, socket, head, (ws) => control.transport.accept(ws));
       } else if (!surfaces.upgrade(req, socket, head, url, path)) {
         if (topology.id === owner && url.pathname === '/_federation/ws') {
           if (pendingUpgrade) {
             pendingUpgrade(socket);
             return;
           }
-          sessions.handleUpgrade(req, socket, head, (ws) => {
+          conversations.handleUpgrade(req, socket, head, (ws) => {
             ws.send('connected');
             ws.on('message', (data, binary) => ws.send(data, { binary }));
           });
@@ -92,10 +92,10 @@ async function chain(handler?: http.RequestListener, pendingUpgrade?: (socket: D
     onTestFinished(() => {
       surfaces.close();
       control.transport.close();
-      for (const socket of sessions.clients) {
+      for (const socket of conversations.clients) {
         socket.terminate();
       }
-      sessions.close();
+      conversations.close();
       server.close();
       server.closeAllConnections();
     });
@@ -128,7 +128,7 @@ it('preserves report navigation, relative asset paths, CSP and caching across ho
   const script = '/* bundled script */'.repeat(200);
   await writeFile(join(folder, 'assets', 'my script.js'), script);
   const registry = new InMemoryStaticHostRegistry();
-  registry.register({ slug: 'demo', folderPath: folder, sessionId: 'session', cardMetadata: { title: 'demo' } });
+  registry.register({ slug: 'demo', folderPath: folder, conversationId: 'conversation', cardMetadata: { title: 'demo' } });
   const { url, owner } = await chain((req, res) => serveStaticHostRoute(req, res, registry));
   const report = await fetch(url + surfaceUrl(owner, 'url', '/s/demo'));
   expect(report.url).toBe(url + surfaceUrl(owner, 'href', '/s/demo/'));
@@ -181,7 +181,7 @@ it('stops reading at the owner when the viewer abandons a download', async () =>
   await closed.promise;
 });
 
-it('streams attachments to the session owner through relays without forwarding browser credentials', async () => {
+it('streams attachments to the conversation owner through relays without forwarding browser credentials', async () => {
   const cache = await temporaryFolder();
   vi.stubEnv('XDG_CACHE_HOME', cache);
   onTestFinished(() => {
@@ -192,7 +192,7 @@ it('streams attachments to the session owner through relays without forwarding b
     seen(req.headers.authorization, req.headers.cookie);
     return handleAttachmentHttpRoute(req, res, owner);
   });
-  const query = new URLSearchParams({ name: 'many bytes.zip', sessionId: qualifyId(owner, 'session') });
+  const query = new URLSearchParams({ name: 'many bytes.zip', conversationId: qualifyId(owner, 'conversation') });
   const body = Buffer.alloc(1024 * 1024, 0xb4);
   const headers = { 'content-type': 'application/octet-stream', origin: url, cookie: 'private=value', authorization: 'Bearer private' };
   const upload = await fetch(`${url}/api/attachments?${query}`, { method: 'POST', headers, body });
@@ -200,7 +200,7 @@ it('streams attachments to the session owner through relays without forwarding b
   const { path } = (await upload.json()) as { path: string };
   expect(path.endsWith('/many bytes.zip')).toBe(true);
   expect((await readFile(path)).equals(body)).toBe(true);
-  query.set('sessionId', qualifyId(randomUUID(), 'session'));
+  query.set('conversationId', qualifyId(randomUUID(), 'conversation'));
   expect((await fetch(`${url}/api/attachments?${query}`, { method: 'POST', headers })).status).toBe(503);
   expect(seen).toHaveBeenCalledExactlyOnceWith(undefined, undefined);
 });
@@ -241,7 +241,7 @@ it('sends staged images to their owner and retrieves transcript, recalled and fi
 
 it('keeps browser traffic on a second socket and authorizes the original client, key and origin before upgrade', async () => {
   const { owner, key, url } = await chain();
-  const query = new URLSearchParams({ sessionId: qualifyId(owner, 'session'), name: 'test', clientId: 'tab' });
+  const query = new URLSearchParams({ conversationId: qualifyId(owner, 'conversation'), name: 'test', clientId: 'tab' });
   const target = `${url.replace('http:', 'ws:')}/ws/browser?${query}`;
   for (const [protocol, origin] of [
     ['wrong', url],
@@ -259,7 +259,7 @@ it('keeps browser traffic on a second socket and authorizes the original client,
   expect(await once(socket, 'close')).toEqual([1000, Buffer.from('done')]);
 });
 
-it('tunnels the owner handshake, initial session frames and binary traffic, and closes on route loss', async () => {
+it('tunnels the owner handshake, initial conversation frames and binary traffic, and closes on route loss', async () => {
   const { topology, control, owner, middle } = await chain();
   const socket = connectPeer(topology, control, owner, new URLSearchParams());
   const [greeting] = await once(socket, 'message');
@@ -313,7 +313,7 @@ it('fails the request when a link cannot accept another stream, without losing t
   });
   const asset = url + surfaceUrl(owner, 'href', '/d/file');
   expect((await fetch(asset)).status).toBe(502);
-  const query = new URLSearchParams({ sessionId: qualifyId(owner, 'session'), name: 'test', clientId: 'tab' });
+  const query = new URLSearchParams({ conversationId: qualifyId(owner, 'conversation'), name: 'test', clientId: 'tab' });
   const socket = new WebSocket(`${url}/ws/browser?${query}`, key, { origin: url });
   await expect(once(socket, 'open')).rejects.toThrow('502');
   busy.mockRestore();

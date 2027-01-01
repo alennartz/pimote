@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { PimoteExtension, PimoteExtensionContext, PimoteSessionArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteConversationArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from './sdk-runtime-aliases.js';
 import type {
   PimoteConfiguredPackage,
@@ -140,7 +140,7 @@ async function discoverEntries(options: PimoteExtensionHostOptions, diagnostics:
   return [...new Set(paths)];
 }
 
-type Subscription = [event: 'shutdown', handler: PimoteShutdownHandler] | [event: 'session_archived', handler: PimoteSessionArchivedHandler];
+type Subscription = [event: 'shutdown', handler: PimoteShutdownHandler] | [event: 'conversation_archived', handler: PimoteConversationArchivedHandler];
 
 type Registration = {
   path: string;
@@ -157,11 +157,11 @@ function describeExtensionError(error: unknown): string {
   }
 }
 
-async function invokeArchiveHandler(extensionPath: string, handler: PimoteSessionArchivedHandler, transcriptPath: string): Promise<void> {
+async function invokeArchiveHandler(extensionPath: string, handler: PimoteConversationArchivedHandler, transcriptPath: string): Promise<void> {
   try {
     await handler(transcriptPath);
   } catch (error) {
-    console.warn(`[pimote-extensions] ${extensionPath}: session archive handler failed: ${describeExtensionError(error)}`);
+    console.warn(`[pimote-extensions] ${extensionPath}: conversation archive handler failed: ${describeExtensionError(error)}`);
   }
 }
 
@@ -169,11 +169,16 @@ class Runtime {
   readonly sources: Array<PimoteExtensionRegistry['sources'][number]> = [];
   readonly settingsFiles: Array<string> = [];
   readonly themeFiles: Array<string> = [];
+  readonly harnesses = new Map<string, ExternalHarness>();
   readonly diagnostics: Array<PimoteExtensionDiagnostic> = [];
   readonly handlers: Array<Registration> = [];
   active = true;
 
-  context(path: string, additionalExtensionPaths: PimoteExtensionContext['sessions']['additionalExtensionPaths'] = async () => []): PimoteExtensionContext {
+  context(
+    path: string,
+    registeredHarnesses: ReadonlyMap<string, ExternalHarness>,
+    additionalExtensionPaths: PimoteExtensionContext['conversations']['additionalExtensionPaths'] = async () => [],
+  ): PimoteExtensionContext {
     return {
       workspaces: {
         registerSource: (source) => {
@@ -216,15 +221,40 @@ class Runtime {
           this.themeFiles.push(resolve(dirname(path), expanded));
         },
       },
-      sessions: { additionalExtensionPaths },
+      conversations: {
+        registerHarness: (harness) => {
+          if (!this.active) {
+            return;
+          }
+          if (
+            !harness ||
+            typeof harness.id !== 'string' ||
+            !harness.id.trim() ||
+            typeof harness.label !== 'string' ||
+            !harness.label.trim() ||
+            typeof harness.open !== 'function'
+          ) {
+            throw new Error('Invalid external harness');
+          }
+          const { id } = harness;
+          if (id === 'pi') {
+            throw new Error('External harness ID "pi" is reserved');
+          }
+          if (this.harnesses.has(id) || registeredHarnesses.has(id)) {
+            throw new Error(`Duplicate external harness ID "${id}"`);
+          }
+          this.harnesses.set(id, harness);
+        },
+        additionalExtensionPaths,
+      },
       on: (...subscription: Subscription) => {
         if (!this.active) {
           return () => {};
         }
         const [event, handler] = subscription;
-        if (event === 'session_archived') {
+        if (event === 'conversation_archived') {
           if (typeof handler !== 'function') {
-            throw new Error('Invalid session archive handler');
+            throw new Error('Invalid conversation archive handler');
           }
         } else if (event !== 'shutdown' || typeof handler !== 'function') {
           throw new Error('Invalid shutdown handler');
@@ -247,6 +277,9 @@ class Runtime {
     this.sources.push(...entry.sources);
     this.settingsFiles.push(...entry.settingsFiles);
     this.themeFiles.push(...entry.themeFiles);
+    for (const [id, harness] of entry.harnesses) {
+      this.harnesses.set(id, harness);
+    }
     for (const registration of entry.handlers) {
       registration.owner = this;
       this.handlers.push(registration);
@@ -260,18 +293,18 @@ class Runtime {
     this.active = false;
   }
 
-  notifySessionArchived(transcriptPath: string): void {
+  notifyConversationArchived(transcriptPath: string): void {
     if (!this.active) {
       return;
     }
-    const subscribers = this.handlers.filter(({ subscription }) => subscription[0] === 'session_archived');
+    const subscribers = this.handlers.filter(({ subscription }) => subscription[0] === 'conversation_archived');
     if (subscribers.length === 0) {
       return;
     }
     setImmediate(() => {
       for (const registration of subscribers) {
         const [event, handler] = registration.subscription;
-        if (this.active && registration.active && event === 'session_archived') {
+        if (this.active && registration.active && event === 'conversation_archived') {
           void invokeArchiveHandler(registration.path, handler, transcriptPath);
         }
       }
@@ -290,6 +323,7 @@ class Runtime {
       sources: [...this.sources],
       settingsFiles: [...this.settingsFiles],
       themeFiles: [...this.themeFiles],
+      harnesses: [...this.harnesses.values()],
       diagnostics: this.diagnostics.map((diagnostic) => ({ ...diagnostic })),
     };
   }
@@ -336,12 +370,16 @@ class ExtensionHost implements PimoteExtensionHost {
     return this.serialize(() => this.replaceRuntime());
   }
 
-  getRegistry(): PimoteExtensionRegistry {
-    return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], diagnostics: [] };
+  get harnesses(): ReadonlyArray<ExternalHarness> {
+    return this.runtime ? [...this.runtime.harnesses.values()] : [];
   }
 
-  notifySessionArchived(transcriptPath: string): void {
-    this.runtime?.notifySessionArchived(transcriptPath);
+  getRegistry(): PimoteExtensionRegistry {
+    return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], harnesses: [], diagnostics: [] };
+  }
+
+  notifyConversationArchived(transcriptPath: string): void {
+    this.runtime?.notifyConversationArchived(transcriptPath);
   }
 
   shutdown(): Promise<void> {
@@ -373,7 +411,7 @@ class ExtensionHost implements PimoteExtensionHost {
           if (!isPimoteExtensionModule(module)) {
             throw new Error('Pimote extension must export a default factory');
           }
-          await module.default(entryRuntime.context(path, this.options.additionalExtensionPaths));
+          await module.default(entryRuntime.context(path, runtime.harnesses, this.options.additionalExtensionPaths));
           runtime.commit(entryRuntime);
         } catch (error) {
           const cleanupDiagnostics = await entryRuntime.stop();

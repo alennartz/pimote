@@ -26,34 +26,92 @@ class ProtocolJsonTest {
     // Commands → JSON
 
     @Test
-    fun `OpenSessionCommand encodes type and required workspacePath`() {
-        val cmd = OpenSessionCommand(id = "cmd-1", workspacePath = "/work/repo")
-        val tree = json.encodeToJsonElement(OpenSessionCommand.serializer(), cmd).jsonObject
-        assertEquals("open_session", tree["type"]!!.jsonPrimitive.content)
+    fun `OpenConversationCommand encodes type and required workspacePath`() {
+        val cmd = OpenConversationCommand(id = "cmd-1", workspacePath = "/work/repo")
+        val tree = json.encodeToJsonElement(OpenConversationCommand.serializer(), cmd).jsonObject
+        assertEquals("open_conversation", tree["type"]!!.jsonPrimitive.content)
         assertEquals("cmd-1", tree["id"]!!.jsonPrimitive.content)
         assertEquals("/work/repo", tree["workspacePath"]!!.jsonPrimitive.content)
     }
 
     @Test
-    fun `ListSessionsCommand encodes includeArchived when set`() {
-        val cmd = ListSessionsCommand(id = "x", workspacePath = "/p", includeArchived = false)
-        val tree = json.encodeToJsonElement(ListSessionsCommand.serializer(), cmd).jsonObject
-        assertEquals("list_sessions", tree["type"]!!.jsonPrimitive.content)
+    fun `OpenConversationCommand encodes optional provider and modelId`() {
+        val cmd = OpenConversationCommand(
+            id = "cmd-2",
+            workspacePath = "/work/repo",
+            provider = "anthropic",
+            modelId = "claude-sonnet-4-6",
+        )
+        val encoded = json.encodeToString(OpenConversationCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(OpenConversationCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(OpenConversationCommand.serializer(), cmd).jsonObject
+        assertEquals("anthropic", tree["provider"]!!.jsonPrimitive.content)
+        assertEquals("claude-sonnet-4-6", tree["modelId"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `SwitchHarnessCommand round-trips with optional fields`() {
+        val cmd = SwitchHarnessCommand(
+            id = "sw-1",
+            conversationId = "conv-1",
+            harnessId = "claude",
+            provider = "anthropic",
+            modelId = "claude-opus-4-6",
+            compactionPrompt = "Keep test results",
+        )
+        val encoded = json.encodeToString(SwitchHarnessCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(SwitchHarnessCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(SwitchHarnessCommand.serializer(), cmd).jsonObject
+        assertEquals("switch_harness", tree["type"]!!.jsonPrimitive.content)
+        assertEquals("conv-1", tree["conversationId"]!!.jsonPrimitive.content)
+        assertEquals("claude", tree["harnessId"]!!.jsonPrimitive.content)
+        assertEquals("Keep test results", tree["compactionPrompt"]!!.jsonPrimitive.content)
+    }
+
+    @Test
+    fun `HandoffCommand round-trips with optional fields`() {
+        val cmd = HandoffCommand(
+            id = "ho-1",
+            conversationId = "conv-1",
+            prompt = "Implement the REST endpoint",
+            harnessId = "pi",
+            provider = "anthropic",
+            modelId = "claude-sonnet-4-6",
+            workspacePath = "/work/api",
+            fromEntryId = "entry-9",
+            openInComposer = true,
+        )
+        val encoded = json.encodeToString(HandoffCommand.serializer(), cmd)
+        val decoded = json.decodeFromString(HandoffCommand.serializer(), encoded)
+        assertEquals(cmd, decoded)
+        val tree = json.encodeToJsonElement(HandoffCommand.serializer(), cmd).jsonObject
+        assertEquals("handoff", tree["type"]!!.jsonPrimitive.content)
+        assertEquals("Implement the REST endpoint", tree["prompt"]!!.jsonPrimitive.content)
+        assertEquals(true, tree["openInComposer"]!!.jsonPrimitive.content.toBoolean())
+    }
+
+    @Test
+    fun `ListConversationsCommand encodes includeArchived when set`() {
+        val cmd = ListConversationsCommand(id = "x", workspacePath = "/p", includeArchived = false)
+        val tree = json.encodeToJsonElement(ListConversationsCommand.serializer(), cmd).jsonObject
+        assertEquals("list_conversations", tree["type"]!!.jsonPrimitive.content)
         assertEquals(false, tree["includeArchived"]!!.jsonPrimitive.content.toBoolean())
     }
 
     @Test
     fun `CallBindCommand encodes force flag`() {
-        val cmd = CallBindCommand(id = "id1", sessionId = "s1", force = true)
+        val cmd = CallBindCommand(id = "id1", conversationId = "s1", force = true)
         val tree = json.encodeToJsonElement(CallBindCommand.serializer(), cmd).jsonObject
         assertEquals("call_bind", tree["type"]!!.jsonPrimitive.content)
-        assertEquals("s1", tree["sessionId"]!!.jsonPrimitive.content)
+        assertEquals("s1", tree["conversationId"]!!.jsonPrimitive.content)
         assertEquals(true, tree["force"]!!.jsonPrimitive.content.toBoolean())
     }
 
     @Test
     fun `CallEndCommand encodes the type discriminator`() {
-        val cmd = CallEndCommand(id = "id1", sessionId = "s1")
+        val cmd = CallEndCommand(id = "id1", conversationId = "s1")
         val tree = json.encodeToJsonElement(CallEndCommand.serializer(), cmd).jsonObject
         assertEquals("call_end", tree["type"]!!.jsonPrimitive.content)
     }
@@ -62,13 +120,13 @@ class ProtocolJsonTest {
 
     @Test
     fun `PimoteResponse decodes success with data slot`() {
-        val raw = """{"id":"a","success":true,"data":{"sessionId":"S","webrtcSignalUrl":"wss://x"}}"""
+        val raw = """{"id":"a","success":true,"data":{"conversationId":"S","webrtcSignalUrl":"wss://x"}}"""
         val resp = json.decodeFromString(PimoteResponse.serializer(), raw)
         assertEquals("a", resp.id)
         assertTrue(resp.success)
         assertNotNull(resp.data)
         val data = json.decodeFromJsonElement(CallBindResponseData.serializer(), resp.data!!)
-        assertEquals("S", data.sessionId)
+        assertEquals("S", data.conversationId)
         assertEquals("wss://x", data.webrtcSignalUrl)
     }
 
@@ -81,36 +139,37 @@ class ProtocolJsonTest {
     }
 
     @Test
-    fun `OpenSessionResponseData decodes minimal payload`() {
-        val raw = """{"sessionId":"S1"}"""
-        val data = json.decodeFromString(OpenSessionResponseData.serializer(), raw)
-        assertEquals("S1", data.sessionId)
+    fun `OpenConversationResponseData decodes minimal payload`() {
+        val raw = """{"conversationId":"S1"}"""
+        val data = json.decodeFromString(OpenConversationResponseData.serializer(), raw)
+        assertEquals("S1", data.conversationId)
     }
 
     // Polymorphic events
 
     @Test
-    fun `decodes session_opened event by discriminator`() {
-        val raw = """{"type":"session_opened","sessionId":"S","workspace":{"path":"/p","name":"p"}}"""
+    fun `decodes conversation_opened event by discriminator`() {
+        val raw = """{"type":"conversation_opened","conversationId":"S","workspace":{"path":"/p","name":"p"}}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
-        assertTrue(ev is SessionOpenedEvent)
-        ev as SessionOpenedEvent
-        assertEquals("S", ev.sessionId)
+        assertTrue(ev is ConversationOpenedEvent)
+        ev as ConversationOpenedEvent
+        assertEquals("S", ev.conversationId)
         assertEquals("/p", ev.workspace.path)
         assertEquals("p", ev.workspace.name)
+        assertEquals(null, ev.features)
     }
 
     @Test
     fun `decodes call_ready event`() {
-        val raw = """{"type":"call_ready","sessionId":"S"}"""
+        val raw = """{"type":"call_ready","conversationId":"S"}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is CallReadyEvent)
-        assertEquals("S", (ev as CallReadyEvent).sessionId)
+        assertEquals("S", (ev as CallReadyEvent).conversationId)
     }
 
     @Test
     fun `decodes call_ended with reason enum`() {
-        val raw = """{"type":"call_ended","sessionId":"S","reason":"user_hangup"}"""
+        val raw = """{"type":"call_ended","conversationId":"S","reason":"user_hangup"}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is CallEndedEvent)
         assertEquals(CallEndReasonWire.USER_HANGUP, (ev as CallEndedEvent).reason)
@@ -118,7 +177,7 @@ class ProtocolJsonTest {
 
     @Test
     fun `decodes call_ended with displaced reason`() {
-        val raw = """{"type":"call_ended","sessionId":"S","reason":"displaced"}"""
+        val raw = """{"type":"call_ended","conversationId":"S","reason":"displaced"}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw) as CallEndedEvent
         assertEquals(CallEndReasonWire.DISPLACED, ev.reason)
     }
@@ -126,70 +185,70 @@ class ProtocolJsonTest {
     @Test
     fun `decodes call_status with all four statuses`() {
         listOf("binding", "ringing", "connected", "ended").forEach { s ->
-            val raw = """{"type":"call_status","sessionId":"S","status":"$s"}"""
+            val raw = """{"type":"call_status","conversationId":"S","status":"$s"}"""
             val ev = json.decodeFromString(PimoteEventSerializer, raw)
             assertTrue(ev is CallStatusEvent)
         }
     }
 
     @Test
-    fun `decodes session_replaced with old and new ids`() {
-        val raw = """{"type":"session_replaced","oldSessionId":"O","newSessionId":"N",
+    fun `decodes conversation_replaced with old and new ids`() {
+        val raw = """{"type":"conversation_replaced","oldConversationId":"O","newConversationId":"N",
                       "workspace":{"path":"/p","name":"p"}}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
-        assertTrue(ev is SessionReplacedEvent)
-        ev as SessionReplacedEvent
-        assertEquals("O", ev.oldSessionId)
-        assertEquals("N", ev.newSessionId)
+        assertTrue(ev is ConversationReplacedEvent)
+        ev as ConversationReplacedEvent
+        assertEquals("O", ev.oldConversationId)
+        assertEquals("N", ev.newConversationId)
     }
 
     @Test
-    fun `decodes session_closed with each reason and with reason omitted`() {
+    fun `decodes conversation_closed with each reason and with reason omitted`() {
         // Each named reason round-trips into the typed enum.
-        listOf("archived" to SessionClosedReasonWire.ARCHIVED,
-               "killed" to SessionClosedReasonWire.KILLED,
-               "replaced" to SessionClosedReasonWire.REPLACED).forEach { (wire, parsed) ->
-            val raw = """{"type":"session_closed","sessionId":"S","reason":"$wire"}"""
+        listOf("archived" to ConversationClosedReasonWire.ARCHIVED,
+               "killed" to ConversationClosedReasonWire.KILLED,
+               "replaced" to ConversationClosedReasonWire.REPLACED).forEach { (wire, parsed) ->
+            val raw = """{"type":"conversation_closed","conversationId":"S","reason":"$wire"}"""
             val ev = json.decodeFromString(PimoteEventSerializer, raw)
-            assertTrue(ev is SessionClosedEvent)
-            ev as SessionClosedEvent
-            assertEquals("S", ev.sessionId)
+            assertTrue(ev is ConversationClosedEvent)
+            ev as ConversationClosedEvent
+            assertEquals("S", ev.conversationId)
             assertEquals(parsed, ev.reason)
         }
         // Reason is optional for older closes.
         val noReason = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_closed","sessionId":"S"}""",
+            """{"type":"conversation_closed","conversationId":"S"}""",
         )
-        assertTrue(noReason is SessionClosedEvent)
-        assertEquals(null, (noReason as SessionClosedEvent).reason)
+        assertTrue(noReason is ConversationClosedEvent)
+        assertEquals(null, (noReason as ConversationClosedEvent).reason)
     }
 
     @Test
-    fun `decodes session_renamed and session_archived and session_deleted`() {
+    fun `decodes conversation_renamed and conversation_archived and conversation_deleted`() {
         val a = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_renamed","sessionId":"S","workspacePath":"/p","name":"hi"}""",
+            """{"type":"conversation_renamed","conversationId":"S","workspacePath":"/p","name":"hi"}""",
         )
-        assertTrue(a is SessionRenamedEvent)
+        assertTrue(a is ConversationRenamedEvent)
 
         val b = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_archived","sessionId":"S","workspacePath":"/p","archived":true}""",
+            """{"type":"conversation_archived","conversationId":"S","workspacePath":"/p","archived":true}""",
         )
-        assertTrue(b is SessionArchivedEvent)
-        assertEquals(true, (b as SessionArchivedEvent).archived)
+        assertTrue(b is ConversationArchivedEvent)
+        assertEquals(true, (b as ConversationArchivedEvent).archived)
 
         val c = json.decodeFromString(
             PimoteEventSerializer,
-            """{"type":"session_deleted","sessionId":"S","workspacePath":"/p"}""",
+            """{"type":"conversation_deleted","conversationId":"S","workspacePath":"/p"}""",
         )
-        assertTrue(c is SessionDeletedEvent)
+        assertTrue(c is ConversationDeletedEvent)
     }
 
     @Test
     fun `decodes call_bind_response event`() {
-        val raw = """{"type":"call_bind_response","id":"i","sessionId":"S","webrtcSignalUrl":"wss://x"}"""
+        val raw = """{"type":"call_bind_response","id":"i","conversationId":"S","webrtcSignalUrl":"wss://x"}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is CallBindResponseEvent)
         ev as CallBindResponseEvent
@@ -211,7 +270,7 @@ class ProtocolJsonTest {
 
     @Test
     fun `missing type discriminator throws`() {
-        val raw = """{"sessionId":"S"}"""
+        val raw = """{"conversationId":"S"}"""
         assertThrows(IllegalArgumentException::class.java) {
             json.decodeFromString(PimoteEventSerializer, raw)
         }
@@ -220,7 +279,8 @@ class ProtocolJsonTest {
     @Test
     fun `CallBindErrorCodes constants match wire strings`() {
         // These literal strings are part of the protocol surface — pin them.
-        assertEquals("call_bind_failed_session_not_found", CallBindErrorCodes.SESSION_NOT_FOUND)
+        assertEquals("call_bind_failed_conversation_not_found", CallBindErrorCodes.CONVERSATION_NOT_FOUND)
+        assertEquals("call_bind_failed_unsupported_conversation", CallBindErrorCodes.UNSUPPORTED_CONVERSATION)
         assertEquals("call_bind_failed_owned", CallBindErrorCodes.OWNED)
         assertEquals("call_bind_failed_internal", CallBindErrorCodes.INTERNAL)
     }
@@ -239,7 +299,7 @@ class ProtocolJsonTest {
     @Test
     fun `list_workspaces response envelope decodes with paging and epoch fields`() {
         val raw = """{"workspaces":[{"path":"/p/a","name":"a","nature":"code","shortcutCount":1,
-            "favorite":true,"archived":false,"tags":["t"],"missing":false,"activeSessionCount":2,
+            "favorite":true,"archived":false,"tags":["t"],"missing":false,"activeConversationCount":2,
             "externalProcessCount":0,"lastActivity":123}],"roots":["/srv/code"],"managerRoot":"/srv/m",
             "total":41,"orderToken":"tok","more":true,"epoch":12}""".replace("\n", " ")
         val data = json.decodeFromString(ListWorkspacesResponseData.serializer(), raw)
@@ -251,8 +311,31 @@ class ProtocolJsonTest {
     }
 
     @Test
+    fun `list_conversations preserves known and unknown feature lists`() {
+        val raw = """{"conversations":[
+            {"id":"old","created":"","modified":"","messageCount":0},
+            {"id":"text","created":"","modified":"","messageCount":0,"features":[]},
+            {"id":"voice","created":"","modified":"","messageCount":0,"features":["voice"]}]}"""
+        val conversations = json.decodeFromString(ListConversationsResponseData.serializer(), raw).conversations
+        assertEquals(listOf(null, emptyList<String>(), listOf("voice")), conversations.map { it.features })
+        assertEquals(listOf(null, null, null), conversations.map { it.handedOffFrom })
+    }
+
+    @Test
+    fun `ConversationInfo decodes optional handedOffFrom origin`() {
+        val raw = """{"conversations":[
+            {"id":"s2","created":"2026-01-01T00:00:00Z","modified":"2026-01-01T00:00:00Z","messageCount":2,
+             "handedOffFrom":{"conversationId":"s1","entryId":"e4","title":"Initial design"}},
+            {"id":"s3","created":"2026-01-01T00:00:00Z","modified":"2026-01-01T00:00:00Z","messageCount":1,
+             "handedOffFrom":{"conversationId":"s2"}}]}""".replace("\n", " ")
+        val conversations = json.decodeFromString(ListConversationsResponseData.serializer(), raw).conversations
+        assertEquals(HandoffOrigin(conversationId = "s1", entryId = "e4", title = "Initial design"), conversations[0].handedOffFrom)
+        assertEquals(HandoffOrigin(conversationId = "s2", entryId = null, title = null), conversations[1].handedOffFrom)
+    }
+
+    @Test
     fun `WorkspaceInfo decodes an archived row`() {
-        val raw = """{"path":"/p/a","name":"a","archived":true,"activeSessionCount":0,"externalProcessCount":0}"""
+        val raw = """{"path":"/p/a","name":"a","archived":true,"activeConversationCount":0,"externalProcessCount":0}"""
         val row = json.decodeFromString(WorkspaceInfo.serializer(), raw)
         assertEquals(true, row.archived)
     }
@@ -260,7 +343,7 @@ class ProtocolJsonTest {
     @Test
     fun `decodes workspaces_changed delta`() {
         val raw = """{"type":"workspaces_changed","changed":[{"path":"/p/new","name":"new",
-            "activeSessionCount":0,"externalProcessCount":0}],"removedPaths":["/p/gone"],"epoch":34}""".replace("\n", " ")
+            "activeConversationCount":0,"externalProcessCount":0}],"removedPaths":["/p/gone"],"epoch":34}""".replace("\n", " ")
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
         assertTrue(ev is WorkspacesChangedEvent)
         ev as WorkspacesChangedEvent
@@ -270,46 +353,49 @@ class ProtocolJsonTest {
     }
 
     @Test
-    fun `decodes session_state_changed with display metadata`() {
-        val raw = """{"type":"session_state_changed","sessionId":"S","workspacePath":"/p",
-            "liveStatus":"idle","connectedClientId":null,"workspaceActiveSessionCount":1,
-            "workspaceActiveStatus":"idle","gitBranch":"main","sessionName":"Named",
-            "firstMessage":"hi","messageCount":9}""".replace("\n", " ")
+    fun `decodes conversation_state_changed with display metadata`() {
+        val raw = """{"type":"conversation_state_changed","conversationId":"S","workspacePath":"/p",
+            "liveStatus":"idle","connectedClientId":null,"workspaceActiveConversationCount":1,
+            "workspaceActiveStatus":"idle","gitBranch":"main","conversationName":"Named",
+            "firstMessage":"hi","messageCount":9,"harnessId":"fixture","harnessLabel":"Fixture","features":[]}""".replace("\n", " ")
         val ev = json.decodeFromString(PimoteEventSerializer, raw)
-        assertTrue(ev is SessionStateChangedEvent)
-        ev as SessionStateChangedEvent
-        assertEquals("Named", ev.sessionName)
+        assertTrue(ev is ConversationStateChangedEvent)
+        ev as ConversationStateChangedEvent
+        assertEquals("Named", ev.conversationName)
         assertEquals("hi", ev.firstMessage)
         assertEquals(9, ev.messageCount)
+        assertEquals("fixture", ev.harnessId)
+        assertEquals("Fixture", ev.harnessLabel)
+        assertEquals(emptyList<String>(), ev.features)
     }
 
     @Test
-    fun `decodes session_state_changed with blank name and omitted optional fields`() {
-        val raw = """{"type":"session_state_changed","sessionId":"S","workspacePath":"/p",
-            "liveStatus":null,"connectedClientId":null,"workspaceActiveSessionCount":0,
-            "workspaceActiveStatus":null,"sessionName":""}""".replace("\n", " ")
-        val ev = json.decodeFromString(PimoteEventSerializer, raw) as SessionStateChangedEvent
-        assertEquals("", ev.sessionName)
+    fun `decodes conversation_state_changed with blank name and omitted optional fields`() {
+        val raw = """{"type":"conversation_state_changed","conversationId":"S","workspacePath":"/p",
+            "liveStatus":null,"connectedClientId":null,"workspaceActiveConversationCount":0,
+            "workspaceActiveStatus":null,"conversationName":""}""".replace("\n", " ")
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as ConversationStateChangedEvent
+        assertEquals("", ev.conversationName)
         assertEquals(null, ev.firstMessage)
         assertEquals(null, ev.messageCount)
         assertEquals(null, ev.liveStatus)
-        assertEquals(0, ev.workspaceActiveSessionCount)
+        assertEquals(0, ev.workspaceActiveConversationCount)
     }
 
     @Test
-    fun `decodes user_sessions_changed with order, selection, and ignored fields`() {
-        val raw = """{"type":"user_sessions_changed",
-            "sessions":[{"sessionId":"s1","workspacePath":"/work/a"},{"sessionId":"s2","workspacePath":"/srv/m"}],
-            "views":[{"sessionId":"c1","rootSessionId":"s1","path":["worker"],"workspacePath":"/work/a"}],
+    fun `decodes user_conversations_changed with order, selection, and ignored fields`() {
+        val raw = """{"type":"user_conversations_changed",
+            "conversations":[{"conversationId":"s1","workspacePath":"/work/a"},{"conversationId":"s2","workspacePath":"/srv/m"}],
+            "views":[{"conversationId":"c1","rootConversationId":"s1","path":["worker"],"workspacePath":"/work/a"}],
             "order":["s2","s1"],
-            "selectedSessionId":"s2",
+            "selectedConversationId":"s2",
             "orderVersion":4,
             "selectedThemeId":"pimote/dark",
             "fresh":false}""".replace("\n", " ")
-        val ev = json.decodeFromString(PimoteEventSerializer, raw) as UserSessionsChangedEvent
-        assertEquals(listOf(UserSessionRef("s1", "/work/a"), UserSessionRef("s2", "/srv/m")), ev.sessions)
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as UserConversationsChangedEvent
+        assertEquals(listOf(UserConversationRef("s1", "/work/a"), UserConversationRef("s2", "/srv/m")), ev.conversations)
         assertEquals(listOf("s2", "s1"), ev.order)
-        assertEquals("s2", ev.selectedSessionId)
+        assertEquals("s2", ev.selectedConversationId)
     }
 
     @Test
@@ -317,6 +403,42 @@ class ProtocolJsonTest {
         val raw = """{"type":"server_capabilities","voice":true,"apps":true,"tagSnippets":[]}"""
         val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
         assertTrue(ev.voice)
+        assertEquals(null, ev.harnesses)
+    }
+
+    @Test
+    fun `decodes the harness catalog with the default capability list`() {
+        val raw = """{"type":"server_capabilities","voice":true,
+            "harnesses":[{"id":"voice-harness","label":"Voice harness","default":true,"features":["voice"]},
+            {"id":"text-harness","label":"Text harness","features":["cancel"]}]}"""
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
+        assertEquals(listOf("voice"), ev.harnesses?.single { it.default == true }?.features)
+        assertEquals(null, ev.harnesses?.first()?.icon)
+        assertEquals(null, ev.harnesses?.first()?.models)
+    }
+
+    @Test
+    fun `decodes harness descriptors with icon and models`() {
+        val raw = """{"type":"server_capabilities","voice":true,
+            "harnesses":[
+              {"id":"pi","label":"Pi","icon":"pi","default":true,"features":["voice"],
+               "models":[{"provider":"anthropic","id":"claude-sonnet-4-6","name":"Claude Sonnet 4.6"}]},
+              {"id":"claude","label":"Claude Agent","icon":"<svg/>","features":["manualCompaction"],
+               "models":[{"provider":"anthropic","id":"claude-opus-4-6","name":"Claude Opus 4.6"}]}
+            ]}""".replace("\n", " ")
+        val ev = json.decodeFromString(PimoteEventSerializer, raw) as ServerCapabilitiesEvent
+        val harnesses = ev.harnesses!!
+        assertEquals(2, harnesses.size)
+        assertEquals("pi", harnesses[0].icon)
+        assertEquals(
+            listOf(HarnessModelInfo(provider = "anthropic", id = "claude-sonnet-4-6", name = "Claude Sonnet 4.6")),
+            harnesses[0].models,
+        )
+        assertEquals("<svg/>", harnesses[1].icon)
+        assertEquals(
+            listOf(HarnessModelInfo(provider = "anthropic", id = "claude-opus-4-6", name = "Claude Opus 4.6")),
+            harnesses[1].models,
+        )
     }
 
     @Test
@@ -327,7 +449,7 @@ class ProtocolJsonTest {
 
         val resp = json.decodeFromString(
             ListUsersResponseData.serializer(),
-            """{"users":[{"name":"alice","sessionCount":2},{"name":"default","sessionCount":1}]}""",
+            """{"users":[{"name":"alice","conversationCount":2},{"name":"default","conversationCount":1}]}""",
         )
         assertEquals(listOf(UserSummary("alice", 2), UserSummary("default", 1)), resp.users)
     }
@@ -336,7 +458,7 @@ class ProtocolJsonTest {
     fun `list_workspaces decodes agent, favorite, lastActivity, and managerRoot`() {
         val raw = """{"workspaces":[{"path":"/srv/p","name":"coach","nature":"agent",
             "agent":{"name":"Coach","description":"Helps"},"favorite":true,"archived":false,
-            "missing":false,"lastActivity":1700000000000,"activeSessionCount":1,"externalProcessCount":0}],
+            "missing":false,"lastActivity":1700000000000,"activeConversationCount":1,"externalProcessCount":0}],
             "roots":["/srv"],"managerRoot":"/srv/manager","total":1,"orderToken":"tok-9","more":false,"epoch":3}"""
             .replace("\n", " ")
         val data = json.decodeFromString(ListWorkspacesResponseData.serializer(), raw)

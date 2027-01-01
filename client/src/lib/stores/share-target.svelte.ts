@@ -1,4 +1,6 @@
+import type { ConversationState } from '@pimote/shared';
 import type { DraftFiles } from '#lib/draft-files.svelte.js';
+import { hasConversationFeature } from '#lib/conversation-harness.js';
 
 export const shareTarget = $state({ loading: false, count: 0, error: '' });
 const pendingFiles: Array<File> = [];
@@ -22,15 +24,29 @@ export function dismissShare() {
   shareTarget.error = '';
 }
 
-export function stageShareInDraft(session: { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> } | null) {
-  if (!session || !shareTarget.count) {
+export function stageShareInDraft(conversation: (Pick<ConversationState, 'features'> & { draftFiles: DraftFiles; chatDraftImages?: ReadonlyArray<string> }) | null) {
+  if (!conversation || !shareTarget.count) {
     return false;
   }
-  if (pendingFiles.length) {
-    session.draftFiles.add(pendingFiles);
+  const acceptsImages = hasConversationFeature(conversation, 'imageInput');
+  const files: Array<File> = [];
+  for (const file of pendingFiles.splice(0)) {
+    if (!acceptsImages && file.type.startsWith('image/')) {
+      pendingFiles.push(file);
+    } else {
+      files.push(file);
+    }
+  }
+  if (files.length) {
+    conversation.draftFiles.add(files);
+  }
+  if (!acceptsImages && (pendingFiles.length || pendingImages.length)) {
+    shareTarget.count -= files.length;
+    shareTarget.error = 'Choose a conversation that supports image input to attach the shared images.';
+    return files.length > 0;
   }
   if (pendingImages.length) {
-    session.chatDraftImages = [...(session.chatDraftImages ?? []), ...pendingImages];
+    conversation.chatDraftImages = [...(conversation.chatDraftImages ?? []), ...pendingImages];
   }
   dismissShare();
   return true;

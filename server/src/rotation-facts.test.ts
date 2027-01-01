@@ -6,18 +6,18 @@ import { createAgentSessionFromServices, createAgentSessionServices, ModelRuntim
 import { registerProvider } from '@pimote/sdk/subagents';
 import type { SubagentPresentationProvider } from '@pimote/sdk/subagents';
 import { afterEach, expect, it, onTestFinished, vi } from 'vitest';
-import { encodeReply, SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
+import { encodeReply, CONVERSATION_MESSAGE_TYPE } from '../../shared/dist/index.js';
 import type { PimoteAgentMessage, TaskWorkspace } from '../../shared/dist/index.js';
 import { parseConfig } from './config.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
 import type { PushNotificationService } from './push-notification.js';
 import { RotationFacts } from './rotation-facts.js';
-import { PimoteSessionManager } from './session-manager.js';
-import { SessionDelivery } from './session-message.js';
-import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
-import { FileSessionMetadataStore } from './session-metadata.js';
-import { dismissSlotUi, waitForSlotUiResponse } from './session-slot.js';
-import { SESSION_IDLE_MARKER } from './session-resume.js';
+import { PimoteConversationManager } from './conversation-manager.js';
+import { ConversationDelivery } from './conversation-message.js';
+import { ConversationRecords, resolveConversationAcrossWorkspaces } from './conversation-records.js';
+import { FileConversationMetadataStore } from './conversation-metadata.js';
+import { dismissSlotUi, waitForSlotUiResponse } from './conversation-slot.js';
+import { CONVERSATION_IDLE_MARKER } from './conversation-resume.js';
 import type { SubagentHost } from './subagent-host.js';
 
 afterEach(() => {
@@ -25,13 +25,13 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-async function openRoot(sessionDoneCriteria?: string, goal?: string) {
+async function openRoot(conversationDoneCriteria?: string, goal?: string) {
   const cwd = await mkdtemp(join(tmpdir(), 'pimote-rotation-'));
   const agentDir = join(cwd, 'agent');
   await mkdir(agentDir);
   vi.stubEnv('PI_CODING_AGENT_DIR', agentDir);
   const taskGoal: Pick<TaskWorkspace, 'goal' | 'goalUpdatedAt'> = { goal };
-  const config = parseConfig(JSON.stringify({ roots: [cwd], sessionDoneCriteria }));
+  const config = parseConfig(JSON.stringify({ roots: [cwd], conversationDoneCriteria }));
   const faux = fauxProvider();
   const runtime = await ModelRuntime.create({ authPath: join(cwd, 'auth.json'), modelsPath: null, allowModelNetwork: false, refreshOnCreate: false });
   runtime.registerNativeProvider(faux.provider);
@@ -39,24 +39,24 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
   const changed = vi.fn();
   const dispatch = vi.fn();
   const store = join(cwd, 'rotation.json');
-  const managers = new Set<PimoteSessionManager>();
+  const managers = new Set<PimoteConversationManager>();
   onTestFinished(async () => {
     for (const manager of managers) {
       await manager.dispose();
     }
     await rm(cwd, { recursive: true, force: true });
   });
-  const records = new SessionRecords();
-  const metadata = new FileSessionMetadataStore(join(cwd, 'metadata.json'));
+  const records = new ConversationRecords();
+  const metadata = new FileConversationMetadataStore(join(cwd, 'metadata.json'));
   async function start() {
     const facts = new RotationFacts(store, changed);
     await facts.load();
     const push = { notify: async () => {} } as unknown as PushNotificationService;
-    const delivery: SessionDelivery = new SessionDelivery('', () => manager, {
-      find: (id) => resolveSessionAcrossWorkspaces(records, [cwd], config.managerRoot, id),
+    const delivery: ConversationDelivery = new ConversationDelivery('', () => manager, {
+      find: (id) => resolveConversationAcrossWorkspaces(records, [cwd], config.managerRoot, id),
       isArchived: (path) => metadata.isArchived(path),
     });
-    const manager = await PimoteSessionManager.create(config, push, {
+    const manager = await PimoteConversationManager.create(config, push, {
       delivery,
       rotationFacts: facts,
       rotationDispatch: dispatch,
@@ -87,7 +87,7 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
     return { facts, manager };
   }
   const { facts, manager } = await start();
-  const id = await manager.openSession(cwd);
+  const id = await manager.openConversation(cwd);
   const slot = manager.getSlot(id)!;
   await slot.session.setModel(faux.getModel());
   return { cwd, agentDir, runtime, id, facts, manager, start, slot, faux, changed, dispatch, store, taskGoal, metadata };
@@ -95,19 +95,19 @@ async function openRoot(sessionDoneCriteria?: string, goal?: string) {
 
 it('starts and steers the original conversation, resuming it after close but never after archive', async () => {
   const { cwd, facts, manager, slot, faux, id, metadata } = await openRoot();
-  const senderId = await manager.openSession(cwd);
+  const senderId = await manager.openConversation(cwd);
   const sender = manager.getSlot(senderId)!.session;
   sender.setSessionName('Review');
-  const send = (sessionId: string, message: string) => sender.state.tools.find((tool) => tool.name === 'pimote_send_message')!.execute('send', { sessionId, message });
+  const send = (conversationId: string, message: string) => sender.state.tools.find((tool) => tool.name === 'pimote_send_message')!.execute('send', { conversationId, message });
   faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
   await slot.session.prompt('Finish.');
   await slot.session.waitForIdle();
   expect(facts.get(id)?.phase).toBe('done');
 
-  const surface = slot.sessionSurface!;
+  const surface = slot.conversationSurface!;
   const live: Array<PimoteAgentMessage> = [];
   surface.subscribe((event) => {
-    if (event.type === 'message_end' && event.message.customType === SESSION_MESSAGE_TYPE) {
+    if (event.type === 'message_end' && event.message.customType === CONVERSATION_MESSAGE_TYPE) {
       live.push(event.message);
     }
   });
@@ -131,49 +131,49 @@ it('starts and steers the original conversation, resuming it after close but nev
   ]);
   const bodies = ['Check the build.', '  And the tests.\n'];
   try {
-    await expect(send(id, bodies[0])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
+    await expect(send(id, bodies[0])).resolves.toMatchObject({ structuredContent: { conversationId: id, outcome: 'started' } });
     expect(facts.get(id)?.phase).toBe('working');
     await inFlight.promise;
-    await expect(send(id, bodies[1])).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'queued' } });
+    await expect(send(id, bodies[1])).resolves.toMatchObject({ structuredContent: { conversationId: id, outcome: 'queued' } });
   } finally {
     release.resolve();
     await slot.session.waitForIdle();
   }
   expect(facts.get(id)?.phase).toBe('waiting');
   const attribution = live[0].content[0].text;
-  expect(attribution).toContain(`Message from agent session "Review" (sessionId: ${senderId})`);
+  expect(attribution).toContain(`Message from agent conversation "Review" (conversationId: ${senderId})`);
   expect(attribution).toContain('visible to the user, not the sending agent');
   expect(attribution).toContain('must use pimote_send_message');
   const first = ['Finish.', attribution + bodies[0]];
   expect(requests).toEqual([first, [...first, attribution + bodies[1]]]);
   const expected = bodies.map((body) => ({
-    customType: SESSION_MESSAGE_TYPE,
+    customType: CONVERSATION_MESSAGE_TYPE,
     display: true,
-    details: { sessionId: senderId, sessionName: 'Review', workspacePath: cwd },
+    details: { conversationId: senderId, conversationName: 'Review', workspacePath: cwd },
     content: [
       { type: 'text', text: attribution },
       { type: 'text', text: body },
     ],
   }));
   const branch = SessionManager.open(slot.session.sessionFile!).getBranch();
-  const saved = branch.filter((entry) => entry.type === 'custom_message' && entry.customType === SESSION_MESSAGE_TYPE);
+  const saved = branch.filter((entry) => entry.type === 'custom_message' && entry.customType === CONVERSATION_MESSAGE_TYPE);
   expect(saved).toMatchObject(expected);
   expect(live).toMatchObject(expected.map((message, i) => ({ ...message, role: 'custom', entryId: saved[i].id })));
   const history = surface.history.window({ anchor: { kind: 'tail' }, count: 10 });
-  expect(history.entries.flatMap(({ message }) => (message?.customType === SESSION_MESSAGE_TYPE ? [message] : []))).toEqual(live);
+  expect(history.entries.flatMap(({ message }) => (message?.customType === CONVERSATION_MESSAGE_TYPE ? [message] : []))).toEqual(live);
   const users = (await surface.getMessages()).filter((message) => message.role === 'user');
   expect(users.map((message) => contentText(message.content))).toEqual(['Finish.']);
-  await expect(send(senderId, 'Loop')).rejects.toThrow(/own session/);
+  await expect(send(senderId, 'Loop')).rejects.toThrow(/own conversation/);
   const path = slot.session.sessionFile!;
-  await manager.closeSession(id);
+  await manager.closeConversation(id);
   faux.setResponses([fauxAssistantMessage('Resumed.')]);
-  await expect(send(id, 'One more thing.')).resolves.toMatchObject({ structuredContent: { sessionId: id, outcome: 'started' } });
+  await expect(send(id, 'One more thing.')).resolves.toMatchObject({ structuredContent: { conversationId: id, outcome: 'started' } });
   const resumed = manager.getSlot(id)!;
   await resumed.session.waitForIdle();
   expect(resumed.session.sessionFile).toBe(path);
   expect(resumed.observers.size).toBe(0);
-  expect(resumed.session.messages.filter((message) => message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)).toHaveLength(3);
-  await manager.closeSession(id);
+  expect(resumed.session.messages.filter((message) => message.role === 'custom' && message.customType === CONVERSATION_MESSAGE_TYPE)).toHaveLength(3);
+  await manager.closeConversation(id);
   await metadata.setArchived(path, true);
   await expect(send(id, 'Do not wake.')).rejects.toThrow(/archived/);
   expect(manager.getSlot(id)).toBeNull();
@@ -191,7 +191,7 @@ it('archives only the requested follow-up on a clean idle, even without another 
   const archiveAfterReplyRevision = facts.get(id)!.revision;
   const send = async () => {
     faux.setResponses([fauxAssistantMessage('Updated.')]);
-    await slot.sessionSurface!.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'One last edit.', archiveAfterReplyRevision }, { username: 'Sam' });
+    await slot.conversationSurface!.dispatch({ type: 'submit_chat_message', delivery: 'steer', message: 'One last edit.', archiveAfterReplyRevision }, { username: 'Sam' });
     await slot.session.waitForIdle();
   };
   await send();
@@ -202,7 +202,7 @@ it('archives only the requested follow-up on a clean idle, even without another 
 });
 
 const commit = 'a'.repeat(40);
-const declareDone = () => fauxAssistantMessage(fauxToolCall('pimote_session_done', { landed: [{ name: 'project', commit }] }));
+const declareDone = () => fauxAssistantMessage(fauxToolCall('pimote_conversation_done', { landed: [{ name: 'project', commit }] }));
 
 it('keeps an empty root out of the queue, waits for all dialogs during work, and never infers Done from prose', async () => {
   const { facts, manager, slot, faux, id, changed, cwd } = await openRoot();
@@ -228,15 +228,15 @@ it('keeps an empty root out of the queue, waits for all dialogs during work, and
   const waiting = facts.get(id);
   expect(waiting?.phase).toBe('waiting');
   const file = slot.session.sessionFile;
-  await manager.closeSession(id);
-  await manager.openSession(slot.workspacePath, file);
+  await manager.closeConversation(id);
+  await manager.openConversation(slot.workspacePath, file);
   expect(facts.get(id)).toEqual(waiting);
 });
 
-it('shares a task goal across sessions without making it a condition of session completion', async () => {
+it('shares a task goal across conversations without making it a condition of conversation completion', async () => {
   const goal = 'Migrate the database.\nKeep the service online.';
   const { cwd, facts, manager, slot, faux, id, start } = await openRoot('Finish the requested step.', goal);
-  const second = await manager.openSession(cwd);
+  const second = await manager.openConversation(cwd);
   const other = manager.getSlot(second)!.session;
   await other.setModel(faux.getModel());
   const prompts: Array<string | undefined> = [];
@@ -244,12 +244,12 @@ it('shares a task goal across sessions without making it a condition of session 
     [slot.session, {}],
     [other, { taskGoalComplete: true }],
   ] as const) {
-    expect(session.getToolDefinition('pimote_session_done')?.parameters).toHaveProperty('properties.taskGoalComplete.type', 'boolean');
+    expect(session.getToolDefinition('pimote_conversation_done')?.parameters).toHaveProperty('properties.taskGoalComplete.type', 'boolean');
     faux.setResponses([
       (context) => {
         const sections = getCurrentSystemMessage(context.messages)?.sections;
         prompts.push(sections?.['task-goal']);
-        return fauxAssistantMessage(fauxToolCall('pimote_session_done', args));
+        return fauxAssistantMessage(fauxToolCall('pimote_conversation_done', args));
       },
       fauxAssistantMessage('Finished.'),
     ]);
@@ -296,7 +296,7 @@ it('gives an independently loaded child the live task goal, docs and quote conte
   await child.bindExtensions({});
   expect(child.sessionManager.getCwd()).not.toBe(cwd);
   const task = encodeReply(
-    [{ ref: 'p', source: 'p', title: 'Step', body: '', passage: { sessionId: 's', message: 'row:1', block: 'b', start: 0, end: 4, excerpt: 'Step' } }],
+    [{ ref: 'p', source: 'p', title: 'Step', body: '', passage: { conversationId: 's', message: 'row:1', block: 'b', start: 0, end: 4, excerpt: 'Step' } }],
     'Work on the assigned step.',
   );
   for (const goal of ['Plan the migration', 'Ship the migration', undefined]) {
@@ -316,9 +316,9 @@ it('gives an independently loaded child the live task goal, docs and quote conte
     const [sections] = seen;
     expect(sections?.output).toContain('docs/shipped/markdown.md');
     expect(sections?.['task-goal']).toEqual(goal ? expect.stringContaining(goal) : undefined);
-    expect(sections?.['session-completion-criteria']).toBeUndefined();
+    expect(sections?.['conversation-completion-criteria']).toBeUndefined();
   }
-  expect(child.getToolDefinition('pimote_session_done')).toBeUndefined();
+  expect(child.getToolDefinition('pimote_conversation_done')).toBeUndefined();
   expect(child.getToolDefinition('pimote_send_message')).toBeUndefined();
 });
 
@@ -331,7 +331,7 @@ it('refreshes the goal and completion tool between runs and ties assessments to 
       (context) => {
         prompts.push(getCurrentSystemMessage(context.messages)?.sections?.['task-goal']);
         revise?.();
-        return fauxAssistantMessage(fauxToolCall('pimote_session_done', prompts.at(-1) ? { taskGoalComplete: true } : {}));
+        return fauxAssistantMessage(fauxToolCall('pimote_conversation_done', prompts.at(-1) ? { taskGoalComplete: true } : {}));
       },
       fauxAssistantMessage('Finished.'),
     ]);
@@ -339,7 +339,7 @@ it('refreshes the goal and completion tool between runs and ties assessments to 
     await session.waitForIdle();
     expect(facts.get(id)?.phase).toBe('done');
   }
-  const tool = () => session.getToolDefinition('pimote_session_done')?.parameters;
+  const tool = () => session.getToolDefinition('pimote_conversation_done')?.parameters;
   expect(tool()).not.toHaveProperty('properties.taskGoalComplete');
   taskGoal.goal = 'Plan the migration';
   taskGoal.goalUpdatedAt = 1;
@@ -361,7 +361,7 @@ it('refreshes the goal and completion tool between runs and ties assessments to 
 it('settles an explicit root declaration, preserving the exact Done clock and evidence while detached and across a restart', async () => {
   const { facts, manager, start, slot, faux, id, cwd } = await openRoot('Finish the acceptance run.');
   const session = slot.session;
-  const tool = session.getToolDefinition('pimote_session_done');
+  const tool = session.getToolDefinition('pimote_conversation_done');
   expect([tool?.description, tool?.promptSnippet, ...(tool?.promptGuidelines ?? [])].join(' ')).not.toContain('Finish the acceptance run.');
   expect(tool?.parameters).not.toHaveProperty('properties.taskGoalComplete');
   expect(session.getToolDefinition('pimote_task_ready')).toBeUndefined();
@@ -372,7 +372,7 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   faux.setResponses([
     (context) => {
       const sections = getCurrentSystemMessage(context.messages)?.sections;
-      criteria = sections?.['session-completion-criteria'];
+      criteria = sections?.['conversation-completion-criteria'];
       taskGoal = sections?.['task-goal'];
       rules = sections?.rules;
       return declareDone();
@@ -386,7 +386,7 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   await session.waitForIdle();
   expect(criteria).toContain('Finish the acceptance run.');
   expect(taskGoal).toBeUndefined();
-  expect(rules).toContain('pimote_session_done');
+  expect(rules).toContain('pimote_conversation_done');
   expect(phases).toEqual(['working']);
   const done = facts.get(id);
   expect(done?.phase).toBe('done');
@@ -396,7 +396,7 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   const restarted = await start();
   expect(restarted.facts.get(id)).toEqual(done);
   expect(restarted.facts.landed(id)).toEqual({ project: commit });
-  await restarted.manager.openSession(cwd, file);
+  await restarted.manager.openConversation(cwd, file);
   expect(restarted.facts.get(id)).toEqual(done);
   const reopened = restarted.manager.getSlot(id)!;
   await reopened.session.setModel(faux.getModel());
@@ -429,7 +429,7 @@ it.each([{ type: 'compact' }, { type: 'submit_chat_message', delivery: 'steer', 
       },
       fauxAssistantMessage('Summary of the turn.'),
     ]);
-    await slot.sessionSurface!.dispatch(command, { username: 'Sam' });
+    await slot.conversationSurface!.dispatch(command, { username: 'Sam' });
     expect(phases).toEqual(['working']);
     expect(facts.get(id)?.phase).toBe('waiting');
     expect(facts.landed(id)).toBeUndefined();
@@ -458,7 +458,7 @@ it('revokes a declaration on a continuation and invalidates stale approvals as s
   await slot.session.prompt('Fix it.');
   await slot.session.waitForIdle();
   expect(facts.get(id)?.phase).toBe('done');
-  const submit = (delivery: 'nextTurn' | 'steer', message: string) => slot.sessionSurface!.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Sam' });
+  const submit = (delivery: 'nextTurn' | 'steer', message: string) => slot.conversationSurface!.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Sam' });
   await submit('nextTurn', 'Also look into the timeout.');
   const staged = facts.get(id);
   expect(staged?.phase).toBe('waiting');
@@ -507,12 +507,12 @@ it('requires children to be settled both when the root declares completion and w
   expect(await run(() => {})).toBe('done');
 });
 
-it('sweeps orphaned sessions at boot without losing landed evidence for archived records', async () => {
+it('sweeps orphaned conversations at boot without losing landed evidence for archived records', async () => {
   const { manager, slot, faux, id, cwd, start } = await openRoot();
   faux.setResponses([declareDone(), fauxAssistantMessage('Finished.')]);
   await slot.session.prompt('Finish.');
   await slot.session.waitForIdle();
-  const orphan = await manager.openSession(cwd);
+  const orphan = await manager.openConversation(cwd);
   await manager.dispose();
   const boot = await start();
   expect(boot.facts.get(orphan)?.phase).toBe('draft');
@@ -522,10 +522,10 @@ it('sweeps orphaned sessions at boot without losing landed evidence for archived
   expect(next.facts.landed(id)).toEqual({ project: commit });
 });
 
-it('retries a failed snapshot without another session event', async () => {
+it('retries a failed snapshot without another conversation event', async () => {
   const { facts, manager, id, cwd, store } = await openRoot();
-  const removed = await manager.openSession(cwd);
-  await manager.closeSession(removed);
+  const removed = await manager.openConversation(cwd);
+  await manager.closeConversation(removed);
   await facts.flush();
   await rm(store);
   await mkdir(store);
@@ -553,7 +553,7 @@ it('rejects stale completions after transcript changes or a root replacement', a
   await slot.session.waitForIdle();
   expect(facts.get(id)?.phase).toBe('done');
   const file = slot.session.sessionFile!;
-  const oldState = slot.sessionState;
+  const oldState = slot.slotState;
   await slot.runtime.newSession();
   const fresh = slot.session.sessionId;
   oldState.rotationDispatch?.(['Pat']);
@@ -561,8 +561,8 @@ it('rejects stale completions after transcript changes or a root replacement', a
   expect(facts.get(id)?.phase).toBe('done');
   const external = SessionManager.open(file);
   external.appendMessage({ role: 'user', content: 'Another question', timestamp: Date.now() });
-  external.appendCustomEntry(SESSION_IDLE_MARKER);
-  await manager.openSession(cwd, file);
+  external.appendCustomEntry(CONVERSATION_IDLE_MARKER);
+  await manager.openConversation(cwd, file);
   expect(facts.get(id)?.phase).toBe('waiting');
   expect(facts.landed(id)).toBeUndefined();
 });

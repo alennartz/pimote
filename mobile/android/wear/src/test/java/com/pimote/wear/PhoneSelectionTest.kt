@@ -87,7 +87,7 @@ class PhoneSelectionTest {
         assertSame(active, cold.await())
     }
 
-    @Test fun `a switch discards a late tile result and an approved reply even if session keys coincide`() = runTest {
+    @Test fun `a switch discards a late tile result and an approved reply even if conversation keys coincide`() = runTest {
         val summary = Summary(1, 0, "private")
         val complication = QueueComplication({ 0L }) {}
         val queue = ForegroundQueue()

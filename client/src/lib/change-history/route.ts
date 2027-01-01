@@ -2,7 +2,7 @@ import type { ChangeHistoryAnchor, ChangeHistoryBranchPreview } from '@pimote/sh
 import type { PendingTranscriptJump } from '../transcript-navigation.js';
 
 type TranscriptActions = {
-  showEntry(sessionId: string, entryId: string, turnEndEntryId: string, jump: PendingTranscriptJump): boolean;
+  showEntry(conversationId: string, entryId: string, turnEndEntryId: string, jump: PendingTranscriptJump): boolean;
   navigate(url: string): void;
   isCurrent?(): boolean;
 };
@@ -44,18 +44,18 @@ function pendingJump(actions: TranscriptActions, url: string): PendingTranscript
   };
 }
 
-export function showTranscript(target: { sessionId: string; historyId: string; pointId: number; anchor: ChangeHistoryAnchor }, actions: TranscriptActions): void {
+export function showTranscript(target: { conversationId: string; historyId: string; pointId: number; anchor: ChangeHistoryAnchor }, actions: TranscriptActions): void {
   if (target.anchor.kind !== 'available') {
     return;
   }
-  const url = `${reviewHref(target.sessionId, target.historyId)}/transcript/${target.pointId}`;
+  const url = `${reviewHref(target.conversationId, target.historyId)}/transcript/${target.pointId}`;
   if (target.anchor.branch !== 'current' || !target.anchor.turnEndEntryId) {
     actions.navigate(url);
     return;
   }
   const jump = pendingJump(actions, url);
   try {
-    if (!actions.showEntry(target.anchor.sessionId, target.anchor.entryId, target.anchor.turnEndEntryId, jump)) {
+    if (!actions.showEntry(target.anchor.conversationId, target.anchor.entryId, target.anchor.turnEndEntryId, jump)) {
       jump.invalidated();
     }
   } catch (error) {
@@ -64,12 +64,12 @@ export function showTranscript(target: { sessionId: string; historyId: string; p
   }
 }
 
-export function reviewHref(sessionId: string, historyId: string, repoIds?: ReadonlyArray<string>): string {
-  return `/${reviewPath(sessionId, historyId, repoIds)}`;
+export function reviewHref(conversationId: string, historyId: string, repoIds?: ReadonlyArray<string>): string {
+  return `/${reviewPath(conversationId, historyId, repoIds)}`;
 }
 
-function reviewPath(sessionId: string, historyId: string, repoIds?: ReadonlyArray<string>): `change-history/${string}/${string}` {
-  const path = `change-history/${encodeURIComponent(sessionId)}/${encodeURIComponent(historyId)}` as const;
+function reviewPath(conversationId: string, historyId: string, repoIds?: ReadonlyArray<string>): `change-history/${string}/${string}` {
+  const path = `change-history/${encodeURIComponent(conversationId)}/${encodeURIComponent(historyId)}` as const;
   if (repoIds === undefined) {
     return path;
   }
@@ -83,8 +83,8 @@ function reviewPath(sessionId: string, historyId: string, repoIds?: ReadonlyArra
   return `${path}?${params.toString()}`;
 }
 
-export function previewReviewPath(sessionId: string, preview: ChangeHistoryBranchPreview) {
-  return reviewPath(sessionId, preview.historyId, preview.repoIds);
+export function previewReviewPath(conversationId: string, preview: ChangeHistoryBranchPreview) {
+  return reviewPath(conversationId, preview.historyId, preview.repoIds);
 }
 
 export function repoIdsFromSearchParams(params: Pick<URLSearchParams, 'has' | 'getAll'>): ReadonlyArray<string> | undefined {

@@ -11,6 +11,6 @@ export const FILE_DOWNLOAD_TOOL_DESCRIPTION = [
 export const CANCEL_FILE_SEND_TOOL_SNIPPET = 'Withdraw a file download offer that is no longer needed.';
 
 export const CANCEL_FILE_SEND_TOOL_DESCRIPTION = [
-  'Revoke a pending download offer owned by this session.',
-  'Returns {cancelled}, with false for unknown, consumed, previously cancelled, or other-session offers.',
+  'Revoke a pending download offer owned by this conversation.',
+  'Returns {cancelled}, with false for unknown, consumed, previously cancelled, or other-conversation offers.',
 ].join(' ');

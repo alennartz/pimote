@@ -13,7 +13,7 @@
 
   const VISIBLE_CALLS = 5;
 
-  let { calls, rootSessionId = '', readOnly = false }: { calls: ReadonlyArray<PimoteCodemodeCall>; rootSessionId?: string; readOnly?: boolean } = $props();
+  let { calls, rootConversationId = '', readOnly = false }: { calls: ReadonlyArray<PimoteCodemodeCall>; rootConversationId?: string; readOnly?: boolean } = $props();
 
   const id = $props.id();
   const expandedCalls = new SvelteSet<string>();
@@ -86,7 +86,7 @@
           {#if details?.presentation && hasSubagentRenderer(details.presentation)}
             <SubagentContent
               presentation={call.status === 'cancelled' ? { ...details.presentation, state: 'aborted' } : details.presentation}
-              {rootSessionId}
+              {rootConversationId}
               {readOnly}
               durationMs={call.durationMs}
               embedded={{ expanded, onToggle: () => toggleCall(call.id) }}

@@ -2,7 +2,7 @@ import type { RegisterPushCommand } from '../../shared/dist/index.js';
 import { qualifyId } from './federation/identity.js';
 import type { UserProfiles } from './user-profiles.js';
 
-type NotificationProfiles = Pick<UserProfiles, 'hasOpenSession' | 'recordNotification' | 'notificationState' | 'invalidateIdle' | 'resolveInteraction' | 'retainDownloads'>;
+type NotificationProfiles = Pick<UserProfiles, 'hasOpenConversation' | 'recordNotification' | 'notificationState' | 'invalidateIdle' | 'resolveInteraction' | 'retainDownloads'>;
 
 // Leave space for Web Push encryption overhead within the 4096-byte record.
 const MAX_PAYLOAD_BYTES = 3800;
@@ -30,8 +30,8 @@ export interface SubscriptionStore {
 export interface PushNotificationPayload {
   workspaceName: string;
   workspacePath: string;
-  sessionId: string;
-  sessionName?: string;
+  conversationId: string;
+  conversationName?: string;
   firstMessage?: string;
   reason: 'idle' | 'interaction' | 'download';
   expiresAt?: number;
@@ -58,7 +58,7 @@ type PushMessage = (Omit<PushNotificationPayload, 'requestId'> & { notificationI
 export class PushNotificationService {
   private readonly subscriptions = new Map<string, PushSubscriptionRecord>();
   private readonly scheduled = new Set<string>();
-  private suppressionPredicate?: (sessionId: string) => boolean;
+  private suppressionPredicate?: (conversationId: string) => boolean;
 
   constructor(
     private readonly sender: PushSender,
@@ -67,11 +67,11 @@ export class PushNotificationService {
     private readonly serverId = '',
   ) {}
 
-  /** Install a predicate that suppresses notifications for a given session.
-   *  Used to silence pushes while a voice call owns the session — pushes
+  /** Install a predicate that suppresses notifications for a given conversation.
+   *  Used to silence pushes while a voice call owns the conversation — pushes
    *  resume automatically once the predicate stops returning true (call
    *  hangs up). Pass `undefined` to clear. */
-  setSuppressionPredicate(predicate: ((sessionId: string) => boolean) | undefined): void {
+  setSuppressionPredicate(predicate: ((conversationId: string) => boolean) | undefined): void {
     this.suppressionPredicate = predicate;
   }
 
@@ -100,16 +100,16 @@ export class PushNotificationService {
     return [...this.subscriptions.values()];
   }
 
-  invalidateIdle(sessionId: string): void {
-    this.profiles.invalidateIdle(sessionId);
+  invalidateIdle(conversationId: string): void {
+    this.profiles.invalidateIdle(conversationId);
   }
 
-  resolveInteraction(sessionId: string, requestId: string): void {
-    this.profiles.resolveInteraction(sessionId, requestId);
+  resolveInteraction(conversationId: string, requestId: string): void {
+    this.profiles.resolveInteraction(conversationId, requestId);
   }
 
-  retainDownloads(sessionId: string, ids: ReadonlySet<string>): void {
-    this.profiles.retainDownloads(sessionId, ids);
+  retainDownloads(conversationId: string, ids: ReadonlySet<string>): void {
+    this.profiles.retainDownloads(conversationId, ids);
   }
 
   private withState(user: string, payload: PushMessage): string {
@@ -140,7 +140,7 @@ export class PushNotificationService {
   }
 
   async notify(payload: PushNotificationPayload): Promise<void> {
-    if (this.suppressionPredicate?.(payload.sessionId)) {
+    if (this.suppressionPredicate?.(payload.conversationId)) {
       return;
     }
     const sentAt = Date.now();
@@ -148,16 +148,16 @@ export class PushNotificationService {
     if (deadline !== undefined && deadline <= sentAt) {
       return;
     }
-    const { sessionId, reason } = presentation;
-    const subs = this.getSubscriptions().filter((sub) => this.profiles.hasOpenSession(sub.user, sessionId));
+    const { conversationId, reason } = presentation;
+    const subs = this.getSubscriptions().filter((sub) => this.profiles.hasOpenConversation(sub.user, conversationId));
     if (!subs.length) {
       return;
     }
-    const notificationId = this.profiles.recordNotification({ sessionId, reason, itemId: requestId ?? payload.download?.downloadId });
-    const publicId = qualifyId(this.serverId, sessionId);
+    const notificationId = this.profiles.recordNotification({ conversationId, reason, itemId: requestId ?? payload.download?.downloadId });
+    const publicId = qualifyId(this.serverId, conversationId);
     const expiresAt = Math.min(deadline ?? Infinity, sentAt + (reason === 'interaction' ? 12 : 2) * 3_600_000);
     const TTL = Math.min(reason === 'interaction' ? 1800 : 600, Math.floor((expiresAt - sentAt) / 1000));
-    const alert = { ...presentation, sessionId: publicId, notificationId, sentAt, expiresAt };
+    const alert = { ...presentation, conversationId: publicId, notificationId, sentAt, expiresAt };
     const byUser = new Map<string, string>();
     await this.deliver(
       subs,
@@ -169,7 +169,7 @@ export class PushNotificationService {
         let message = this.withState(user, alert);
         if (Buffer.byteLength(message) > MAX_PAYLOAD_BYTES) {
           const interaction = alert.interaction && { method: alert.interaction.method, title: alert.interaction.title.slice(0, 160) };
-          message = this.withState(user, { ...alert, firstMessage: undefined, lastAgentMessage: undefined, sessionName: alert.sessionName?.slice(0, 100), interaction });
+          message = this.withState(user, { ...alert, firstMessage: undefined, lastAgentMessage: undefined, conversationName: alert.conversationName?.slice(0, 100), interaction });
         }
         byUser.set(user, message);
         return message;

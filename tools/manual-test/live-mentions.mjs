@@ -1,4 +1,4 @@
-// After npm run build, run node tools/manual-test/live-mentions.mjs [--busy] and open /sessions.
+// After npm run build, run node tools/manual-test/live-mentions.mjs [--busy] and open /conversations.
 import { fileURLToPath } from 'node:url';
 import { once } from 'node:events';
 import { createServer } from 'vite';
@@ -10,10 +10,10 @@ const catalog = { themes, diagnostics, defaultThemeId: 'pimote/dark', revision: 
 
 const busy = process.argv.includes('--busy');
 const text = (role, text) => ({ role, content: [{ type: 'text', text }] });
-const sessions = [
+const conversations = [
   {
-    sessionId: 'search',
-    sessionName: 'Workspace search',
+    conversationId: 'search',
+    conversationName: 'Workspace search',
     workspacePath: '/work/atlas',
     gitBranch: 'search-index',
     percent: 36,
@@ -55,8 +55,8 @@ const sessions = [
     ],
   },
   {
-    sessionId: 'sync',
-    sessionName: 'Offline sync',
+    conversationId: 'sync',
+    conversationName: 'Offline sync',
     workspacePath: '/work/fieldnotes',
     gitBranch: 'offline-edits',
     percent: 52,
@@ -97,13 +97,19 @@ const sessions = [
     ],
   },
 ];
-const rows = sessions.map(({ sessionId, workspacePath, minutes }) => ({ sessionId, workspacePath, phase: 'working', since: Date.now() - minutes * 60_000, revision: '1' }));
+const rows = conversations.map(({ conversationId, workspacePath, minutes }) => ({
+  conversationId,
+  workspacePath,
+  phase: 'working',
+  since: Date.now() - minutes * 60_000,
+  revision: '1',
+}));
 
-function openSession(send, id, session) {
-  const { sessionId, sessionName, workspacePath, messages, team, gitBranch, percent, cost, intervals, quiet, burst, exchanges, simultaneous } = session;
+function openConversation(send, id, conversation) {
+  const { conversationId, conversationName, workspacePath, messages, team, gitBranch, percent, cost, intervals, quiet, burst, exchanges, simultaneous } = conversation;
   const state = {
-    sessionId,
-    sessionName,
+    conversationId,
+    conversationName,
     cwd: workspacePath,
     isStreaming: true,
     isCompacting: false,
@@ -116,7 +122,7 @@ function openSession(send, id, session) {
   const meta = { gitBranch, contextUsage: { percent, contextWindow: 256_000 }, lifetimeCostUsd: cost };
   const nodes = team.map(([name, task, activity, price], i) => ({
     path: [name],
-    sessionId: `${sessionId}-${name}`,
+    conversationId: `${conversationId}-${name}`,
     incarnation: 'first',
     state: 'running',
     task,
@@ -129,16 +135,16 @@ function openSession(send, id, session) {
     held: false,
     usage: { cost: price, turns: 5 + i, input: 8200, output: 2300, cacheRead: 0, cacheWrite: 0 },
   }));
-  const board = { boardId: `${sessionId}-team`, parentPath: [], members: ['parent', ...team.map(([name]) => name)], latest: 0 };
-  send({ type: 'full_resync', sessionId, state, messages, cursor: 0 });
-  send({ type: 'subagent_snapshot', sessionId, nodes, ready: true, sequence: 1 });
-  send({ type: 'subagent_boards', sessionId, boards: [board] });
-  send({ id, success: true, data: { sessionId, workspacePath, meta } });
+  const board = { boardId: `${conversationId}-team`, parentPath: [], members: ['parent', ...team.map(([name]) => name)], latest: 0 };
+  send({ type: 'full_resync', conversationId, state, messages, cursor: 0 });
+  send({ type: 'subagent_snapshot', conversationId, nodes, ready: true, sequence: 1 });
+  send({ type: 'subagent_boards', conversationId, boards: [board] });
+  send({ id, success: true, data: { conversationId, workspacePath, meta } });
 
   let sequence = 0;
   function publish([author, ...mentions]) {
     const post = { author, mentions, boardId: board.boardId, message: mentions.map((name) => `@${name}`).join(' '), kind: 'post', timestamp: Date.now(), sequence: ++sequence };
-    send({ type: 'subagent_board_post', sessionId, cursor: sequence, post });
+    send({ type: 'subagent_board_post', conversationId, cursor: sequence, post });
   }
   const streams = busy ? intervals : [quiet];
   const timers = streams.map((ms, i) => {
@@ -160,18 +166,18 @@ socket.on('connection', (ws) => {
   const send = (event) => ws.send(JSON.stringify(event));
   const active = new Map();
   send({
-    type: 'user_sessions_changed',
+    type: 'user_conversations_changed',
     fresh: false,
-    sessions: rows.map(({ sessionId, workspacePath }) => ({ sessionId, workspacePath })),
-    order: rows.map((row) => row.sessionId),
+    conversations: rows.map(({ conversationId, workspacePath }) => ({ conversationId, workspacePath })),
+    order: rows.map((row) => row.conversationId),
   });
   ws.on('close', () => active.forEach((stop) => stop()));
   ws.on('message', (data) => {
-    const { id, type, sessionId } = JSON.parse(data);
-    const session = sessions.find((item) => item.sessionId === sessionId);
-    if (type === 'open_session' && session) {
-      active.get(sessionId)?.();
-      active.set(sessionId, openSession(send, id, session));
+    const { id, type, conversationId } = JSON.parse(data);
+    const conversation = conversations.find((item) => item.conversationId === conversationId);
+    if (type === 'open_conversation' && conversation) {
+      active.get(conversationId)?.();
+      active.set(conversationId, openConversation(send, id, conversation));
     } else if (type === 'get_theme_catalog') {
       send({ id, success: true, data: catalog });
     } else if (type === 'get_rotation') {
@@ -185,4 +191,4 @@ socket.on('connection', (ws) => {
 process.chdir(fileURLToPath(new URL('../../client/', import.meta.url)));
 const vite = await createServer({ server: { host: '127.0.0.1', proxy: { '/ws': { target: `ws://127.0.0.1:${socket.address().port}`, ws: true } } } });
 await vite.listen();
-console.log(`${vite.resolvedUrls.local[0]}sessions`);
+console.log(`${vite.resolvedUrls.local[0]}conversations`);

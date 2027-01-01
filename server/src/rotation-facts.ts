@@ -2,9 +2,10 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
-import { SESSION_MESSAGE_TYPE } from '../../shared/dist/index.js';
-import type { RotationFact, RotationPhase } from '../../shared/dist/index.js';
-import { readChatPost, stagedChatPosts } from './session-chat-posts.js';
+import { CONVERSATION_MESSAGE_TYPE } from '../../shared/dist/index.js';
+import type { RotationFact } from '../../shared/dist/index.js';
+import type { SettledReply } from './conversation-history.js';
+import { readChatPost, stagedChatPosts } from './conversation-chat-posts.js';
 
 const SAVE_RETRY_MS = [100, 500, 2000, 5000, 15_000];
 
@@ -25,20 +26,34 @@ interface SavedWork {
   agent?: { created: number; messageCount: number };
 }
 
+export type WorkRuntimeToken = SessionManager | { readonly kind: 'external-work-token' };
+
+export interface WorkConversationRuntime {
+  readonly id: string;
+  readonly cwd: string;
+  readonly file?: string;
+  readonly token: WorkRuntimeToken;
+  branch(): { anchor: string; since: number; started: boolean };
+  isRunning(): boolean;
+  hasPendingInput(): boolean;
+  hasPendingChildren(): boolean;
+  hasStagedPosts(): boolean;
+  settledReply(anchor: string): SettledReply | undefined;
+}
+
 interface LiveWork {
   id: string;
-  session: AgentSession;
+  runtime: WorkConversationRuntime;
   anchor: string;
   started: boolean;
   running: boolean;
   compacting: boolean;
   awaitingInput: boolean;
   pending: boolean;
-  hasPendingChildren: () => boolean;
   declaration?: { landed: Landed; assessment?: Partial<GoalAssessment> };
 }
 
-function phase(work: LiveWork): RotationPhase {
+function phase(work: LiveWork): RotationFact['phase'] {
   if (work.awaitingInput) {
     return 'waiting';
   }
@@ -60,7 +75,7 @@ function branchWork(manager: SessionManager) {
   while (last) {
     const message = last.type === 'message' && (last.message.role === 'user' || last.message.role === 'assistant');
     const post = last.type === 'custom' && readChatPost(last);
-    if (message || (last.type === 'custom_message' && last.customType === SESSION_MESSAGE_TYPE) || (post && !post.author)) {
+    if (message || (last.type === 'custom_message' && last.customType === CONVERSATION_MESSAGE_TYPE) || (post && !post.author)) {
       break;
     }
     last = last.parentId ? manager.getEntry(last.parentId) : undefined;
@@ -134,7 +149,7 @@ export class RotationFacts {
       if (!savedWork(entry)) {
         continue;
       }
-      // No run survived process exit. Pi may resume it when the session is opened.
+      // No run survived process exit. Pi may resume it when the conversation is opened.
       if (entry.fact.phase === 'working') {
         entry.fact = { phase: 'waiting', since: Date.now(), revision: randomUUID() };
         this.dirty = true;
@@ -144,10 +159,10 @@ export class RotationFacts {
     await this.flush();
   }
 
-  /** Boot sweep uses the complete session inventory, including archived records. */
-  async gc(validSessionIds: ReadonlySet<string>): Promise<void> {
+  /** Boot sweep uses the complete conversation inventory, including archived records. */
+  async gc(validConversationIds: ReadonlySet<string>): Promise<void> {
     for (const id of this.saved.keys()) {
-      if (!validSessionIds.has(id) && !this.live.has(id)) {
+      if (!validConversationIds.has(id) && !this.live.has(id)) {
         this.saved.delete(id);
         this.dirty = true;
       }
@@ -183,12 +198,7 @@ export class RotationFacts {
     if (!work || work.running || work.compacting || work.awaitingInput || work.pending) {
       return;
     }
-    const last = work.session.messages.at(-1);
-    if (last?.role !== 'assistant' || last.stopReason === 'aborted' || last.stopReason === 'toolUse') {
-      return;
-    }
-    const text = last.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
-    return { anchor: work.anchor, message: text || last.errorMessage };
+    return work.runtime.settledReply(work.anchor);
   }
 
   landed(id: string): Landed | undefined {
@@ -197,7 +207,7 @@ export class RotationFacts {
   }
 
   clear(id: string): void {
-    const path = this.live.get(id)?.session.sessionManager.getCwd();
+    const path = this.live.get(id)?.runtime.cwd;
     this.live.delete(id);
     if (this.saved.delete(id)) {
       this.invalidate(id, path);
@@ -205,39 +215,42 @@ export class RotationFacts {
   }
 
   declare(manager: SessionManager, landed: Landed, assessment?: GoalAssessment): void {
-    const id = manager.getSessionId();
+    this.declareRuntime(manager.getSessionId(), manager, landed, assessment);
+  }
+
+  declareRuntime(id: string, token: WorkRuntimeToken, landed: Landed, assessment?: GoalAssessment): void {
     const work = this.live.get(id);
-    if (!work || work.session.sessionManager !== manager || !work.running) {
-      throw new Error('Only the running root session can declare completion.');
+    if (!work || work.runtime.token !== token || !work.running) {
+      throw new Error('Only the running coding conversation can declare Done.');
     }
-    if (work.awaitingInput || work.pending || work.session.pendingMessageCount) {
+    if (work.awaitingInput || work.pending || work.runtime.hasPendingInput()) {
       throw new Error('Resolve pending input before declaring completion.');
     }
-    if (work.hasPendingChildren()) {
+    if (work.runtime.hasPendingChildren()) {
       throw new Error('Wait for all child agents and resolve held results before declaring completion.');
     }
     work.declaration = { landed, assessment };
     this.publish(work, true);
   }
 
-  bind(session: AgentSession, { replaced, hasPendingChildren }: { replaced: boolean; hasPendingChildren: () => boolean }) {
-    const id = session.sessionId;
-    const branch = branchWork(session.sessionManager);
+  bindRuntime(runtime: WorkConversationRuntime, { replaced = false }: { replaced?: boolean } = {}) {
+    const { id } = runtime;
+    const branch = runtime.branch();
     const saved = this.saved.get(id);
-    const same = !replaced && saved && saved.anchor === branch.anchor && saved.file === session.sessionFile;
-    const pending = stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author);
+    const same = !replaced && saved && saved.anchor === branch.anchor && saved.file === runtime.file;
+    const pending = runtime.hasStagedPosts();
+    const running = runtime.isRunning();
     const work: LiveWork = {
       id,
-      session,
-      running: session.isStreaming,
+      runtime,
+      running,
       compacting: false,
-      started: branch.started || session.isStreaming,
+      started: branch.started || running,
       anchor: branch.anchor,
       awaitingInput: false,
       pending,
-      hasPendingChildren,
       declaration:
-        same && saved.fact.phase === 'done' && !pending && !session.isStreaming
+        same && saved.fact.phase === 'done' && !pending && !running
           ? { landed: saved.landed ?? {}, assessment: { taskGoalComplete: saved.fact.taskGoalComplete, assessedGoalVersion: saved.fact.assessedGoalVersion } }
           : undefined,
     };
@@ -251,35 +264,38 @@ export class RotationFacts {
       this.publish(work, true);
     };
     return {
-      event: (event: AgentSessionEvent) => {
+      started: () => {
+        if (!current() || work.running) {
+          return;
+        }
+        work.running = true;
+        newWork();
+      },
+      userInput: () => {
+        if (current() && work.declaration) {
+          newWork();
+        }
+      },
+      compacting: (active: boolean, clearDone = false) => {
         if (!current()) {
           return;
         }
-        if (event.type === 'agent_start' && !work.running) {
-          work.running = true;
-          newWork();
-        } else if (event.type === 'message_start' && work.declaration) {
-          const { message } = event;
-          if (message.role === 'user' || (message.role === 'custom' && message.customType === SESSION_MESSAGE_TYPE)) {
-            newWork();
-          }
-        } else if (event.type === 'compaction_start' && event.reason === 'manual') {
-          work.compacting = true;
-          this.publish(work);
-        } else if (event.type === 'compaction_end' && event.reason === 'manual') {
-          work.compacting = false;
-          if (event.result) {
-            work.declaration = undefined;
-          }
-          this.publish(work);
-        } else if (event.type === 'agent_settled') {
-          work.running = false;
-          work.anchor = branchWork(session.sessionManager).anchor;
-          if (work.declaration && (event.aborted || work.awaitingInput || work.pending || session.pendingMessageCount || work.hasPendingChildren())) {
-            work.declaration = undefined;
-          }
-          this.publish(work);
+        work.compacting = active;
+        if (clearDone) {
+          work.declaration = undefined;
         }
+        this.publish(work);
+      },
+      settled: (aborted: boolean) => {
+        if (!current()) {
+          return;
+        }
+        work.running = false;
+        work.anchor = runtime.branch().anchor;
+        if (work.declaration && (aborted || work.awaitingInput || work.pending || runtime.hasPendingInput() || runtime.hasPendingChildren())) {
+          work.declaration = undefined;
+        }
+        this.publish(work);
       },
       input: (waiting: boolean) => {
         if (!current()) {
@@ -294,7 +310,7 @@ export class RotationFacts {
         }
         work.pending = pending;
         if (pending) {
-          work.anchor = branchWork(session.sessionManager).anchor;
+          work.anchor = runtime.branch().anchor;
           newWork();
         } else {
           this.publish(work);
@@ -304,7 +320,7 @@ export class RotationFacts {
         if (!current()) {
           return false;
         }
-        work.running ||= session.isStreaming;
+        work.running ||= runtime.isRunning();
         newWork();
         return true;
       },
@@ -312,9 +328,9 @@ export class RotationFacts {
         if (!current()) {
           return;
         }
-        const next = branchWork(session.sessionManager);
+        const next = runtime.branch();
         work.anchor = next.anchor;
-        work.pending = stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author);
+        work.pending = runtime.hasStagedPosts();
         work.started = next.started;
         work.declaration = undefined;
         this.publish(work, true, next.since);
@@ -332,14 +348,62 @@ export class RotationFacts {
         this.live.delete(id);
         if (work.awaitingInput) {
           // The phase can remain Waiting even though every live question just expired.
-          this.changed(id, session.sessionManager.getCwd());
+          this.changed(id, runtime.cwd);
         }
       },
     };
   }
 
+  bind(session: AgentSession, { replaced, hasPendingChildren }: { replaced: boolean; hasPendingChildren: () => boolean }) {
+    const binding = this.bindRuntime(
+      {
+        id: session.sessionId,
+        cwd: session.sessionManager.getCwd(),
+        file: session.sessionFile,
+        token: session.sessionManager,
+        branch: () => branchWork(session.sessionManager),
+        isRunning: () => session.isStreaming,
+        hasPendingInput: () => session.pendingMessageCount > 0,
+        hasPendingChildren,
+        hasStagedPosts: () => stagedChatPosts(session.sessionManager.getBranch()).some((post) => !post.author),
+        settledReply: (anchor) => {
+          const last = session.messages.at(-1);
+          if (last?.role !== 'assistant' || last.stopReason === 'aborted' || last.stopReason === 'toolUse') {
+            return undefined;
+          }
+          const text = last.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
+          return { anchor, message: text || last.errorMessage };
+        },
+      },
+      { replaced },
+    );
+    return {
+      event: (event: AgentSessionEvent) => {
+        if (event.type === 'agent_start') {
+          binding.started();
+        } else if (event.type === 'message_start') {
+          const { message } = event;
+          if (message.role === 'user' || (message.role === 'custom' && message.customType === CONVERSATION_MESSAGE_TYPE)) {
+            binding.userInput();
+          }
+        } else if (event.type === 'compaction_start' && event.reason === 'manual') {
+          binding.compacting(true);
+        } else if (event.type === 'compaction_end' && event.reason === 'manual') {
+          binding.compacting(false, !!event.result);
+        } else if (event.type === 'agent_settled') {
+          binding.settled(event.aborted);
+        }
+      },
+      input: binding.input,
+      pending: binding.pending,
+      dispatch: binding.dispatch,
+      reset: binding.reset,
+      close: binding.close,
+    };
+  }
+
   private publish(work: LiveWork, revise = false, initialSince?: number): void {
-    const { id, session } = work;
+    const { id, runtime } = work;
     const previous = this.saved.get(id)?.fact;
     const next = phase(work);
     if (!revise && previous?.phase === next) {
@@ -350,10 +414,10 @@ export class RotationFacts {
     this.saved.set(id, {
       fact: { phase: next, revision: randomUUID(), since, ...done?.assessment },
       anchor: work.anchor,
-      file: session.sessionFile,
+      file: runtime.file,
       landed: done?.landed,
     });
-    this.invalidate(id, session.sessionManager.getCwd());
+    this.invalidate(id, runtime.cwd);
   }
 
   private invalidate(id: string, path?: string): void {

@@ -2,8 +2,8 @@ import type {
   FullResyncEvent,
   MessageEndEvent,
   PimoteAgentMessage,
-  SessionMeta,
-  SessionState,
+  ConversationMeta,
+  ConversationState,
   TeamInfo,
   TeamPost,
   TranscriptAttachment,
@@ -16,7 +16,7 @@ import { lightMessage } from '../transcript-light.js';
 import { transcriptWindow } from '../transcript-window.js';
 import type { ConversationRecords } from './records.js';
 
-export const boardMeta: SessionMeta = { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
+export const boardMeta: ConversationMeta = { durable: true, team: true, gitBranch: null, contextUsage: null, lifetimeCostUsd: 0 };
 
 function role(post: TeamPost) {
   return post.author.kind === 'human' ? 'user' : 'assistant';
@@ -38,7 +38,7 @@ function reference(post: TeamPost, parentId: string | null): TranscriptEntry {
 }
 
 /** Team sequences are durable cursors. A delayed notification can already be in the open snapshot. */
-export function boardEvents(sessionId: string, latest: TeamPost | undefined, windowed: boolean) {
+export function boardEvents(conversationId: string, latest: TeamPost | undefined, windowed: boolean) {
   return (post: TeamPost): MessageEndEvent | undefined => {
     if (latest && post.sequence <= latest.sequence) {
       return;
@@ -46,7 +46,7 @@ export function boardEvents(sessionId: string, latest: TeamPost | undefined, win
     const entry = windowed ? reference(post, latest?.id ?? null) : undefined;
     latest = post;
     const full = message(post);
-    return { type: 'message_end', sessionId, cursor: post.sequence, entry, message: windowed ? lightMessage(full) : full };
+    return { type: 'message_end', conversationId, cursor: post.sequence, entry, message: windowed ? lightMessage(full) : full };
   };
 }
 
@@ -103,10 +103,11 @@ export class BoardView {
     return { entries, hasOlder: false, hasNewer: false };
   }
 
-  state(): SessionState {
+  state(): ConversationState {
     return {
-      sessionId: this.team.id,
-      sessionName: this.team.name,
+      conversationId: this.team.id,
+      features: [],
+      conversationName: this.team.name,
       sessionFile: undefined,
       model: null,
       thinkingLevel: 'off',
@@ -120,7 +121,7 @@ export class BoardView {
 
   snapshot(attachment?: TranscriptAttachment): FullResyncEvent | TranscriptSyncEvent {
     const latest = this.latest;
-    const baseline = { sessionId: this.team.id, state: this.state(), cursor: latest?.sequence ?? 0, replayId: this.team.id };
+    const baseline = { conversationId: this.team.id, state: this.state(), cursor: latest?.sequence ?? 0, replayId: this.team.id };
     if (attachment) {
       return { ...baseline, type: 'transcript_sync', leafId: latest?.id ?? null, window: attachment.initial && this.window(attachment.initial) };
     }

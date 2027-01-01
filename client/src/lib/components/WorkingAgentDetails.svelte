@@ -5,26 +5,26 @@
   import Users from '@lucide/svelte/icons/users';
   import { watchBranchPreview } from '#lib/change-history/branch-preview.svelte.js';
   import { gitLabel } from '#lib/change-history/git-label.js';
-  import { formatTokenCount, getContextTone } from '#lib/session-summary.js';
+  import { formatTokenCount, getContextTone } from '#lib/conversation-summary.js';
   import type { SubagentNodeSnapshot } from '@pimote/shared';
-  import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
-  import { formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
+  import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
+  import { conversationUsage, formatCacheHitRate, usageBreakdownForNode, usageTokensForNode } from '#lib/usage-summary.js';
   import CostBreakdownDetails from './CostBreakdownDetails.svelte';
   import type { Entry } from './rotation-view.js';
 
-  let { entry, node, conversation, sidebar, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerSessionState; sidebar: boolean; compact: boolean } = $props();
+  let { entry, node, conversation, sidebar, compact }: { entry: Entry; node?: SubagentNodeSnapshot; conversation?: PerConversationState; sidebar: boolean; compact: boolean } =
+    $props();
   const rootId = $derived(entry.id);
-  const childId = $derived(node?.sessionId);
+  const childId = $derived(node?.conversationId);
   const cwd = $derived(node?.cwd ?? conversation?.cwd ?? conversation?.workspacePath);
   const model = $derived(conversation?.model?.name ?? node?.model);
   const thinking = $derived(conversation?.thinkingLevel ?? node?.thinkingLevel);
-  const checkout = $derived(conversation ?? (cwd && cwd === entry.session.cwd ? entry.session : null));
+  const checkout = $derived(conversation ?? (cwd && cwd === entry.conversation.cwd ? entry.conversation : null));
   const gitScope = $derived(checkout?.gitScope);
-  const branch = $derived(gitLabel(checkout?.gitBranch, gitScope));
-  const changes = watchBranchPreview(
-    () => ({ sessionId: rootId, childSessionId: childId }),
-    () => gitScope !== 'none',
-  );
+  const showChanges = $derived(gitScope !== 'none' && hasConversationFeature(conversation ?? entry.conversation, 'changeHistory'));
+  const branch = $derived(showChanges ? gitLabel(checkout?.gitBranch, gitScope) : null);
+  const changes = watchBranchPreview(() => (showChanges ? { conversationId: rootId, childConversationId: childId } : null));
   const files = $derived.by(() => {
     const repos = changes.preview?.repositories;
     if (!repos?.length) return null;
@@ -43,19 +43,20 @@
     if (counts.length < repos.length || counts.some((repo) => repo.unknownContents)) parts.push('Partial capture');
     return parts.join(' · ') || 'No recorded changes';
   });
-  const percent = $derived(conversation?.contextUsage?.percent ?? node?.contextFill);
-  const capacity = $derived(conversation?.contextUsage?.contextWindow);
-  const total = $derived(node ? node.usage?.cost : entry.session.lifetimeCostUsd);
-  const breakdown = $derived(node ? node.usage && usageBreakdownForNode(node.usage) : entry.session.usageBreakdown);
-  const tokens = $derived(breakdown?.tokens ?? (node?.usage && usageTokensForNode(node.usage)));
+  const usage = $derived(conversationUsage(entry.conversation, null));
+  const percent = $derived(node ? (conversation?.contextUsage?.percent ?? node.contextFill) : usage.percent);
+  const capacity = $derived((node ? conversation?.contextUsage : usage.context)?.contextWindow);
+  const total = $derived(node ? node.usage?.cost : usage.totalCostUsd);
+  const breakdown = $derived(node ? node.usage && usageBreakdownForNode(node.usage) : usage.breakdown);
+  const tokens = $derived(node ? node.usage && usageTokensForNode(node.usage) : usage.tokenBreakdown);
   const cache = $derived(tokens && formatCacheHitRate(tokens));
-  const participants = $derived(entry.session.chat?.participants ?? []);
+  const participants = $derived(hasConversationFeature(entry.conversation, 'sharedChat') ? (entry.conversation.chat?.participants ?? []) : []);
 </script>
 
 <span class="facts" class:sidebar class:compact>
   <span class="min-w-0">
     <span class="caption">
-      {node ? 'Subagent' : 'Session'}
+      {node ? 'Subagent' : 'Conversation'}
       {#if node?.usage}<span>{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>
       {:else if conversation?.messageCount}<span>{conversation.messageCount} {conversation.messageCount === 1 ? 'message' : 'messages'}</span>{/if}
     </span>
@@ -67,8 +68,10 @@
     {#if cwd}<span class="fact" title={cwd}><Folder /><span class="truncate">{cwd}</span></span>{/if}
     {#if !node && participants.length > 1}<span class="fact"><Users /><span class="truncate">{participants.join(', ')}</span></span>{/if}
     {#if branch || files}
-      <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Session changes'}</span></span>
-      <span title={files ? `Recorded file changes since the session baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">{files}</span>
+      <span class="fact"><GitBranch /><span class="truncate" title={branch ?? undefined}>{branch ?? 'Conversation changes'}</span></span>
+      <span title={files ? `Recorded file changes since the conversation baseline: ${files}` : undefined} class="text-muted-foreground block h-[1lh] truncate pl-[22px]">
+        {files}
+      </span>
     {/if}
     {#if percent != null}
       <span class="context" data-tone={getContextTone(percent)}>

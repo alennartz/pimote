@@ -1,7 +1,7 @@
 import type { GitScope } from '../../shared/dist/index.js';
 import type { WorkspaceRegistry } from './workspace-registry.js';
 import { runWorkspaceGit } from './git-process.js';
-import { discoverCheckouts, resolveCwdCheckout } from './session-change-history/git.js';
+import { discoverCheckouts, resolveCwdCheckout } from './conversation-change-history/git.js';
 
 async function checkoutHead(cwd: string): Promise<GitScope> {
   try {

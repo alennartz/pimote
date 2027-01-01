@@ -22,7 +22,7 @@
           Retry
         </button>
       {:else}
-        <span class="text-foreground flex-1 text-sm">Enable notifications to know when sessions finish.</span>
+        <span class="text-foreground flex-1 text-sm">Enable notifications to know when conversations finish.</span>
         <button
           class="bg-primary text-primary-foreground hover:bg-primary/80 rounded-md px-3 py-1.5 text-xs font-medium disabled:opacity-50"
           onclick={() => pushSubscription.enable()}

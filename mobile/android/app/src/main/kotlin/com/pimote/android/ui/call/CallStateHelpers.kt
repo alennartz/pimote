@@ -17,5 +17,5 @@ fun describeEndReason(r: CallEndReason): String = when (r) {
     CallEndReason.PEER_FAILED -> "Voice connection failed"
     CallEndReason.BIND_FAILED -> "Could not start voice mode"
     CallEndReason.IN_USE -> "Already in a call on another device"
-    CallEndReason.SESSION_GONE -> "Session no longer exists on the server"
+    CallEndReason.CONVERSATION_GONE -> "Conversation no longer exists on the server"
 }

@@ -5,7 +5,7 @@
   import { observeFullyOffscreen } from '#lib/auto-collapse.js';
   import { formatCompactToolDuration, formatToolDuration } from '#lib/tool-call-rendering.js';
   import { openAgentChat } from '#lib/open-agent-chat.js';
-  import { sessionRegistry, type SubagentResurrectionDraft } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, type SubagentResurrectionDraft } from '#lib/stores/conversation-registry.svelte.js';
   import {
     agentPathFromId,
     boardMemberPath,
@@ -43,19 +43,19 @@
     holding?: boolean;
     persona?: string;
     personaIcon?: string;
-    chipRootSessionId?: string;
+    chipRootConversationId?: string;
   };
 
   let {
     presentation,
-    rootSessionId = '',
+    rootConversationId = '',
     durationMs = undefined,
     foldWhenOffscreen = false,
     readOnly = false,
     embedded,
   }: {
     presentation: PimoteSubagentPresentation;
-    rootSessionId?: string;
+    rootConversationId?: string;
     durationMs?: number;
     readOnly?: boolean;
     /** Fold the settled card once it scrolls fully out of view. */
@@ -96,8 +96,8 @@
     const paths = new Map([...data.result.statuses.map((report) => report.path), ...requestedAwaitPaths].map((path) => [path.join('/'), path]));
     return Array.from(paths, ([key, path]) => {
       const report = reports.get(key);
-      const live = rootSessionId && path.length > 0 && report?.state !== 'removed' ? sessionRegistry.getSubagentNode(rootSessionId, path) : null;
-      const node = report?.sessionId && live?.sessionId !== report.sessionId ? null : live;
+      const live = rootConversationId && path.length > 0 && report?.state !== 'removed' ? conversationRegistry.getSubagentNode(rootConversationId, path) : null;
+      const node = report?.conversationId && live?.conversationId !== report.conversationId ? null : live;
       const settled = report && report.state !== 'running' && report.state !== 'waiting' && report.state !== 'held';
       const state = settled ? report.state : (node?.state ?? report?.state);
       const liveError = !settled && (state === 'errored' || state === 'dead') ? node?.lastError?.trim() : undefined;
@@ -113,7 +113,7 @@
         holding: !settled && node?.held,
         persona: node?.persona,
         personaIcon: node?.personaIcon,
-        chipRootSessionId: node ? rootSessionId : '',
+        chipRootConversationId: node ? rootConversationId : '',
       };
     });
   });
@@ -184,28 +184,28 @@
     else cardExpanded = !cardExpanded;
   }
 
-  function canOpenAgentView(path: AgentPath, sessionId?: string): boolean {
-    if (!rootSessionId || readOnly) return false;
+  function canOpenAgentView(path: AgentPath, conversationId?: string): boolean {
+    if (!rootConversationId || readOnly) return false;
     if (path.length === 0) return true;
-    const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
-    const view = attachment && !attachment.closed ? attachment : sessionRegistry.getSubagentNode(rootSessionId, path);
-    return !!view && (sessionId === undefined || view.sessionId === sessionId);
+    const attachment = conversationRegistry.getSubagentAttachment(rootConversationId, path);
+    const view = attachment && !attachment.closed ? attachment : conversationRegistry.getSubagentNode(rootConversationId, path);
+    return !!view && (conversationId === undefined || view.conversationId === conversationId);
   }
 
   async function openAgentView(path: AgentPath): Promise<void> {
-    if (!rootSessionId || readOnly) return;
-    await openAgentChat(rootSessionId, path);
+    if (!rootConversationId || readOnly) return;
+    await openAgentChat(rootConversationId, path);
   }
 
   function requestResurrection(agent: SubagentLifecycleAgent): void {
-    if (!rootSessionId || readOnly || agent.path.length === 0) return;
+    if (!rootConversationId || readOnly || agent.path.length === 0) return;
     const draft: SubagentResurrectionDraft = {
-      ...(agent.sessionId ? { savedSessionId: agent.sessionId } : {}),
+      ...(agent.conversationId ? { savedConversationId: agent.conversationId } : {}),
       ...(agent.task ? { task: agent.task } : {}),
       ...(agent.channels ? { channels: [...agent.channels] } : {}),
       ...(agent.model ? { model: agent.model } : {}),
     };
-    sessionRegistry.requestSubagentResurrection(rootSessionId, agent.path, draft);
+    conversationRegistry.requestSubagentResurrection(rootConversationId, agent.path, draft);
   }
 
   function resurrectionTask(owner: AgentPath, path: AgentPath, requests: ReadonlyArray<SubagentResurrectItem>): string | undefined {
@@ -225,7 +225,7 @@
     {#if report.error}
       <div class="subagent-await-error"><strong>Error:</strong><SubagentMarkdown label="Error" text={report.error} /></div>
     {/if}
-    {#if report.sessionId}<div class="subagent-meta">Session {report.sessionId}</div>{/if}
+    {#if report.conversationId}<div class="subagent-meta">Conversation {report.conversationId}</div>{/if}
   {/if}
 {/snippet}
 
@@ -235,7 +235,7 @@
 
 {#snippet agentIdentity(chip: ComponentProps<typeof AgentChip>, navigable: boolean)}
   {#if navigable}
-    {@const label = chip.path.length === 0 ? 'Open root session' : `Open ${chip.path.join('/')} view`}
+    {@const label = chip.path.length === 0 ? 'Open root conversation' : `Open ${chip.path.join('/')} view`}
     <button
       type="button"
       class={chip.appearance === 'mention' ? 'board-mention-button' : 'subagent-identity-button'}
@@ -252,8 +252,8 @@
 
 {#snippet agentLink(path: AgentPath, persona?: string, created = false)}
   {@render agentIdentity(
-    { path, rootSessionId, persona, name: path.length === 0 ? 'Root' : undefined, leading: 'bot' },
-    created ? !!rootSessionId && !readOnly : canOpenAgentView(path),
+    { path, rootConversationId, persona, name: path.length === 0 ? 'Root' : undefined, leading: 'bot' },
+    created ? !!rootConversationId && !readOnly : canOpenAgentView(path),
   )}
 {/snippet}
 
@@ -262,7 +262,7 @@
     <AgentChip path={[]} leading="user" name="User" title="User" {appearance} />
   {:else}
     {@const path = boardMemberPath(presentation.path, board, member)}
-    {@render agentIdentity({ path, rootSessionId, name: path.length === 0 ? 'Root' : undefined, leading: 'bot', appearance }, canOpenAgentView(path))}
+    {@render agentIdentity({ path, rootConversationId, name: path.length === 0 ? 'Root' : undefined, leading: 'bot', appearance }, canOpenAgentView(path))}
   {/if}
 {/snippet}
 
@@ -276,8 +276,15 @@
 
 {#snippet awaitIdentity(agent: AwaitedAgent)}
   {@render agentIdentity(
-    { path: agent.path, leading: 'bot', rootSessionId: activeAwait ? agent.chipRootSessionId : '', persona: agent.persona, personaIcon: agent.personaIcon, state: agent.state },
-    agent.state !== 'removed' && canOpenAgentView(agent.path, agent.report?.sessionId),
+    {
+      path: agent.path,
+      leading: 'bot',
+      rootConversationId: activeAwait ? agent.chipRootConversationId : '',
+      persona: agent.persona,
+      personaIcon: agent.personaIcon,
+      state: agent.state,
+    },
+    agent.state !== 'removed' && canOpenAgentView(agent.path, agent.report?.conversationId),
   )}
 {/snippet}
 
@@ -484,7 +491,7 @@
         {:else if data.operation === 'interrupt'}
           {#if data.result.interrupted.length === 0 && data.result.pending.length === 0 && data.result.failed.length === 0}
             {#each (data.parameters.agents ?? []).filter((id) => id.length > 0) as id, index (index)}
-              <div class="subagent-agent-row"><AgentChip path={[...presentation.path, id]} {rootSessionId} /></div>
+              <div class="subagent-agent-row"><AgentChip path={[...presentation.path, id]} {rootConversationId} /></div>
             {/each}
           {/if}
           {#each data.result.interrupted as agent (agent.path.join('/'))}
@@ -510,14 +517,14 @@
           {#each agents as agent (agent.path.join('/'))}
             <div class="subagent-agent-block">
               <div class="subagent-agent-row subagent-lifecycle-row">
-                <AgentChip path={agent.path} {rootSessionId} />
+                <AgentChip path={agent.path} {rootConversationId} />
                 {#if agent.state}{@render outcome(agent.state)}{/if}
-                {#if presentation.state === 'complete' && rootSessionId && !readOnly && agent.path.length > 0}
+                {#if presentation.state === 'complete' && rootConversationId && !readOnly && agent.path.length > 0}
                   <button
                     type="button"
                     class="subagent-resurrect-button"
                     aria-label={`Resurrect ${agent.path.join('/')}`}
-                    title="Resurrect saved session"
+                    title="Resurrect saved conversation"
                     onclick={() => requestResurrection(agent)}
                   >
                     <RotateCcw size={12} />
@@ -537,7 +544,7 @@
                   {@render agentLink(agent.path, undefined, true)}
                   {@render outcome(agent.state)}
                 </div>
-                <div class="subagent-meta">Session {agent.sessionId}</div>
+                <div class="subagent-meta">Conversation {agent.conversationId}</div>
                 <SubagentMarkdown label="Task" text={resurrectionTask(presentation.path, agent.path, data.parameters.agents)} streaming={active} />
                 <SubagentMarkdown label="Output" text={agent.output} />
                 <SubagentMarkdown label="Error" text={agent.error} />
@@ -549,7 +556,7 @@
                 {#if agent.id}
                   <div class="subagent-agent-row"><AgentChip path={[...presentation.path, agent.id]} /></div>
                 {/if}
-                {#if agent.sessionId}<div class="subagent-meta">Session {agent.sessionId}</div>{/if}
+                {#if agent.conversationId}<div class="subagent-meta">Conversation {agent.conversationId}</div>{/if}
                 <SubagentMarkdown label="Task" text={agent.task || undefined} streaming={active} />
               </div>
             {/each}

@@ -2,7 +2,7 @@
 export type AgentState = 'listening' | 'thinking' | 'speaking';
 
 export interface DeriveAgentStateArgs {
-  /** Whether the worker LLM is mid-stream (e.g. `sessionRegistry.viewed.isStreaming`). */
+  /** Whether the worker LLM is mid-stream (e.g. `conversationRegistry.viewed.isStreaming`). */
   isStreaming: boolean;
   /** Inbound audio level from the WebRTC peer, 0..1. */
   remoteAudioLevel: number;

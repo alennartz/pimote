@@ -8,7 +8,7 @@
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { sessionRegistry, type TrackedSubagent } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
   import { queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
   import AgentTile from './AgentTile.svelte';
@@ -22,16 +22,16 @@
     const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number }[] = [];
     for (const entry of view.entries.values()) {
       if (entry.row?.park) continue;
-      const nodes = sessionRegistry.subagentRoots[entry.id]?.nodes ?? [];
+      const nodes = conversationRegistry.subagentRoots[entry.id]?.nodes ?? [];
       const activeCount = nodes.filter(isActiveSubagent).length;
       if (entry.row?.phase === 'working' || activeCount) active.push({ entry, nodes, activeCount });
     }
     return active;
   });
 
-  function openChat(rootSessionId: string, path: AgentPath) {
-    rotation.select(rootSessionId);
-    if (path.length) void openAgentChat(rootSessionId, path);
+  function openChat(rootConversationId: string, path: AgentPath) {
+    rotation.select(rootConversationId);
+    if (path.length) void openAgentChat(rootConversationId, path);
   }
 
   let width = $state(0);
@@ -50,12 +50,12 @@
 </script>
 
 {#if mobile && !count}
-  <header data-session-navigation data-mobile-session-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
+  <header data-conversation-navigation data-mobile-conversation-navigation class="pt-[max(env(safe-area-inset-top),0.25rem)] pl-1">
     <BackToWorkspaces />
   </header>
 {/if}
 <div class:monitor={count > 0} class="rotation-idle min-h-0 flex-1 text-sm">
-  <header class="queue" data-session-navigation={mobileQueue || undefined} data-mobile-session-navigation={mobileQueue || undefined}>
+  <header class="queue" data-conversation-navigation={mobileQueue || undefined} data-mobile-conversation-navigation={mobileQueue || undefined}>
     {#if mobileQueue}
       <BackToWorkspaces />
     {:else if !next}
@@ -75,7 +75,7 @@
       {:else}
         <p class="text-muted-foreground">
           {count}
-          {count === 1 ? 'session' : 'sessions'}
+          {count === 1 ? 'conversation' : 'conversations'}
           {#if children}<span class="max-[960px]:hidden">· {children} active {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
         </p>
       {/if}

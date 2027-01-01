@@ -11,7 +11,7 @@ export interface ReviewTransport {
 }
 
 export interface ReviewTarget {
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   initialRepoIds?: ReadonlyArray<string>;
 }
@@ -21,7 +21,7 @@ type Comparison = CompareChangeHistoryResponseData['comparison'];
 type SelectionRequest = { kind: 'range'; initial?: Comparison } | { kind: 'file'; comparison: Comparison; file: ReviewFile } | { kind: 'refresh'; publish: () => void };
 
 export interface ReviewState {
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   history: ChangeHistoryData | null;
   revision: ChangeHistoryRevision | undefined;
@@ -40,7 +40,7 @@ export interface ReviewState {
 }
 
 export interface ReviewSnapshot {
-  sessionId: string;
+  conversationId: string;
   historyId: string;
   repoIds: ReadonlyArray<string>;
   mode: ReviewState['mode'];
@@ -51,7 +51,7 @@ export interface ReviewSnapshot {
 
 function initialState(target: ReviewTarget): ReviewState {
   return {
-    sessionId: target.sessionId,
+    conversationId: target.conversationId,
     historyId: target.historyId,
     history: null,
     revision: undefined,
@@ -71,7 +71,7 @@ function initialState(target: ReviewTarget): ReviewState {
 }
 
 function errorMessage(error: unknown): string {
-  return error instanceof Error ? error.message : 'Unable to load session changes.';
+  return error instanceof Error ? error.message : 'Unable to load conversation changes.';
 }
 
 function containsFile(comparison: Comparison | null, file: ReviewFile): boolean {
@@ -105,7 +105,7 @@ function projectedEndpoints(projection: HistoryProjection, mode: ReviewState['mo
 }
 
 export class ChangeHistoryReview {
-  state: ReviewState = $state(initialState({ sessionId: '', historyId: '' }));
+  state: ReviewState = $state(initialState({ conversationId: '', historyId: '' }));
   private connected = false;
   private disposed = false;
   private revision?: ChangeHistoryRevision;
@@ -125,16 +125,16 @@ export class ChangeHistoryReview {
     this.reads = new ReviewReads(transport);
     this.initialRepoIds = target.initialRepoIds ? [...target.initialRepoIds] : undefined;
     this.unsubscribe = transport.onEvent((event) => {
-      if (event.type === 'change_history_changed' && event.sessionId === this.state.sessionId && event.historyId === this.state.historyId && this.connected) {
+      if (event.type === 'change_history_changed' && event.conversationId === this.state.conversationId && event.historyId === this.state.historyId && this.connected) {
         void this.refresh();
       }
     });
   }
 
   capture(): ReviewSnapshot {
-    const { sessionId, historyId, repoIds, mode, from, to, selectedFile } = this.state;
+    const { conversationId, historyId, repoIds, mode, from, to, selectedFile } = this.state;
     return {
-      sessionId,
+      conversationId,
       historyId,
       repoIds: [...repoIds],
       mode,
@@ -145,7 +145,7 @@ export class ChangeHistoryReview {
   }
 
   restore(snapshot: ReviewSnapshot): void {
-    if (this.disposed || snapshot.sessionId !== this.state.sessionId || snapshot.historyId !== this.state.historyId) {
+    if (this.disposed || snapshot.conversationId !== this.state.conversationId || snapshot.historyId !== this.state.historyId) {
       return;
     }
     const history = this.state.history;
@@ -213,7 +213,7 @@ export class ChangeHistoryReview {
 
   private async readHistory(request: { version: number; pending: boolean }): Promise<void> {
     const { version } = request;
-    const { sessionId, historyId } = this.state;
+    const { conversationId, historyId } = this.state;
     do {
       request.pending = false;
       this.state.loading = !this.state.history;
@@ -222,7 +222,13 @@ export class ChangeHistoryReview {
         const known = this.revision;
         const ids = this.initialRepoIds;
         const initialComparison = !this.history && this.state.mode === 'summary' ? (ids ? { repoIds: [...ids] } : {}) : undefined;
-        const response = await this.transport.send({ type: 'get_change_history', sessionId, historyId, ...(known && { known }), ...(initialComparison && { initialComparison }) });
+        const response = await this.transport.send({
+          type: 'get_change_history',
+          conversationId,
+          historyId,
+          ...(known && { known }),
+          ...(initialComparison && { initialComparison }),
+        });
         if (!this.currentHistory(version)) {
           break;
         }
@@ -373,8 +379,8 @@ export class ChangeHistoryReview {
     if (!this.connected || this.disposed) {
       return null;
     }
-    const { sessionId, historyId, projection, repoIds } = this.state;
-    return this.reads.comparison({ type: 'compare_change_history', sessionId, historyId, from, to, repoIds: comparisonRepoIds(projection, mode, from, to, repoIds) }, repoIds);
+    const { conversationId, historyId, projection, repoIds } = this.state;
+    return this.reads.comparison({ type: 'compare_change_history', conversationId, historyId, from, to, repoIds: comparisonRepoIds(projection, mode, from, to, repoIds) }, repoIds);
   }
 
   async pinRange(): Promise<void> {
@@ -465,9 +471,9 @@ export class ChangeHistoryReview {
   ): Promise<boolean> {
     const refresh = request.kind === 'refresh';
     const version = refresh ? this.selectionVersion : ++this.selectionVersion;
-    const { sessionId, historyId, mode } = this.state;
+    const { conversationId, historyId, mode } = this.state;
     const { from, to, projection, repoIds } = range;
-    const target = { sessionId, historyId, from, to };
+    const target = { conversationId, historyId, from, to };
     if (!refresh) {
       this.state.comparing = request.kind === 'range';
       this.state.error = null;

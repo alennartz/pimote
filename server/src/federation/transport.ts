@@ -16,7 +16,7 @@ function proof(token: string, signer: string, nonce: string, receiver: string, c
     .digest();
 }
 
-/** Both peers prove possession of the pairing secret before either advertises a route. */
+/** Both peers prove posconversation of the pairing secret before either advertises a route. */
 function authenticate(socket: WebSocket, topology: Topology, dialed: Peer | undefined, connected: Connected) {
   const nonce = randomUUID();
   socket.send(JSON.stringify({ server: topology.id, nonce }));

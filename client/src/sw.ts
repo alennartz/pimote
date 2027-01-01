@@ -26,15 +26,15 @@ const isWindows = /Windows/.test(self.navigator.userAgent);
 
 interface ClientFocusState {
   user: string;
-  viewedSessionId: string | null;
+  viewedConversationId: string | null;
   hasFocus: boolean;
   connectionReady: boolean;
-  subscribedSessionIds: Array<string>;
+  subscribedConversationIds: Array<string>;
 }
 
 // Keep state per WindowClient: a focused tab can be reconnecting while another
 // tab is subscribed and healthy, and a download push must only be suppressed
-// when the focused client can actually receive that session's live event.
+// when the focused client can actually receive that conversation's live event.
 const clientFocusStates = new Map<string, ClientFocusState>();
 
 function pruneExpired(event: ExtendableEvent) {
@@ -65,11 +65,13 @@ self.addEventListener('message', (event) => {
     }
     clientFocusStates.set(source.id, {
       user: data.user,
-      viewedSessionId: typeof data.viewedSessionId === 'string' ? data.viewedSessionId : null,
+      viewedConversationId: typeof data.viewedConversationId === 'string' ? data.viewedConversationId : null,
       hasFocus: data.hasFocus === true,
       connectionReady: data.connectionReady === true,
-      subscribedSessionIds:
-        'subscribedSessionIds' in data && Array.isArray(data.subscribedSessionIds) ? data.subscribedSessionIds.filter((id): id is string => typeof id === 'string') : [],
+      subscribedConversationIds:
+        'subscribedConversationIds' in data && Array.isArray(data.subscribedConversationIds)
+          ? data.subscribedConversationIds.filter((id): id is string => typeof id === 'string')
+          : [],
     });
   }
 });
@@ -88,8 +90,8 @@ interface PushPayloadCandidate {
   state?: unknown;
   workspaceName?: unknown;
   workspacePath?: unknown;
-  sessionId?: unknown;
-  sessionName?: unknown;
+  conversationId?: unknown;
+  conversationName?: unknown;
   firstMessage?: unknown;
   reason?: unknown;
   lastAgentMessage?: unknown;
@@ -105,10 +107,10 @@ interface PushPayloadCandidate {
 interface FocusStateMessageCandidate {
   type?: unknown;
   user?: unknown;
-  viewedSessionId?: unknown;
+  viewedConversationId?: unknown;
   hasFocus?: unknown;
   connectionReady?: unknown;
-  subscribedSessionIds?: unknown;
+  subscribedConversationIds?: unknown;
 }
 
 interface DownloadCandidate {
@@ -141,8 +143,8 @@ interface PushNotificationData {
   state?: NotificationSnapshot;
   workspaceName?: string;
   workspacePath?: string;
-  sessionId?: string;
-  sessionName?: string;
+  conversationId?: string;
+  conversationName?: string;
   firstMessage?: string;
   reason?: string;
   lastAgentMessage?: string;
@@ -150,7 +152,8 @@ interface PushNotificationData {
   download?: unknown;
 }
 
-type PushStringField = 'user' | 'workspaceName' | 'workspacePath' | 'sessionId' | 'sessionName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
+type PushStringField =
+  'user' | 'workspaceName' | 'workspacePath' | 'conversationId' | 'conversationName' | 'firstMessage' | 'reason' | 'lastAgentMessage' | 'method' | 'title' | 'message';
 
 function stringField(record: PushPayloadCandidate, key: PushStringField): string | undefined {
   const value = record[key];
@@ -164,7 +167,7 @@ function stringArrayField(record: PushPayloadCandidate, key: 'options'): Array<s
 
 function parsePushNotificationData(value: unknown): PushNotificationData {
   if (!isPushPayloadCandidate(value)) {
-    return { workspaceName: 'Pimote', sessionId: '' };
+    return { workspaceName: 'Pimote', conversationId: '' };
   }
   const data: PushNotificationData = {};
   for (const key of ['notificationId', 'sentAt', 'expiresAt'] as const) {
@@ -176,7 +179,7 @@ function parsePushNotificationData(value: unknown): PushNotificationData {
   if (isNotificationSnapshot(value.state)) {
     data.state = value.state;
   }
-  for (const key of ['user', 'workspaceName', 'workspacePath', 'sessionId', 'sessionName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
+  for (const key of ['user', 'workspaceName', 'workspacePath', 'conversationId', 'conversationName', 'firstMessage', 'reason', 'lastAgentMessage'] as const) {
     const field = stringField(value, key);
     if (field !== undefined) {
       data[key] = field;
@@ -239,7 +242,7 @@ async function handleShareTarget(request: Request): Promise<Response> {
 
 /** Runtime check for the download-only push payload the server sends. */
 function isDownloadPushPayload(value: PushNotificationData): value is DownloadPushPayload {
-  if (value.reason !== 'download' || typeof value.sessionId !== 'string' || typeof value.workspacePath !== 'string') {
+  if (value.reason !== 'download' || typeof value.conversationId !== 'string' || typeof value.workspacePath !== 'string') {
     return false;
   }
   const download = value.download;
@@ -260,11 +263,11 @@ self.addEventListener('push', (event) => {
     rawData = event.data?.json();
   } catch {
     // oxlint-disable-next-line quality/no-known-value-widening -- preserve the unknown input type for the boundary parser.
-    rawData = { workspaceName: 'Pimote', sessionId: '' };
+    rawData = { workspaceName: 'Pimote', conversationId: '' };
   }
   const data = parsePushNotificationData(rawData);
 
-  const title = data.sessionName || data.firstMessage || data.workspaceName || 'Pimote';
+  const title = data.conversationName || data.firstMessage || data.workspaceName || 'Pimote';
 
   let body: string;
   if (data.reason === 'interaction' && data.interaction) {
@@ -278,7 +281,7 @@ self.addEventListener('push', (event) => {
     }
   } else {
     // idle
-    body = data.lastAgentMessage || (data.firstMessage ? `Session idle: ${data.firstMessage}` : 'Session has finished working');
+    body = data.lastAgentMessage || (data.firstMessage ? `Conversation idle: ${data.firstMessage}` : 'Conversation has finished working');
   }
 
   event.waitUntil(
@@ -292,16 +295,16 @@ self.addEventListener('push', (event) => {
           client.visibilityState === 'visible' &&
           state.connectionReady &&
           state.user === data.user &&
-          data.sessionId &&
-          state.viewedSessionId === data.sessionId &&
-          state.subscribedSessionIds.includes(data.sessionId)
+          data.conversationId &&
+          state.viewedConversationId === data.conversationId &&
+          state.subscribedConversationIds.includes(data.conversationId)
         );
       });
 
       if (isDownloadPushPayload(data)) {
         // A live download_update owns the focused-client toast only when the
         // above readiness check succeeds. Background delivery opens the
-        // session-local inbox; it never carries or follows the one-shot URL.
+        // conversation-local inbox; it never carries or follows the one-shot URL.
         const delivery = planDownloadPushDelivery({
           payload: data,
           appInFocus: !!target,
@@ -316,13 +319,13 @@ self.addEventListener('push', (event) => {
             user: data.user,
             title,
             body,
-            sessionId: data.sessionId,
+            conversationId: data.conversationId,
             workspacePath: data.workspacePath,
             reason: data.reason,
             interaction: data.interaction,
           });
       }
-      return { title, body, data: { sessionId: data.sessionId, workspacePath: data.workspacePath } };
+      return { title, body, data: { conversationId: data.conversationId, workspacePath: data.workspacePath } };
     }),
   );
 });
@@ -332,7 +335,7 @@ self.addEventListener('push', (event) => {
 interface NotificationClickMessage {
   type: 'notification_click';
   user?: string;
-  sessionId: string;
+  conversationId: string;
   workspacePath?: string;
   openDownloads?: boolean;
 }
@@ -348,7 +351,7 @@ async function handleNotificationClick(notification: Notification) {
   const notificationData: unknown = notification.data;
   const data: PushPayloadCandidate = isPushPayloadCandidate(notificationData) ? notificationData : {};
   const user = stringField(data, 'user');
-  const sessionId = stringField(data, 'sessionId');
+  const conversationId = stringField(data, 'conversationId');
   const workspacePath = stringField(data, 'workspacePath');
   const openDownloads = data.openDownloads === true;
 
@@ -364,8 +367,8 @@ async function handleNotificationClick(notification: Notification) {
     void client.focus().catch((error: unknown) => {
       console.warn('[ServiceWorker] Failed to focus notification target:', error);
     });
-    if (sessionId) {
-      const clickMessage: NotificationClickMessage = { type: 'notification_click', user, sessionId };
+    if (conversationId) {
+      const clickMessage: NotificationClickMessage = { type: 'notification_click', user, conversationId };
       if (workspacePath !== undefined) {
         clickMessage.workspacePath = workspacePath;
       }
@@ -385,8 +388,8 @@ async function handleNotificationClick(notification: Notification) {
     // Every open window explicitly belongs to another profile.
     return self.clients.openWindow(`/?${params}`);
   }
-  if (sessionId) {
-    params.set('sessionId', sessionId);
+  if (conversationId) {
+    params.set('conversationId', conversationId);
   }
   if (workspacePath) {
     params.set('workspacePath', workspacePath);

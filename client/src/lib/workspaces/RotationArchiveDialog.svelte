@@ -23,7 +23,7 @@
   {@const retry = rotation.preservation.retry}
   {#key retry}
     <TaskDialog title="Archive entire task" {busy} error="" onClose={close}>
-      <TaskArchiveReview taskId={retry.taskId} taskName={retry.taskName} landed={retry.landed} archiveSessions bind:busy onConfirm={archive} />
+      <TaskArchiveReview taskId={retry.taskId} taskName={retry.taskName} landed={retry.landed} archiveConversations bind:busy onConfirm={archive} />
       <Button variant="ghost" class="mt-2 h-11" onclick={close}>Cancel</Button>
     </TaskDialog>
   {/key}

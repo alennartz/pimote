@@ -2,7 +2,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import { flushSync } from 'svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import type { PimoteAgentMessage } from '@pimote/shared';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
 vi.mock('#lib/stores/connection.svelte.js', () => {
   // Module-scope stores register listeners (onEvent/onDisconnect/…) at import
@@ -37,11 +38,11 @@ let target: HTMLDivElement;
 let container: HTMLElement;
 let inner: HTMLElement;
 beforeEach(async () => {
-  sessionRegistry.addSession('s1', '/workspace/project', 'project');
-  sessionRegistry.switchTo('s1');
-  const session = sessionRegistry.viewed!;
-  session.messages = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }];
-  session.messageKeys = ['m1'];
+  conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+  conversationRegistry.switchTo('s1');
+  const conversation = conversationRegistry.viewed!;
+  conversation.messages = [{ role: 'user', content: [{ type: 'text', text: 'hello' }] }];
+  conversation.messageKeys = ['m1'];
   target = document.createElement('div');
   document.body.append(target);
   component = mount(MessageList, { target });
@@ -55,8 +56,8 @@ afterEach(async () => {
   }
   component = undefined;
   vi.unstubAllGlobals();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
 });
 
@@ -68,37 +69,37 @@ function settle() {
 
 describe('MessageList streaming menus', () => {
   it('waits for tool results and stable history before allowing a fork', () => {
-    const session = sessionRegistry.viewed!;
-    session.isStreaming = true;
-    session.messages = [{ role: 'assistant', entryId: 'call', content: [{ type: 'tool_call', toolCallId: 't1', toolName: 'read', args: {} }] }];
-    session.messageKeys = ['m1'];
+    const conversation = conversationRegistry.viewed!;
+    conversation.isStreaming = true;
+    conversation.messages = [{ role: 'assistant', entryId: 'call', content: [{ type: 'tool_call', toolCallId: 't1', toolName: 'read', args: {} }] }];
+    conversation.messageKeys = ['m1'];
     flushSync();
     target.querySelector<HTMLButtonElement>('button[aria-label="Assistant message actions"]')!.click();
     flushSync();
     const fork = target.querySelector<HTMLButtonElement>('button[aria-label="Fork from this message"]')!;
     expect(fork.disabled).toBe(true);
-    session.toolExecutions.t1 = { name: 'read', status: 'completed', args: {}, partialResult: '', result: 'Read.' };
+    conversation.toolExecutions.t1 = { name: 'read', status: 'completed', args: {}, partialResult: '', result: 'Read.' };
     flushSync();
     expect(fork.disabled).toBe(false);
-    session.isCompacting = true;
+    conversation.isCompacting = true;
     flushSync();
     expect(fork.disabled).toBe(true);
-    session.isCompacting = false;
-    session.isNavigatingTree = true;
+    conversation.isCompacting = false;
+    conversation.isNavigatingTree = true;
     flushSync();
     expect(fork.disabled).toBe(true);
   });
 
   it.each([true, false])('keeps finalized message menus open while streaming, pinned=%s', async (pinned) => {
-    const session = sessionRegistry.viewed!;
-    session.messages = [
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages = [
       { role: 'user', entryId: 'u1', content: [{ type: 'text', text: 'hello' }] },
       { role: 'assistant', entryId: 'a1', content: [{ type: 'text', text: 'finished answer' }] },
     ];
-    session.messageKeys = ['m1', 'm2'];
-    session.isStreaming = true;
-    session.streamingKey = 'm3';
-    session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'live' }] };
+    conversation.messageKeys = ['m1', 'm2'];
+    conversation.isStreaming = true;
+    conversation.streamingKey = 'm3';
+    conversation.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'live' }] };
     flushSync();
     await settle();
     container.scrollTop = pinned ? 0 : -200;
@@ -116,7 +117,7 @@ describe('MessageList streaming menus', () => {
         expect(message.querySelector<HTMLButtonElement>(`button[aria-label="${action}"]`)?.disabled).toBe(true);
       }
       for (let i = 0; i < 30; i++) {
-        session.streamingMessage.content[0].text += ' delta';
+        conversation.streamingMessage.content[0].text += ' delta';
         flushSync();
         await settle();
         expect(message.querySelector('[role="menu"]')).not.toBeNull();
@@ -129,17 +130,24 @@ describe('MessageList streaming menus', () => {
 
 describe('MessageList reasoning bodies', () => {
   it('keeps an open reasoning body across the streaming handoff', async () => {
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'assistant' });
-    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 2, subtype: 'start', contentIndex: 0, content: { type: 'thinking', text: '' } });
-    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 3, subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'weighing the options' } });
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 1, role: 'assistant' });
+    conversationRegistry.handleEvent({ type: 'message_update', conversationId: 's1', cursor: 2, subtype: 'start', contentIndex: 0, content: { type: 'thinking', text: '' } });
+    conversationRegistry.handleEvent({
+      type: 'message_update',
+      conversationId: 's1',
+      cursor: 3,
+      subtype: 'delta',
+      contentIndex: 0,
+      content: { type: 'text', text: 'weighing the options' },
+    });
     flushSync();
     await tick();
 
     expect(target.querySelector('.thinking-content')).not.toBeNull();
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'message_end',
-      sessionId: 's1',
+      conversationId: 's1',
       cursor: 4,
       message: { role: 'assistant', content: [{ type: 'thinking', text: 'weighing the options' }] },
     });
@@ -150,9 +158,16 @@ describe('MessageList reasoning bodies', () => {
   });
 
   it('keeps the TextBlock DOM element mounted across the streaming -> message_end handoff', async () => {
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'assistant' });
-    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 2, subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' } });
-    sessionRegistry.handleEvent({ type: 'message_update', sessionId: 's1', cursor: 3, subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'Hello streamed world' } });
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 1, role: 'assistant' });
+    conversationRegistry.handleEvent({ type: 'message_update', conversationId: 's1', cursor: 2, subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' } });
+    conversationRegistry.handleEvent({
+      type: 'message_update',
+      conversationId: 's1',
+      cursor: 3,
+      subtype: 'delta',
+      contentIndex: 0,
+      content: { type: 'text', text: 'Hello streamed world' },
+    });
     flushSync();
     await tick();
 
@@ -160,9 +175,9 @@ describe('MessageList reasoning bodies', () => {
     expect(textBlockEl).not.toBeNull();
     expect(textBlockEl?.textContent).toContain('Hello streamed');
 
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'message_end',
-      sessionId: 's1',
+      conversationId: 's1',
       cursor: 4,
       message: { role: 'assistant', content: [{ type: 'text', text: 'Hello streamed world' }] },
     });
@@ -174,9 +189,9 @@ describe('MessageList reasoning bodies', () => {
   });
 
   it('keeps the compaction dialog mounted after closing the row menu when triggered', async () => {
-    const session = sessionRegistry.viewed!;
-    session.messages = [{ role: 'user', entryId: 'u1', content: [{ type: 'text', text: 'hello' }] }];
-    session.messageKeys = ['m1'];
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages = [{ role: 'user', entryId: 'u1', content: [{ type: 'text', text: 'hello' }] }];
+    conversation.messageKeys = ['m1'];
     flushSync();
     await tick();
 
@@ -198,21 +213,84 @@ describe('MessageList reasoning bodies', () => {
   });
 });
 
+describe('MessageList turn token usage', () => {
+  const reply: PimoteAgentMessage = {
+    role: 'assistant',
+    content: [{ type: 'text', text: 'Final reply' }],
+    turnTokenUsage: { input: 137, output: 14, total: 151 },
+  };
+  const turnDisclosure = 'button[aria-label^="Turn: 151 tokens"][aria-label*="Show token breakdown"]';
+
+  it('discloses a live turn meter once the harness advertises usage', async () => {
+    conversationRegistry.viewed!.features = [];
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 1, role: 'assistant' });
+    conversationRegistry.handleEvent({ type: 'message_end', conversationId: 's1', cursor: 2, message: reply });
+    await tick();
+    expect(target.textContent).toContain('Final reply');
+    expect(target.querySelector(turnDisclosure)).toBeNull();
+
+    conversationRegistry.handleEvent({
+      type: 'conversation_settings_changed',
+      conversationId: 's1',
+      features: ['usage'],
+      model: null,
+      thinkingLevel: 'off',
+      availableThinkingLevels: [],
+      autoCompactionEnabled: false,
+    });
+    await tick();
+    const trigger = target.querySelector<HTMLButtonElement>(turnDisclosure);
+    expect(trigger?.textContent?.trim()).toBe('151 tok');
+    trigger?.click();
+    await tick();
+    await tick();
+
+    const dialog = document.querySelector('[role="dialog"]');
+    expect(dialog?.textContent).toContain('Turn token usage');
+    expect(dialog?.textContent).toContain('137 tok');
+    expect(dialog?.textContent).not.toMatch(/Cost|[$¢]/);
+  });
+
+  it('restores the meter on the final reply without adding it to earlier rows', async () => {
+    conversationRegistry.handleEvent({
+      type: 'full_resync',
+      conversationId: 's1',
+      state: {
+        conversationId: 's1',
+        sessionFile: undefined,
+        features: ['usage'],
+        model: null,
+        thinkingLevel: 'off',
+        availableThinkingLevels: [],
+        isStreaming: false,
+        isCompacting: false,
+        autoCompactionEnabled: false,
+        messageCount: 2,
+      },
+      messages: [{ role: 'assistant', content: [{ type: 'text', text: 'Earlier reply' }] }, reply],
+    });
+    await tick();
+    expect(target.textContent).toContain('Earlier reply');
+    expect(target.textContent).toContain('Final reply');
+    expect(target.querySelectorAll(turnDisclosure)).toHaveLength(1);
+  });
+});
+
 describe('MessageList transcript preservation', () => {
   it('keeps the previous answer visible after a presented row changes and the next user echo', () => {
-    sessionRegistry.addSession('s1', '/workspace/project', 'project');
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 1, role: 'user' });
-    sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 2, message: { role: 'user', content: [{ type: 'text', text: 'Initial question.' }] } });
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 3, role: 'assistant' });
-    sessionRegistry.handleEvent({
+    conversationRegistry.addConversation('s1', '/workspace/project', 'project');
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 1, role: 'user' });
+    conversationRegistry.handleEvent({ type: 'message_end', conversationId: 's1', cursor: 2, message: { role: 'user', content: [{ type: 'text', text: 'Initial question.' }] } });
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 3, role: 'assistant' });
+    conversationRegistry.handleEvent({
       type: 'message_end',
-      sessionId: 's1',
+      conversationId: 's1',
       cursor: 4,
       message: { role: 'assistant', content: [{ type: 'tool_call', toolCallId: 'send-call', toolName: 'send' }] },
     });
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({
       type: 'presentation_update',
-      sessionId: 's1',
+      conversationId: 's1',
       toolCallId: 'send-call',
       presentation: {
         kind: 'send',
@@ -222,19 +300,19 @@ describe('MessageList transcript preservation', () => {
       },
     });
     const answer = 'The previous answer must remain readable.';
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 5, role: 'assistant' });
-    sessionRegistry.handleEvent({ type: 'message_end', sessionId: 's1', cursor: 6, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 5, role: 'assistant' });
+    conversationRegistry.handleEvent({ type: 'message_end', conversationId: 's1', cursor: 6, message: { role: 'assistant', content: [{ type: 'text', text: answer }] } });
     flushSync();
     expect(inner.textContent).toContain(answer);
 
     const prompt = 'The next question.';
-    sessionRegistry.addOptimisticUserMessage('s1', prompt, 'prompt-1');
+    conversationRegistry.addOptimisticUserMessage('s1', prompt, 'prompt-1');
     flushSync();
     expect(inner.textContent).toContain(answer);
-    sessionRegistry.handleEvent({ type: 'message_start', sessionId: 's1', cursor: 7, role: 'user', clientMessageId: 'prompt-1' });
-    sessionRegistry.handleEvent({
+    conversationRegistry.handleEvent({ type: 'message_start', conversationId: 's1', cursor: 7, role: 'user', clientMessageId: 'prompt-1' });
+    conversationRegistry.handleEvent({
       type: 'message_end',
-      sessionId: 's1',
+      conversationId: 's1',
       cursor: 8,
       message: { role: 'user', content: [{ type: 'text', text: prompt }] },
       clientMessageId: 'prompt-1',
@@ -250,8 +328,8 @@ describe('MessageList jump to latest', () => {
   it('offers a return from history without moving the reader as messages arrive', async () => {
     container.scrollTop = -200;
     container.dispatchEvent(new Event('scroll'));
-    const session = sessionRegistry.viewed!;
-    session.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'New reply' }] });
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages.push({ role: 'assistant', content: [{ type: 'text', text: 'New reply' }] });
     await tick();
     expect(container.scrollTop).toBe(-200);
     target.querySelector<HTMLButtonElement>('button[aria-label="Jump to latest"]')!.click();
@@ -263,52 +341,92 @@ describe('MessageList jump to latest', () => {
 
 describe('MessageList hidden messages', () => {
   it('renders no row for a display:false message, saved or streaming', async () => {
-    const session = sessionRegistry.viewed!;
-    session.messages = [
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages = [
       { role: 'user', content: [{ type: 'text', text: 'hello' }] },
-      { role: 'custom', customType: 'session-resumed', display: false, content: [{ type: 'text', text: '[session resumed]' }] } as never,
+      { role: 'custom', customType: 'conversation-resumed', display: false, content: [{ type: 'text', text: '[conversation resumed]' }] } as never,
     ];
-    session.messageKeys = ['m1', 'm2'];
-    session.isStreaming = true;
-    session.streamingKey = 'm3';
-    session.streamingMessage = {
+    conversation.messageKeys = ['m1', 'm2'];
+    conversation.isStreaming = true;
+    conversation.streamingKey = 'm3';
+    conversation.streamingMessage = {
       role: 'custom',
-      customType: 'session-resumed',
+      customType: 'conversation-resumed',
       display: false,
-      content: [{ type: 'text', text: '[session resumed]' }],
+      content: [{ type: 'text', text: '[conversation resumed]' }],
     } as never;
     flushSync();
     await settle();
 
     const text = target.textContent ?? '';
-    expect(text).not.toContain('[session resumed]');
-    expect(text).not.toContain('session-resumed');
+    expect(text).not.toContain('[conversation resumed]');
+    expect(text).not.toContain('conversation-resumed');
   });
 
   it('keeps the streaming indicator while the in-flight message is hidden', async () => {
-    const session = sessionRegistry.viewed!;
-    session.isStreaming = true;
-    session.streamingKey = 'm2';
-    session.streamingMessage = {
+    const conversation = conversationRegistry.viewed!;
+    conversation.isStreaming = true;
+    conversation.streamingKey = 'm2';
+    conversation.streamingMessage = {
       role: 'custom',
-      customType: 'session-resumed',
+      customType: 'conversation-resumed',
       display: false,
-      content: [{ type: 'text', text: '[session resumed]' }],
+      content: [{ type: 'text', text: '[conversation resumed]' }],
     } as never;
     flushSync();
     await settle();
 
     expect(target.querySelector('.streaming-indicator-row')).not.toBeNull();
-    expect(target.textContent).not.toContain('[session resumed]');
+    expect(target.textContent).not.toContain('[conversation resumed]');
   });
 
   it('still renders a custom message whose display is true', async () => {
-    const session = sessionRegistry.viewed!;
-    session.messages = [{ role: 'custom', customType: 'agent-complete', display: true, content: [{ type: 'text', text: 'worker finished' }] } as never];
-    session.messageKeys = ['m1'];
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages = [{ role: 'custom', customType: 'agent-complete', display: true, content: [{ type: 'text', text: 'worker finished' }] } as never];
+    conversation.messageKeys = ['m1'];
     flushSync();
     await settle();
 
     expect(target.textContent).toContain('worker finished');
+  });
+});
+
+describe('MessageList harness switch', () => {
+  it('renders harnessSwitch labels inside collapsible compactionSummary chips', async () => {
+    const conversation = conversationRegistry.viewed!;
+    conversation.messages = [
+      {
+        role: 'compactionSummary',
+        content: [{ type: 'text', text: 'Switched summary body' }],
+        harnessSwitch: {
+          fromHarnessId: 'pi',
+          toHarnessId: 'claude',
+          toHarnessLabel: 'Claude',
+          toModel: 'Claude Opus 4.6',
+        },
+      },
+      {
+        role: 'compactionSummary',
+        content: [{ type: 'text', text: 'Fresh conversation body' }],
+        harnessSwitch: {
+          fromHarnessId: 'claude',
+          toHarnessId: 'claude',
+          toHarnessLabel: 'Claude',
+          freshSessionOnly: true,
+        },
+      },
+    ];
+    conversation.messageKeys = ['c1', 'c2'];
+    flushSync();
+    await settle();
+
+    const chips = [...target.querySelectorAll<HTMLButtonElement>('.system-chip-header')];
+    expect(chips).toHaveLength(2);
+    expect(chips[0].textContent?.replaceAll(/\s+/g, ' ').trim()).toBe('switched to Claude · Claude Opus 4.6 · context compacted');
+    expect(chips[1].textContent?.replaceAll(/\s+/g, ' ').trim()).toBe('fresh Claude conversation · context compacted');
+
+    chips[0].click();
+    flushSync();
+    expect(target.textContent).toContain('Switched summary body');
   });
 });

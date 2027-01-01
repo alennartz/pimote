@@ -15,6 +15,7 @@ import type { HubWorktreePort } from './hub-worktrees.js';
 import { seedLegacyWorktreeHub } from '../test-utils/legacy-worktree-hub.js';
 import { HubActivity } from './hub-activity.js';
 import { seededMemberLine } from './hub-agents-md.js';
+import { ExternalConversations } from './external-conversations.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -343,7 +344,7 @@ describe('WorkspaceRegistry.removeMember — worktree hubs', () => {
 describe('WorkspaceRegistry.disbandHub', () => {
   it('removes every nested worktree and the hub directory, reporting the removed paths', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
     const changes: Array<{ changedPaths: Array<string>; removedPaths: Array<string> }> = [];
     registry.onChange((change) => changes.push(change));
 
@@ -362,7 +363,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     await initRepo(hubPath);
     await writeFile(join(hubPath, 'AGENTS.md'), '# unmarked\n', 'utf8');
     const worktreePath = await addNestedWorktree(hubPath, repoA, 'repo-a');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/marked worktree hub/i);
 
@@ -372,7 +373,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
 
   it('rejects a symlink hub without a marker or nested worktree', async () => {
     const hubPath = await makeSymlinkHub();
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/worktree hub/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -381,7 +382,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it('rejects unexpected hub content and keeps the hub', async () => {
     const { hubPath } = await makeWorktreeHub();
     await writeFile(join(hubPath, 'notes.txt'), 'keep me\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/unrecognized content/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -475,7 +476,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     await execFileAsync('git', ['add', 'AGENTS.md'], { cwd: hubPath });
     await execFileAsync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-m', 'generated'], { cwd: hubPath });
     await writeFile(join(hubPath, 'AGENTS.md'), '# changed by user\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub instructions|hub repository has uncommitted changes/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -485,7 +486,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     const { hubPath } = await makeWorktreeHub();
     await rm(join(hubPath, name), { force: true, recursive: true });
     await mkdir(join(hubPath, name));
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/generated hub entry has the wrong type/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -494,7 +495,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it('does not treat memory.md as a generated hub file', async () => {
     const { hubPath } = await makeWorktreeHub();
     await writeFile(join(hubPath, 'memory.md'), 'edited\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/unrecognized content/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -503,7 +504,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it('rejects an edited generated gitignore', async () => {
     const { hubPath } = await makeWorktreeHub();
     await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n/notes.txt\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/gitignore was edited/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -512,7 +513,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it('allows generated hub files and managed worktree children', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     await writeFile(join(hubPath, '.gitignore'), '/.pimote-hub.json\n/repo-a\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await registry.disbandHub(hubPath);
 
@@ -523,7 +524,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
   it('rejects when a worktree has uncommitted changes and keeps the hub', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     await writeFile(join(worktreePath, 'scratch.txt'), 'wip\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/uncommitted|dirty|changes/i);
     expect(existsSync(worktreePath)).toBe(true);
@@ -534,7 +535,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     const gitArgs = ['-c', 'user.name=t', '-c', 'user.email=t@t'];
     await execFileAsync('git', [...gitArgs, 'commit', '--allow-empty', '-m', 'wip'], { cwd: worktreePath });
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/reachable|detached/i);
     expect(existsSync(hubPath)).toBe(true);
@@ -544,7 +545,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     const { hubPath, worktreePath } = await makeWorktreeHub('platform', [repoA, repoB]);
     const second = join(hubPath, 'repo-b');
     await writeFile(join(second, 'scratch.txt'), 'wip\n', 'utf8');
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow(/dirty|uncommitted|changes/i);
 
@@ -557,7 +558,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     await execFileAsync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--allow-empty', '-m', 'feature'], { cwd: worktreePath });
     await execFileAsync('git', ['update-ref', ref, 'HEAD'], { cwd: worktreePath });
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, { closeIdleConversationsAt: async () => [] });
 
     await registry.disbandHub(hubPath);
 
@@ -600,7 +601,7 @@ describe('WorkspaceRegistry.disbandHub', () => {
         removedOne = true;
       },
     };
-    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), worktrees, { closeIdleSessionsAt: async () => [] });
+    const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), worktrees, { closeIdleConversationsAt: async () => [] });
 
     await expect(registry.disbandHub(hubPath)).rejects.toThrow();
     expect(existsSync(hubPath)).toBe(true);
@@ -616,42 +617,82 @@ describe('WorkspaceRegistry.disbandHub', () => {
     expect(await gitWorktreeList(repoB)).not.toContain(second);
   });
 
-  it.each(['session', 'external pi'])('keeps the hub when a %s remains in a checkout descendant', async (kind) => {
+  it.each(['conversation', 'external pi'])('keeps the hub when a %s remains in a checkout descendant', async (kind) => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     const cwd = join(worktreePath, 'src');
     await mkdir(cwd);
     const activity = new HubActivity({
-      // The close source reports the session as remaining (working or
-      // observed); external pi processes stay out of its reach.
-      closeIdleSessionsAt: async () => (kind === 'session' ? [cwd] : []),
+      closeIdlePiConversationsAt: async () => (kind === 'conversation' ? [cwd] : []),
+      closeIdleExternalConversationsAt: async () => [],
       externalPiWorkingDirectories: async () => (kind === 'external pi' ? [cwd] : []),
     });
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, activity);
 
-    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active|busy|session|process/i);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active|busy|conversation|process/i);
 
     expect(existsSync(hubPath)).toBe(true);
     expect(await gitWorktreeList(repoA)).toContain(worktreePath);
   });
 
+  it('keeps the hub while a managed external conversation is observed in a checkout descendant', async () => {
+    const { hubPath, worktreePath } = await makeWorktreeHub();
+    const cwd = join(worktreePath, 'src');
+    await mkdir(cwd);
+    const conversations = await ExternalConversations.load({
+      directory: join(tempDir, 'external-conversations'),
+      harnesses: () => [
+        {
+          id: 'test-harness',
+          label: 'Test Harness',
+          open: async () => ({ externalId: 'test-conversation', prompt: async () => 'completed', cancel: async () => {}, dispose: async () => {} }),
+        },
+      ],
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+    });
+    try {
+      const slot = await conversations.create(cwd, 'test-harness');
+      const observer = { clientId: 'observer' };
+      slot.attach(observer, () => true);
+      const registry = new WorkspaceRegistry(
+        makeIndex(),
+        storeDir,
+        makeTree(),
+        undefined,
+        new HubActivity({
+          closeIdlePiConversationsAt: async () => [],
+          closeIdleExternalConversationsAt: (paths) => conversations.closeIdleConversationsAt(paths),
+          externalPiWorkingDirectories: async () => [],
+        }),
+      );
+
+      await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active conversation/);
+
+      expect(existsSync(hubPath)).toBe(true);
+      expect(await gitWorktreeList(repoA)).toContain(worktreePath);
+      expect(slot.isAttached(observer)).toBe(true);
+    } finally {
+      await conversations.shutdown();
+    }
+  });
+
   it('rejects when the activity port reports a busy path in the hub subtree', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, {
-      closeIdleSessionsAt: async (paths) => paths.filter((path) => path === worktreePath),
+      closeIdleConversationsAt: async (paths) => paths.filter((path) => path === worktreePath),
     });
 
-    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active|busy|session|process/i);
+    await expect(registry.disbandHub(hubPath)).rejects.toThrow(/active|busy|conversation|process/i);
     expect(existsSync(hubPath)).toBe(true);
     expect(existsSync(worktreePath)).toBe(true);
   });
 
-  it('closes an idle observerless session before the remaining guards run', async () => {
+  it('closes an idle observerless conversation before the remaining guards run', async () => {
     const { hubPath, worktreePath } = await makeWorktreeHub();
     await writeFile(join(worktreePath, 'scratch.txt'), 'wip\n', 'utf8');
     const closeRequests: Array<ReadonlyArray<string>> = [];
     const registry = new WorkspaceRegistry(makeIndex(), storeDir, makeTree(), undefined, {
-      closeIdleSessionsAt: async (paths) => {
-        // The idle session slot was closed; nothing remains busy.
+      closeIdleConversationsAt: async (paths) => {
+        // The idle conversation slot was closed; nothing remains busy.
         closeRequests.push(paths);
         return [];
       },

@@ -71,7 +71,7 @@
   }
 
   function question(source: string) {
-    return list?.closest('.session-column')?.querySelector<HTMLElement>(`[data-reply-source="${source}"]`);
+    return list?.closest('.conversation-column')?.querySelector<HTMLElement>(`[data-reply-source="${source}"]`);
   }
 
   function showQuestion() {

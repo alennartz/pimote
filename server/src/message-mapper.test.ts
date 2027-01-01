@@ -412,23 +412,23 @@ describe('custom entries (pi.appendEntry)', () => {
     });
   });
 
-  interface ExtensionRunnerSession {
+  interface ExtensionRunnerConversation {
     extensionRunner?: AgentSession['extensionRunner'];
   }
 
   describe('rendererRegisteredVisibility', () => {
     it('is true only for customTypes with a registered entry renderer', () => {
-      const session = { extensionRunner: { getEntryRenderer: (ct: string) => (ct === 'print-prompt' ? {} : undefined) } };
-      const isVisible = rendererRegisteredVisibility(session);
+      const conversation = { extensionRunner: { getEntryRenderer: (ct: string) => (ct === 'print-prompt' ? {} : undefined) } };
+      const isVisible = rendererRegisteredVisibility(conversation);
       expect(isVisible('print-prompt')).toBe(true);
       expect(isVisible('idle-marker')).toBe(false);
     });
 
     it('reads the runner at call time so extension reloads are picked up', () => {
-      const session: ExtensionRunnerSession = {};
-      const isVisible = rendererRegisteredVisibility(session);
+      const conversation: ExtensionRunnerConversation = {};
+      const isVisible = rendererRegisteredVisibility(conversation);
       expect(isVisible('print-prompt')).toBe(false);
-      session.extensionRunner = { getEntryRenderer: () => ({}) };
+      conversation.extensionRunner = { getEntryRenderer: () => ({}) };
       expect(isVisible('print-prompt')).toBe(true);
     });
   });

@@ -23,11 +23,19 @@ function configJson(fields: Record<string, unknown>): string {
   return JSON.stringify({ roots: ['/workspace'], ...fields });
 }
 
-it('accepts session completion criteria and rejects unusable overrides', () => {
-  const sessionDoneCriteria = 'Finish the acceptance run.';
-  expect(parseConfig(configJson({ sessionDoneCriteria })).sessionDoneCriteria).toBe(sessionDoneCriteria);
+it('accepts conversation completion criteria and rejects unusable overrides', () => {
+  const conversationDoneCriteria = 'Finish the acceptance run.';
+  expect(parseConfig(configJson({ conversationDoneCriteria })).conversationDoneCriteria).toBe(conversationDoneCriteria);
   for (const invalid of [null, false, 5, {}, '   ']) {
-    expect(() => parseConfig(configJson({ sessionDoneCriteria: invalid }))).toThrow(/sessionDoneCriteria/);
+    expect(() => parseConfig(configJson({ conversationDoneCriteria: invalid }))).toThrow(/conversationDoneCriteria/);
+  }
+});
+
+it('keeps harness-specific effort IDs in the default model and rejects malformed levels', () => {
+  const model = { harnessId: 'external', modelId: 'custom', thinkingLevel: 'deep-research' };
+  expect(parseConfig(configJson({ defaultModel: model })).defaultModel).toEqual(model);
+  for (const thinkingLevel of ['', '  ', false, 2, null]) {
+    expect(() => parseConfig(configJson({ defaultModel: { ...model, thinkingLevel } }))).toThrow(/defaultModel.thinkingLevel/);
   }
 });
 

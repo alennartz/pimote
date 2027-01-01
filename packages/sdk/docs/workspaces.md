@@ -1,6 +1,6 @@
 # Workspace sources
 
-A workspace source adds repositories, hubs and Agent homes to Pimote's discovery results, even outside the configured scan roots. Folders organize those workspaces for navigation. A session opens in a workspace, never in a folder.
+A workspace source adds repositories, hubs and Agent homes to Pimote's discovery results, even outside the configured scan roots. Folders organize those workspaces for navigation. A coding conversation opens in a workspace, never in a folder.
 
 Register the source in a [Pimote extension](authoring.md). This example lists an Agent home and a repository, and promises a primary hub that shares the repository:
 
@@ -74,7 +74,7 @@ interface FolderSourceEntry {
 }
 ```
 
-Use normalized absolute paths. A workspace's canonical path identifies it across sessions, curation and hub membership. For a missing repository or hub, supply the path where it will be created. Pimote excludes paths such as the manager root. If several sources list the same hub, the first wins.
+Use normalized absolute paths. A workspace's canonical path identifies it across conversations, curation and hub membership. For a missing repository or hub, supply the path where it will be created. Pimote excludes paths such as the manager root. If several sources list the same hub, the first wins.
 
 Use `kind: 'agent'` for an existing Agent home. Pimote skips the entry unless the directory contains a regular `SOUL.md`. A repository listed with `kind: 'repo'` and a regular `SOUL.md` also appears as an Agent home. `AGENTS.md` does not affect classification.
 
@@ -131,7 +131,7 @@ Users can see source tags but cannot remove them. Favorites and archive state be
 
 ## Open hooks
 
-Pimote awaits every source's `onWorkspaceOpen` in registration order, including when a different source listed the workspace. The first throw stops the open. Filter by path and make the hook safe to repeat: it runs for existing paths as well as missing ones, including when Manager calls `pimote_touch_workspace` without starting a session. A touch can succeed even if the path stays absent.
+Pimote awaits every source's `onWorkspaceOpen` in registration order, including when a different source listed the workspace. The first throw stops the open. Filter by path and make the hook safe to repeat: it runs for existing paths as well as missing ones, including when Manager calls `pimote_touch_workspace` without starting a conversation. A touch can succeed even if the path stays absent.
 
 ```ts
 async onWorkspaceOpen(workspacePath) {

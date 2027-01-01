@@ -9,7 +9,7 @@ import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { ManagerToolContext } from './types.js';
 
 interface Options {
-  sessionId: string;
+  conversationId: string;
   subscriptions: RotationSubscriptions;
   getChat: () => AgentChat | undefined;
   tools: (username: string) => ManagerToolContext;
@@ -23,7 +23,7 @@ export class QueueMonitor {
   constructor(private readonly options: Options) {}
 
   getSessionId() {
-    return this.options.sessionId;
+    return this.options.conversationId;
   }
   getSessionName() {
     return 'Manager';
@@ -79,14 +79,14 @@ export class QueueMonitor {
   delivery = () => (this.owner ? this.subscriptions.delivery(this, this.username()) : undefined);
 
   context(manager: ManagerToolContext): ManagerToolContext {
-    const sessions = () => (this.owner && this.requester.getStore() ? this.options.tools(this.username()).sessions : manager.sessions);
+    const conversations = () => (this.owner && this.requester.getStore() ? this.options.tools(this.username()).conversations : manager.conversations);
     const delivery = this.delivery;
     return {
       ...manager,
-      sessions: {
-        ...manager.sessions,
-        openSession: (path, message) => sessions().openSession(path, message),
-        resumeSession: (id) => sessions().resumeSession(id),
+      conversations: {
+        ...manager.conversations,
+        openConversation: (path, message, harnessId) => conversations().openConversation(path, message, harnessId),
+        resumeConversation: (id) => conversations().resumeConversation(id),
       },
       queue: manager.queue && {
         ...manager.queue,
@@ -118,7 +118,7 @@ export class QueueMonitor {
       this,
       username,
       {
-        receiveSessionMessage: (sender, body, cancellation) => chat.submitNotice(`${body}\n\nSource: ${JSON.stringify(sender)}`, cancellation),
+        receiveConversationMessage: (sender, body, cancellation) => chat.submitNotice(`${body}\n\nSource: ${JSON.stringify(sender)}`, cancellation),
       },
       transient,
       signal,

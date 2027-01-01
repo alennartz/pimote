@@ -2,7 +2,7 @@
 
 A **hub** is a code [workspace](workspaces.md) with members. You can work in the hub itself as well as in each member.
 
-For a change spanning an API and its web client, put both repositories in a hub so one session can work across them. To bring people and Agents together on a shared board, create a [Team](agents.md) instead.
+For a change spanning an API and its web client, put both repositories in a hub so one conversation can work across them. To bring people and Agents together on a shared board, create a [Team](agents.md) instead.
 
 ## Create a hub
 
@@ -68,9 +68,9 @@ Only a listed legacy worktree hub with the valid untracked marker qualifies. Thi
 
 Before removal, Pimote checks:
 
-1. **Use.** It closes idle sessions without observers in the hub and its checkouts. A remaining active session or external Pi process blocks disband.
+1. **Use.** It closes idle conversations without observers in the hub and its checkouts. A remaining active conversation or external Pi process blocks disband.
 2. **Content.** Every child must be generated content, a member symlink, or a verified checkout.
 3. **Generated files.** `AGENTS.md`, `.gitignore`, `.pimote-hub.json`, and `.git` must keep their expected types and contents, including a seeded line for each member. Pimote checks generated content even when Git ignores it.
 4. **Git state.** The hub and all checkouts must be clean. Every detached `HEAD` must be reachable from a local or remote-tracking branch.
 
-A failed check leaves the hub on disk but can close idle sessions. A later removal failure can leave some worktrees already removed. Inspect the hub before retrying. Success returns `removedWorktreePaths`; symlink targets survive.
+A failed check leaves the hub on disk but can close idle conversations. A later removal failure can leave some worktrees already removed. Inspect the hub before retrying. Success returns `removedWorktreePaths`; symlink targets survive.

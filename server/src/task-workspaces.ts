@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { lstat, mkdir, readFile, readdir, realpath, rename, symlink, unlink, writeFile } from 'node:fs/promises';
 import { basename, isAbsolute, join, resolve, sep } from 'node:path';
-import type { WorkspaceInfo, TaskArchiveDecision, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskSession, TaskWorkspace } from '../../shared/dist/index.js';
+import type { WorkspaceInfo, TaskArchiveDecision, TaskCheckout, TaskChoice, TaskRequest, TaskResult, TaskConversation, TaskWorkspace } from '../../shared/dist/index.js';
 import { isTaskGoal, isTaskWorkspace, MAX_TASK_GOAL_LENGTH } from '../../shared/dist/index.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { readHubMembers } from './hub-manifest.js';
@@ -26,15 +26,15 @@ interface TaskEnvironment {
   discover(): Promise<Array<WorkspaceSource>>;
   closeIdle(paths: Array<string>, except?: ReadonlySet<string>): Promise<ReadonlyArray<string>>;
   sharing(path: string, hubs: ReadonlySet<string>): Array<string>;
-  sessions(path: string): Promise<Array<TaskSession>>;
-  transcript(path: string, sessionId: string): Promise<NonNullable<TaskResult['transcript']>>;
+  conversations(path: string): Promise<Array<TaskConversation>>;
+  transcript(path: string, conversationId: string): Promise<NonNullable<TaskResult['transcript']>>;
   changed?(primary: string): void;
 }
 
 export type RetireTask = (
-  sessionIds: ReadonlySet<string>,
+  conversationIds: ReadonlySet<string>,
   landed: Record<string, string>,
-  archiveSessions: () => Promise<void>,
+  archiveConversations: () => Promise<void>,
   verifyMembership: () => Promise<void>,
   decision?: TaskArchiveDecision,
 ) => Promise<void>;
@@ -370,17 +370,17 @@ export class TaskWorkspaces {
       case 'list': {
         await this.primary(r.primary);
         const owned = this.listTasks().filter((t) => t.primary === r.primary && (!r.id || t.id === r.id));
-        const tasks = await mapWithConcurrency(owned, 6, async (t) => ({ ...t, sessions: await this.env.sessions(t.path) }));
+        const tasks = await mapWithConcurrency(owned, 6, async (t) => ({ ...t, conversations: await this.env.conversations(t.path) }));
         return { tasks: tasks.sort((a, b) => b.createdAt - a.createdAt) };
       }
       case 'choices':
         return { choices: (await this.plan(r.primary, r.basedOn, r.rootBranch)).choices };
       case 'transcript': {
         const t = this.require(r.id);
-        if (!(await this.env.sessions(t.path)).some((s) => s.id === r.sessionId)) {
-          throw new Error('Session not found in task');
+        if (!(await this.env.conversations(t.path)).some((s) => s.id === r.conversationId)) {
+          throw new Error('Conversation not found in task');
         }
-        return { transcript: await this.env.transcript(t.path, r.sessionId) };
+        return { transcript: await this.env.transcript(t.path, r.conversationId) };
       }
       default:
         return this.write(() => this.change(r));
@@ -396,14 +396,14 @@ export class TaskWorkspaces {
     return next;
   }
 
-  /** Reserve membership before locking individual sessions. Only an explicit
+  /** Reserve membership before locking individual conversations. Only an explicit
    * whole-task decision retires checkouts, after the normal archive guards. */
-  withSessionArchive(task: TaskWorkspace, run: (retire: RetireTask) => Promise<void>): Promise<void> {
+  withConversationArchive(task: TaskWorkspace, run: (retire: RetireTask) => Promise<void>): Promise<void> {
     return this.write(async () => {
       if (this.require(task.id) !== task || task.state === 'archived') {
         throw new Error('Task changed. Review the archive options again.');
       }
-      const retire: RetireTask = async (ids, landed, archiveSessions, verifyMembership, decision) => {
+      const retire: RetireTask = async (ids, landed, archiveConversations, verifyMembership, decision) => {
         const next = { ...task, checkouts: task.checkouts.map((c) => ({ ...c })) };
         recordLanded(next.checkouts, landed);
         if (this.prepared.has(task.id)) {
@@ -412,7 +412,7 @@ export class TaskWorkspaces {
         await this.validateSources(next);
         await this.archive(next, decision, async () => {
           await this.requireIdle(task, ids);
-          await archiveSessions();
+          await archiveConversations();
           await this.requireIdle(task);
           await verifyMembership();
         });
@@ -523,7 +523,7 @@ export class TaskWorkspaces {
   }
   private async reserve<T>(t: TaskWorkspace, op: () => Promise<T>) {
     if (this.openings.has(t.path)) {
-      throw new Error('Session is opening');
+      throw new Error('Conversation is opening');
     }
     this.busy.add(t.path);
     try {
@@ -534,7 +534,7 @@ export class TaskWorkspaces {
   }
   private async requireIdle(t: TaskWorkspace, except?: ReadonlySet<string>) {
     if ((await this.env.closeIdle([t.path], except)).length) {
-      throw new Error('Close active sessions and observers first');
+      throw new Error('Close active conversations and observers first');
     }
   }
   private async exclusive<T>(t: TaskWorkspace, op: () => Promise<T>) {
@@ -686,7 +686,7 @@ export class TaskWorkspaces {
       : undefined;
     return { risks, token };
   }
-  private async archive(t: TaskWorkspace, decision?: TaskArchiveDecision, archiveSessions?: () => Promise<void>) {
+  private async archive(t: TaskWorkspace, decision?: TaskArchiveDecision, archiveConversations?: () => Promise<void>) {
     const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
     // A crash can leave a prepared archive partway through removing members.
     // Reconstruct absent members from the saved tips before repeating every guard.
@@ -720,7 +720,7 @@ export class TaskWorkspaces {
         }
       }
     }
-    await archiveSessions?.();
+    await archiveConversations?.();
     // An interrupted retirement is retryable from manual task management.
     // Durably record every tip before removing even the first checkout.
     await this.save({ ...next, state: 'ready' }, true);

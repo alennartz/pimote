@@ -46,7 +46,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -113,7 +113,7 @@ beforeEach(() => {
   workspaceStore.loading = false;
   workspaceStore.showArchived = false;
   workspaceStore.roots = [];
-  workspaceStore.sessions.clear();
+  workspaceStore.conversations.clear();
 });
 
 afterEach(async () => {
@@ -180,8 +180,8 @@ describe('row context menu — workspace editor', () => {
 
 describe('row context menu — archive and restore', () => {
   it('"Archive workspace" archives the workspace through update_workspace', async () => {
-    const sessions = [{ id: 's1', name: 'Session', created: '2026-01-01T00:00:00.000Z', modified: '2026-01-01T00:00:00.000Z', messageCount: 1, archived: false }];
-    workspaceStore.sessions.set(alpha.path, sessions);
+    const conversations = [{ id: 's1', name: 'Conversation', created: '2026-01-01T00:00:00.000Z', modified: '2026-01-01T00:00:00.000Z', messageCount: 1, archived: false }];
+    workspaceStore.conversations.set(alpha.path, conversations);
     destroy = render();
     await tick();
 
@@ -191,9 +191,9 @@ describe('row context menu — archive and restore', () => {
     await tick();
 
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'update_workspace', workspacePath: '/w/alpha', archived: true }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
-    expect(workspaceStore.sessions.get(alpha.path)).toEqual(sessions);
-    expect(sessions[0].archived).toBe(false);
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
+    expect(workspaceStore.conversations.get(alpha.path)).toEqual(conversations);
+    expect(conversations[0].archived).toBe(false);
   });
 
   it('archived rows offer "Restore workspace" which restores through update_workspace', async () => {
@@ -208,6 +208,6 @@ describe('row context menu — archive and restore', () => {
     await tick();
 
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'update_workspace', workspacePath: '/w/old', archived: false }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
   });
 });

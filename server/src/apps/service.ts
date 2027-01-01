@@ -172,8 +172,8 @@ export class AppService {
         if (icon !== undefined) {
           validated.icon = icon;
         }
-        if (record.createdBySessionId !== undefined) {
-          validated.createdBySessionId = record.createdBySessionId;
+        if (record.createdByConversationId !== undefined) {
+          validated.createdByConversationId = record.createdByConversationId;
         }
         if (record.workspacePath !== undefined) {
           validated.workspacePath = record.workspacePath;
@@ -245,10 +245,10 @@ export class AppService {
       if (icon !== undefined) {
         record.icon = icon;
       }
-      if (input.createdBySessionId !== undefined) {
-        record.createdBySessionId = input.createdBySessionId;
-      } else if (existing?.createdBySessionId !== undefined) {
-        record.createdBySessionId = existing.createdBySessionId;
+      if (input.createdByConversationId !== undefined) {
+        record.createdByConversationId = input.createdByConversationId;
+      } else if (existing?.createdByConversationId !== undefined) {
+        record.createdByConversationId = existing.createdByConversationId;
       }
       if (input.workspacePath !== undefined) {
         record.workspacePath = input.workspacePath;
@@ -547,8 +547,8 @@ export class AppService {
     if (record.icon !== undefined) {
       info.icon = record.icon;
     }
-    if (record.createdBySessionId !== undefined) {
-      info.createdBySessionId = record.createdBySessionId;
+    if (record.createdByConversationId !== undefined) {
+      info.createdByConversationId = record.createdByConversationId;
     }
     if (record.workspacePath !== undefined) {
       info.workspacePath = record.workspacePath;

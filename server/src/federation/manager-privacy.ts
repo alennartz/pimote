@@ -3,7 +3,7 @@ import { homedir } from 'node:os';
 import { dirname, sep } from 'node:path';
 import type { PimoteCommand, PimoteEvent, RotationArchive, RotationSnapshot } from '../../../shared/dist/index.js';
 import { resolveFilePath } from '../file-edit.js';
-import { sessionDirFor } from '../session-summaries.js';
+import { sessionDirFor } from '../conversation-summaries.js';
 
 function canonical(path: string) {
   try {
@@ -15,7 +15,7 @@ function canonical(path: string) {
 }
 
 /** Origin-side policy for one watch without Manager access. The mapped user
- * can hold private sessions on other connections; never change that profile. */
+ * can hold private conversations on other connections; never change that profile. */
 export class ManagerPrivacy {
   private readonly records: string;
   private readonly hiddenIds = new Set<string>();
@@ -39,7 +39,7 @@ export class ManagerPrivacy {
 
   assertPath(path: string) {
     if (!this.allows(path)) {
-      throw new Error('session_not_found');
+      throw new Error('conversation_not_found');
     }
   }
 
@@ -68,73 +68,73 @@ export class ManagerPrivacy {
       case 'list_users':
       case 'get_global_settings':
       case 'register_push':
-      case 'reorder_sessions':
+      case 'reorder_conversations':
         throw new Error('Local command only');
       default:
         break;
     }
-    const ids = command.sessionId ? [command.sessionId] : [];
-    if ('sessionIds' in command && command.sessionIds.some((id) => this.hidden(id))) {
-      throw new Error('session_not_found');
+    const ids = command.conversationId ? [command.conversationId] : [];
+    if ('conversationIds' in command && command.conversationIds.some((id) => this.hidden(id))) {
+      throw new Error('conversation_not_found');
     }
     if (command.type === 'subagent_resurrect') {
-      ids.push(command.savedSessionId);
+      ids.push(command.savedConversationId);
     }
     if (command.type === 'task_workspace' && command.request.op === 'transcript') {
-      ids.push(command.request.sessionId);
+      ids.push(command.request.conversationId);
     }
     if (command.type === 'rotation_action') {
       const { action } = command;
-      if ('sessionId' in action) {
-        ids.push(action.sessionId);
+      if ('conversationId' in action) {
+        ids.push(action.conversationId);
       }
-      if (action.op === 'park' && action.park && 'sessionIds' in action.park) {
-        ids.push(...action.park.sessionIds);
+      if (action.op === 'park' && action.park && 'conversationIds' in action.park) {
+        ids.push(...action.park.conversationIds);
       }
       if (action.op === 'control' && !this.visibleArchives.has(action.id)) {
         throw new Error('Archive unavailable');
       }
     }
     if (ids.some((id) => this.hidden(id))) {
-      throw new Error('session_not_found');
+      throw new Error('conversation_not_found');
     }
   }
 
   private archives(archives: Array<RotationArchive>) {
-    const visible = archives.filter(({ sessionIds }) => !sessionIds.some((id) => this.hidden(id)));
+    const visible = archives.filter(({ conversationIds }) => !conversationIds.some((id) => this.hidden(id)));
     this.visibleArchives = new Set(visible.map(({ id }) => id));
     return visible;
   }
 
   rotation(snapshot: RotationSnapshot): RotationSnapshot {
     const visible = snapshot.rows.filter(({ workspacePath }) => this.allows(workspacePath));
-    const members = new Set(visible.map(({ sessionId }) => sessionId));
+    const members = new Set(visible.map(({ conversationId }) => conversationId));
     const rows = visible.map((row) => {
       const { park } = row;
       // A private dependency still parks the row, without disclosing its ID.
-      return park && 'sessionIds' in park && park.sessionIds.some((id) => !members.has(id)) ? { ...row, park: { kind: 'manual' as const } } : row;
+      return park && 'conversationIds' in park && park.conversationIds.some((id) => !members.has(id)) ? { ...row, park: { kind: 'manual' as const } } : row;
     });
     return { ...snapshot, rows, archives: this.archives(snapshot.archives) };
   }
 
   event(event: PimoteEvent): PimoteEvent | undefined {
     switch (event.type) {
-      case 'user_sessions_changed': {
-        const sessions = event.sessions.filter(({ sessionId, workspacePath }) => {
+      case 'user_conversations_changed': {
+        const conversations = event.conversations.filter(({ conversationId, workspacePath }) => {
           if (!this.allows(workspacePath)) {
             // Dispatch receipts can follow removal of the profile link.
-            this.hiddenIds.add(sessionId);
+            this.hiddenIds.add(conversationId);
             return false;
           }
           return true;
         });
-        const visible = new Set(sessions.map(({ sessionId }) => sessionId));
+        const visible = new Set(conversations.map(({ conversationId }) => conversationId));
         return {
           ...event,
-          sessions,
-          views: event.views.filter((view) => visible.has(view.rootSessionId)),
+          conversations,
+          views: event.views.filter((view) => visible.has(view.rootConversationId)),
           order: event.order.filter((id) => visible.has(id)),
-          selectedSessionId: event.selectedSessionId && visible.has(event.selectedSessionId) ? event.selectedSessionId : null,
+          selectedConversationId: event.selectedConversationId && visible.has(event.selectedConversationId) ? event.selectedConversationId : null,
         };
       }
       case 'rotation_archives':
@@ -143,18 +143,18 @@ export class ManagerPrivacy {
       case 'rotation_advance':
         return this.hidden(event.sourceId) ? undefined : event;
       case 'rotation_error':
-        return event.retry && this.hidden(event.retry.action.sessionId) ? undefined : event;
+        return event.retry && this.hidden(event.retry.action.conversationId) ? undefined : event;
       case 'change_history_changed': {
-        const path = this.livePath(event.sessionId);
+        const path = this.livePath(event.conversationId);
         return path && this.allows(path) ? event : undefined;
       }
       case 'workspaces_changed':
         return { ...event, changed: event.changed.filter(({ path }) => this.listed(path)), removedPaths: event.removedPaths.filter(this.listed) };
-      case 'session_opened':
-      case 'session_replaced':
+      case 'conversation_opened':
+      case 'conversation_replaced':
         return this.allows(event.workspace.path) ? event : undefined;
       default:
-        if ('sessionId' in event && typeof event.sessionId === 'string' && this.hiddenIds.has(event.sessionId)) {
+        if ('conversationId' in event && typeof event.conversationId === 'string' && this.hiddenIds.has(event.conversationId)) {
           return undefined;
         }
         return 'workspacePath' in event && typeof event.workspacePath === 'string' && !this.allows(event.workspacePath) ? undefined : event;

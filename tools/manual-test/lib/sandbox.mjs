@@ -66,9 +66,9 @@ export async function writeAgent(dir, name, description) {
  * Fabricated pi session jsonl under the SDK-exact session-dir encoding.
  * Entries form a tree via parentId (the replay walks root → leaf).
  * `options.at` fixes entry timestamps so recency-ordering fixtures control
- * `SessionSummary.modified` deterministically.
+ * `ConversationSummary.modified` deterministically.
  */
-export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at } = {}) {
+export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at, idleMarker } = {}) {
   const sessionId = randomUUID();
   const sessionDir = seedSessionDir(sessionsRoot, workspaceDir);
   await mkdir(sessionDir, { recursive: true });
@@ -102,6 +102,9 @@ export async function seedSession(sessionsRoot, workspaceDir, userText, assistan
       },
     },
   ];
+  if (idleMarker) {
+    lines.push({ type: 'custom', id: 'idle-0001', parentId: lines.at(-1).id, timestamp: isoNow, customType: idleMarker, data: { at: isoNow } });
+  }
   await writeFile(join(sessionDir, filename), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return sessionId;
 }
@@ -149,8 +152,8 @@ export async function stopPimote(child) {
 export async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null || child.signalCode) {
+      throw new Error(`pimote exited early (${child.signalCode ?? child.exitCode}); see ${logPath}`);
     }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });

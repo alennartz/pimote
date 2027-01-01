@@ -2,25 +2,25 @@
 
 Pimote has two extension points. Choose the one that matches what your extension needs to reach:
 
-| Surface           | Runs in                   | Reach                                                                    | Entry point                                     |
-| ----------------- | ------------------------- | ------------------------------------------------------------------------ | ----------------------------------------------- |
-| Session extension | A pi session runtime      | One session: its UI, its activity, its subagents                         | `@pimote/sdk/panels`, `/activity`, `/subagents` |
-| Pimote extension  | The Pimote server process | Workspace discovery, global Settings files, themes, and session archives | `@pimote/sdk/pimote`, `/workspaces`             |
+| Surface          | Runs in                   | Reach                                                                                                | Entry point                                     |
+| ---------------- | ------------------------- | ---------------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| Pi extension     | A Pi session runtime      | One conversation: its UI, its activity, its subagents                                                | `@pimote/sdk/panels`, `/activity`, `/subagents` |
+| Pimote extension | The Pimote server process | Workspace discovery, global Settings files, themes, Pi conversation archives, and external harnesses | `@pimote/sdk/pimote`, `/workspaces`             |
 
-A session extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension has no pi counterpart, because it has no session.
+A Pi extension uses pi's `ExtensionAPI`, so it also runs in a plain pi terminal. Pimote answers when it is present and declines when it is not. A Pimote extension factory has no Pi counterpart and runs outside any conversation.
 
 Both forms can ship in one module. A module listed in both `pi.extensions` and `pimote.extensions` runs twice, in two independent hosts with separate lifecycles.
 
 ## Module map
 
-| Module                   | Surfaces                                                 | Guide                                                |
-| ------------------------ | -------------------------------------------------------- | ---------------------------------------------------- |
-| `@pimote/sdk/panels`     | Card data for the web client panel                       | [panels.md](panels.md)                               |
-| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper        | [activity.md](activity.md)                           |
-| `@pimote/sdk/workspaces` | Workspace source types                                   | [workspaces.md](workspaces.md)                       |
-| `@pimote/sdk/subagents`  | Subagent views, controls, subagent boards and presenters | [subagents.md](subagents.md)                         |
-| `@pimote/sdk/pimote`     | The process-global extension factory context             | [authoring.md](authoring.md), [themes.md](themes.md) |
-| `@pimote/sdk`            | All SDK functions and types                              | —                                                    |
+| Module                   | Surfaces                                                                | Guide                                                                                                |
+| ------------------------ | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `@pimote/sdk/panels`     | Card data for the web client panel                                      | [panels.md](panels.md)                                                                               |
+| `@pimote/sdk/activity`   | The background-work veto for Pimote's idle reaper                       | [activity.md](activity.md)                                                                           |
+| `@pimote/sdk/workspaces` | Workspace source types                                                  | [workspaces.md](workspaces.md)                                                                       |
+| `@pimote/sdk/subagents`  | Subagent views, controls, subagent boards and presenters                | [subagents.md](subagents.md)                                                                         |
+| `@pimote/sdk/pimote`     | The process-global extension factory context and external harness types | [authoring.md](authoring.md), [themes.md](themes.md), [external-harnesses.md](external-harnesses.md) |
+| `@pimote/sdk`            | All SDK functions and types                                             | —                                                                                                    |
 
 `@pimote/sdk/workspaces` is type-only. Sources can nest repositories, Agent homes and hubs under navigation folders. Pimote materializes promised hubs on first open.
 
@@ -34,17 +34,17 @@ npm install @pimote/sdk
 
 Pimote resolves `@pimote/sdk` and its subpaths to its own installation, so an extension loaded by Pimote does not need its own copy.
 
-See [Panels → Detect Pimote](panels.md#detect-pimote) for a complete session extension that publishes a card.
+See [Panels → Detect Pimote](panels.md#detect-pimote) for a complete Pi extension that publishes a card.
 
 ## Question results in the transcript
 
-A tool can save a `QuestionTranscript` in its result at `details.question`. Pimote renders it inline in the web transcript, including after the session reopens.
+A tool can save a `QuestionTranscript` in its result at `details.question`. Pimote renders it inline in the web transcript, including after the conversation reopens.
 
 To collect the outcome from Pimote, pass `QuestionSelectOptions` to `ctx.ui.select`. Set `collectVotes: true` and use `onQuestionResult` to capture the outcome before the select promise resolves. The callback does not change the text returned by `select`. The outcome keeps notes separate from answers and identifies preset answers by their zero-based `optionIndex`. If another UI host ignores the callback, the tool can still use the normal select result.
 
 ## EventBus channels
 
-Pimote talks to session extensions over pi's EventBus. The SDK wraps most channels in a function. These are the channels themselves, so a non-TypeScript consumer can speak them directly.
+Pimote talks to Pi extensions over pi's EventBus. The SDK wraps most channels in a function. These are the channels themselves, so a non-TypeScript consumer can speak them directly.
 
 | Channel                     | Direction           | Payload                                                             | Wrapped by             |
 | --------------------------- | ------------------- | ------------------------------------------------------------------- | ---------------------- |
@@ -58,11 +58,13 @@ Pimote talks to session extensions over pi's EventBus. The SDK wraps most channe
 | `pimote:subagents:response` | Extension to Pimote | `{provider}`                                                        | `registerProvider()`   |
 | `pimote:navigate`           | Extension to Pimote | `{url}`                                                             | None. Emit directly.   |
 
-`pimote:navigate` asks the browser to open a URL. Static-host paths such as `/s/<slug>/` open in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can suppress the new tab. Pimote forwards the request only for the session the reader is viewing. Emit a path on the Pimote origin.
+`pimote:navigate` asks the browser to open a URL. Static-host paths such as `/s/<slug>/` open in a new tab on desktop and in the current tab on mobile. A desktop popup blocker can suppress the new tab. Pimote forwards the request only for the conversation the reader is viewing. Emit a path on the Pimote origin.
 
-Every channel is per session. A message never crosses into another session.
+Each channel belongs to one Pi session. Messages never cross conversations.
 
 ## Breaking changes
+
+Use `context.conversations` for harness registration and extension paths. Subscribe to `conversation_archived` with a `PimoteConversationArchivedHandler`. Subagent providers report `conversationId` and `conversationName`, use `oldConversationId` and `newConversationId` on runtime replacement, and guard stops with `expectedConversationId`. A lease still exposes the native Pi `session` and its `sessionId` and `sessionFile`.
 
 ### 0.18.0 (0.x breaking)
 

@@ -6,7 +6,7 @@ import { VoiceCallStore } from './voice-call.svelte.js';
 import { VoiceCallControls } from './voice-call-controls.svelte.js';
 import { connection } from './connection.svelte.js';
 
-// The browser seams pull in WebRTC, audio, and signalling code most sessions
+// The browser seams pull in WebRTC, audio, and signalling code most conversations
 // never use. Load them behind a dynamic import; the forwarding seams keep the
 // store instance, its reactive state, and every consumer unchanged.
 type MediaSeams = Omit<VoiceCallSeams, 'sendCommand'>;

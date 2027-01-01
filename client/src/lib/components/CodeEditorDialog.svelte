@@ -29,13 +29,13 @@
     language = null,
     editorKey = null,
     preserveMount = false,
-    sessionSurface = false,
+    conversationSurface = false,
     value = $bindable(''),
     editorView = $bindable(null),
     toolbar = null,
     toolbarVisible = true,
     tabs = null,
-    /** Render as an in-flow block instead of a fixed sheet (mobile session flow). */
+    /** Render as an in-flow block instead of a fixed sheet (mobile conversation flow). */
     flow = false,
     /** Forwarded to the dialog portal; `disabled` keeps the content inline. */
     portalProps = undefined,
@@ -66,8 +66,8 @@
     editorKey?: string | null;
     /** Keep the dialog content and editor runtime mounted while hidden. */
     preserveMount?: boolean;
-    /** Render as a session surface that leaves app navigation reachable. */
-    sessionSurface?: boolean;
+    /** Render as a conversation surface that leaves app navigation reachable. */
+    conversationSurface?: boolean;
     value?: string;
     /** Live CodeMirror view, for toolbars that act on the selection. */
     editorView?: EditorView | null;
@@ -126,7 +126,7 @@
   });
 
   $effect(() => {
-    if (!sessionSurface || !contentEl) return;
+    if (!conversationSurface || !contentEl) return;
     contentEl.setAttribute('aria-modal', 'false');
   });
 
@@ -146,24 +146,24 @@
     showCloseButton={false}
     bind:ref={contentEl}
     forceMount={preserveMount}
-    trapFocus={!sessionSurface}
-    preventScroll={!sessionSurface}
-    overlay={!sessionSurface}
-    interactOutsideBehavior={sessionSurface ? 'ignore' : undefined}
+    trapFocus={!conversationSurface}
+    preventScroll={!conversationSurface}
+    overlay={!conversationSurface}
+    interactOutsideBehavior={conversationSurface ? 'ignore' : undefined}
     hidden={preserveMount && !open}
     inert={preserveMount && !open ? true : undefined}
     onOpenAutoFocus={(event) => {
-      if (!sessionSurface || flow || !editorView) return;
+      if (!conversationSurface || flow || !editorView) return;
       event.preventDefault();
       editorView.focus();
     }}
     onEscapeKeydown={onDismissAttempt}
-    onInteractOutside={sessionSurface ? undefined : onDismissAttempt}
+    onInteractOutside={conversationSurface ? undefined : onDismissAttempt}
     {portalProps}
-    class="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 {sessionSurface
+    class="top-0 left-0 flex h-dvh w-screen max-w-none translate-x-0 translate-y-0 flex-col gap-0 rounded-none p-0 {conversationSurface
       ? flow
         ? 'relative top-auto left-auto z-20 h-full max-h-none w-full'
-        : 'z-20 max-md:top-[var(--pimote-mobile-surface-top)] max-md:h-[calc(100dvh-var(--pimote-mobile-surface-top))] sm:max-w-none md:top-[calc(var(--pimote-session-surface-top,3rem)+0.75rem)] md:bottom-[calc(var(--pimote-session-surface-bottom,3.5rem)+0.75rem)] md:left-1/2 md:h-auto md:max-h-none md:w-[min(96vw,1280px)] md:max-w-[min(96vw,1280px)] md:-translate-x-1/2'
+        : 'z-20 max-md:top-[var(--pimote-mobile-surface-top)] max-md:h-[calc(100dvh-var(--pimote-mobile-surface-top))] sm:max-w-none md:top-[calc(var(--pimote-conversation-surface-top,3rem)+0.75rem)] md:bottom-[calc(var(--pimote-conversation-surface-bottom,3.5rem)+0.75rem)] md:left-1/2 md:h-auto md:max-h-none md:w-[min(96vw,1280px)] md:max-w-[min(96vw,1280px)] md:-translate-x-1/2'
       : 'z-50 sm:top-1/2 sm:left-1/2 sm:h-[min(92dvh,960px)] sm:w-[min(96vw,1280px)] sm:max-w-[min(96vw,1280px)] sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-xl'}"
   >
     <form

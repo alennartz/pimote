@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { WebSocket } from 'ws';
-import type { EventSocket } from '../session-manager.js';
+import type { EventSocket } from '../conversation-manager.js';
 import type { ClientRegistry, WsHandler } from '../ws-handler.js';
 import { isPimoteServerMessageEnvelope } from '../../../shared/dist/index.js';
 import type { PimoteCommand, PimoteEvent } from '../../../shared/dist/index.js';
@@ -28,7 +28,7 @@ export class OriginObserver implements Subscription, EventSocket {
   ) {
     this.handler = register(this, spec);
     if (spec.resume.length) {
-      void this.handler.resumePeerSessions(spec.resume).then(() => {
+      void this.handler.resumePeerConversations(spec.resume).then(() => {
         if (!this.closed) {
           notify({ status: 'ready' });
         }

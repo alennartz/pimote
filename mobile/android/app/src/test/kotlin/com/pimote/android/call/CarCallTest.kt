@@ -9,7 +9,7 @@ import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallEndCommand
 import com.pimote.android.protocol.CallEndReasonWire
 import com.pimote.android.protocol.CallEndedEvent
-import com.pimote.android.protocol.OpenSessionResponseData
+import com.pimote.android.protocol.OpenConversationResponseData
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.test.TestScope
@@ -23,10 +23,10 @@ class CarCallTest {
     private val ws = FakeWsClient()
     private val peer = FakeSpeechmuxPeer()
     private val connection = FakeCallConnection()
-    private val target = SessionTarget.ExistingSession("home")
+    private val target = ConversationTarget.ExistingConversation("home")
     private val bluetooth = AudioRouteSnapshot(false, AudioRoute.BLUETOOTH, setOf(AudioRoute.BLUETOOTH))
 
-    private fun TestScope.dial(destination: SessionTarget = target): CallControllerImpl {
+    private fun TestScope.dial(destination: ConversationTarget = target): CallControllerImpl {
         val controller = CallControllerImpl(ws, { peer }, backgroundScope)
         controller.startOutgoing(destination, connection, fromCar = true)
         runCurrent()
@@ -88,7 +88,7 @@ class CarCallTest {
     }
 
     @Test
-    fun `an occupied session never silently moves a web call to the car`() = runTest {
+    fun `an occupied conversation never silently moves a web call to the car`() = runTest {
         val controller = dial()
         ws.respondNext(TypedResponse<CallBindResponseData>("bind", false, null, CallBindErrorCodes.OWNED))
         runCurrent()
@@ -128,7 +128,7 @@ class CarCallTest {
 
     @Test
     fun `hands-free hangup can arrive before the work queue bind reply`() = runTest {
-        val controller = dial(SessionTarget.WorkQueue)
+        val controller = dial(ConversationTarget.WorkQueue)
         val request = ws.sent.single()
         ws.emit(CallEndedEvent("manager", CallEndReasonWire.USER_HANGUP, bindId = request.id))
         ws.emit(CallEndedEvent("manager", CallEndReasonWire.DISPLACED, bindId = "older"))
@@ -142,7 +142,7 @@ class CarCallTest {
 
     @Test
     fun `a canceled queue bind releases only its own late admission to the same Manager`() = runTest {
-        val controller = dial(SessionTarget.WorkQueue)
+        val controller = dial(ConversationTarget.WorkQueue)
         val original = ws.sent.single() as CallBindCommand
         controller.endCurrentCall()
         assertFalse(ws.sent.any { it is CallEndCommand })
@@ -155,7 +155,7 @@ class CarCallTest {
         runCurrent()
         val end = ws.sent.filterIsInstance<CallEndCommand>().single()
         assertEquals(original.id, end.bindId)
-        assertEquals("home", end.sessionId)
+        assertEquals("home", end.conversationId)
         ws.respondNext(TypedResponse(next.id, true, CallBindResponseData("home", "wss://new"), null))
         runCurrent()
         assertEquals(listOf("wss://new" to "home"), peer.connectCalls)
@@ -171,15 +171,15 @@ class CarCallTest {
     @Test
     fun `hanging up during workspace creation cannot steal a second call`() = runTest {
         val cc = CallControllerImpl(ws, { peer }, backgroundScope)
-        cc.startOutgoing(SessionTarget.NewSessionInWorkspace("/repo"), FakeCallConnection(), fromCar = true)
+        cc.startOutgoing(ConversationTarget.NewConversationInWorkspace("/repo"), FakeCallConnection(), fromCar = true)
         runCurrent()
         cc.endCurrentCall()
         cc.startOutgoing(target, connection, fromCar = true)
         runCurrent()
-        ws.respondNext(TypedResponse("open", true, OpenSessionResponseData("old"), null))
+        ws.respondNext(TypedResponse("open", true, OpenConversationResponseData("old"), null))
         runCurrent()
         bind()
         assertEquals(CallState.Active("home"), cc.state.value)
-        assertEquals(listOf("home"), ws.sent.filterIsInstance<CallBindCommand>().map { it.sessionId })
+        assertEquals(listOf("home"), ws.sent.filterIsInstance<CallBindCommand>().map { it.conversationId })
     }
 }

@@ -46,7 +46,7 @@ class CallNotificationTextTest {
 
     @Test
     fun `status text covers each state`() {
-        assertEquals("Calling…", callNotificationStatusText(CallState.Dialing(SessionTarget.ExistingSession("s"))))
+        assertEquals("Calling…", callNotificationStatusText(CallState.Dialing(ConversationTarget.ExistingConversation("s"))))
         assertEquals("Connecting…", callNotificationStatusText(CallState.Binding("s")))
         assertEquals("Connecting…", callNotificationStatusText(CallState.Negotiating("s")))
         assertEquals("Voice call", callNotificationStatusText(CallState.Active("s")))

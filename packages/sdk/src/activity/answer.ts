@@ -1,14 +1,14 @@
 import type { EventBus } from '@earendil-works/pi-coding-agent';
 import type { ActivityMessage } from './types.js';
 
-/** Any object that exposes the shared session event bus, so tests and hosts skip the full ExtensionAPI. */
+/** Any object that exposes the shared Pi event bus, so tests and hosts skip the full ExtensionAPI. */
 export type ActivityHost = { readonly events: Pick<EventBus, 'on' | 'emit'> };
 
 /**
- * Answer pimote's background-activity polls for this session.
+ * Answer pimote's background-activity polls for this conversation.
  *
- * Pimote's idle reaper calls this poll (DR-054) before closing an idle session
- * with no connected client. Return true when closing the session now would
+ * Pimote's idle reaper calls this poll (DR-054) before closing an idle conversation
+ * with no connected client. Return true when closing the conversation now would
  * destroy live work (for example: background subagents still running).
  *
  * The poll is a synchronous EventBus round-trip, mirroring `panels/detect`:
@@ -18,9 +18,8 @@ export type ActivityHost = { readonly events: Pick<EventBus, 'on' | 'emit'> };
  * learns only the boolean, never what the work is.
  *
  * If `isActive` throws, the responder answers `active: true`: a broken
- * predicate must park the session (recoverable by explicit close), not destroy
- * work. Register once per session; the returned unsubscribe is for symmetry
- * and tests — the bus dies with the session.
+ * predicate must park the conversation rather than destroy work. Register
+ * once per Pi session; its EventBus closes with the session.
  */
 export function answerActivity(pi: ActivityHost, isActive: () => boolean): () => void {
   return pi.events.on('pimote:activity:request', () => {

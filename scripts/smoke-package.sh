@@ -9,6 +9,7 @@ cd "$TMPDIR"
 npm init -y >/dev/null
 npm install --ignore-scripts "./$PIMOTE_TARBALL"
 npx pimote help
+HOME="$TMPDIR" XDG_CONFIG_HOME="$TMPDIR/config" XDG_STATE_HOME="$TMPDIR/state" ./node_modules/.bin/pimote-migrate --check
 node --input-type=module - "$TMPDIR" <<'NODE'
 import { readFile, readdir } from 'node:fs/promises';
 import { createRequire } from 'node:module';

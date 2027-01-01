@@ -3,13 +3,13 @@ import { isPimoteCommandEnvelope, isPimoteServerMessageEnvelope } from '../../sh
 
 describe('Pimote protocol envelopes', () => {
   it('accepts known commands with valid routing fields', () => {
-    expect(isPimoteCommandEnvelope({ type: 'prompt', id: 'request-1', sessionId: 'session-1' })).toBe(true);
+    expect(isPimoteCommandEnvelope({ type: 'prompt', id: 'request-1', conversationId: 'conversation-1' })).toBe(true);
   });
 
   it('rejects unknown commands and malformed routing fields', () => {
     expect(isPimoteCommandEnvelope({ type: 'unknown_command' })).toBe(false);
     expect(isPimoteCommandEnvelope({ type: 'prompt', id: 4 })).toBe(false);
-    expect(isPimoteCommandEnvelope({ type: 'prompt', sessionId: null })).toBe(false);
+    expect(isPimoteCommandEnvelope({ type: 'prompt', conversationId: null })).toBe(false);
     expect(isPimoteCommandEnvelope(null)).toBe(false);
   });
 
@@ -38,7 +38,7 @@ describe('Pimote protocol envelopes', () => {
       { op: 'reopen', id },
       { op: 'archive', primary, ids: [id] },
       { op: 'restore', id, replacements: { api: 'release/test' } },
-      { op: 'transcript', id, sessionId: 'session' },
+      { op: 'transcript', id, conversationId: 'conversation' },
     ]) {
       expect(isPimoteCommandEnvelope({ type: 'task_workspace', id: 'request', request }), request.op).toBe(true);
     }
@@ -60,17 +60,17 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteCommandEnvelope({ type: 'search_launcher', query: '', taskCapableOnly: 'yes' })).toBe(false);
   });
 
-  it('accepts responses and session events with valid common fields', () => {
+  it('accepts responses and conversation events with valid common fields', () => {
     expect(isPimoteServerMessageEnvelope({ id: 'request-1', success: true, data: { accepted: true } })).toBe(true);
-    expect(isPimoteServerMessageEnvelope({ type: 'message_start', sessionId: 'session-1', cursor: 3, role: 'assistant' })).toBe(true);
+    expect(isPimoteServerMessageEnvelope({ type: 'message_start', conversationId: 'conversation-1', cursor: 3, role: 'assistant' })).toBe(true);
     expect(isPimoteServerMessageEnvelope({ type: 'server_capabilities', capabilities: {} })).toBe(true);
   });
 
-  it('routes board directories without a cursor and posts through session replay', () => {
-    const directory = { type: 'subagent_boards', sessionId: 'root', boards: [] };
-    const post = { type: 'subagent_board_post', sessionId: 'root', post: { boardId: 'team', sequence: 1, timestamp: 100 } };
+  it('routes board directories without a cursor and posts through conversation replay', () => {
+    const directory = { type: 'subagent_boards', conversationId: 'root', boards: [] };
+    const post = { type: 'subagent_board_post', conversationId: 'root', post: { boardId: 'team', sequence: 1, timestamp: 100 } };
     expect(isPimoteServerMessageEnvelope(directory)).toBe(true);
-    expect(isPimoteServerMessageEnvelope({ ...directory, sessionId: undefined })).toBe(false);
+    expect(isPimoteServerMessageEnvelope({ ...directory, conversationId: undefined })).toBe(false);
     expect(isPimoteServerMessageEnvelope(post)).toBe(false);
     expect(isPimoteServerMessageEnvelope({ ...post, cursor: 5 })).toBe(true);
   });
@@ -85,15 +85,15 @@ describe('Pimote protocol envelopes', () => {
       'check_change_quotes',
       'get_change_transcript',
     ]) {
-      expect(isPimoteCommandEnvelope({ type, id: 'request-1', sessionId: 'root' })).toBe(true);
+      expect(isPimoteCommandEnvelope({ type, id: 'request-1', conversationId: 'root' })).toBe(true);
     }
-    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 'history' })).toBe(true);
+    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', conversationId: 'root', historyId: 'history' })).toBe(true);
     expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', historyId: 'history' })).toBe(false);
-    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', sessionId: 'root', historyId: 2 })).toBe(false);
+    expect(isPimoteServerMessageEnvelope({ type: 'change_history_changed', conversationId: 'root', historyId: 2 })).toBe(false);
   });
 
   it('recognizes a direct invitation without a replay cursor and rejects a missing inviter', () => {
-    const invitation = { type: 'session_invitation', sessionId: 'chat', sessionName: '', workspacePath: '/p' };
+    const invitation = { type: 'conversation_invitation', conversationId: 'chat', conversationName: '', workspacePath: '/p' };
     expect(isPimoteServerMessageEnvelope({ ...invitation, fromUser: 'alice' })).toBe(true);
     expect(isPimoteServerMessageEnvelope(invitation)).toBe(false);
   });
@@ -102,7 +102,7 @@ describe('Pimote protocol envelopes', () => {
     expect(isPimoteServerMessageEnvelope({ type: 'unknown_event' })).toBe(false);
     expect(isPimoteServerMessageEnvelope({ id: 'request-1', success: 'yes' })).toBe(false);
     expect(isPimoteServerMessageEnvelope({ type: 'message_start', cursor: 3 })).toBe(false);
-    expect(isPimoteServerMessageEnvelope({ type: 'turn_start', sessionId: 'session-1', cursor: Number.NaN })).toBe(false);
+    expect(isPimoteServerMessageEnvelope({ type: 'turn_start', conversationId: 'conversation-1', cursor: Number.NaN })).toBe(false);
     expect(isPimoteServerMessageEnvelope({ type: 'version_mismatch' })).toBe(false);
   });
 });

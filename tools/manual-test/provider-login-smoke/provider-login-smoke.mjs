@@ -39,7 +39,7 @@ import { join, resolve as pathResolve } from 'node:path';
 import { once } from 'node:events';
 import { createServer } from 'node:net';
 import { seedSessionDir } from '../lib/session-dir.mjs';
-import { makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 
 const REPO_ROOT = pathResolve(new URL('../../../', import.meta.url).pathname);
 const PIMOTE_BIN = join(REPO_ROOT, 'bin', 'pimote.js');
@@ -355,15 +355,15 @@ async function main() {
       `no provider is logged in (fresh sandbox, no auth.json)`,
     );
 
-    section('Drive the PWA: open a session so the InputBar mounts');
+    section('Drive the PWA: open a conversation so the InputBar mounts');
     await abCmd(['close'], { allowFailure: true });
     await abCmd(['open', `${baseUrl}/`]);
     await abCmd(['wait', '3000']);
-    await abCmd(['click', await revealHomeSession(abCmd, workspaceDir, 'login smoke seed prompt')]);
+    await abCmd(['click', await revealHomeConversation(abCmd, workspaceDir, 'login smoke seed prompt')]);
     await abCmd(['wait', '2500']);
 
     section('Test 1: typing /login opens the LoginDialog, posts no prompt');
-    // Count user message bubbles before. The seed session has 1 user message.
+    // Count user message bubbles before. The seed conversation has 1 user message.
     const beforeText = await evalJs(`document.body.innerText`);
     await typeLoginAndSubmit();
     const dialogOpen = await waitFor(DIALOG_OPEN, { label: 'LoginDialog open after /login' });

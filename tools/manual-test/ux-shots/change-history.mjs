@@ -14,7 +14,7 @@ export default async function ({ turn, browser, capture, workspaceDir }) {
   await turn('Add retries and format examples.', write(`${intro}\nRetry three times.\n\n${longLine}\n${longToken}\n`, 'Added retry details.'));
   await browser('wait', '--text', 'Added retry details.');
   await browser('wait', 'button[title="Send"]');
-  await browser('fill', '#session-composer', 'Keep the rest as is.');
+  await browser('fill', '#conversation-composer', 'Keep the rest as is.');
   await browser('wait', 'a[href^="/change-history/"]');
   await browser('click', 'a[href^="/change-history/"]');
   await browser('wait', '[aria-label="Unified diff"]');
@@ -66,9 +66,9 @@ export default async function ({ turn, browser, capture, workspaceDir }) {
   await capture('mobile-note');
   await browser('find', 'role', 'button', 'click', '--name', 'Add to reply');
   await browser('click', 'button[aria-label^="Open reply · 1 pending"]');
-  await browser('wait', '#session-composer');
+  await browser('wait', '#conversation-composer');
   await browser('wait', 'button[aria-label^="Remove README.md"]');
-  assert.equal(await browser('get', 'value', '#session-composer'), 'Keep the rest as is.');
+  assert.equal(await browser('get', 'value', '#conversation-composer'), 'Keep the rest as is.');
   await browser('wait', 'button[title="Send"]:enabled');
   await capture('quoted-reply');
 
@@ -86,5 +86,5 @@ export default async function ({ turn, browser, capture, workspaceDir }) {
   await browser('find', 'role', 'button', 'click', '--name', 'Update reply');
   await browser('click', 'button[aria-label^="Open reply · 1 pending"]');
   await browser('wait', 'button[title="Send"]:enabled');
-  assert.equal(await browser('get', 'value', '#session-composer'), 'Keep the rest as is.');
+  assert.equal(await browser('get', 'value', '#conversation-composer'), 'Keep the rest as is.');
 }

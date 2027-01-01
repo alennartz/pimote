@@ -45,9 +45,9 @@ const task: Task = {
     { name: 'stack', source: primary, mode: 'worktree', startBranch: 'main' },
     { name: 'one', source: '/w/one', mode: 'shared' },
   ],
-  sessions: [{ id: 'chat', name: 'Rank results', updatedAt: 1, archived: false }],
+  conversations: [{ id: 'chat', name: 'Rank results', updatedAt: 1, archived: false }],
 };
-const ready: Task = { ...task, id: 'voice', name: 'Voice reconnect', path: '/tasks/voice/stack', state: 'ready', sessions: [] };
+const ready: Task = { ...task, id: 'voice', name: 'Voice reconnect', path: '/tasks/voice/stack', state: 'ready', conversations: [] };
 const other: Task = { ...ready, primary: '/w/beta', id: 'cache', name: 'Cache files', path: '/tasks/cache/beta' };
 const archived: Task = {
   ...task,
@@ -56,25 +56,25 @@ const archived: Task = {
   path: '/tasks/old/stack',
   state: 'archived',
   checkouts: [{ ...task.checkouts[0], finalCommit: 'a'.repeat(40), landedCommit: landed }],
-  sessions: [{ id: 'old-chat', name: 'Switch commands', updatedAt: 1, archived: true }],
+  conversations: [{ id: 'old-chat', name: 'Switch commands', updatedAt: 1, archived: true }],
 };
 let tasks: Array<Task>;
 
 function index(request: TaskIndexRequest): TaskResult {
   const term = request.query?.toLowerCase() ?? '';
-  const owned = tasks.filter((row) => row.name.toLowerCase().includes(term) || row.sessions.some((session) => session.name.toLowerCase().includes(term)));
+  const owned = tasks.filter((row) => row.name.toLowerCase().includes(term) || row.conversations.some((conversation) => conversation.name.toLowerCase().includes(term)));
   const active = owned.filter((row) => row.state !== 'archived');
   const cleanup = active.filter((row) => row.state === 'ready');
   const old = owned.filter((row) => row.state === 'archived');
   const matches = { all: request.includeArchived ? owned : active, active, ready: cleanup, archived: old }[request.tab];
   return {
     index: {
-      rows: matches.slice(request.offset ?? 0, (request.offset ?? 0) + Math.min(8, request.limit ?? 8)).map(({ sessions, ...workspace }) => ({
+      rows: matches.slice(request.offset ?? 0, (request.offset ?? 0) + Math.min(8, request.limit ?? 8)).map(({ conversations, ...workspace }) => ({
         ...workspace,
         lastActivity: 1,
-        openUsers: [...new Set(sessions.flatMap((session) => session.openUsers ?? []))],
-        openSessionCount: sessions.filter((session) => session.openUsers?.length).length,
-        matchedSessions: request.query ? sessions.filter((session) => session.name.toLowerCase().includes(term)) : undefined,
+        openUsers: [...new Set(conversations.flatMap((conversation) => conversation.openUsers ?? []))],
+        openConversationCount: conversations.filter((conversation) => conversation.openUsers?.length).length,
+        matchedConversations: request.query ? conversations.filter((conversation) => conversation.name.toLowerCase().includes(term)) : undefined,
       })),
       counts: { active: active.length, ready: cleanup.length, archived: old.length },
       total: matches.length,
@@ -102,7 +102,7 @@ function respond(request: TaskRequest): TaskResult {
       return {
         skipped: [
           { id: ready.id, reason: 'one has uncommitted changes' },
-          { id: 'blocked', reason: 'Close active sessions and observers first' },
+          { id: 'blocked', reason: 'Close active conversations and observers first' },
         ],
       };
     default: {
@@ -159,18 +159,18 @@ beforeEach(() => {
     archived: false,
     missing: false,
     favorite: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
   }));
-  workspaceStore.sessions.set(primary, [{ id: 'direct', name: 'Plan the release', created: '2026-01-02', modified: '2026-01-02', messageCount: 1 }]);
+  workspaceStore.conversations.set(primary, [{ id: 'direct', name: 'Plan the release', created: '2026-01-02', modified: '2026-01-02', messageCount: 1 }]);
   tasks = [task, ready, other, archived];
   requested.mockClear();
   launch.mockClear();
   vi.mocked(connection.send)
     .mockClear()
     .mockImplementation(async (command) => {
-      if (command.type === 'open_session') {
-        return { id: '1', success: false, error: command.sessionId ? 'session_not_found' : 'session_open_cancelled' };
+      if (command.type === 'open_conversation') {
+        return { id: '1', success: false, error: command.conversationId ? 'conversation_not_found' : 'conversation_open_cancelled' };
       }
       const data = command.type === 'task_workspace' ? requested(command.request) : {};
       return { id: '1', success: true, data };
@@ -184,7 +184,7 @@ afterEach(async () => {
 });
 
 describe('Home tasks', () => {
-  it('shows ready tasks across primaries and only loads sessions for the inline expansion', async () => {
+  it('shows ready tasks across primaries and only loads conversations for the inline expansion', async () => {
     render();
     await press(/^stack/);
     await press(/^beta/);
@@ -196,15 +196,15 @@ describe('Home tasks', () => {
     await press(/^Search filters/);
     await press(/^Rank results/);
     expect(requested).toHaveBeenCalledWith({ op: 'list', primary, id: task.id });
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: 'chat' });
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: 'chat' });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'choices' }));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('keeps independently expanded tasks open and loads sessions only for newly expanded tasks', async () => {
+  it('keeps independently expanded tasks open and loads conversations only for newly expanded tasks', async () => {
     const goal = 'Find results by tag.\nAllow multiple filters.';
     tasks[0] = { ...task, goal };
-    tasks[1] = { ...ready, sessions: [{ ...task.sessions[0], id: 'reconnect', name: 'Try again' }] };
+    tasks[1] = { ...ready, conversations: [{ ...task.conversations[0], id: 'reconnect', name: 'Try again' }] };
     render();
     await press(/^stack/);
     await press(/^Search filters/);
@@ -220,7 +220,7 @@ describe('Home tasks', () => {
     expect(control(/^Try again/)).toBeTruthy();
   });
 
-  it('collapses to the root and expands the tree with both kinds of session', async () => {
+  it('collapses to the root and expands the tree with both kinds of conversation', async () => {
     render();
     await press(/^stack/);
     await vi.waitFor(() => control(/^Search filters/));
@@ -239,15 +239,15 @@ describe('Home tasks', () => {
     expect(control(/^Plan the release/)).toBeTruthy();
   });
 
-  it('starts sessions in the existing task and stacks work under its primary', async () => {
+  it('starts conversations in the existing task and stacks work under its primary', async () => {
     render();
     await press(/^stack/);
     await press(/^Task actions for Search filters/);
     await press(/^Stack task/);
     expect(launch).toHaveBeenCalledWith({ view: 'create', primary, stack: task.id });
     expect(control(/^Search filters/).getAttribute('aria-expanded')).toBe('false');
-    await press(/^New session in Search filters$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path });
+    await press(/^New conversation in Search filters$/);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path });
   });
 
   it('loads every page and keeps an expanded task in place across live updates', async () => {
@@ -300,16 +300,16 @@ describe('Home tasks', () => {
     expect(control(/^Quick switcher/).getAttribute('aria-expanded')).toBe('true');
     expect(onHandled).toHaveBeenCalledOnce();
     await press(/^Options for Switch commands$/);
-    await press(/^Unarchive session$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
+    await press(/^Unarchive conversation$/);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_conversation', workspacePath: archived.path, conversationIds: ['old-chat'], archived: false });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
   });
 
-  it('keeps checkout information in the task menu and shows who has each session open', async () => {
+  it('keeps checkout information in the task menu and shows who has each conversation open', async () => {
     tasks[0] = {
       ...task,
-      sessions: [
-        ...task.sessions,
+      conversations: [
+        ...task.conversations,
         { id: 'theirs', name: 'Feedback', updatedAt: 2, archived: false, openUsers: ['Sam'] },
         { id: 'mine', name: 'Design', updatedAt: 1, archived: false, openUsers: ['default', 'Lee'] },
       ],
@@ -329,8 +329,8 @@ describe('Home tasks', () => {
     await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('main'));
   });
 
-  it('edits the shared goal while a session is open without starting another', async () => {
-    tasks[0] = { ...task, goal: 'Add filters', sessions: [{ ...task.sessions[0], openUsers: ['Sam'] }] };
+  it('edits the shared goal while a conversation is open without starting another', async () => {
+    tasks[0] = { ...task, goal: 'Add filters', conversations: [{ ...task.conversations[0], openUsers: ['Sam'] }] };
     render();
     await press(/^stack/);
     await press(/^Task actions for Search filters/);
@@ -342,7 +342,7 @@ describe('Home tasks', () => {
     await tick();
     await press(/^Save goal$/);
     expect(requested).toHaveBeenCalledWith(expect.objectContaining({ op: 'set_goal', id: task.id, goal: 'Filter by tag' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
   it('creates a worktree for just the chosen shared member', async () => {
@@ -354,11 +354,11 @@ describe('Home tasks', () => {
     await press(/^next$/);
     await press(/^Create worktree$/);
     expect(requested).toHaveBeenCalledWith({ op: 'isolate', id: task.id, name: 'one', branch: 'next' });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
-  it('scopes confirmation to one primary, warns who has sessions open and reports skips by name', async () => {
-    tasks.push({ ...ready, id: 'blocked', name: 'Indexed files', sessions: [{ ...task.sessions[0], openUsers: ['Pat'] }] });
+  it('scopes confirmation to one primary, warns who has conversations open and reports skips by name', async () => {
+    tasks.push({ ...ready, id: 'blocked', name: 'Indexed files', conversations: [{ ...task.conversations[0], openUsers: ['Pat'] }] });
     render();
     await press(/^Cleanup\s*3$/);
     await press(/^Clean up all ready tasks in stack$/);
@@ -370,7 +370,7 @@ describe('Home tasks', () => {
     expect(requested).toHaveBeenCalledWith({ op: 'archive', primary, ids: [ready.id, 'blocked'] });
     await vi.waitFor(() => expect(document.body.textContent).toContain('one has uncommitted changes'));
     expect(document.body.textContent).toContain('Voice reconnect: one has uncommitted changes');
-    expect(document.body.textContent).toContain('Indexed files: Close active sessions and observers first');
+    expect(document.body.textContent).toContain('Indexed files: Close active conversations and observers first');
   });
 
   it('returns to All when the last ready mark is removed', async () => {
@@ -388,7 +388,7 @@ describe('Home tasks', () => {
   it('dispatches the reviewed Done task once when the archive dialog closes', async () => {
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
     const { default: RotationArchiveDialog } = await import('./RotationArchiveDialog.svelte');
-    const action = { op: 'archive', sessionId: 'chat', scope: 'task', revision: '1', token: 'membership' } as const;
+    const action = { op: 'archive', conversationId: 'chat', scope: 'task', revision: '1', token: 'membership' } as const;
     rotation.preservation = {
       type: 'rotation_error',
       message: 'Unpublished',
@@ -502,40 +502,40 @@ describe('Home tasks', () => {
     await vi.waitFor(() => expect(document.body.textContent).toContain('Rank results'));
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
     const chat = { id: 'new-chat', name: 'Second opinion', updatedAt: 2, archived: false };
-    tasks[0] = { ...task, sessions: [chat, ...task.sessions] };
-    listener?.({ type: 'session_opened', sessionId: chat.id, workspace: { path: task.path } as WorkspaceInfo });
+    tasks[0] = { ...task, conversations: [chat, ...task.conversations] };
+    listener?.({ type: 'conversation_opened', conversationId: chat.id, workspace: { path: task.path } as WorkspaceInfo });
     await vi.waitFor(() => expect(document.body.textContent).toContain('Second opinion'));
   });
 
-  it('unarchives and opens a session in an active task with one click', async () => {
+  it('unarchives and opens a conversation in an active task with one click', async () => {
     workspaceStore.showArchived = true;
-    tasks = [{ ...task, sessions: archived.sessions }];
+    tasks = [{ ...task, conversations: archived.conversations }];
     render();
     await press(/^stack/);
     await press(/^Search filters/);
     await press(/^Switch commands/);
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: task.path, sessionId: 'old-chat' }));
-    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: task.path, sessionIds: ['old-chat'], archived: false });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: 'old-chat' }));
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_conversation', workspacePath: task.path, conversationIds: ['old-chat'], archived: false });
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'transcript' }));
     expect(document.querySelector('[role="dialog"]')).toBeNull();
   });
 
-  it('resumes without changing the session flag after another client restores the task and conversation', async () => {
+  it('resumes without changing the conversation flag after another client restores the task and conversation', async () => {
     render();
     await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
     await press(/^Quick switcher/);
     await press(/^Switch commands/);
     await vi.waitFor(() => control(/^Restore task$/));
-    tasks = [{ ...archived, state: 'active', sessions: archived.sessions.map((session) => ({ ...session, archived: false })) }];
+    tasks = [{ ...archived, state: 'active', conversations: archived.conversations.map((conversation) => ({ ...conversation, archived: false })) }];
     const listener = vi.mocked(connection.onEvent).mock.calls.at(-1)?.[0];
     listener?.({ type: 'workspaces_changed', epoch: 2, changed: [{ path: primary } as WorkspaceInfo], removedPaths: [] });
-    await press(/^Resume session$/);
-    expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' });
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
+    await press(/^Resume conversation$/);
+    expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: archived.path, conversationId: 'old-chat' });
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
   });
 
-  it('goes straight to checkout selection for an archived task and resumes the session after restore', async () => {
+  it('goes straight to checkout selection for an archived task and resumes the conversation after restore', async () => {
     render();
     await press(/^More workspace actions$/);
     await press(/^Archived tasks$/);
@@ -543,13 +543,13 @@ describe('Home tasks', () => {
     await press(/^Switch commands/);
     await press(/^stack replacement:/);
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'transcript' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_session' }));
-    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_session' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
+    expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
     expect(requested).not.toHaveBeenCalledWith(expect.objectContaining({ op: 'restore' }));
     await press(/^Landed commit/);
     await press(/^Restore task$/);
     expect(requested).toHaveBeenCalledWith({ op: 'restore', id: archived.id, replacements: { stack: landed } });
-    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_session', workspacePath: archived.path, sessionId: 'old-chat' }));
-    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_session', workspacePath: archived.path, sessionIds: ['old-chat'], archived: false });
+    await vi.waitFor(() => expect(connection.send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: archived.path, conversationId: 'old-chat' }));
+    expect(connection.send).toHaveBeenCalledWith({ type: 'archive_conversation', workspacePath: archived.path, conversationIds: ['old-chat'], archived: false });
   });
 });

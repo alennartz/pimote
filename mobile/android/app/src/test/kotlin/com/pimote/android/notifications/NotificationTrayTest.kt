@@ -40,9 +40,9 @@ class NotificationTrayTest {
         tray = NotificationTray(app)
     }
 
-    private fun push(id: Int, session: String, reason: String = "idle") = JSONObject()
-        .put("user", "alice").put("notificationId", id).put("reason", reason).put("sessionId", session)
-        .put("workspacePath", "/repo").put("workspaceName", "Project").put("sessionName", session)
+    private fun push(id: Int, conversation: String, reason: String = "idle") = JSONObject()
+        .put("user", "alice").put("notificationId", id).put("reason", reason).put("conversationId", conversation)
+        .put("workspacePath", "/repo").put("workspaceName", "Project").put("conversationName", conversation)
         .put("interaction", JSONObject().put("title", "Question $id"))
         .put("download", JSONObject().put("filename", "report.pdf").put("sizeBytes", 15).put("downloadId", "f"))
 
@@ -53,9 +53,9 @@ class NotificationTrayTest {
     private fun compact(version: Int, vararg ids: Int) = JSONObject()
         .put("version", version).put("ids", JSONArray(ids.toList()))
 
-    @Test fun `only the viewed session is suppressed and its previous completion disappears`() {
+    @Test fun `only the viewed conversation is suppressed and its previous completion disappears`() {
         var viewed: String? = null
-        tray = NotificationTray(app) { server, session -> server == one.id && session == viewed }
+        tray = NotificationTray(app) { server, conversation -> server == one.id && conversation == viewed }
         tray.receive(one, push(1, "A"))
         viewed = "A"
         tray.receive(one, push(2, "A"))
@@ -136,7 +136,7 @@ class NotificationTrayTest {
         tray.receive(one, push(4, "C"))
         tray.receive(one, push(6, "D").put("workspacePath", "/other"))
         assertEquals(3, shown.size)
-        val summary = shown.single { it.title.contains("3 sessions updated") }
+        val summary = shown.single { it.title.contains("3 conversations updated") }
         assertTrue(summary.contentIntent.isImmutable)
         assertEquals(MainActivity::class.java.name, summary.phone.component?.className)
         tray = NotificationTray(app)
@@ -145,7 +145,7 @@ class NotificationTrayTest {
         assertEquals("one", route.serverId)
         assertEquals("one.example", route.url.host)
         assertEquals(one.user, route.url.getQueryParameter("notificationUser"))
-        assertEquals("A", route.url.getQueryParameter("sessionId"))
+        assertEquals("A", route.url.getQueryParameter("conversationId"))
         assertEquals("/repo", route.url.getQueryParameter("workspacePath"))
         assertNull(tray.consume(summary.phone, servers))
         assertEquals(listOf("A", "B", "C", "D"), shown.map { it.title }.sorted())
@@ -162,7 +162,7 @@ class NotificationTrayTest {
         tray.receive(one, push(4, "D"))
         assertEquals(2, shown.size)
         assertTrue(shown.single { it.title == "A" }.timeoutAfter <= 60_000)
-        assertTrue(shown.single { "3 sessions updated" in it.title }.timeoutAfter > 7_000_000)
+        assertTrue(shown.single { "3 conversations updated" in it.title }.timeoutAfter > 7_000_000)
     }
 
     @Test fun `a known replacement stays silent but a fresh completion after more work can alert`() {
@@ -201,7 +201,7 @@ class NotificationTrayTest {
         assertTrue(shown.isEmpty())
     }
 
-    @Test fun `questions have separate watch destinations and downloads only open the session inbox`() {
+    @Test fun `questions have separate watch destinations and downloads only open the conversation inbox`() {
         tray.routeToWatch(one.id)
         val question = push(2, "B+?&", "interaction")
         tray.receive(one, push(1, "A", "interaction"))
@@ -219,17 +219,17 @@ class NotificationTrayTest {
         assertTrue(view.hasCategory(Intent.CATEGORY_BROWSABLE))
         val uri = requireNotNull(view.data)
         assertEquals(HANDOFF_SCHEME, uri.scheme)
-        assertEquals("session", uri.authority)
-        assertEquals(setOf("account", "kind", "sessionId", "notificationId"), uri.queryParameterNames)
+        assertEquals("conversation", uri.authority)
+        assertEquals(setOf("account", "kind", "conversationId", "notificationId"), uri.queryParameterNames)
         assertEquals("e9a13aaaf59239775afaaac146b888493377ef14f01b65b29a3f67842e4794bb", uri.getQueryParameter("account"))
-        assertEquals("B+?&", uri.getQueryParameter("sessionId"))
+        assertEquals("B+?&", uri.getQueryParameter("conversationId"))
         assertEquals("interaction", uri.getQueryParameter("kind"))
         assertEquals("2", uri.getQueryParameter("notificationId"))
         val file = shown.single { it.title == "File" }
         assertTrue(file.actions.isNullOrEmpty())
         val route = requireNotNull(tray.consume(file.phone, servers))
         assertEquals("true", route.url.getQueryParameter("openDownloads"))
-        assertEquals("File", route.url.getQueryParameter("sessionId"))
+        assertEquals("File", route.url.getQueryParameter("conversationId"))
         tray.reconcile(one, state(4, question))
         assertEquals(second.contentIntent, shown.single().contentIntent)
         tray.reconcile(one, state(5))
@@ -256,8 +256,8 @@ class NotificationTrayTest {
         val scheme = if (app.packageName.endsWith(".debug")) "pimote-android-debug" else "pimote-android"
         val transfer = Intent(Intent.ACTION_VIEW, Uri.parse("$scheme://phone/$token")).addCategory(Intent.CATEGORY_BROWSABLE)
         assertEquals(MainActivity::class.java.name, transfer.resolveActivity(app.packageManager)?.className)
-        assertNull(tray.consume(Intent(transfer).setData(Uri.parse("$HANDOFF_SCHEME://phone/$token?session=bad")), servers))
-        assertEquals("Second", tray.consume(transfer, servers)?.url?.getQueryParameter("sessionId"))
+        assertNull(tray.consume(Intent(transfer).setData(Uri.parse("$HANDOFF_SCHEME://phone/$token?conversation=bad")), servers))
+        assertEquals("Second", tray.consume(transfer, servers)?.url?.getQueryParameter("conversationId"))
         assertNull(tray.consume(transfer, servers))
         assertTrue(tray.watchCards.value.isEmpty())
     }
@@ -266,17 +266,17 @@ class NotificationTrayTest {
         tray.receive(one, push(1, "A").put("user", "other"))
         tray.receive(one.copy(notifications = false), push(1, "A"))
         assertTrue(shown.isEmpty())
-        val session = "B+?&openDownloads=true"
-        tray.receive(one, push(2, session))
+        val conversation = "B+?&openDownloads=true"
+        tray.receive(one, push(2, conversation))
         val phone = shown.single().phone
         assertNull(tray.consume(Intent(phone).setData(Uri.parse("pimote-alert:forged")), servers))
-        tray.receive(one, push(3, session).put("workspacePath", "/new & updated"))
-        tray.receive(one, push(2, session))
+        tray.receive(one, push(3, conversation).put("workspacePath", "/new & updated"))
+        tray.receive(one, push(2, conversation))
         assertNull(tray.consume(phone, servers))
         val forged = Intent(shown.single().phone).putExtra("serverId", two.id)
         val url = requireNotNull(tray.consume(forged, servers)).url
         assertEquals("one.example", url.host)
-        assertEquals(session, url.getQueryParameter("sessionId"))
+        assertEquals(conversation, url.getQueryParameter("conversationId"))
         assertEquals("/new & updated", url.getQueryParameter("workspacePath"))
         assertNull(url.getQueryParameter("openDownloads"))
     }

@@ -35,14 +35,14 @@ function makeMemoryStore(): StaticHostStore & { files: Map<string, StaticHostSto
   const files = new Map<string, StaticHostStoreFile>();
   return {
     files,
-    async read(sessionId) {
-      return cloneFile(files.get(sessionId));
+    async read(conversationId) {
+      return cloneFile(files.get(conversationId));
     },
-    async write(sessionId, file) {
-      files.set(sessionId, cloneFile(file)!);
+    async write(conversationId, file) {
+      files.set(conversationId, cloneFile(file)!);
     },
-    async remove(sessionId) {
-      files.delete(sessionId);
+    async remove(conversationId) {
+      files.delete(conversationId);
     },
   };
 }
@@ -78,14 +78,14 @@ describe('resolveSlugCollision', () => {
 
   it('appends -2 when the base slug is taken', () => {
     const r = new InMemoryStaticHostRegistry();
-    r.register({ slug: 'demo', folderPath: '/x', sessionId: 's', cardMetadata: { title: 'D' } });
+    r.register({ slug: 'demo', folderPath: '/x', conversationId: 's', cardMetadata: { title: 'D' } });
     expect(resolveSlugCollision('demo', r)).toBe('demo-2');
   });
 
   it('appends increasing suffixes until a free slug is found', () => {
     const r = new InMemoryStaticHostRegistry();
     for (const [index, s] of ['demo', 'demo-2', 'demo-3'].entries()) {
-      r.register({ slug: s, folderPath: `/x/${index}`, sessionId: 's', cardMetadata: { title: 'D' } });
+      r.register({ slug: s, folderPath: `/x/${index}`, conversationId: 's', cardMetadata: { title: 'D' } });
     }
     expect(resolveSlugCollision('demo', r)).toBe('demo-4');
   });
@@ -105,7 +105,7 @@ describe('executeRegisterTool', () => {
     store = new FileStaticHostStore(join(root, 'store'));
     emitPanelCards = vi.fn();
     emitNavigate = vi.fn();
-    deps = { registry, store, sessionId: 'sess-1', emitPanelCards, emitNavigate };
+    deps = { registry, store, conversationId: 'sess-1', emitPanelCards, emitNavigate };
   });
 
   afterEach(async () => {
@@ -120,11 +120,11 @@ describe('executeRegisterTool', () => {
     expect(registry.has('demo')).toBe(true);
     const got = registry.lookup('demo');
     expect(got?.folderPath).toBe(folder);
-    expect(got?.sessionId).toBe('sess-1');
+    expect(got?.conversationId).toBe('sess-1');
     expect(got?.cardMetadata).toEqual({ title: 'Demo' });
   });
 
-  it('persists the entry to the per-session store', async () => {
+  it('persists the entry to the per-conversation store', async () => {
     const folder = await makeBundle(root, 'demo');
     await executeRegisterTool({ slug: 'demo', folder, title: 'Demo', tag: 'beta', color: 'accent' }, deps);
     const file = await store.read('sess-1');
@@ -146,25 +146,25 @@ describe('executeRegisterTool', () => {
       message: expect.stringContaining(`Already hosted at ${first.url}`),
     });
     expect(second.message).toContain('reflects edits on the next request');
-    expect(registry.listForSession('sess-1')).toHaveLength(1);
+    expect(registry.listForConversation('sess-1')).toHaveLength(1);
     expect((await store.read('sess-1'))?.entries).toHaveLength(1);
     expect(emitPanelCards).not.toHaveBeenCalled();
     expect(emitNavigate).not.toHaveBeenCalled();
   });
 
-  it('reuses an active registration across sessions', async () => {
-    const folder = await makeBundle(root, 'cross-session');
+  it('reuses an active registration across conversations', async () => {
+    const folder = await makeBundle(root, 'cross-conversation');
     const first = await executeRegisterTool({ slug: 'first', folder, title: 'First' }, deps);
     const otherPanel = vi.fn();
     const otherNavigate = vi.fn();
-    const otherDeps: ToolDeps = { ...deps, sessionId: 'sess-2', emitPanelCards: otherPanel, emitNavigate: otherNavigate };
+    const otherDeps: ToolDeps = { ...deps, conversationId: 'sess-2', emitPanelCards: otherPanel, emitNavigate: otherNavigate };
 
     const second = await executeRegisterTool({ slug: 'second', folder, title: 'Second' }, otherDeps);
 
     expect(second).toMatchObject({ slug: first.slug, url: first.url, alreadyHosted: true });
     expect(await store.read('sess-2')).toBeUndefined();
-    expect(registry.listForSession('sess-1')).toHaveLength(1);
-    expect(registry.listForSession('sess-2')).toHaveLength(0);
+    expect(registry.listForConversation('sess-1')).toHaveLength(1);
+    expect(registry.listForConversation('sess-2')).toHaveLength(0);
     expect(otherPanel).not.toHaveBeenCalled();
     expect(otherNavigate).not.toHaveBeenCalled();
   });
@@ -219,7 +219,7 @@ describe('executeRegisterTool', () => {
 
   it('does not mutate registry/store/panel emission on validation failure', async () => {
     await expect(executeRegisterTool({ slug: 'BAD', folder: '/nope', title: 'X' }, deps)).rejects.toBeDefined();
-    expect(registry.listForSession('sess-1')).toEqual([]);
+    expect(registry.listForConversation('sess-1')).toEqual([]);
     expect(await store.read('sess-1')).toBeUndefined();
     expect(emitPanelCards).not.toHaveBeenCalled();
     expect(emitNavigate).not.toHaveBeenCalled();
@@ -234,14 +234,14 @@ describe('executeRegisterTool', () => {
     ]);
 
     const diskEntries = (await store.read('sess-1'))?.entries ?? [];
-    const registryEntries = registry.listForSession('sess-1');
+    const registryEntries = registry.listForConversation('sess-1');
     expect(diskEntries).toHaveLength(2);
     expect(diskEntries.map((entry) => entry.slug)).toEqual(expect.arrayContaining(['file-first', 'file-second']));
     expect(registryEntries).toHaveLength(2);
     expect(registryEntries.map((entry) => entry.slug)).toEqual(expect.arrayContaining(['file-first', 'file-second']));
   });
 
-  it('serializes concurrent registrations in one session without losing either entry', async () => {
+  it('serializes concurrent registrations in one conversation without losing either entry', async () => {
     const memory = makeMemoryStore();
     const firstWriteStarted = deferred();
     const releaseFirstWrite = deferred();
@@ -250,7 +250,7 @@ describe('executeRegisterTool', () => {
     const gatedStore: StaticHostStore = {
       read: memory.read,
       remove: memory.remove,
-      async write(sessionId, file) {
+      async write(conversationId, file) {
         writes += 1;
         if (writes === 1) {
           firstWriteStarted.resolve();
@@ -258,7 +258,7 @@ describe('executeRegisterTool', () => {
         } else if (writes === 2) {
           secondWriteStarted.resolve();
         }
-        await memory.write(sessionId, file);
+        await memory.write(conversationId, file);
       },
     };
     const firstFolder = await makeBundle(root, 'first');
@@ -276,10 +276,10 @@ describe('executeRegisterTool', () => {
     await Promise.all([first, second]);
 
     expect((await memory.read('sess-1'))?.entries.map((entry) => entry.slug)).toEqual(['demo', 'demo-2']);
-    expect(registry.listForSession('sess-1').map((entry) => entry.slug)).toEqual(['demo', 'demo-2']);
+    expect(registry.listForConversation('sess-1').map((entry) => entry.slug)).toEqual(['demo', 'demo-2']);
   });
 
-  it('serializes same-slug registrations across sessions and assigns a distinct suffix', async () => {
+  it('serializes same-slug registrations across conversations and assigns a distinct suffix', async () => {
     const memory = makeMemoryStore();
     const firstWriteStarted = deferred();
     const releaseFirstWrite = deferred();
@@ -288,7 +288,7 @@ describe('executeRegisterTool', () => {
     const gatedStore: StaticHostStore = {
       read: memory.read,
       remove: memory.remove,
-      async write(sessionId, file) {
+      async write(conversationId, file) {
         writes += 1;
         if (writes === 1) {
           firstWriteStarted.resolve();
@@ -296,14 +296,14 @@ describe('executeRegisterTool', () => {
         } else if (writes === 2) {
           secondWriteStarted.resolve();
         }
-        await memory.write(sessionId, file);
+        await memory.write(conversationId, file);
       },
     };
     const firstFolder = await makeBundle(root, 'cross-first');
     const secondFolder = await makeBundle(root, 'cross-second');
-    const first = executeRegisterTool({ slug: 'report', folder: firstFolder, title: 'First' }, { ...deps, store: gatedStore, sessionId: 'sess-1' });
+    const first = executeRegisterTool({ slug: 'report', folder: firstFolder, title: 'First' }, { ...deps, store: gatedStore, conversationId: 'sess-1' });
     await firstWriteStarted.promise;
-    const second = executeRegisterTool({ slug: 'report', folder: secondFolder, title: 'Second' }, { ...deps, store: gatedStore, sessionId: 'sess-2' });
+    const second = executeRegisterTool({ slug: 'report', folder: secondFolder, title: 'Second' }, { ...deps, store: gatedStore, conversationId: 'sess-2' });
     await Promise.race([
       secondWriteStarted.promise,
       new Promise((resolve) => {
@@ -316,8 +316,8 @@ describe('executeRegisterTool', () => {
     expect(new Set([firstResult.slug, secondResult.slug])).toEqual(new Set(['report', 'report-2']));
     expect((await memory.read('sess-1'))?.entries.map((entry) => entry.slug)).toEqual([firstResult.slug]);
     expect((await memory.read('sess-2'))?.entries.map((entry) => entry.slug)).toEqual([secondResult.slug]);
-    expect(registry.listForSession('sess-1').map((entry) => entry.slug)).toEqual([firstResult.slug]);
-    expect(registry.listForSession('sess-2').map((entry) => entry.slug)).toEqual([secondResult.slug]);
+    expect(registry.listForConversation('sess-1').map((entry) => entry.slug)).toEqual([firstResult.slug]);
+    expect(registry.listForConversation('sess-2').map((entry) => entry.slug)).toEqual([secondResult.slug]);
   });
 
   it('serializes registration and removal so the removal sees the committed entry', async () => {
@@ -327,10 +327,10 @@ describe('executeRegisterTool', () => {
     const gatedStore: StaticHostStore = {
       read: memory.read,
       remove: memory.remove,
-      async write(sessionId, file) {
+      async write(conversationId, file) {
         firstWriteStarted.resolve();
         await releaseFirstWrite.promise;
-        await memory.write(sessionId, file);
+        await memory.write(conversationId, file);
       },
     };
     const folder = await makeBundle(root, 'overlap');
@@ -354,7 +354,7 @@ describe('executeRegisterTool', () => {
     const failingStore: StaticHostStore = {
       read: memory.read,
       remove: memory.remove,
-      async write(sessionId, file) {
+      async write(conversationId, file) {
         writes += 1;
         if (writes === 1) {
           firstWriteStarted.resolve();
@@ -364,7 +364,7 @@ describe('executeRegisterTool', () => {
         if (writes === 2) {
           await releaseSecondWrite.promise;
         }
-        await memory.write(sessionId, file);
+        await memory.write(conversationId, file);
       },
     };
     const firstPanel = vi.fn();
@@ -397,14 +397,14 @@ describe('executeRemoveTool', () => {
     store = new FileStaticHostStore(join(root, 'store'));
     emitPanelCards = vi.fn();
     emitNavigate = vi.fn();
-    deps = { registry, store, sessionId: 'sess-1', emitPanelCards, emitNavigate };
+    deps = { registry, store, conversationId: 'sess-1', emitPanelCards, emitNavigate };
   });
 
   afterEach(async () => {
     await rm(root, { recursive: true, force: true });
   });
 
-  it('removes an entry owned by the session and reports removed:true', async () => {
+  it('removes an entry owned by the conversation and reports removed:true', async () => {
     const folder = await makeBundle(root, 'demo');
     await executeRegisterTool({ slug: 'demo', folder, title: 'D' }, deps);
     emitPanelCards.mockClear();
@@ -422,11 +422,11 @@ describe('executeRemoveTool', () => {
     expect(emitPanelCards).not.toHaveBeenCalled();
   });
 
-  it('returns removed:false when the slug is owned by a different session', async () => {
+  it('returns removed:false when the slug is owned by a different conversation', async () => {
     const folder = await makeBundle(root, 'demo');
     await executeRegisterTool({ slug: 'demo', folder, title: 'D' }, deps);
 
-    const otherDeps: ToolDeps = { ...deps, sessionId: 'sess-2', emitPanelCards: vi.fn(), emitNavigate: vi.fn() };
+    const otherDeps: ToolDeps = { ...deps, conversationId: 'sess-2', emitPanelCards: vi.fn(), emitNavigate: vi.fn() };
     const out = await executeRemoveTool({ slug: 'demo' }, otherDeps);
     expect(out.removed).toBe(false);
     expect(registry.has('demo')).toBe(true);

@@ -14,7 +14,7 @@ The transform could live on either side of the WebSocket. The initial brainstorm
 
 Do the incremental JSON-to-diff transform client-side, inside `ToolCall.svelte` via `createEditDiffStreamer()` (backed by `@streamparser/json`). The wire protocol is unchanged — edit tool calls continue to stream raw args JSON over `message_update` events exactly like every other tool. Only the `edit` branch of `ToolCall.svelte` re-parses that stream to build structured edit entries.
 
-The reasoning is that the server and the client are staring at the same problem: the pi SDK hands the server token-by-token JSON, and the server hands the client token-by-token JSON. Moving the parser server-side doesn't make the streaming-JSON problem go away, it just relocates it — and pays for the relocation with a tool-specific wire shape, a new piece of per-session state on the server, and a second implementation path to maintain if new clients ever want raw args.
+The reasoning is that the server and the client are staring at the same problem: the pi SDK hands the server token-by-token JSON, and the server hands the client token-by-token JSON. Moving the parser server-side doesn't make the streaming-JSON problem go away, it just relocates it — and pays for the relocation with a tool-specific wire shape, a new piece of per-conversation state on the server, and a second implementation path to maintain if new clients ever want raw args.
 
 ## Consequences
 
@@ -22,4 +22,4 @@ The reasoning is that the server and the client are staring at the same problem:
 - The wire format stays uniform across all tool calls — useful for replay, debugging, and any future non-pimote client that wants the raw JSON stream.
 - Every client that wants the diff view has to ship the streaming-JSON parser (`@streamparser/json`, ~small). Today that's only the pimote PWA, so the cost is paid once.
 - If a future requirement demands the _server_ to reason about edit contents (e.g., server-side diff summarization for notifications), this decision doesn't block it — a server-side parser can be added alongside without replacing the client-side one.
-- Restored sessions use the finalized args to populate the same edit entries. The rendered lines come from `buildEditLines` in both paths so the end of streaming does not change the diff.
+- Restored conversations use the finalized args to populate the same edit entries. The rendered lines come from `buildEditLines` in both paths so the end of streaming does not change the diff.

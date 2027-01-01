@@ -2,8 +2,8 @@
   import { Ellipsis, Plus, Sparkles, UserRound, Users } from '@lucide/svelte';
   import WorkspaceSearch from '#lib/components/WorkspaceSearch.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { shareTarget } from '#lib/stores/share-target.svelte.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { matches, openConversation, subtitle, type DirectoryEntry } from './directory.js';
@@ -14,8 +14,8 @@
   let error = $state('');
   let opening = $state(false);
   const groups = $derived([
-    { title: 'Agents', kind: 'agent', entries: conversations.agents.filter((entry) => matches(entry, search)) },
-    { title: 'Teams', kind: 'team', entries: conversations.teams.filter((entry) => matches(entry, search)) },
+    { title: 'Agents', kind: 'agent', entries: conversationDirectory.agents.filter((entry) => matches(entry, search)) },
+    { title: 'Teams', kind: 'team', entries: conversationDirectory.teams.filter((entry) => matches(entry, search)) },
   ] as const);
 
   export function focus() {
@@ -37,14 +37,14 @@
 
 <WorkspaceSearch agents bind:this={toolbar} bind:search {results} />
 <div bind:this={results} inert={shareTarget.loading} class="min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto overscroll-contain px-2 pb-8 text-sm">
-  {#if conversations.error}
+  {#if conversationDirectory.error}
     <div class="flex items-center justify-between gap-2 p-2">
-      <span class="text-destructive" role="alert">{conversations.error}</span>
-      <button type="button" class="underline" onclick={() => void conversations.load(sessionRegistry.viewedSessionId ?? undefined)}>Retry</button>
+      <span class="text-destructive" role="alert">{conversationDirectory.error}</span>
+      <button type="button" class="underline" onclick={() => void conversationDirectory.load(conversationRegistry.viewedConversationId ?? undefined)}>Retry</button>
     </div>
   {/if}
   {#if error}<p role="alert" class="text-destructive p-2">{error}</p>{/if}
-  {#if conversations.loading && !conversations.loaded}
+  {#if conversationDirectory.loading && !conversationDirectory.loaded}
     <p role="status" class="text-muted-foreground p-4 text-center">Loading…</p>
   {:else if search.trim() && !groups.some((group) => group.entries.length)}
     <p role="status" class="text-muted-foreground p-4 text-center">No matches</p>
@@ -59,8 +59,8 @@
             </button>
           </div>
           {#each group.entries as entry (entry.id)}
-            {@const id = connection.publicSessionId(entry.id)}
-            {@const current = sessionRegistry.viewedSessionId === id}
+            {@const id = connection.publicConversationId(entry.id)}
+            {@const current = conversationRegistry.viewedConversationId === id}
             {@const Icon = 'members' in entry ? Users : entry.workspacePath === connection.managerRoot ? Sparkles : UserRound}
             <div class="flex items-center rounded-lg {current ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}">
               <button
@@ -75,7 +75,9 @@
                 <span class="min-w-0">
                   <span class="flex items-center gap-2">
                     <span class="truncate font-medium max-md:text-[15px]">{entry.name}</span>
-                    {#if sessionRegistry.sessions[id]?.needsAttention}<span class="bg-primary size-1.5 shrink-0 rounded-full"><span class="sr-only">Unread</span></span>{/if}
+                    {#if conversationRegistry.conversations[id]?.needsAttention}<span class="bg-primary size-1.5 shrink-0 rounded-full">
+                        <span class="sr-only">Unread</span>
+                      </span>{/if}
                   </span>
                   <span class="text-muted-foreground block truncate text-xs">{subtitle(entry)}</span>
                 </span>

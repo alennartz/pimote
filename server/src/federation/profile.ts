@@ -1,17 +1,17 @@
-import { isTeamSessionId } from '../../../shared/dist/index.js';
+import { isTeamConversationId } from '../../../shared/dist/index.js';
 import type {
   PimoteCommand,
   PimoteEvent,
-  ReorderSessionsCommand,
+  ReorderConversationsCommand,
   RotationAction,
   RotationArchive,
   RotationPark,
   RotationSnapshot,
-  UserSessionsChangedEvent,
-  ViewSessionCommand,
+  UserConversationsChangedEvent,
+  ViewConversationCommand,
 } from '../../../shared/dist/index.js';
 import { compareRotationRows } from '../rotation.js';
-import type { SessionRef } from '../user-profiles.js';
+import type { ConversationRef } from '../user-profiles.js';
 import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
 import type { ProfileStore } from './profile-store.js';
 import type { Origin, Reply, Request, Send } from './wire.js';
@@ -33,26 +33,26 @@ export function isRotationSnapshot(value: unknown): value is RotationSnapshot {
   );
 }
 
-function qualifySession(origin: Origin, { sessionId, workspacePath }: SessionRef): SessionRef {
-  return { sessionId: qualifyId(origin, sessionId), workspacePath: qualifyPath(origin, workspacePath) };
+function qualifyConversation(origin: Origin, { conversationId, workspacePath }: ConversationRef): ConversationRef {
+  return { conversationId: qualifyId(origin, conversationId), workspacePath: qualifyPath(origin, workspacePath) };
 }
 
 /** Team boards have no peer attachment protocol. Project only at the server boundary, never on the host's own contribution. */
-export function peerProfile(profile: UserSessionsChangedEvent): UserSessionsChangedEvent {
+export function peerProfile(profile: UserConversationsChangedEvent): UserConversationsChangedEvent {
   return {
     ...profile,
-    sessions: profile.sessions.filter(({ sessionId }) => !isTeamSessionId(sessionId)),
-    views: profile.views.filter(({ rootSessionId, sessionId }) => !isTeamSessionId(rootSessionId) && !isTeamSessionId(sessionId)),
-    order: profile.order.filter((id) => !isTeamSessionId(id)),
-    selectedSessionId: profile.selectedSessionId && isTeamSessionId(profile.selectedSessionId) ? null : profile.selectedSessionId,
+    conversations: profile.conversations.filter(({ conversationId }) => !isTeamConversationId(conversationId)),
+    views: profile.views.filter(({ rootConversationId, conversationId }) => !isTeamConversationId(rootConversationId) && !isTeamConversationId(conversationId)),
+    order: profile.order.filter((id) => !isTeamConversationId(id)),
+    selectedConversationId: profile.selectedConversationId && isTeamConversationId(profile.selectedConversationId) ? null : profile.selectedConversationId,
   };
 }
 
 export function peerRotation(snapshot: RotationSnapshot): RotationSnapshot {
-  return { ...snapshot, rows: snapshot.rows.filter(({ sessionId }) => !isTeamSessionId(sessionId)) };
+  return { ...snapshot, rows: snapshot.rows.filter(({ conversationId }) => !isTeamConversationId(conversationId)) };
 }
 
-function qualifyProfile(origin: Origin, contribution: UserSessionsChangedEvent): UserSessionsChangedEvent {
+function qualifyProfile(origin: Origin, contribution: UserConversationsChangedEvent): UserConversationsChangedEvent {
   if (!origin) {
     return contribution;
   }
@@ -60,23 +60,23 @@ function qualifyProfile(origin: Origin, contribution: UserSessionsChangedEvent):
   const id = (value: string) => qualifyId(origin, value);
   return {
     ...profile,
-    sessions: profile.sessions.map((ref) => qualifySession(origin, ref)),
-    views: profile.views.map((view) => ({ ...qualifySession(origin, view), rootSessionId: id(view.rootSessionId), path: view.path })),
+    conversations: profile.conversations.map((ref) => qualifyConversation(origin, ref)),
+    views: profile.views.map((view) => ({ ...qualifyConversation(origin, view), rootConversationId: id(view.rootConversationId), path: view.path })),
     order: profile.order.map(id),
-    selectedSessionId: profile.selectedSessionId && id(profile.selectedSessionId),
+    selectedConversationId: profile.selectedConversationId && id(profile.selectedConversationId),
   };
 }
 
 function qualifyArchives(origin: Origin, archives: Array<RotationArchive>) {
-  return archives.map((archive) => ({ ...archive, id: qualifyId(origin, archive.id), sessionIds: archive.sessionIds.map((id) => qualifyId(origin, id)) }));
+  return archives.map((archive) => ({ ...archive, id: qualifyId(origin, archive.id), conversationIds: archive.conversationIds.map((id) => qualifyId(origin, id)) }));
 }
 
 function mapPark(park: RotationPark, id: (value: string) => string): RotationPark {
   switch (park.kind) {
     case 'mixed':
-      return { kind: park.kind, sessionIds: park.sessionIds.map(id), taskIds: park.taskIds.map(id) };
-    case 'sessions':
-      return { kind: park.kind, sessionIds: park.sessionIds.map(id) };
+      return { kind: park.kind, conversationIds: park.conversationIds.map(id), taskIds: park.taskIds.map(id) };
+    case 'conversations':
+      return { kind: park.kind, conversationIds: park.conversationIds.map(id) };
     case 'tasks':
       return { kind: park.kind, taskIds: park.taskIds.map(id) };
     default:
@@ -94,7 +94,7 @@ function qualifyRotation(origin: Origin, contribution: RotationSnapshot): Rotati
     ...snapshot,
     rows: snapshot.rows.map((row) => ({
       ...row,
-      ...qualifySession(origin, row),
+      ...qualifyConversation(origin, row),
       task: row.task && { ...row.task, id: id(row.task.id) },
       park: row.park && mapPark(row.park, id),
     })),
@@ -106,7 +106,7 @@ function qualifyRotation(origin: Origin, contribution: RotationSnapshot): Rotati
 /** One browser receives replacement snapshots, never the partial membership
  * or archive list of a single mapped connection. */
 export class Profile {
-  private readonly profiles = new Map<Origin, UserSessionsChangedEvent>();
+  private readonly profiles = new Map<Origin, UserConversationsChangedEvent>();
   private readonly archives = new Map<Origin, Array<RotationArchive>>();
   private readonly unsubscribe: () => void;
   private readonly timeout: NodeJS.Timeout;
@@ -159,7 +159,7 @@ export class Profile {
         this.archives.set(origin, qualifyArchives(origin, event.archives));
         this.sendArchives();
         return true;
-      case 'user_sessions_changed': {
+      case 'user_conversations_changed': {
         const joined = this.started && !this.profiles.has(origin);
         this.fresh &&= event.fresh;
         this.profiles.set(origin, qualifyProfile(origin, event));
@@ -176,9 +176,9 @@ export class Profile {
 
   command(command: PimoteCommand): Promise<Reply> | undefined {
     switch (command.type) {
-      case 'reorder_sessions':
+      case 'reorder_conversations':
         return this.reorder(command);
-      case 'view_session':
+      case 'view_conversation':
         return this.view(command);
       case 'get_rotation':
         return this.rotation();
@@ -201,42 +201,42 @@ export class Profile {
     clearTimeout(this.timeout);
     const local = this.profiles.get('');
     const sources = [...this.profiles].sort(([a], [b]) => a.localeCompare(b)).map(([, profile]) => profile);
-    const sessions = sources.flatMap((source) => source.sessions);
+    const conversations = sources.flatMap((source) => source.conversations);
     const members = new Set(sources.flatMap((source) => source.order));
     const snapshots = this.started ? new Set(changed === undefined ? [] : [changed]) : new Set(this.profiles.keys());
-    const preferences = this.store.project(this.user, snapshots, members, local?.selectedSessionId ?? null);
+    const preferences = this.store.project(this.user, snapshots, members, local?.selectedConversationId ?? null);
     if (silent && this.started) {
       return;
     }
     this.started = true;
     this.send({
-      type: 'user_sessions_changed',
-      sessions,
+      type: 'user_conversations_changed',
+      conversations,
       views: sources.flatMap((source) => source.views),
       ...preferences,
       ...(automatic && { automatic }),
       selectedThemeId: local?.selectedThemeId ?? null,
       fresh: this.fresh,
-    } satisfies UserSessionsChangedEvent);
+    } satisfies UserConversationsChangedEvent);
   };
 
-  private async view(command: ViewSessionCommand) {
-    const { sessionId } = command;
-    const origin = originOf(sessionId);
-    if (typeof sessionId !== 'string' || (command.workspacePath !== undefined && originOf(command.workspacePath) !== origin)) {
-      return { success: false, error: 'Session and workspace must belong to the same server' };
+  private async view(command: ViewConversationCommand) {
+    const { conversationId } = command;
+    const origin = originOf(conversationId);
+    if (typeof conversationId !== 'string' || (command.workspacePath !== undefined && originOf(command.workspacePath) !== origin)) {
+      return { success: false, error: 'Conversation and workspace must belong to the same server' };
     }
     const response = await this.request(origin, command);
-    if (response.success && this.profiles.get(origin)?.sessions.some((session) => session.sessionId === sessionId)) {
+    if (response.success && this.profiles.get(origin)?.conversations.some((conversation) => conversation.conversationId === conversationId)) {
       await this.store.ready;
-      await this.store.select(this.user, sessionId, this.publish, command.automatic === true);
+      await this.store.select(this.user, conversationId, this.publish, command.automatic === true);
     }
     return response;
   }
 
-  private async reorder(command: ReorderSessionsCommand) {
+  private async reorder(command: ReorderConversationsCommand) {
     if (!Array.isArray(command.order) || !command.order.every((id) => typeof id === 'string')) {
-      return { success: false, error: 'Invalid session order' };
+      return { success: false, error: 'Invalid conversation order' };
     }
     await this.store.ready;
     const data = await this.store.reorder(this.user, command.order, command.baseVersion, this.publish);
@@ -261,7 +261,7 @@ export class Profile {
     );
     const local = parts.find((part) => !part.origin);
     if (!local?.snapshot) {
-      return { success: false, error: local?.error ?? 'Session rotation is not available' };
+      return { success: false, error: local?.error ?? 'Conversation rotation is not available' };
     }
     const online = new Set(this.origins());
     const snapshots = [];
@@ -296,20 +296,20 @@ export class Profile {
       const origin = originOf(action.id);
       return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, id: unqualify(origin, action.id) } }) : undefined;
     }
-    const origin = originOf(action.sessionId);
+    const origin = originOf(action.conversationId);
     const native = (id: string) => unqualify(origin, id);
-    const sessionId = native(action.sessionId);
-    if (origin && isTeamSessionId(sessionId)) {
+    const conversationId = native(action.conversationId);
+    if (origin && isTeamConversationId(conversationId)) {
       return Promise.resolve({ success: false, error: 'Team boards are local to their server' });
     }
     if (action.op === 'park' && action.park) {
       const { park } = action;
       const foreign = (id: string) => originOf(id) !== origin;
-      if (('sessionIds' in park && park.sessionIds.some(foreign)) || ('taskIds' in park && park.taskIds.some(foreign))) {
-        return Promise.resolve({ success: false, error: 'Choose parking dependencies on the same server as the session' });
+      if (('conversationIds' in park && park.conversationIds.some(foreign)) || ('taskIds' in park && park.taskIds.some(foreign))) {
+        return Promise.resolve({ success: false, error: 'Choose parking dependencies on the same server as the conversation' });
       }
-      return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, sessionId, park: mapPark(park, native) } }) : undefined;
+      return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, conversationId, park: mapPark(park, native) } }) : undefined;
     }
-    return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, sessionId } }) : undefined;
+    return origin ? this.request(origin, { type: 'rotation_action', action: { ...action, conversationId } }) : undefined;
   }
 }

@@ -22,7 +22,7 @@ import org.robolectric.annotation.Config
 class WatchAlertsTest {
     private val account = "8da2cd218d5d476aa571554c09b1223526b49de8965b658110800c984d563cfa"
     private fun uri(id: Number, kind: String = "interaction") =
-        "$HANDOFF_SCHEME://session?account=$account&sessionId=peer%2Fsession&kind=$kind&notificationId=$id"
+        "$HANDOFF_SCHEME://conversation?account=$account&conversationId=peer%2Fconversation&kind=$kind&notificationId=$id"
     private val selected = PhoneSelection("work", "https://example.org", "alex", "direct")
     private fun state(
         vararg ids: Int, sentAt: Long = System.currentTimeMillis(), expiresAt: Long = sentAt + 60_000,
@@ -143,13 +143,13 @@ class WatchAlertsTest {
         assertTrue(receipts.isEmpty())
         tray.reconcile(Credentials("example.org", "alex", null), 24, setOf(24))
         assertEquals(setOf("ref-22"), receipts)
-        tray.opened(requireNotNull(SessionAlert.parse(Uri.parse(uri(24)))))
+        tray.opened(requireNotNull(ConversationAlert.parse(Uri.parse(uri(24)))))
         assertEquals(setOf("ref-22", "ref-24"), receipts)
         tray.sync(state(22, 24, 25))
         assertEquals("ref-25", app.getSystemService(NotificationManager::class.java).activeNotifications.single().tag)
     }
 
-    @Test fun localContentOpensExactSessionAndPhoneActionCarriesOnlyAnOpaqueReference() {
+    @Test fun localContentOpensExactConversationAndPhoneActionCarriesOnlyAnOpaqueReference() {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = app.getSystemService(NotificationManager::class.java)

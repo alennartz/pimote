@@ -17,8 +17,8 @@ export const PIMOTE_FEDERATION_PATH = join(PIMOTE_CONFIG_DIR, 'federation.json')
 /** User-authored versioned theme catalog. */
 export const PIMOTE_THEMES_PATH = join(PIMOTE_CONFIG_DIR, 'themes.json');
 export const PIMOTE_PUSH_SUBSCRIPTIONS_PATH = join(PIMOTE_STATE_DIR, 'push-subscriptions.json');
-export const PIMOTE_SESSION_METADATA_PATH = join(PIMOTE_STATE_DIR, 'session-metadata.json');
-/** The per-user open-session profile store (`user-profiles.json`). */
+export const PIMOTE_CONVERSATION_METADATA_PATH = join(PIMOTE_STATE_DIR, 'conversation-metadata.json');
+/** The per-user open-conversation profile store (`user-profiles.json`). */
 export const PIMOTE_USER_PROFILES_PATH = join(PIMOTE_STATE_DIR, 'user-profiles.json');
 /** Durable global Apps catalog (`apps.json`). */
 export const PIMOTE_APPS_PATH = join(PIMOTE_STATE_DIR, 'apps.json');
@@ -33,9 +33,9 @@ export const PIMOTE_EXTENSIONS_DIR = join(PIMOTE_CONFIG_DIR, 'extensions');
  */
 export const PIMOTE_REGISTRY_STORE_DIR = join(PIMOTE_STATE_DIR, 'projects');
 
-/** Directory holding per-session static-host persistence files (`<sessionId>.json`). */
+/** Directory holding per-conversation static-host persistence files (`<conversationId>.json`). */
 export const PIMOTE_STATIC_HOST_DIR = join(PIMOTE_STATE_DIR, 'static-host');
-/** Directory holding per-session pending-download persistence files (`<sessionId>.json`). */
+/** Directory holding per-conversation pending-download persistence files (`<conversationId>.json`). */
 export const PIMOTE_FILE_DOWNLOAD_DIR = join(PIMOTE_STATE_DIR, 'file-downloads');
 /** Directory holding tool-result spill files: oversized list results the agent greps/jqs instead of holding in context. */
 export const PIMOTE_TOOL_SPILL_DIR = join(PIMOTE_STATE_DIR, 'tool-spill');

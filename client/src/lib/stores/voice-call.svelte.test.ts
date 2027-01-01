@@ -53,7 +53,7 @@ function fakeSignaling(): VoiceSignalingSocket & { closed: boolean; sent: Array<
 
 function bindResponseData(): Omit<CallBindResponse, 'type' | 'id'> {
   return {
-    sessionId: 's-1',
+    conversationId: 's-1',
     webrtcSignalUrl: 'wss://speechmux/signal',
   };
 }
@@ -83,7 +83,7 @@ function setupStore(overrides: Partial<VoiceCallSeams> = {}) {
 describe('VoiceCallStore.startCall', () => {
   it('initial state is idle', () => {
     const { store } = setupStore();
-    expect(store.state).toMatchObject({ phase: 'idle', sessionId: null, lastError: null });
+    expect(store.state).toMatchObject({ phase: 'idle', conversationId: null, lastError: null });
   });
 
   it('happy path: idle → binding → connecting, sends call_bind, opens peer + signalling', async () => {
@@ -91,10 +91,10 @@ describe('VoiceCallStore.startCall', () => {
     await store.startCall('s-1');
 
     expect(store.state.phase).toBe('connecting');
-    expect(store.state.sessionId).toBe('s-1');
+    expect(store.state.conversationId).toBe('s-1');
     expect(store.state.lastError).toBeNull();
 
-    expect(seams.sendCommand).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_bind', sessionId: 's-1' }));
+    expect(seams.sendCommand).toHaveBeenCalledWith(expect.objectContaining({ type: 'call_bind', conversationId: 's-1' }));
     expect(seams.createPeerConnection).toHaveBeenCalledTimes(1);
     expect(seams.getUserMedia).toHaveBeenCalledTimes(1);
     expect(seams.openSignaling).toHaveBeenCalledWith('wss://speechmux/signal');
@@ -102,16 +102,16 @@ describe('VoiceCallStore.startCall', () => {
     expect(sig.closed).toBe(false);
   });
 
-  it('uses the bound session ID for events and controls when a direct call resolves to Manager', async () => {
+  it('uses the bound conversation ID for events and controls when a direct call resolves to Manager', async () => {
     const { store, seams } = setupStore();
     await store.startCall('manager');
-    expect(seams.sendCommand).toHaveBeenCalledExactlyOnceWith({ type: 'call_bind', id: expect.any(String), sessionId: 'manager' });
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
-    expect(store.state).toMatchObject({ phase: 'connected', sessionId: 's-1', queue: false });
+    expect(seams.sendCommand).toHaveBeenCalledExactlyOnceWith({ type: 'call_bind', id: expect.any(String), conversationId: 'manager' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
+    expect(store.state).toMatchObject({ phase: 'connected', conversationId: 's-1', queue: false });
     await store.abortAgent();
-    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_abort', sessionId: 's-1' }));
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_abort', conversationId: 's-1' }));
     await store.endCall();
-    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1' }));
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', conversationId: 's-1' }));
   });
 
   it('refuses to start a second call while one is in progress', async () => {
@@ -134,7 +134,7 @@ describe('VoiceCallStore.startCall', () => {
       }),
     });
     await expect(store.startCall('s-1')).rejects.toThrow('no-mic');
-    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1' }));
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', conversationId: 's-1' }));
     expect(store.state.phase).toBe('idle');
     expect(store.state.lastError).toBe('no-mic');
   });
@@ -159,15 +159,15 @@ describe('work queue calls', () => {
     const send = vi.mocked(seams.sendCommand);
 
     await store.startQueueCall();
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     await store.abortAgent();
-    expect(store.state).toMatchObject({ phase: 'connected', queue: true, sessionId: 's-1' });
+    expect(store.state).toMatchObject({ phase: 'connected', queue: true, conversationId: 's-1' });
     await store.endCall();
 
     expect(send.mock.calls.map(([command]) => command)).toEqual([
       { type: 'call_bind', id: expect.any(String), queue: true },
-      { type: 'call_abort', id: expect.any(String), sessionId: 's-1' },
-      { type: 'call_end', id: expect.any(String), sessionId: 's-1', bindId: send.mock.calls[0][0].id },
+      { type: 'call_abort', id: expect.any(String), conversationId: 's-1' },
+      { type: 'call_end', id: expect.any(String), conversationId: 's-1', bindId: send.mock.calls[0][0].id },
     ]);
   });
 
@@ -180,10 +180,10 @@ describe('work queue calls', () => {
     await expect(store.startCall('s-1')).rejects.toThrow('voice_call_already_in_progress');
     store.disconnect();
     await store.startCall('s-1');
-    bind.resolve(okResponse({ ...bindResponseData(), sessionId: 'home~manager' }));
+    bind.resolve(okResponse({ ...bindResponseData(), conversationId: 'home~manager' }));
     await starting;
 
-    expect(store.state).toMatchObject({ phase: 'connecting', sessionId: 's-1', queue: false });
+    expect(store.state).toMatchObject({ phase: 'connecting', conversationId: 's-1', queue: false });
     expect(seams.getUserMedia).toHaveBeenCalledOnce();
     expect(seams.sendCommand).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'call_end' }));
   });
@@ -228,7 +228,7 @@ describe('RTC activation', () => {
     expect(send).toHaveBeenCalledOnce();
     const bindId = send.mock.calls[0][0].id;
     await Promise.all([store.mediaConnected(), store.mediaConnected()]);
-    expect(send.mock.calls.slice(1)).toEqual([[{ type: 'call_connected', id: expect.any(String), sessionId: 's-1', bindId }]]);
+    expect(send.mock.calls.slice(1)).toEqual([[{ type: 'call_connected', id: expect.any(String), conversationId: 's-1', bindId }]]);
     expect(store.state.phase).toBe('connected');
   });
 
@@ -240,17 +240,17 @@ describe('RTC activation', () => {
     await store.mediaConnected();
     expect(peer.closed).toBe(true);
     expect(store.state).toMatchObject({ phase: 'idle', lastError: 'failed' });
-    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1', bindId: send.mock.calls[0][0].id }));
+    expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', conversationId: 's-1', bindId: send.mock.calls[0][0].id }));
   });
 
-  it('ignores failed activation of a replaced call to the same session', async () => {
+  it('ignores failed activation of a replaced call to the same conversation', async () => {
     const { store, seams } = setupStore();
     const activation = Promise.withResolvers<PimoteResponse>();
     const send = vi.mocked(seams.sendCommand);
     await store.startCall('s-1');
     send.mockReturnValueOnce(activation.promise);
     const connecting = store.mediaConnected();
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'displaced' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', reason: 'displaced' });
     await store.startCall('s-1');
     await store.mediaConnected();
     activation.resolve(errResponse('failed'));
@@ -275,7 +275,7 @@ describe('VoiceCallStore.startCall races (#2)', () => {
     await vi.waitFor(() => expect(seams.getUserMedia).toHaveBeenCalled());
 
     // Displacement tears the call down while the mic prompt is open.
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'displaced' } as any);
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', reason: 'displaced' } as any);
     expect(store.state.phase).toBe('idle');
 
     // Mic finally resolves — startCall must abandon, not resurrect a zombie.
@@ -285,7 +285,7 @@ describe('VoiceCallStore.startCall races (#2)', () => {
     expect(seams.openSignaling).not.toHaveBeenCalled();
     expect(track.stop).toHaveBeenCalled();
     expect(store.state.phase).toBe('idle');
-    expect(store.state.sessionId).toBeNull();
+    expect(store.state.conversationId).toBeNull();
   });
 
   it('does not regress phase or wipe startedAt when call_ready arrives during getUserMedia', async () => {
@@ -302,7 +302,7 @@ describe('VoiceCallStore.startCall races (#2)', () => {
     await vi.waitFor(() => expect(seams.getUserMedia).toHaveBeenCalled());
 
     // Server reports ready mid-prompt → connected, startedAt stamped.
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' } as any);
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' } as any);
     expect(store.state.phase).toBe('connected');
     expect(store.state.startedAt).toBe(12_345);
 
@@ -316,14 +316,14 @@ describe('VoiceCallStore.startCall races (#2)', () => {
 });
 
 describe('VoiceCallStore.handleServerEvent', () => {
-  it('call_ready for a different session is ignored', async () => {
+  it('call_ready for a different conversation is ignored', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-other' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-other' });
     expect(store.state.phase).toBe('connecting');
   });
 
-  it('ignores a delayed call_ended from a previous binding to the same session', async () => {
+  it('ignores a delayed call_ended from a previous binding to the same conversation', async () => {
     const { store, seams } = setupStore();
     const send = vi.mocked(seams.sendCommand);
     await store.startCall('s-1');
@@ -333,19 +333,19 @@ describe('VoiceCallStore.handleServerEvent', () => {
     const currentBind = send.mock.lastCall![0].id;
     await store.mediaConnected();
 
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: oldBind, reason: 'displaced' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', bindId: oldBind, reason: 'displaced' });
     expect(store.state.phase).toBe('connected');
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: currentBind, reason: 'displaced' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', bindId: currentBind, reason: 'displaced' });
     expect(store.state).toMatchObject({ phase: 'idle', lastError: 'call_displaced' });
   });
 
-  it('honors displacement of the pending queue bind before learning the canonical session ID', async () => {
+  it('honors displacement of the pending queue bind before learning the canonical conversation ID', async () => {
     const { store, seams } = setupStore();
     const response = Promise.withResolvers<PimoteResponse>();
     const send = vi.mocked(seams.sendCommand).mockReturnValueOnce(response.promise);
     const starting = store.startQueueCall();
 
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', bindId: send.mock.calls[0][0].id, reason: 'displaced' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', bindId: send.mock.calls[0][0].id, reason: 'displaced' });
     response.resolve(okResponse(bindResponseData()));
     await starting;
     expect(store.state).toMatchObject({ phase: 'idle', lastError: 'call_displaced' });
@@ -355,9 +355,9 @@ describe('VoiceCallStore.handleServerEvent', () => {
   it('call_ended returns store to idle and tears down the peer', async () => {
     const { store, peer, sig } = setupStore();
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'user_hangup' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', reason: 'user_hangup' });
     expect(store.state.phase).toBe('idle');
-    expect(store.state.sessionId).toBeNull();
+    expect(store.state.conversationId).toBeNull();
     expect(peer.closed).toBe(true);
     expect(sig.closed).toBe(true);
   });
@@ -365,7 +365,7 @@ describe('VoiceCallStore.handleServerEvent', () => {
   it('call_ended with reason=error records lastError', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'error' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', reason: 'error' });
     expect(store.state.lastError).toBe('call_ended_error');
   });
 
@@ -378,7 +378,7 @@ describe('VoiceCallStore.handleServerEvent', () => {
     // Micro-tick to let phase flip to 'binding'.
     await Promise.resolve();
     expect(store.state.phase).toBe('binding');
-    store.handleServerEvent({ type: 'call_status', sessionId: 's-1', status: 'ringing' });
+    store.handleServerEvent({ type: 'call_status', conversationId: 's-1', status: 'ringing' });
     expect(store.state.phase).toBe('connecting');
     void startPromise;
   });
@@ -386,10 +386,10 @@ describe('VoiceCallStore.handleServerEvent', () => {
   it('connects on call_ready and stays connected after a late binding status', async () => {
     const { store } = setupStore();
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     expect(store.state.phase).toBe('connected');
 
-    store.handleServerEvent({ type: 'call_status', sessionId: 's-1', status: 'binding' });
+    store.handleServerEvent({ type: 'call_status', conversationId: 's-1', status: 'binding' });
     expect(store.state.phase).toBe('connected');
   });
 });
@@ -401,7 +401,7 @@ describe('VoiceCallStore.endCall', () => {
     await store.endCall();
     expect(store.state.phase).toBe('idle');
     expect(peer.closed).toBe(true);
-    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', sessionId: 's-1' }));
+    expect(seams.sendCommand).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'call_end', conversationId: 's-1' }));
   });
 
   it('idempotent — endCall from idle is a no-op', async () => {
@@ -439,49 +439,49 @@ describe('VoiceCallStore.startedAt', () => {
   it('startedAt is set on the first transition into connected', async () => {
     const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     expect(store.state.phase).toBe('connected');
     expect(store.state.startedAt).toBe(5000);
   });
 
-  it('startedAt is not reset by a second call_ready event for the same session', async () => {
+  it('startedAt is not reset by a second call_ready event for the same conversation', async () => {
     let t = 1000;
     const { store } = setupStore({ now: () => (t += 1000) });
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     const first = store.state.startedAt;
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     expect(store.state.startedAt).toBe(first);
   });
 
   it('startedAt is cleared when call_ended returns the store to idle', async () => {
     const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     expect(store.state.startedAt).toBe(5000);
-    store.handleServerEvent({ type: 'call_ended', sessionId: 's-1', reason: 'user_hangup' });
+    store.handleServerEvent({ type: 'call_ended', conversationId: 's-1', reason: 'user_hangup' });
     expect(store.state.startedAt).toBeNull();
   });
 
   it('startedAt is cleared when endCall returns the store to idle', async () => {
     const { store } = setupStore({ now: () => 5000 });
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     await store.endCall();
     expect(store.state.startedAt).toBeNull();
   });
 });
 
 describe('VoiceCallStore.abortAgent', () => {
-  it('reports a rejected holder command without aborting the session or disconnecting', async () => {
+  it('reports a rejected holder command without aborting the conversation or disconnecting', async () => {
     const { store, seams } = setupStore();
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     const send = vi.mocked(seams.sendCommand).mockClear().mockResolvedValueOnce(errResponse('not_owner'));
 
     await store.abortAgent();
 
-    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'call_abort', id: expect.any(String), sessionId: 's-1' });
+    expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'call_abort', id: expect.any(String), conversationId: 's-1' });
     expect(store.state).toMatchObject({ phase: 'connected', lastError: 'call_abort_failed' });
   });
 
@@ -502,7 +502,7 @@ describe('VoiceCallStore.abortAgent', () => {
     });
     const { store } = setupStore({ sendCommand: sendCommand as any });
     await store.startCall('s-1');
-    store.handleServerEvent({ type: 'call_ready', sessionId: 's-1' });
+    store.handleServerEvent({ type: 'call_ready', conversationId: 's-1' });
     await expect(store.abortAgent()).resolves.toBeUndefined();
     expect(store.state.phase).toBe('connected');
   });

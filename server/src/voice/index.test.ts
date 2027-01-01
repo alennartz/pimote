@@ -142,7 +142,7 @@ function harness(options: HarnessOptions = {}) {
   const clientFactory = options.speechmuxClientFactory ?? defaultClientFactory;
   void createVoiceExtension({
     speechmuxClientFactory: clientFactory,
-    getSession: () => session,
+    getConversation: () => session,
   })(pi);
 
   const settle = async () => {
@@ -164,7 +164,7 @@ function harness(options: HarnessOptions = {}) {
     if (captureContext) {
       await emit('before_agent_start', { systemPromptOptions: { sections: {} } });
     }
-    pi.events.emit('pimote:voice:activate', { type: 'pimote:voice:activate', sessionId: 'session', speechmuxWsUrl: 'ws://test' });
+    pi.events.emit('pimote:voice:activate', { type: 'pimote:voice:activate', conversationId: 'session', speechmuxWsUrl: 'ws://test' });
     await flush();
   };
   return {
@@ -195,7 +195,7 @@ function harness(options: HarnessOptions = {}) {
         listener();
       }
     },
-    deactivate: () => pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'session' }),
+    deactivate: () => pi.events.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', conversationId: 'session' }),
     async ready(connect: () => Promise<void> = activate) {
       await connect();
       await calls[0].start();
@@ -219,7 +219,7 @@ interface PromptSections {
 const textBlock = (text: string) => ({ type: 'text', text });
 const assistant = (timestamp: number, ...content: Array<unknown>) => ({ role: 'assistant', timestamp, content });
 
-describe('voice on a coding session', () => {
+describe('voice on a coding conversation', () => {
   it('keeps the model, instructions and tool loadout while switching in and out of voice', async () => {
     const h = harness();
     await h.activate();
@@ -320,7 +320,7 @@ describe('hands-free car calls', () => {
     };
     const bind = (clientId: string, car?: boolean) =>
       h.ready(async () => {
-        const target = { sessionId: 'session', clientId, bindId: `bind-${clientId}` };
+        const target = { conversationId: 'session', clientId, bindId: `bind-${clientId}` };
         await orchestrator.bindCall({ ...target, force: true, car });
         orchestrator.connected(target);
         await flush();
@@ -338,7 +338,7 @@ describe('hands-free car calls', () => {
     expect(h.session.prompt).toHaveBeenCalledWith(VOICE_CALL_STARTED_SENTINEL, expect.anything());
 
     await h.bind('web');
-    expect(h.ended).toHaveBeenCalledWith('driver', { type: 'call_ended', sessionId: 'session', bindId: 'bind-driver', reason: 'displaced' });
+    expect(h.ended).toHaveBeenCalledWith('driver', { type: 'call_ended', conversationId: 'session', bindId: 'bind-driver', reason: 'displaced' });
     expect(await h.prompt()).toBe(callPrompt({ car: false, cwd: '/tmp', queue: false }));
     h.frame({ type: 'user', text: 'Pimote, hang up.' });
     await flush();
@@ -358,14 +358,14 @@ describe('hands-free car calls', () => {
     expect(h.calls).toEqual([]);
     expect(h.client.close).toHaveBeenCalledTimes(1);
     expect(h.orchestrator.isCallActive('session')).toBe(false);
-    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', sessionId: 'session', bindId: 'bind-driver', reason: 'user_hangup' });
+    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', conversationId: 'session', bindId: 'bind-driver', reason: 'user_hangup' });
     expect(await h.prompt()).toBe(VOICE_CALL_ENDED_PROMPT);
   });
 
   it('still reports a dropped speech connection as a failure', async () => {
     const h = await carCall();
     h.disconnect();
-    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', sessionId: 'session', bindId: 'bind-driver', reason: 'error' });
+    expect(h.ended).toHaveBeenCalledExactlyOnceWith('driver', { type: 'call_ended', conversationId: 'session', bindId: 'bind-driver', reason: 'error' });
   });
 
   it.each(["Don't end the call.", 'Pimote, hang up after the tests.', 'What does hang up mean?'])('keeps “%s” in the conversation', async (text) => {

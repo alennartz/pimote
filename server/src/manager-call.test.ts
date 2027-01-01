@@ -19,7 +19,7 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
   const boot = buildVoiceOrchestrator({
     config: { ...config, voice: { speechmuxSignalUrl: 'https://signal.test', speechmuxLlmWsUrl: `ws://127.0.0.1:${address.port}` } },
     clientRegistry: new Map(),
-    sessionManager: manager,
+    conversationManager: manager,
     monitorQueue: start,
   })!;
   onTestFinished(async () => {
@@ -49,7 +49,7 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
     },
     (context) => {
       requests.push(context);
-      return reply([fauxText('Checking.'), fauxToolCall('pimote_peek_session', {})], { stopReason: 'toolUse' });
+      return reply([fauxText('Checking.'), fauxToolCall('pimote_peek_conversation', {})], { stopReason: 'toolUse' });
     },
     async (context) => {
       requests.push(context);
@@ -61,11 +61,11 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
       return reply('Back at the desk.');
     },
   ]);
-  const sessionId = chat.id;
-  await boot.orchestrator.bindCall({ sessionId, clientId: 'phone', username: 'Alice', force: false, queue: true, bindId: 'start' });
+  const conversationId = chat.id;
+  await boot.orchestrator.bindCall({ conversationId, clientId: 'phone', username: 'Alice', force: false, queue: true, bindId: 'start' });
   await connected.promise;
   expect(requests).toHaveLength(0);
-  expect(boot.orchestrator.connected({ sessionId, clientId: 'phone', bindId: 'start' })).toBe(true);
+  expect(boot.orchestrator.connected({ conversationId, clientId: 'phone', bindId: 'start' })).toBe(true);
   const peer = await connected.promise;
   await floor(1);
   expect(spoken()).toBe('Ready. Two things to cover.');
@@ -87,7 +87,7 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
   await floor(2);
   expect(spoken()).toBe('Ready. Two things to cover.Checking.Your item is ready.');
   expect(requests[2].messages).toContainEqual(expect.objectContaining({ role: 'toolResult', isError: false }));
-  await boot.orchestrator.endCall({ sessionId, reason: 'user_hangup' });
+  await boot.orchestrator.endCall({ conversationId, reason: 'user_hangup' });
   await chat.submit('Continue in text.');
   await vi.waitFor(() => expect(requests).toHaveLength(4));
   const prompt = getCurrentSystemPrompt(requests[3].messages);

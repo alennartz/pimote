@@ -1,59 +1,59 @@
-// Persistence — browser-storage helpers for client session state.
+// Persistence — browser-storage helpers for client conversation state.
 // Per-tab state lives in sessionStorage and survives a page reload. Shared
 // preferences and the migration seed live in localStorage.
 // All setters silently swallow errors (quota exceeded, private browsing, etc.).
 // Getters return null / empty values on missing or corrupted data.
 
 const KEY_CLIENT_ID = 'pimote:clientId';
-const KEY_SESSION_DRAFTS = 'pimote:sessionDrafts';
-const KEY_ACTIVE_SESSIONS = 'pimote:activeSessions';
+const KEY_CONVERSATION_DRAFTS = 'pimote:conversationDrafts';
+const KEY_ACTIVE_CONVERSATIONS = 'pimote:activeConversations';
 const KEY_USER = 'pimote:user';
 const KEY_NAVIGATION_EXPANDED = 'pimote:navigationExpanded';
 const KEY_SHOW_ARCHIVED = 'pimote:showArchived';
 const KEY_HIDE_MISSING = 'pimote:hideMissingWorkspaces';
 const KEY_DISMISSED_UPDATE_VERSION = 'pimote:dismissedUpdateVersion';
 
-/** Minimal data needed to rehydrate a session tab. */
-export interface PersistedSession {
-  sessionId: string;
+/** Minimal data needed to rehydrate a conversation tab. */
+export interface PersistedConversation {
+  conversationId: string;
   workspacePath: string;
 }
 
-/** Client-owned composer state for one session. It stays per tab so two tabs
- *  can edit the same server session without sharing unsent text. */
-export interface SessionDraft {
+/** Client-owned composer state for one conversation. It stays per tab so two tabs
+ *  can edit the same server conversation without sharing unsent text. */
+export interface ConversationDraft {
   text: string;
   openReply?: string;
 }
 
-const emptySessionDraft = (): SessionDraft => ({ text: '' });
+const emptyConversationDraft = (): ConversationDraft => ({ text: '' });
 
 function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function isSessionDraft(value: unknown): value is SessionDraft {
+function isConversationDraft(value: unknown): value is ConversationDraft {
   return isObject(value) && 'text' in value && typeof value.text === 'string';
 }
 
 /** Null-prototype map: persisted keys must not reach Object.prototype. */
-type SessionDraftMap = Record<string, SessionDraft>;
+type ConversationDraftMap = Record<string, ConversationDraft>;
 
-function emptyDraftMap(): SessionDraftMap {
-  const map = {} as SessionDraftMap;
+function emptyDraftMap(): ConversationDraftMap {
+  const map = {} as ConversationDraftMap;
   Object.setPrototypeOf(map, null);
   // oxlint-disable-next-line quality/no-known-value-widening -- return the null-prototype dictionary through its named owner contract.
   return map;
 }
 
-function sessionDraftKey(sessionId: string): string {
+function conversationDraftKey(conversationId: string): string {
   const user = getUser();
-  return `${user?.trim() || 'default'}\u0000${sessionId}`;
+  return `${user?.trim() || 'default'}\u0000${conversationId}`;
 }
 
-function readSessionDrafts(): Record<string, SessionDraft> {
+function readConversationDrafts(): Record<string, ConversationDraft> {
   try {
-    const raw = sessionStorage.getItem(KEY_SESSION_DRAFTS);
+    const raw = sessionStorage.getItem(KEY_CONVERSATION_DRAFTS);
     if (raw === null) {
       return emptyDraftMap();
     }
@@ -62,9 +62,9 @@ function readSessionDrafts(): Record<string, SessionDraft> {
       return emptyDraftMap();
     }
     const drafts = emptyDraftMap();
-    for (const [sessionId, value] of Object.entries(parsed)) {
-      if (isSessionDraft(value) && value.text !== '') {
-        drafts[sessionId] = { text: value.text, openReply: typeof value.openReply === 'string' ? value.openReply : undefined };
+    for (const [conversationId, value] of Object.entries(parsed)) {
+      if (isConversationDraft(value) && value.text !== '') {
+        drafts[conversationId] = { text: value.text, openReply: typeof value.openReply === 'string' ? value.openReply : undefined };
       }
     }
     return drafts;
@@ -94,75 +94,75 @@ export function setClientId(id: string): void {
   }
 }
 
-// Session drafts (per tab — sessionStorage)
+// Conversation drafts (per tab — sessionStorage)
 
-export function getSessionDraft(sessionId: string, serverId?: string): SessionDraft {
-  const drafts = readSessionDrafts();
-  const key = sessionDraftKey(sessionId);
-  if (serverId && sessionId.startsWith(`${serverId}~`)) {
-    const legacyKey = sessionDraftKey(sessionId.slice(serverId.length + 1));
+export function getConversationDraft(conversationId: string, serverId?: string): ConversationDraft {
+  const drafts = readConversationDrafts();
+  const key = conversationDraftKey(conversationId);
+  if (serverId && conversationId.startsWith(`${serverId}~`)) {
+    const legacyKey = conversationDraftKey(conversationId.slice(serverId.length + 1));
     if (drafts[legacyKey]) {
       drafts[key] ??= drafts[legacyKey];
       delete drafts[legacyKey];
       try {
-        sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+        sessionStorage.setItem(KEY_CONVERSATION_DRAFTS, JSON.stringify(drafts));
       } catch {
         // The draft can still be restored in memory.
       }
     }
   }
-  return drafts[key] ?? emptySessionDraft();
+  return drafts[key] ?? emptyConversationDraft();
 }
 
-export function setSessionDraft(sessionId: string, draft: SessionDraft): void {
+export function setConversationDraft(conversationId: string, draft: ConversationDraft): void {
   try {
-    const drafts = readSessionDrafts();
-    const key = sessionDraftKey(sessionId);
+    const drafts = readConversationDrafts();
+    const key = conversationDraftKey(conversationId);
     if (draft.text === '') {
       delete drafts[key];
     } else {
       drafts[key] = draft;
     }
     if (Object.keys(drafts).length === 0) {
-      sessionStorage.removeItem(KEY_SESSION_DRAFTS);
+      sessionStorage.removeItem(KEY_CONVERSATION_DRAFTS);
     } else {
-      sessionStorage.setItem(KEY_SESSION_DRAFTS, JSON.stringify(drafts));
+      sessionStorage.setItem(KEY_CONVERSATION_DRAFTS, JSON.stringify(drafts));
     }
   } catch {
     // best-effort
   }
 }
 
-export function clearSessionDraft(sessionId: string): void {
-  setSessionDraft(sessionId, emptySessionDraft());
+export function clearConversationDraft(conversationId: string): void {
+  setConversationDraft(conversationId, emptyConversationDraft());
 }
 
 // Team board read positions (per tab)
 
-function boardKey(sessionId: string, boardId: string): string {
-  return 'pimote:boardRead:' + JSON.stringify([getUser()?.trim() || 'default', sessionId, boardId]);
+function boardKey(conversationId: string, boardId: string): string {
+  return 'pimote:boardRead:' + JSON.stringify([getUser()?.trim() || 'default', conversationId, boardId]);
 }
 
-export function getBoardReadPosition(sessionId: string, boardId: string): number {
+export function getBoardReadPosition(conversationId: string, boardId: string): number {
   try {
-    const sequence = Number(sessionStorage.getItem(boardKey(sessionId, boardId)));
+    const sequence = Number(sessionStorage.getItem(boardKey(conversationId, boardId)));
     return Number.isSafeInteger(sequence) && sequence > 0 ? sequence : 0;
   } catch {
     return 0;
   }
 }
 
-export function setBoardReadPosition(sessionId: string, boardId: string, sequence: number): void {
+export function setBoardReadPosition(conversationId: string, boardId: string, sequence: number): void {
   try {
-    sessionStorage.setItem(boardKey(sessionId, boardId), String(sequence));
+    sessionStorage.setItem(boardKey(conversationId, boardId), String(sequence));
   } catch {
     // best-effort
   }
 }
 
-export function getActiveSessions(): Array<PersistedSession> {
+export function getActiveConversations(): Array<PersistedConversation> {
   try {
-    const raw = localStorage.getItem(KEY_ACTIVE_SESSIONS);
+    const raw = localStorage.getItem(KEY_ACTIVE_CONVERSATIONS);
     if (raw === null) {
       return [];
     }
@@ -172,27 +172,27 @@ export function getActiveSessions(): Array<PersistedSession> {
     }
     // Validate each entry has the required shape
     return parsed.filter(
-      (entry: unknown): entry is PersistedSession =>
-        isObject(entry) && 'sessionId' in entry && typeof entry.sessionId === 'string' && 'workspacePath' in entry && typeof entry.workspacePath === 'string',
+      (entry: unknown): entry is PersistedConversation =>
+        isObject(entry) && 'conversationId' in entry && typeof entry.conversationId === 'string' && 'workspacePath' in entry && typeof entry.workspacePath === 'string',
     );
   } catch {
     return [];
   }
 }
 
-export function setActiveSessions(sessions: Array<PersistedSession>): void {
+export function setActiveConversations(conversations: Array<PersistedConversation>): void {
   try {
-    localStorage.setItem(KEY_ACTIVE_SESSIONS, JSON.stringify(sessions));
+    localStorage.setItem(KEY_ACTIVE_CONVERSATIONS, JSON.stringify(conversations));
   } catch {
     // best-effort
   }
 }
 
-/** Drop the local open-session mirror for good: the server's per-user profile
- *  is the only open-session set once the first user_sessions_changed lands. */
-export function clearActiveSessions(): void {
+/** Drop the local open-conversation mirror for good: the server's per-user profile
+ *  is the only open-conversation set once the first user_conversations_changed lands. */
+export function clearActiveConversations(): void {
   try {
-    localStorage.removeItem(KEY_ACTIVE_SESSIONS);
+    localStorage.removeItem(KEY_ACTIVE_CONVERSATIONS);
   } catch {
     // best-effort
   }

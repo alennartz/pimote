@@ -24,7 +24,7 @@ let target: HTMLDivElement;
 let showTranscript: ReturnType<typeof vi.fn>;
 
 async function mountReview(wire = transport()): Promise<void> {
-  review = new ReviewModel(wire.port, { sessionId: 'session', historyId: 'root' });
+  review = new ReviewModel(wire.port, { conversationId: 'conversation', historyId: 'root' });
   await review.setConnectionState(true);
   component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
   await tick();
@@ -177,7 +177,7 @@ describe('transcript actions', () => {
     await tick();
     expect(button('Show in transcript')).toBeDefined();
     recorded.value = { ...recorded.value, points: recorded.value.points.map((point) => (point.id === 11 ? { ...point, anchor: { kind: 'unavailable' } } : point)) };
-    wire.emit({ type: 'change_history_changed', sessionId: 'session', historyId: 'root' });
+    wire.emit({ type: 'change_history_changed', conversationId: 'conversation', historyId: 'root' });
     await vi.waitFor(() => {
       expect(review.state.history?.points.find((point) => point.id === 11)?.anchor.kind).toBe('unavailable');
       expect([...target.querySelectorAll('button')].some((item) => item.textContent?.trim() === 'Show in transcript')).toBe(false);
@@ -249,7 +249,7 @@ describe('transcript actions', () => {
     component = undefined;
     review.dispose();
     target.replaceChildren();
-    review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
+    review = new ReviewModel(transport().port, { conversationId: 'conversation', historyId: 'root' });
     component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
     (component as unknown as ReturnType<typeof ChangeHistoryReview>).restore(snapshot);
     await review.setConnectionState(true);
@@ -295,7 +295,7 @@ describe('transcript actions', () => {
     review.dispose();
     target.replaceChildren();
 
-    review = new ReviewModel(transport().port, { sessionId: 'session', historyId: 'root' });
+    review = new ReviewModel(transport().port, { conversationId: 'conversation', historyId: 'root' });
     component = mount(ChangeHistoryReview, { target, props: { review, scrollContainer: target, onShowTranscript: showTranscript } as never });
     (component as unknown as ReturnType<typeof ChangeHistoryReview>).restore(snapshot);
     await review.setConnectionState(true);
@@ -323,19 +323,24 @@ async function mountDetached(onReturn: () => void): Promise<void> {
   component = undefined;
   review.dispose();
   target.replaceChildren();
-  component = mount(Transcript, { target, props: { sessionId: 'root', historyId: 'checkout-history', pointId: 42, onReturn } });
+  component = mount(Transcript, { target, props: { conversationId: 'root', historyId: 'checkout-history', pointId: 42, onReturn } });
   await tick();
 }
 
 describe('transcript navigation', () => {
-  it('uses a matching mounted transcript without routing or opening a session', () => {
-    const showEntry = vi.fn((_sessionId: string, _entryId: string, _endId: string, jump: PendingTranscriptJump) => {
+  it('uses a matching mounted transcript without routing or opening a conversation', () => {
+    const showEntry = vi.fn((_conversationId: string, _entryId: string, _endId: string, jump: PendingTranscriptJump) => {
       jump.settled();
       return true;
     });
     const navigate = vi.fn();
     navigateToTranscript(
-      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
+      {
+        conversationId: 'root',
+        historyId: 'history',
+        pointId: 42,
+        anchor: { kind: 'available', conversationId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' },
+      },
       { showEntry, navigate },
     );
     expect(showEntry).toHaveBeenCalledWith('child', 'answer', 'result', expect.any(Object));
@@ -345,7 +350,7 @@ describe('transcript navigation', () => {
   it('routes an unmounted source to its read-only history with encoded identities', () => {
     const navigate = vi.fn();
     navigateToTranscript(
-      { sessionId: 'root /?', historyId: 'checkout #1', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', branch: 'abandoned' } },
+      { conversationId: 'root /?', historyId: 'checkout #1', pointId: 42, anchor: { kind: 'available', conversationId: 'child', entryId: 'answer', branch: 'abandoned' } },
       { showEntry: () => false, navigate },
     );
     expect(navigate).toHaveBeenCalledWith('/change-history/root%20%2F%3F/checkout%20%231/transcript/42');
@@ -355,7 +360,12 @@ describe('transcript navigation', () => {
     const showEntry = vi.fn(() => false);
     const navigate = vi.fn();
     navigateToTranscript(
-      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
+      {
+        conversationId: 'root',
+        historyId: 'history',
+        pointId: 42,
+        anchor: { kind: 'available', conversationId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' },
+      },
       { showEntry, navigate },
     );
     expect(showEntry).toHaveBeenCalledWith('child', 'answer', 'result', expect.any(Object));
@@ -367,9 +377,14 @@ describe('transcript navigation', () => {
     const state: JumpState = { current: true };
     const navigate = vi.fn();
     navigateToTranscript(
-      { sessionId: 'root', historyId: 'history', pointId: 42, anchor: { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' } },
       {
-        showEntry: (_sessionId, _entryId, _endId, jump) => {
+        conversationId: 'root',
+        historyId: 'history',
+        pointId: 42,
+        anchor: { kind: 'available', conversationId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'current' },
+      },
+      {
+        showEntry: (_conversationId, _entryId, _endId, jump) => {
           state.jump = jump;
           return true;
         },
@@ -383,12 +398,12 @@ describe('transcript navigation', () => {
   });
 
   it.each([
-    { kind: 'available', sessionId: 'child', entryId: 'answer', branch: 'current' },
-    { kind: 'available', sessionId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'abandoned' },
+    { kind: 'available', conversationId: 'child', entryId: 'answer', branch: 'current' },
+    { kind: 'available', conversationId: 'child', entryId: 'answer', turnEndEntryId: 'result', branch: 'abandoned' },
   ] as const)('routes detached when the current completed branch is not established', (anchor) => {
     const showEntry = vi.fn(() => true);
     const navigate = vi.fn();
-    navigateToTranscript({ sessionId: 'root', historyId: 'history', pointId: 42, anchor }, { showEntry, navigate });
+    navigateToTranscript({ conversationId: 'root', historyId: 'history', pointId: 42, anchor }, { showEntry, navigate });
     expect(showEntry).not.toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith('/change-history/root/history/transcript/42');
   });
@@ -397,7 +412,7 @@ describe('transcript navigation', () => {
     const showEntry = vi.fn(() => true);
     const navigate = vi.fn();
     for (const kind of ['none', 'unavailable'] as const) {
-      navigateToTranscript({ sessionId: 'root', historyId: 'history', pointId: 1, anchor: { kind } }, { showEntry, navigate });
+      navigateToTranscript({ conversationId: 'root', historyId: 'history', pointId: 1, anchor: { kind } }, { showEntry, navigate });
     }
     expect(showEntry).not.toHaveBeenCalled();
     expect(navigate).not.toHaveBeenCalled();
@@ -408,7 +423,7 @@ describe('read-only transcript route', () => {
   it.each([
     ['root', 'abandoned'],
     ['child', 'current'],
-  ] as const)('shows and focuses the persisted %s %s anchor without opening a session', async (sessionId, branch) => {
+  ] as const)('shows and focuses the persisted %s %s anchor without opening a conversation', async (conversationId, branch) => {
     const previousScroll = Element.prototype.scrollIntoView;
     Element.prototype.scrollIntoView = vi.fn();
     const messages = Array.from({ length: 150 }, (_, index) => ({
@@ -416,7 +431,7 @@ describe('read-only transcript route', () => {
       entryId: `entry-${index}`,
       content: [{ type: 'text' as const, text: `Persisted answer ${index}` }],
     }));
-    transcriptConnection.send.mockResolvedValue({ id: 'transcript', success: true, data: { kind: 'available', sessionId, entryId: 'entry-5', branch, messages } });
+    transcriptConnection.send.mockResolvedValue({ id: 'transcript', success: true, data: { kind: 'available', conversationId, entryId: 'entry-5', branch, messages } });
     const returnToReview = vi.fn();
     try {
       await mountDetached(returnToReview);
@@ -425,7 +440,7 @@ describe('read-only transcript route', () => {
         expect(target.contains(document.activeElement)).toBe(true);
         expect(document.activeElement?.textContent).toContain('Persisted answer 5');
       });
-      expect(transcriptConnection.send).toHaveBeenCalledWith({ type: 'get_change_transcript', sessionId: 'root', historyId: 'checkout-history', pointId: 42 });
+      expect(transcriptConnection.send).toHaveBeenCalledWith({ type: 'get_change_transcript', conversationId: 'root', historyId: 'checkout-history', pointId: 42 });
       expect(target.querySelector('textarea')).toBeNull();
       expect(target.querySelector('button[title="Redo from here"]')).toBeNull();
       expect(target.querySelector('button[aria-label="Fork from this message"]')).toBeNull();
@@ -459,7 +474,7 @@ describe('read-only transcript route', () => {
       { role: 'toolResult', entryId: 'read-result', content: [{ type: 'tool_result', toolCallId: 'read-1', toolName: 'read', result: 'original file' }] },
       { role: 'toolResult', entryId: 'bash-result', content: [{ type: 'tool_result', toolCallId: 'bash-1', toolName: 'bash', result: 'command failed', isError: true }] },
     ];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => {
@@ -542,7 +557,7 @@ describe('read-only transcript route', () => {
         ],
       },
     ];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'child', entryId: 'anchor', branch: 'abandoned', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => {
@@ -588,7 +603,7 @@ describe('read-only transcript route', () => {
       { role: 'assistant', entryId: 'anchor', content: [{ type: 'text', text: 'Duplicate calls' }, call, { ...call }] },
       { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId: 'reused', toolName, result: 'Ambiguous output' }] },
     ];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'root', entryId: 'anchor', branch: 'current', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Duplicate calls'));
@@ -623,7 +638,7 @@ describe('read-only transcript route', () => {
       },
       { role: 'toolResult', entryId: 'result', content: [{ type: 'tool_result', toolCallId, toolName: 'ssh_read', result: 'Safe result' }] },
     ];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'root', entryId: 'anchor', branch: 'current', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => expect(document.activeElement?.textContent).toContain('Reserved ID'));
@@ -676,7 +691,7 @@ describe('read-only transcript route', () => {
         ],
       },
     ];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'root', entryId: 'anchor', branch: 'current', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => {
@@ -721,7 +736,7 @@ describe('read-only transcript route', () => {
       ],
     });
     const messages = [assistant('first'), result('first-result', 'first'), assistant('anchor'), result('second-result', 'second')];
-    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', sessionId: 'root', entryId: 'anchor', branch: 'current', messages } });
+    transcriptConnection.send.mockResolvedValue({ success: true, data: { kind: 'available', conversationId: 'root', entryId: 'anchor', branch: 'current', messages } });
     try {
       await mountDetached(vi.fn());
       await vi.waitFor(() => expect(target.textContent).toContain('second.txt'));
@@ -748,7 +763,7 @@ describe('read-only transcript route', () => {
     { kind: 'unavailable' },
     {
       kind: 'available',
-      sessionId: 'root',
+      conversationId: 'root',
       entryId: 'missing',
       branch: 'current',
       messages: [{ role: 'assistant', entryId: 'other', content: [{ type: 'text', text: 'Other entry' }] }],

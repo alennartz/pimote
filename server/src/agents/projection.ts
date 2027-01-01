@@ -1,11 +1,12 @@
 import { basename } from 'node:path';
+import { AGENT_CONVERSATION_FEATURES } from '../../../shared/dist/index.js';
 import type { SessionMessageEntry } from '@earendil-works/pi-coding-agent';
 import type {
   FullResyncEvent,
-  PimoteSessionEvent,
-  SessionMeta,
-  SessionSettingsChangedEvent,
-  SessionState,
+  PimoteConversationEvent,
+  ConversationMeta,
+  ConversationSettingsChangedEvent,
+  ConversationState,
   TranscriptAttachment,
   TranscriptSyncEvent,
   TranscriptWindow,
@@ -17,7 +18,7 @@ import { agentContent, agentWindow, asEntry, readBack, view } from './history.js
 import type { RecordMessage } from './history.js';
 import type { AgentChat } from './runtime.js';
 
-type Listener = (event: PimoteSessionEvent | SessionSettingsChangedEvent) => void;
+type Listener = (event: PimoteConversationEvent | ConversationSettingsChangedEvent) => void;
 type Chat = Pick<
   AgentChat,
   'id' | 'folder' | 'historyPage' | 'totalUsage' | 'subscribe' | 'onClose' | 'settings' | 'isStreaming' | 'streamingMessage' | 'usage' | 'queue' | 'runningToolCallIds'
@@ -74,7 +75,7 @@ async function createProjection(chat: Chat) {
     return meta();
   }
 
-  function meta(): SessionMeta {
+  function meta(): ConversationMeta {
     const tokens = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 };
     const cost = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 };
     let lifetimeCostUsd = 0;
@@ -102,11 +103,12 @@ async function createProjection(chat: Chat) {
     };
   }
 
-  function state(): SessionState {
+  function state(): ConversationState {
     return {
-      sessionId: chat.id,
+      conversationId: chat.id,
+      features: AGENT_CONVERSATION_FEATURES,
       cwd: chat.folder,
-      sessionName: basename(chat.folder),
+      conversationName: basename(chat.folder),
       sessionFile: undefined,
       ...chat.settings,
       isStreaming: chat.isStreaming,
@@ -168,7 +170,7 @@ async function createProjection(chat: Chat) {
   function baseline() {
     const streaming = chat.streamingMessage;
     return {
-      sessionId: chat.id,
+      conversationId: chat.id,
       state: state(),
       cursor: events.currentCursor,
       replayId: events.replayId,
@@ -197,7 +199,7 @@ async function createProjection(chat: Chat) {
     settingsChanged() {
       const settings = chat.settings;
       for (const listener of listeners) {
-        listener({ type: 'session_settings_changed', sessionId: chat.id, ...settings, autoCompactionEnabled: false });
+        listener({ type: 'conversation_settings_changed', conversationId: chat.id, ...settings, autoCompactionEnabled: false });
       }
       return settings;
     },

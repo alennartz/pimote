@@ -9,7 +9,7 @@ import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import type { Conversation, Extension, HarnessOptions } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
-import { resolveCwdCheckout } from '../session-change-history/git.js';
+import { resolveCwdCheckout } from '../conversation-change-history/git.js';
 import { bindResidentVoice } from '../voice/index.js';
 import { agentVoice, voicePrompt } from './voice.js';
 import type { AgentVoice, VoiceAuthor } from './voice.js';
@@ -18,15 +18,15 @@ import { AgentResources } from './models.js';
 import { requestDoneExtension } from './request-done.js';
 import { AgentRunSettings } from './run-settings.js';
 import { appendPost, humanMessage, queueNotice, submitNotice, voiceGreeting } from './posts.js';
-import { agentSessionId } from './id.js';
+import { agentConversationId } from './id.js';
 import { AgentStream, replyText, watchAgent } from './stream.js';
 
-export { agentSessionId, isAgentSessionId } from './id.js';
+export { agentConversationId, isAgentConversationId } from './id.js';
 
 export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0] & {
   voiceAuthor?: VoiceAuthor;
-  directExtensions?: (folder: string, sessionId: string) => Array<Extension>;
-  managerExtensions?: (folder: string, sessionId: string) => Array<Extension>;
+  directExtensions?: (folder: string, conversationId: string) => Array<Extension>;
+  managerExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
 };
 
@@ -78,7 +78,7 @@ export class AgentChat {
     readonly voice: AgentVoice,
     readonly runSettings: AgentRunSettings,
   ) {
-    this.id = agentSessionId(folder);
+    this.id = agentConversationId(folder);
   }
 
   get settings() {
@@ -268,9 +268,10 @@ export class AgentService {
     ]);
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
-    const managers = this.options.managerExtensions?.(folder, agentSessionId(folder)) ?? [];
+    const conversationId = agentConversationId(folder);
+    const managers = this.options.managerExtensions?.(folder, conversationId) ?? [];
     const prompt = voicePrompt();
-    const direct = [prompt.extension, requestDoneExtension(this.options.config().sessionDoneCriteria), ...(this.options.directExtensions?.(folder, agentSessionId(folder)) ?? [])];
+    const direct = [prompt.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
     const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     // A task-owned conversation inherits its owner's *current* configuration.

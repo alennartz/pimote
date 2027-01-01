@@ -42,8 +42,8 @@ export function securityKeys() {
       type Forwarding = { controller: AbortController; tab: string; pending?: ReturnType<typeof approvals.request> };
       let active: Forwarding | undefined;
 
-      async function start(session: Forwarding) {
-        const { controller, tab } = session;
+      async function start(conversation: Forwarding) {
+        const { controller, tab } = conversation;
         claimed.add(key);
         const signal = AbortSignal.any([controller.signal, viewer.signal, AbortSignal.timeout(120_000)]);
         let complete = false;
@@ -56,19 +56,19 @@ export function securityKeys() {
             tab,
             signal,
             () => {
-              if (!session.pending) {
+              if (!conversation.pending) {
                 viewer.send({ type: 'security_key', state: 'ready' });
               }
             },
             (details) => {
               signal.throwIfAborted();
-              if (session.pending) {
+              if (conversation.pending) {
                 throw new Error('Duplicate request');
               }
               const site = page.origin;
-              session.pending = approvals.request(viewer.name, site, details);
-              viewer.send({ type: 'security_key', state: 'pending', origin: site, url: session.pending.url });
-              return session.pending.response;
+              conversation.pending = approvals.request(viewer.name, site, details);
+              viewer.send({ type: 'security_key', state: 'pending', origin: site, url: conversation.pending.url });
+              return conversation.pending.response;
             },
           );
           complete = true;
@@ -82,7 +82,7 @@ export function securityKeys() {
             });
           }
         } finally {
-          session.pending?.close(complete);
+          conversation.pending?.close(complete);
           active = undefined;
           claimed.delete(key);
           available();

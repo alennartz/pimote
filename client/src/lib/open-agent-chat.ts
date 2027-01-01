@@ -1,22 +1,22 @@
 import type { AgentPath } from '@pimote/shared';
-import { mobileSessionNavigation } from '#lib/mobile-session-router.js';
+import { mobileConversationNavigation } from '#lib/mobile-conversation-router.js';
 import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
-/** Switch conversations inside the viewed session without releasing other child views. */
-export async function openAgentChat(rootSessionId: string, path: AgentPath): Promise<void> {
+/** Switch between the root and its children without releasing other child views. */
+export async function openAgentChat(rootConversationId: string, path: AgentPath): Promise<void> {
   if (isMobileViewport()) {
-    mobileSessionNavigation.close();
+    mobileConversationNavigation.close();
   }
   if (path.length === 0) {
-    sessionRegistry.selectSubagentView(rootSessionId, null);
+    conversationRegistry.selectSubagentView(rootConversationId, null);
     return;
   }
-  const attachment = sessionRegistry.getSubagentAttachment(rootSessionId, path);
-  const node = sessionRegistry.getSubagentNode(rootSessionId, path);
-  if (node && attachment && !attachment.closed && attachment.sessionId === node.sessionId && attachment.incarnation === node.incarnation) {
-    sessionRegistry.selectSubagentView(rootSessionId, path);
+  const attachment = conversationRegistry.getSubagentAttachment(rootConversationId, path);
+  const node = conversationRegistry.getSubagentNode(rootConversationId, path);
+  if (node && attachment && !attachment.closed && attachment.conversationId === node.conversationId && attachment.incarnation === node.incarnation) {
+    conversationRegistry.selectSubagentView(rootConversationId, path);
   } else {
-    await sessionRegistry.openSubagentView(rootSessionId, path);
+    await conversationRegistry.openSubagentView(rootConversationId, path);
   }
 }

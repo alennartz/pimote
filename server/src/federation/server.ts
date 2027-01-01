@@ -3,7 +3,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { Duplex } from 'node:stream';
 import { WebSocketServer } from 'ws';
-import type { EventSocket } from '../session-manager.js';
+import type { EventSocket } from '../conversation-manager.js';
 import { OriginObserver } from './observer.js';
 import type { Register } from './observer.js';
 import type { ClientRegistry, WsHandler } from '../ws-handler.js';
@@ -14,7 +14,7 @@ import { Control, controlPath } from './control.js';
 import { Gateway } from './gateway.js';
 import { ProfileStore } from './profile.js';
 import { Surfaces } from './surfaces.js';
-import type { SessionDelivery } from '../session-message.js';
+import type { ConversationDelivery } from '../conversation-message.js';
 import type { Topology } from './topology.js';
 
 type ServeAsset = (req: IncomingMessage, res: ServerResponse) => Promise<boolean>;
@@ -33,7 +33,7 @@ export class Federation {
     private readonly topology: Topology,
     clients: ClientRegistry,
     register: Register,
-    delivery: SessionDelivery,
+    delivery: ConversationDelivery,
     workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void },
   ) {
     if (topology.aggregates) {

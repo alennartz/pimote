@@ -12,7 +12,7 @@ export function fileCount({ counts }: ChangeHistoryBranchPreview['repositories']
 }
 
 /** Read once while visible; coalesce invalidations received during the read. */
-export function watchBranchPreview(target: () => { sessionId: string; childSessionId?: string; details?: boolean } | null, visible: () => boolean = () => true) {
+export function watchBranchPreview(target: () => { conversationId: string; childConversationId?: string; details?: boolean } | null, visible: () => boolean = () => true) {
   let preview = $state.raw<ChangeHistoryBranchPreview | null>();
   let message = $state<string | null>(null);
 
@@ -32,7 +32,7 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
     let unsubscribe: (() => void) | undefined;
 
     function invalidate(event: PimoteEvent): void {
-      if (event.type !== 'change_history_changed' || event.sessionId !== request.sessionId || (historyId && event.historyId !== historyId)) {
+      if (event.type !== 'change_history_changed' || event.conversationId !== request.conversationId || (historyId && event.historyId !== historyId)) {
         return;
       }
       invalidated = true;
@@ -53,11 +53,11 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
         try {
           const result = await connection.send(request);
           if (!result.success) {
-            throw new Error(result.error ?? 'Session changes are unavailable.');
+            throw new Error(result.error ?? 'Conversation changes are unavailable.');
           }
           const data = result.data;
           if (!isPreviewData(data)) {
-            throw new Error('Session changes are unavailable.');
+            throw new Error('Conversation changes are unavailable.');
           }
           if (active && !invalidated) {
             preview = data.preview;
@@ -66,7 +66,7 @@ export function watchBranchPreview(target: () => { sessionId: string; childSessi
         } catch (error) {
           if (active && !invalidated) {
             preview = undefined;
-            message = error instanceof Error ? error.message : 'Session changes are unavailable.';
+            message = error instanceof Error ? error.message : 'Conversation changes are unavailable.';
           }
         }
       } while (active && visible() && invalidated);

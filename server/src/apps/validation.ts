@@ -10,7 +10,7 @@ export const MAX_APP_TITLE_LENGTH = 100;
 export const MAX_APP_DESCRIPTION_LENGTH = 280;
 export const MAX_APP_ICON_LENGTH = 2048;
 
-const APP_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
+export const APP_SLUG_RE = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 const CADDY_SERVER_NAME_RE = /^[a-zA-Z0-9_-]+$/;
 const SLUG_PLACEHOLDER = '{slug}';
 const SAMPLE_SLUG = 'sample-app';

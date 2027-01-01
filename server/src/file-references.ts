@@ -1,8 +1,10 @@
 import { execFile } from 'node:child_process';
 import { accessSync, constants, statSync } from 'node:fs';
+import { stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { delimiter, join, resolve } from 'node:path';
 import type { AutocompleteResponseItem } from '../../shared/dist/index.js';
+import { readHubMarker } from './hub-manifest.js';
 
 /**
  * Candidate executable names for `fd`. Debian/Ubuntu ship the binary as
@@ -68,7 +70,7 @@ const MAX_RESULTS = 50;
 /**
  * `fd`-backed `@`-file-path autocomplete. Mirrors pi's interactive TUI `@`
  * behavior (`CombinedAutocompleteProvider` / `walkDirectoryWithFd`): parse the
- * incoming `@`-token, shell out to `fd` to walk the session's working tree, and
+ * incoming `@`-token, shell out to `fd` to walk the conversation's working tree, and
  * map the results into the generic `AutocompleteResponseItem` shape the client
  * already renders.
  *
@@ -113,7 +115,7 @@ export type FdRunner = (invocation: FdInvocation) => Promise<FdRunResult>;
 export interface CompleteFileRefsInput {
   /** The `@`-token as typed, e.g. `@`, `@src/`, `@"my dir/`. */
   prefix: string;
-  /** Session working directory; bare/relative/`./`/`../` prefixes resolve against this. */
+  /** Conversation working directory; bare/relative/`./`/`../` prefixes resolve against this. */
   cwd: string;
   /** Optional `fd` executable path; defaults to probing PATH and common install
    * dirs for `fd`/`fdfind` via {@link resolveFdPath}. */
@@ -165,9 +167,12 @@ export async function completeFileRefs(input: CompleteFileRefsInput): Promise<Co
     '--base-directory',
     baseDir,
   ];
-  if (query !== '') {
-    // `--` ends fd's option parsing so a query starting with `-` is treated as a
-    // positional pattern, not a flag (matches the TUI's walkDirectoryWithFd).
+  // The hub ignores its own links. Search the local checkouts as explicit
+  // roots so fd still applies each member's ignore rules and one global cap.
+  const members = await hubSearchRoots(baseDir);
+  if (members.length > 0) {
+    args.push('--', query, '.', ...members);
+  } else if (query !== '') {
     args.push('--', query);
   }
 
@@ -178,8 +183,25 @@ export async function completeFileRefs(input: CompleteFileRefsInput): Promise<Co
     return { items: [], fdAvailable: false };
   }
 
-  const items = lines.map((line) => mapLineToItem(line, scope, quoted));
-  return { items, fdAvailable: true };
+  // fd searches below explicit roots but doesn't return the roots themselves.
+  const ignoreCase = query === query.toLowerCase();
+  const directories = members.filter((name) => (ignoreCase ? name.toLowerCase() : name).includes(query)).map((name) => `${name}/`);
+  const paths = [...new Set([...directories, ...lines])].slice(0, MAX_RESULTS);
+  return { items: paths.map((line) => mapLineToItem(line, scope, quoted)), fdAvailable: true };
+}
+
+async function hubSearchRoots(baseDir: string): Promise<Array<string>> {
+  const marker = await readHubMarker(baseDir);
+  if (marker?.representation !== 'symlink') {
+    return [];
+  }
+  const roots = await Promise.all(
+    marker.members.map(async ({ name }) => {
+      const entry = await stat(join(baseDir, name)).catch(() => undefined);
+      return entry?.isDirectory() ? name : undefined;
+    }),
+  );
+  return roots.filter((name) => name !== undefined);
 }
 
 /**

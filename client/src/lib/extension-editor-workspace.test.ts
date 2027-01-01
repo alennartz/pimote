@@ -2,24 +2,24 @@ import { describe, expect, it, vi } from 'vitest';
 import { ExtensionEditorWorkspaceHost } from './extension-editor-workspace.js';
 import type { EditorRequest, EditorWorkspaceKey, EditorWireAnswer } from './extension-editor-workspace.js';
 
-function request(sessionId: string, requestId: string, prefill = 'seed'): EditorRequest {
+function request(conversationId: string, requestId: string, prefill = 'seed'): EditorRequest {
   return {
-    key: { sessionId, requestId },
-    title: `${sessionId} editor`,
+    key: { conversationId, requestId },
+    title: `${conversationId} editor`,
     message: 'Edit the extension text',
     prefill,
   };
 }
 
-function key(sessionId: string, requestId: string): EditorWorkspaceKey {
-  return { sessionId, requestId };
+function key(conversationId: string, requestId: string): EditorWorkspaceKey {
+  return { conversationId, requestId };
 }
 
 describe('ExtensionEditorWorkspaceHost', () => {
-  it('keeps one workspace per session/request pair and preserves replayed editor state', () => {
+  it('keeps one workspace per conversation/request pair and preserves replayed editor state', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const original = request('session-a', 'request-1', 'original');
+    const original = request('conversation-a', 'request-1', 'original');
 
     host.ingestRequest(original);
     host.setValue(original.key, 'edited');
@@ -36,23 +36,23 @@ describe('ExtensionEditorWorkspaceHost', () => {
     expect(host.workspaces[0]?.sequence).toBe(0);
   });
 
-  it('parks a workspace when changing sessions without sending a response', () => {
+  it('parks a workspace when changing conversations without sending a response', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const first = request('session-a', 'request-1');
-    const second = request('session-b', 'request-1');
+    const first = request('conversation-a', 'request-1');
+    const second = request('conversation-b', 'request-1');
 
     host.ingestRequest(first);
     host.ingestRequest(second);
-    host.setViewedSession('session-a');
+    host.setViewedConversation('conversation-a');
     expect(host.active?.key).toEqual(first.key);
 
-    host.setViewedSession('session-b');
+    host.setViewedConversation('conversation-b');
     expect(host.active?.key).toEqual(second.key);
     expect(host.workspaces.map((workspace) => workspace.key)).toEqual([first.key, second.key]);
     expect(sendResponse).not.toHaveBeenCalled();
 
-    host.setViewedSession('session-a');
+    host.setViewedConversation('conversation-a');
     expect(host.active?.key).toEqual(first.key);
     expect(host.active?.value).toBe('seed');
   });
@@ -60,11 +60,11 @@ describe('ExtensionEditorWorkspaceHost', () => {
   it('hides all workspaces on the dashboard without resolving them', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const editor = request('session-a', 'request-1');
+    const editor = request('conversation-a', 'request-1');
 
     host.ingestRequest(editor);
-    host.setViewedSession('session-a');
-    host.setViewedSession(null);
+    host.setViewedConversation('conversation-a');
+    host.setViewedConversation(null);
 
     expect(host.active).toBeNull();
     expect(host.workspaces).toHaveLength(1);
@@ -74,7 +74,7 @@ describe('ExtensionEditorWorkspaceHost', () => {
   it('requires discard confirmation before cancelling dirty text', async () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const editor = request('session-a', 'request-1', 'original');
+    const editor = request('conversation-a', 'request-1', 'original');
 
     host.ingestRequest(editor);
     host.setValue(editor.key, 'edited');
@@ -90,7 +90,7 @@ describe('ExtensionEditorWorkspaceHost', () => {
   it('saves empty editor text as a value', async () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const editor = request('session-a', 'request-1', 'seed');
+    const editor = request('conversation-a', 'request-1', 'seed');
 
     host.ingestRequest(editor);
     host.setValue(editor.key, '');
@@ -102,7 +102,7 @@ describe('ExtensionEditorWorkspaceHost', () => {
   it('retains a workspace after a failed response for retry', async () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => false);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const editor = request('session-a', 'request-1');
+    const editor = request('conversation-a', 'request-1');
 
     host.ingestRequest(editor);
     await expect(host.answer(editor.key, 'save')).resolves.toEqual({ kind: 'retryable' });
@@ -118,13 +118,13 @@ describe('ExtensionEditorWorkspaceHost', () => {
     });
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>().mockReturnValueOnce(firstSend).mockResolvedValue(true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const editor = request('session-a', 'request-1', 'original');
+    const editor = request('conversation-a', 'request-1', 'original');
 
     host.ingestRequest(editor);
     host.setValue(editor.key, 'before reconnect');
     const firstAnswer = host.answer(editor.key, 'save');
 
-    host.restoreStarted(editor.key.sessionId);
+    host.restoreStarted(editor.key.conversationId);
     host.ingestRequest(editor);
     host.setValue(editor.key, 'after reconnect');
     finishFirstSend(true);
@@ -137,44 +137,44 @@ describe('ExtensionEditorWorkspaceHost', () => {
   it('waits for the restore barrier before pruning absent requests', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const retained = request('session-a', 'retained');
-    const pruned = request('session-a', 'pruned');
+    const retained = request('conversation-a', 'retained');
+    const pruned = request('conversation-a', 'pruned');
 
     host.ingestRequest(retained);
     host.ingestRequest(pruned);
-    host.restoreStarted('session-a');
-    host.restoreCompleted('session-a');
+    host.restoreStarted('conversation-a');
+    host.restoreCompleted('conversation-a');
     expect(host.workspaces).toHaveLength(2);
 
     host.ingestRequest(retained);
     expect(host.workspaces).toHaveLength(2);
-    host.restoreBarrier('session-a');
+    host.restoreBarrier('conversation-a');
 
     expect(host.workspaces.map((workspace) => workspace.key)).toEqual([retained.key]);
   });
 
-  it('retires old identity on session replacement without migrating its workspace', () => {
+  it('retires old identity on conversation replacement without migrating its workspace', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    const oldRequest = request('old-session', 'request-1');
-    const newRequest = request('new-session', 'request-1');
+    const oldRequest = request('old-conversation', 'request-1');
+    const newRequest = request('new-conversation', 'request-1');
 
     host.ingestRequest(oldRequest);
-    host.sessionReplaced('old-session', 'new-session');
+    host.conversationReplaced('old-conversation', 'new-conversation');
     host.ingestRequest(newRequest);
 
     expect(host.workspaces.map((workspace) => workspace.key)).toEqual([newRequest.key]);
   });
 
-  it('retires every workspace when its session closes', () => {
+  it('retires every workspace when its conversation closes', () => {
     const sendResponse = vi.fn<(key: EditorWorkspaceKey, answer: EditorWireAnswer) => Promise<boolean>>(async () => true);
     const host = new ExtensionEditorWorkspaceHost({ sendResponse });
-    host.ingestRequest(request('session-a', 'one'));
-    host.ingestRequest(request('session-a', 'two'));
-    host.ingestRequest(request('session-b', 'one'));
+    host.ingestRequest(request('conversation-a', 'one'));
+    host.ingestRequest(request('conversation-a', 'two'));
+    host.ingestRequest(request('conversation-b', 'one'));
 
-    host.sessionClosed('session-a');
+    host.conversationClosed('conversation-a');
 
-    expect(host.workspaces.map((workspace) => workspace.key)).toEqual([key('session-b', 'one')]);
+    expect(host.workspaces.map((workspace) => workspace.key)).toEqual([key('conversation-b', 'one')]);
   });
 });

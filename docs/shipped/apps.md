@@ -1,6 +1,6 @@
 # Durable Apps
 
-Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike session-scoped static hosts (`/s/<slug>/`), an App outlives the session that registered it. Open **Apps** on Home to see the registered tiles, or search by title or slug in **Workspaces** or in **Mod+K**. Apps open in new tabs. On mobile, use **Settings → Apps** to add, edit, and remove them. The Apps button appears only when there are registered Apps.
+Durable **Apps** expose long-lived web applications on dedicated subdomains (for example `https://<slug>.apps.example.com`). Unlike conversation-scoped static hosts (`/s/<slug>/`), an App outlives the conversation that registered it. Open **Apps** on Home to see the registered tiles, or search by title or slug in **Workspaces** or in **Mod+K**. Apps open in new tabs. On mobile, use **Settings → Apps** to add, edit, and remove them. The Apps button appears only when there are registered Apps.
 
 ## Architecture
 
@@ -34,7 +34,7 @@ Add an `apps` block to `$XDG_CONFIG_HOME/pimote/config.json`:
 | `caddyListen`       | No       | `127.0.0.1:8080` | Listen address for the Pimote-managed Caddy HTTP server.                                                 |
 | `caddyServerName`   | No       | `pimote_apps`    | Caddy server key under `/config/apps/http/servers/<name>`.                                               |
 
-When `apps` is omitted, Pimote hides the Apps button, and new sessions do not load the Apps tools. See [Settings and configuration](settings.md#when-a-change-applies) for when changes apply.
+When `apps` is omitted, Pimote hides the Apps button, and new conversations do not load the Apps tools. See [Settings and configuration](settings.md#when-a-change-applies) for when changes apply.
 
 ## Target rules
 
@@ -61,7 +61,7 @@ The browser loads a configured data URI directly. If the icon is missing or fail
 
 ## Pi tools
 
-Each new session started while the Apps gateway is configured loads three tools:
+With the Apps gateway configured, new coding conversations get three tools:
 
 - `pimote_app_register`: registers a durable App by `slug` (1 to 63 lowercase letters, digits, and single hyphens), `title`, `target`, optional `description`, optional `icon` (image URL or `data:image` URI), and optional `overwrite` (default `false`). Returns `{app, sync}`.
 - `pimote_app_list`: returns all registered Apps sorted by title then slug plus `{sync}`.

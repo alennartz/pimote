@@ -5,38 +5,38 @@
   import { voiceCallStore } from '#lib/stores/voice-call-store.js';
 
   interface Props {
-    sessionId?: string;
+    conversationId?: string;
     variant?: 'inline' | 'pane-row';
     /** Dismiss the containing pane before taking the call action. */
     onAction?: () => void;
   }
 
-  let { sessionId, variant = 'inline', onAction }: Props = $props();
+  let { conversationId, variant = 'inline', onAction }: Props = $props();
 
-  const local = $derived(sessionId && !sessionId.startsWith('pending-') && (!sessionId.includes('~') || sessionId.startsWith(`${connection.serverId}~`)));
+  const local = $derived(conversationId && !conversationId.startsWith('pending-') && (!conversationId.includes('~') || conversationId.startsWith(`${connection.serverId}~`)));
 
   let inCall = $derived.by(() => {
-    if (!sessionId) return false;
+    if (!conversationId) return false;
     const state = voiceCallStore.state;
-    return state.phase !== 'idle' && state.sessionId === sessionId;
+    return state.phase !== 'idle' && state.conversationId === conversationId;
   });
 
   const action = $derived.by(() => {
-    const id = sessionId;
+    const id = conversationId;
     if (!id) return { label: 'Start voice call' };
 
     const state = voiceCallStore.state;
     if (state.phase === 'idle') {
       return { label: 'Start voice call', run: () => voiceCallStore.startCall(id) };
     }
-    if (state.sessionId !== id) return { label: 'Call in progress' };
+    if (state.conversationId !== id) return { label: 'Call in progress' };
     if (state.phase === 'ending') return { label: 'End voice call' };
 
     return {
       label: 'End voice call',
       run: () => {
         const current = voiceCallStore.state;
-        return current.phase !== 'idle' && current.phase !== 'ending' && current.sessionId === id ? voiceCallStore.endCall() : undefined;
+        return current.phase !== 'idle' && current.phase !== 'ending' && current.conversationId === id ? voiceCallStore.endCall() : undefined;
       },
     };
   });

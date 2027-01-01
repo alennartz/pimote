@@ -10,27 +10,32 @@ import { browserShell } from './browser/shell.js';
 import { ConfigRuntime } from './config-runtime.js';
 import { GlobalSettingsCatalog } from './global-settings.js';
 import { createPimoteExtensionHost } from './pimote-extensions/index.js';
-import { closeSessionForObservers, WsHandler } from './ws-handler.js';
+import { closeConversationForObservers, WsHandler } from './ws-handler.js';
 import type { WsServerDependencies } from './ws-handler.js';
-import { archiveSessionRecord } from './session-archive.js';
+import { archiveConversationRecord, assertArchiveAllowed } from './conversation-archive.js';
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
-import { SessionDelivery } from './session-message.js';
+import { ConversationDelivery } from './conversation-message.js';
 import { AgentService } from './agents/runtime.js';
 import { Conversations } from './conversations/router.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
 import { guestInspection } from './conversations/inspect.js';
-import { agentSessionId, isAgentSessionId } from './agents/id.js';
+import { agentConversationId, isAgentConversationId } from './agents/id.js';
 import { openProviderHost } from './agents/models.js';
 import { createAgentMessagingExtension, createQueueExtension } from './manager/durable.js';
 import { QueueMonitor } from './manager/queue-monitor.js';
 import { serveWorkQueue } from './federation/queue.js';
 import { loadFederation } from './federation/topology.js';
 import { createServer } from './server.js';
-import { PimoteSessionManager } from './session-manager.js';
-import { SessionRecords, resolveSessionAcrossWorkspaces } from './session-records.js';
-import { SessionChangeRecorder } from './session-change-history/recorder.js';
-import { SessionSummaryIndex } from './session-summaries.js';
+import type { PimoteServer } from './server.js';
+import { NATIVE_HARNESS_ID } from './conversation-features.js';
+import { HarnessModelCatalog } from './harness-model-catalog.js';
+import { ConversationStore } from './conversation-store.js';
+import { PimoteConversationManager } from './conversation-manager.js';
+import type { OpenConversationOptions } from './conversation-manager.js';
+import { ConversationRecords, resolveConversationAcrossWorkspaces } from './conversation-records.js';
+import { ConversationChangeRecorder } from './conversation-change-history/recorder.js';
+import { ConversationSummaryIndex } from './conversation-summaries.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import { scanWorkspaceModel, walkWorkspaces } from './workspace-model/index.js';
 import type { WorkspaceScanWarning, SparseTree } from './workspace-model/index.js';
@@ -39,18 +44,19 @@ import { WorkspaceRegistry } from './workspace-registry.js';
 import type { WorkspaceModelPort } from './workspace-registry.js';
 import { HubWorktrees, defaultWorktreeGitRunner } from './hub-worktrees.js';
 import { HubActivity } from './hub-activity.js';
-import { taskSession } from './task-index.js';
+import { listWorkspaceConversations } from './conversation-catalog.js';
+import { taskConversation } from './task-index.js';
+import { readFullTaskTranscript } from './conversation-history.js';
 import { TaskWorkspaces } from './task-workspaces.js';
-import { readTaskTranscript } from './task-runtime.js';
 import { Rotation } from './rotation.js';
 import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { RotationFacts } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
-import { taskHistoryWorkspace } from './task-sessions.js';
+import { taskHistoryWorkspace } from './task-conversations.js';
 import { listExternalPiWorkingDirectories } from './takeover.js';
 import { createCodeWorkspace } from './workspace-create.js';
 import { seedManagerRoot } from './manager/index.js';
-import type { ManagerToolContext, SessionArchiveOutcome, SessionResumeOutcome } from './manager/index.js';
+import type { ManagerToolContext, ConversationArchiveOutcome, ConversationResumeOutcome } from './manager/index.js';
 import { createAskManagerExtension } from './manager/ask-manager.js';
 import { createManagerChildExtension, createManagerExtension, createManagerThemePort } from './manager/index.js';
 import { createPimoteDocsExtension } from './pimote-docs/index.js';
@@ -64,16 +70,17 @@ import {
   PIMOTE_FILE_DOWNLOAD_DIR,
   PIMOTE_REGISTRY_STORE_DIR,
   PIMOTE_PUSH_SUBSCRIPTIONS_PATH,
-  PIMOTE_SESSION_METADATA_PATH,
+  PIMOTE_CONVERSATION_METADATA_PATH,
   PIMOTE_STATIC_HOST_DIR,
   PIMOTE_USER_PROFILES_PATH,
   PIMOTE_THEMES_PATH,
   PIMOTE_STATE_DIR,
 } from './paths.js';
-import { FileSessionMetadataStore } from './session-metadata.js';
+import { FileConversationMetadataStore } from './conversation-metadata.js';
 import { buildVoiceOrchestrator, isVoiceConfigured } from './voice-orchestrator-boot.js';
 import type { VoiceOrchestrator } from './voice-orchestrator.js';
 import { InMemoryStaticHostRegistry, FileStaticHostStore, gcStaticHostStore, createStaticHostExtension } from './static-host/index.js';
+import { ExternalConversationStorage, listExternalConversationIds } from './external-conversation-storage.js';
 import { AppService, CaddyAdminClient, FileAppGatewayStore, FileAppStore, createAppsExtension } from './apps/index.js';
 import { bootstrapFileDownloads } from './file-download/bootstrap.js';
 import { getVersion } from './version.js';
@@ -139,8 +146,10 @@ export async function main(options: StartOptions = {}) {
     packageManager,
   });
 
-  const sessionSummaries = new SessionSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined);
-  const sessionRecords = new SessionRecords(sessionSummaries);
+  const conversationsDirectory = join(PIMOTE_STATE_DIR, 'conversations');
+  const conversationStore = new ConversationStore(conversationsDirectory);
+  const conversationSummaries = new ConversationSummaryIndex(undefined, (path) => taskWorkspaces.getByPath(path) !== undefined, conversationStore);
+  const conversationRecords = new ConversationRecords(conversationSummaries);
 
   // Workspace management: the repo index over the configured roots plus any
   // user-registered sources, the workspace-tree port sharing its cached
@@ -207,51 +216,50 @@ export async function main(options: StartOptions = {}) {
   }
   const pushSender = new WebPushSender(vapidPublicKey, vapidPrivateKey, config.vapidEmail || 'pimote@localhost');
 
-  const sessionMetadataStore = new FileSessionMetadataStore(PIMOTE_SESSION_METADATA_PATH);
-  await sessionMetadataStore.initialize();
+  const conversationMetadataStore = new FileConversationMetadataStore(PIMOTE_CONVERSATION_METADATA_PATH);
+  await conversationMetadataStore.initialize();
 
   const rotationRef: CurrentRef<Rotation | null> = { current: null };
+  const managerExternal: CurrentRef<PimoteServer['externalConversationManagement']> = { current: undefined };
+  const catalog = {
+    records: conversationRecords,
+    metadata: conversationMetadataStore,
+    external: (path: string) => managerExternal.current?.listDiskConversations(path) ?? [],
+  };
+  const liveConversations = () => [
+    ...[...conversationManager.getAllConversations(), ...conversationManager.agentActivity.listLiveConversations()].map((slot) => ({
+      conversationId: slot.slotState.id,
+      workspacePath: slot.workspacePath,
+      name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
+      status: slot.slotState.status,
+      needsAttention: slot.slotState.needsAttention,
+    })),
+    ...(managerExternal.current?.getAllConversations() ?? []),
+  ];
   const activity = new HubActivity({
-    closeIdleSessionsAt: (paths, except) => sessionManager.closeIdleSessionsAt(paths, except),
+    closeIdlePiConversationsAt: (paths, except) => conversationManager.closeIdleConversationsAt(paths, except),
+    closeIdleExternalConversationsAt: (paths, except) => {
+      if (!managerExternal.current) {
+        throw new Error('External conversation activity is not ready.');
+      }
+      return managerExternal.current.closeIdleConversationsAt(paths, except);
+    },
     externalPiWorkingDirectories: listExternalPiWorkingDirectories,
   });
   const taskWorkspaces: TaskWorkspaces = await TaskWorkspaces.load(taskDirectory, {
     discover: () => workspaceRegistry.listLazy(),
-    closeIdle: (paths, except) => activity.closeIdleSessionsAt(paths, except),
-    sharing: (path, hubs) =>
-      sessionManager
-        .getAllSessions()
-        .filter(
-          (slot) =>
-            slot.workspacePath === path ||
-            hubs.has(slot.workspacePath) ||
-            taskWorkspaces.getByPath(slot.workspacePath)?.checkouts.some((c) => c.source === path && c.mode === 'shared'),
-        )
-        .map((slot) => slot.session.sessionName || slot.sessionState.id),
-    sessions: async (path) => {
-      const records = await sessionRecords.listSessionRecords(path);
-      const archived = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
-      const sessions = records.map((record) => taskSession(record, archived.get(record.path) === true));
-      for (const slot of sessionManager.getAllSessions()) {
-        if (slot.workspacePath === path && !sessions.some((s) => s.id === slot.sessionState.id)) {
-          sessions.unshift({
-            id: slot.sessionState.id,
-            name: slot.session.sessionName || 'New session',
-            updatedAt: Date.now(),
-            messageCount: slot.session.messages.length,
-            archived: false,
-          });
-        }
-      }
-      return sessions;
+    closeIdle: (paths, except) => activity.closeIdleConversationsAt(paths, except),
+    sharing: (path, hubs) => {
+      const shares = (cwd: string) => cwd === path || hubs.has(cwd) || taskWorkspaces.getByPath(cwd)?.checkouts.some((c) => c.source === path && c.mode === 'shared');
+      return liveConversations()
+        .filter((slot) => shares(slot.workspacePath))
+        .map((slot) => slot.name || slot.conversationId);
     },
-    transcript: async (path, id) => {
-      const file = await sessionRecords.resolveSessionPath(path, id);
-      if (!file) {
-        throw new Error('Session not found');
-      }
-      return readTaskTranscript(file, path, id);
+    conversations: async (path) => {
+      const rows = await listWorkspaceConversations(path, { ...catalog, live: () => conversationManager.getAllConversations() });
+      return rows.map((row) => taskConversation({ ...row, modified: new Date(row.modified) }, row.archived));
     },
+    transcript: (path, id) => readFullTaskTranscript({ external: managerExternal.current, records: conversationRecords }, path, id),
     changed: (primary) => {
       void rotationRef.current?.tasksChanged().catch((error: unknown) => console.error('[rotation] Could not save task returns', error));
       WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], clientRegistryRef.current);
@@ -259,25 +267,28 @@ export async function main(options: StartOptions = {}) {
   });
 
   // Static-host bootstrap: GC orphan persistence files, then construct the
-  // registry/store/factory singletons shared by the session manager and the
-  // HTTP route handler. The registry is process-lifetime; sessions register
+  // registry/store/factory singletons shared by the conversation manager and the
+  // HTTP route handler. The registry is process-lifetime; conversations register
   // and unregister against it as they load and shut down.
-  const inventory = await enumerateSessions(
+  const externalConversationsDirectory = join(PIMOTE_STATE_DIR, 'external-conversations');
+  const inventory = await enumerateConversations(
     config.roots,
     config.managerRoot,
-    sessionRecords,
+    conversationRecords,
     taskWorkspaces.paths(),
-    sessionMetadataStore,
+    conversationMetadataStore,
+    externalConversationsDirectory,
+    conversationStore,
     initialPimoteRegistry.sources.length ? repoIndex : undefined,
   );
-  const validSessionIds = inventory?.validSessionIds ?? null;
-  if (validSessionIds) {
-    await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validSessionIds });
+  const validConversationIds = inventory?.validConversationIds ?? null;
+  if (validConversationIds) {
+    await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validConversationIds });
   }
 
   // Archived records still own their artifacts but cannot be open in a user's queue.
   const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH, (paths) => {
-    workspaceListing.invalidateSessionMetadata(paths);
+    workspaceListing.invalidateConversationMetadata(paths);
     const primaries = new Set(paths.map((path) => taskWorkspaces.getByPath(path)?.primary ?? path));
     WsHandler.broadcastWorkspacesChanged(workspaceListing, [...primaries], [], clientRegistryRef.current);
   });
@@ -290,10 +301,17 @@ export async function main(options: StartOptions = {}) {
     primary: (path) => taskWorkspaces.getByPath(path)?.primary ?? path,
   });
   if (inventory) {
-    for (const team of directory.teams()) {
-      inventory.validSessionIds.add(team.id);
+    const external = new ExternalConversationStorage(externalConversationsDirectory);
+    const openIds = new Set(userProfiles.summaries().flatMap(({ name }) => userProfiles.get(name).map(({ conversationId }) => conversationId)));
+    for (const id of inventory.externalIds) {
+      if (openIds.has(id) && (await external.read(id))?.archived) {
+        inventory.archivedConversationIds.add(id);
+      }
     }
-    await userProfiles.gc(inventory.validSessionIds, inventory.archivedSessionIds);
+    for (const team of directory.teams()) {
+      inventory.validConversationIds.add(team.id);
+    }
+    await userProfiles.gc(inventory.validConversationIds, inventory.archivedConversationIds);
   }
   await userProfiles.dropAllViews();
   const topology = loadFederation();
@@ -306,14 +324,14 @@ export async function main(options: StartOptions = {}) {
   const staticHostStore = new FileStaticHostStore(PIMOTE_STATIC_HOST_DIR);
   const staticHostFactory = createStaticHostExtension({ registry: staticHostRegistry, store: staticHostStore });
   const appsFactory = appServiceRef.current?.isEnabled() ? createAppsExtension({ serverId: localId, service: appServiceRef.current }) : undefined;
-  const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validSessionIds });
+  const fileDownloads = await bootstrapFileDownloads({ storeDir: PIMOTE_FILE_DOWNLOAD_DIR, validConversationIds });
   const managerContextBinding = new ManagerContextBinding();
   const managerExtensionFactory: ExtensionFactory = (pi) => createManagerExtension(managerContextBinding.get())(pi);
   const workspaceRegistryRef: CurrentRef<WorkspaceRegistry | null> = { current: null };
-  const sessionManagerRef: CurrentRef<PimoteSessionManager | null> = { current: null };
-  const changeHistoryRecorder = new SessionChangeRecorder({
+  const conversationManagerRef: CurrentRef<PimoteConversationManager | null> = { current: null };
+  const changeHistoryRecorder = new ConversationChangeRecorder({
     stateDir: PIMOTE_STATE_DIR,
-    sessionRecords,
+    conversationRecords,
     workspaces: {
       readHistoryWorkspace: (cwd, checkoutPath) => {
         const task = taskWorkspaces.getByPath(checkoutPath ?? cwd);
@@ -326,35 +344,36 @@ export async function main(options: StartOptions = {}) {
         return workspaceRegistryRef.current.readHistoryWorkspace(cwd, checkoutPath);
       },
     },
-    isActive: (id) => sessionManagerRef.current?.getSession(id) !== undefined,
+    isActive: (id) => conversationManagerRef.current?.getConversation(id) !== undefined,
   });
   const rotationFacts = new RotationFacts(join(PIMOTE_STATE_DIR, 'rotation.json'), (id, path) => {
     rotationRef.current?.changed(id, path && taskWorkspaces.getByPath(path) ? path : undefined);
   });
   await rotationFacts.load();
-  if (validSessionIds) {
-    await rotationFacts.gc(validSessionIds);
+  if (validConversationIds) {
+    await rotationFacts.gc(validConversationIds);
   }
-  async function findSavedSession(id: string, signal?: AbortSignal) {
+  async function findSavedConversation(id: string, signal?: AbortSignal) {
     const paths = [...(await workspaceRegistry.listLazy(signal)).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
-    return resolveSessionAcrossWorkspaces(sessionRecords, paths, config.managerRoot, id);
+    return resolveConversationAcrossWorkspaces(conversationRecords, paths, config.managerRoot, id);
   }
-  const delivery: SessionDelivery = new SessionDelivery(
+  const delivery: ConversationDelivery = new ConversationDelivery(
     localId,
-    () => sessionManager,
+    () => conversationManager,
     {
-      find: findSavedSession,
-      isArchived: (path) => sessionMetadataStore.isArchived(path),
+      find: findSavedConversation,
+      isArchived: (path) => conversationMetadataStore.isArchived(path),
       prepareWorkspace: async (path) => {
         if (!taskWorkspaces.getByPath(path)) {
           await repoIndex.runOpenHooks(path);
         }
       },
     },
-    (message) => managerContextBinding.get().sessions.openSession(config.managerRoot, message),
-    (root, sessionId) => subscriptions.sent(root, sessionId),
+    (message) => managerContextBinding.get().conversations.openConversation(config.managerRoot, message),
+    (root, conversationId) => subscriptions.sent(root, conversationId),
+    () => managerExternal.current,
   );
-  const sessionManager = await PimoteSessionManager.create(config, pushNotificationService, {
+  const conversationManager = await PimoteConversationManager.create(config, pushNotificationService, {
     delivery,
     topology,
     configSupplier: () => configRuntime.snapshot(),
@@ -369,6 +388,7 @@ export async function main(options: StartOptions = {}) {
             folder,
             () => manager,
             () => directory,
+            () => conversations,
           ),
         ],
         voiceAuthor: async (username) => {
@@ -379,13 +399,13 @@ export async function main(options: StartOptions = {}) {
           return member;
         },
         directExtensions: (folder) => (folder === config.managerRoot ? [createQueueExtension(queueMonitor)] : []),
-        managerExtensions: (folder, sessionId) => [
+        managerExtensions: (folder, conversationId) => [
           createAgentMessagingExtension({
             folder,
-            sessionId,
+            conversationId,
             manager: managerContextBinding.get(),
             monitor: folder === config.managerRoot ? queueMonitor : undefined,
-            awareness: () => conversations.agentAwareness(sessionId),
+            awareness: () => conversations.agentAwareness(conversationId),
             delivery,
             topology,
             staticHost: { registry: staticHostRegistry, store: staticHostStore },
@@ -410,30 +430,40 @@ export async function main(options: StartOptions = {}) {
     },
     changeHistoryRecorder,
     pimoteDocsFactory: createPimoteDocsExtension(),
-    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.hasMedia(slot.sessionState.id) ?? false,
+    isVoiceModeActive: (slot) => voiceOrchestratorRef.current?.orchestrator.hasMedia(slot.slotState.id) ?? false,
   });
 
-  sessionManagerRef.current = sessionManager;
+  conversationManagerRef.current = conversationManager;
 
-  // The workspace registry is constructed after the session manager so the hub
-  // disband guard can close idle hub sessions through the manager's canonical
-  // close lifecycle without the registry ever holding the session manager
+  const harnessModelCatalog = new HarnessModelCatalog({
+    stateDirectory: PIMOTE_STATE_DIR,
+    modelRuntime: conversationManager.getModelRuntime(),
+  });
+  await harnessModelCatalog.load();
+
+  // The workspace registry is constructed after the conversation manager so the hub
+  // disband guard can close idle hub conversations through the manager's canonical
+  // close lifecycle without the registry ever holding the conversation manager
   // itself.
   const workspaceRegistry = new WorkspaceRegistry(repoIndex, PIMOTE_REGISTRY_STORE_DIR, workspaceTree, new HubWorktrees(defaultWorktreeGitRunner), activity);
   workspaceRegistryRef.current = workspaceRegistry;
-  if (validSessionIds) {
+  if (validConversationIds) {
     await changeHistoryRecorder.cleanupOrphans();
   }
 
   // The workspace listing service: ordering, search, and windowing over the
-  // registry's rows, fed by the shared per-file session-summary cache and the
-  // live in-memory sessions. Rows carry identity facts immediately; git
+  // registry's rows, fed by the shared per-file conversation-summary cache and the
+  // live in-memory conversations. Rows carry identity facts immediately; git
   // status is enriched for the served rows only (window/delta scoped).
+  const conversationFacts = {
+    get: (id: string) => rotationFacts.get(id) ?? managerExternal.current?.rotationFact(id),
+    landed: (id: string) => rotationFacts.landed(id),
+  };
   const activeTasks = () => taskWorkspaces.listTasks().flatMap(({ id, name, path, primary, state }) => (state !== 'archived' ? [{ id, name, path, primary }] : []));
   const workspaceListing = new WorkspaceListing({
     listTasks: () => taskWorkspaces.listTasks(),
-    openSessions: () => userProfiles.openSessions(),
-    sessionPhase: (id) => rotationFacts.get(id)?.phase,
+    openConversations: () => userProfiles.openConversations(),
+    conversationPhase: (id) => conversationFacts.get(id)?.phase,
     agentModified: (id) => rotationFacts.get(id)?.since,
     listRows: async () => taskWorkspaces.decorate(await workspaceRegistry.listLazy()),
     launcherOnlyRows: [
@@ -447,71 +477,83 @@ export async function main(options: StartOptions = {}) {
         archived: false,
         tags: [],
         missing: false,
-        activeSessionCount: 0,
+        activeConversationCount: 0,
         externalProcessCount: 0,
       },
     ],
     enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
-    sessionSummaries,
-    archivedLookup: (paths) => sessionMetadataStore.getArchivedLookup(paths),
-    listLiveSessions: () => [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()],
+    conversationSummaries,
+    archivedLookup: (paths) => conversationMetadataStore.getArchivedLookup(paths),
+    listLiveConversations: liveConversations,
+    listExternalConversations: () => managerExternal.current?.summaries() ?? [],
   });
 
-  // Manager tools use startup-built ports through ordinary persisted sessions.
+  // Manager tools use startup-built ports through ordinary persisted conversations.
   // Manager-initiated archive-state events fan out to every connected client
-  // exactly like the ws-handler archive_session flow; the client registry is
+  // exactly like the ws-handler archive_conversation flow; the client registry is
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
   const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
-  sessionManager.onAgentActivity = (id, folder) => {
-    const chat = sessionManager.getAgent(id);
+  conversationManager.onAgentActivity = (id, folder) => {
+    const chat = conversationManager.getAgent(id);
     if (chat) {
       conversations.observeAgent(chat);
     }
-    workspaceListing.invalidateSessionMetadata([folder]);
-    WsHandler.broadcastSidebarUpdate(id, folder, sessionManager, clientRegistryRef.current);
+    workspaceListing.invalidateConversationMetadata([folder]);
+    WsHandler.broadcastSidebarUpdate(id, folder, conversationManager, clientRegistryRef.current);
   };
-  const archived = async (sessionId: string, workspacePath: string, transcriptPath?: string) => {
-    for (const user of await userProfiles.unlinkAll(sessionId, 'archive')) {
-      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user);
+  const archived = async (conversationId: string, workspacePath: string, transcriptPath?: string) => {
+    for (const user of await userProfiles.unlinkAll(conversationId, 'archive')) {
+      WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user);
       WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_changed' });
     }
-    workspaceListing.invalidateSessionMetadata([workspacePath]);
+    workspaceListing.invalidateConversationMetadata([workspacePath]);
     for (const handler of clientRegistryRef.current.values()) {
-      handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: true });
+      handler.sendToClient({ type: 'conversation_archived', conversationId, workspacePath, archived: true });
     }
     if (transcriptPath) {
-      pimoteExtensionHost.notifySessionArchived(transcriptPath);
+      pimoteExtensionHost.notifyConversationArchived(transcriptPath);
     }
     if (taskWorkspaces.getByPath(workspacePath)) {
-      rotationRef.current?.changed(sessionId, workspacePath);
+      rotationRef.current?.changed(conversationId, workspacePath);
     }
   };
   const rotation = new Rotation({
     teamName: (id) => directory.team(id)?.name,
     profiles: userProfiles,
     async scheduleFollowUp(user, source, workspacePath, message) {
-      if (await sessionManager.agentFolder(workspacePath)) {
+      if (await conversationManager.agentFolder(workspacePath)) {
         throw new Error('Agent workspaces have one pinned conversation');
       }
-      if (!taskWorkspaces.getByPath(workspacePath)) {
-        await repoIndex.runOpenHooks(workspacePath);
-      }
-      const sessionId = await sessionManager.openSession(workspacePath);
+      const release = taskWorkspaces.beginOpen(workspacePath);
       try {
-        await userProfiles.linkFollowUp(user, { sessionId, workspacePath }, source, message);
-      } catch (error) {
-        await sessionManager.closeSession(sessionId);
-        throw error;
+        const external = managerExternal.current;
+        const target = defaultTarget(workspacePath);
+        if (!external && target.harnessId !== NATIVE_HARNESS_ID) {
+          throw new Error('External harnesses are not available');
+        }
+        const followUp =
+          external && target.harnessId !== NATIVE_HARNESS_ID
+            ? await external.createFollowUp(workspacePath, target.harnessId, target)
+            : await createPiFollowUp(workspacePath, target);
+        const { conversationId } = followUp;
+        try {
+          await userProfiles.linkFollowUp(user, { conversationId, workspacePath }, source, message);
+        } catch (error) {
+          await followUp.close();
+          throw error;
+        }
+        WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user);
+        return conversationId;
+      } finally {
+        release();
       }
-      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user);
-      return sessionId;
     },
-    facts: rotationFacts,
+    facts: conversationFacts,
     tasks: activeTasks,
     requiresAbort: (id) => {
-      const slot = sessionManager.getSession(id);
-      return slot ? sessionManager.requiresAbort(slot) : sessionManager.getAgent(id)?.isStreaming === true;
+      const slot = conversationManager.getConversation(id);
+      return slot ? conversationManager.requiresAbort(slot) : conversationManager.getAgent(id)?.isStreaming === true || !!managerExternal.current?.requiresAbort(id);
     },
     participants: (ids) => WsHandler.rotationParticipants(clientRegistryRef.current, ids),
     hasPeer: (user): boolean => WsHandler.hasPeer(clientRegistryRef.current, user) || subscriptions.hasPeer(user),
@@ -521,20 +563,23 @@ export async function main(options: StartOptions = {}) {
     },
     cleanup: new RotationCleanup({
       tasks: taskWorkspaces,
-      manager: sessionManager,
-      records: sessionRecords,
-      metadata: sessionMetadataStore,
-      facts: rotationFacts,
+      manager: conversationManager,
+      records: conversationRecords,
+      metadata: conversationMetadataStore,
+      facts: conversationFacts,
+      get external() {
+        return managerExternal.current;
+      },
       closed: (id, slot) => WsHandler.finishRetirement(clientRegistryRef.current, id, slot, true),
       recover: async (id, slot) => WsHandler.finishRetirement(clientRegistryRef.current, id, slot, false),
       archived,
     }),
   });
   const conversations: Conversations = new Conversations(directory, {
-    manager: sessionManager,
+    manager: conversationManager,
     rotation,
     holders: (id) => userProfiles.holders(new Set([id])),
-    linked: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user),
+    linked: (user) => WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user),
     changed: () => WsHandler.broadcastEvent(clientRegistryRef.current, { type: 'conversations_changed' }),
     error: (users, message) => {
       for (const user of users) {
@@ -542,166 +587,198 @@ export async function main(options: StartOptions = {}) {
       }
     },
   });
-  sessionManager.guestBusy = (id) => conversations.busy(id);
-  sessionManager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
-  sessionManager.onCodingReply = (slot, message, id) => conversations.reply(slot.sessionState.id, message, id);
+  conversationManager.guestBusy = (id) => conversations.busy(id);
+  conversationManager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
+  conversationManager.onCodingReply = (slot, message, id) => conversations.reply(slot.slotState.id, message, id);
   delivery.conversations = conversations;
-  const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, sessionManager, sessionRecords);
-  userProfiles.onOpenSessionsChange = (username) => subscriptions.refresh(username);
+  const subscriptions = new RotationSubscriptions(localId, userProfiles, rotation, rotationFacts, conversationManager, conversationRecords, () => managerExternal.current);
+  userProfiles.onOpenConversationsChange = (username) => subscriptions.refresh(username);
   rotationRef.current = rotation;
-  sessionManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
-  /** Manager mutations share the session manager's lifecycle lock with the
+  conversationManager.onArchiveAfterReply = (by, id, path) => rotation.archiveAfterReply(by, id, path);
+  /** Manager mutations share the conversation manager's lifecycle lock with the
    *  WebSocket archive/open paths. */
-  const runManagerSessionOperation = <T>(sessionId: string, operation: () => Promise<T>): Promise<T> => sessionManager.withSessionOperation(sessionId, operation);
+  const runManagerConversationOperation = <T>(conversationId: string, operation: () => Promise<T>): Promise<T> =>
+    conversationManager.withConversationOperation(conversationId, operation);
 
-  const resolveManagerRecord = async (sessionId: string, signal?: AbortSignal) => {
-    const slot = sessionManager.getSession(sessionId);
+  const resolveManagerRecord = async (conversationId: string, signal?: AbortSignal) => {
+    const slot = conversationManager.getConversation(conversationId);
     if (slot?.session.sessionFile) {
       return { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile };
     }
-    const record = await findSavedSession(sessionId, signal);
+    const record = await findSavedConversation(conversationId, signal);
     if (!record) {
-      throw new Error('Session record not found.');
+      throw new Error('Conversation record not found.');
     }
     return record;
   };
-  const completionPath = async (sessionId: string, signal?: AbortSignal) => {
-    const record = await resolveManagerRecord(sessionId, signal);
-    if (sessionMetadataStore.isArchived(record.sessionFilePath)) {
-      throw new Error('The session is already archived.');
+  const completionPath = async (conversationId: string, signal?: AbortSignal) => {
+    const external = managerExternal.current?.getSummary(conversationId);
+    if (external?.cwd && !external.archived) {
+      return external.cwd;
+    }
+    const record = external ? undefined : await resolveManagerRecord(conversationId, signal);
+    if (!record || conversationMetadataStore.isArchived(record.sessionFilePath)) {
+      throw new Error('The conversation is already archived.');
     }
     return record.workspacePath;
   };
-  const notifyUnarchived = (sessionId: string, workspacePath: string, originalPath = workspacePath) => {
-    workspaceListing.invalidateSessionMetadata([...new Set([originalPath, workspacePath])]);
+  const notifyUnarchived = (conversationId: string, workspacePath: string, originalPath = workspacePath) => {
+    workspaceListing.invalidateConversationMetadata([...new Set([originalPath, workspacePath])]);
     if (taskWorkspaces.getByPath(workspacePath)) {
-      rotation.changed(sessionId, workspacePath);
+      rotation.changed(conversationId, workspacePath);
     }
     for (const handler of clientRegistryRef.current.values()) {
-      handler.sendToClient({ type: 'session_archived', sessionId, workspacePath, archived: false });
+      handler.sendToClient({ type: 'conversation_archived', conversationId, workspacePath, archived: false });
     }
   };
-  async function announceSession(sessionId: string, workspacePath: string, username?: string) {
+  async function announceConversation(conversationId: string, workspacePath: string, username?: string) {
     if (username === undefined) {
-      await WsHandler.broadcastSessionOpened(sessionId, workspacePath, sessionManager, workspaceRegistry, clientRegistryRef.current, undefined, taskWorkspaces);
-    } else if (await userProfiles.link(username, { sessionId, workspacePath })) {
-      WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, username);
+      await WsHandler.broadcastConversationOpened(conversationId, workspacePath, conversationManager, workspaceRegistry, clientRegistryRef.current, undefined, taskWorkspaces);
+    } else if (await userProfiles.link(username, { conversationId, workspacePath })) {
+      WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, username);
     }
   }
-  async function startSession(workspacePath: string, firstMessage?: string, username?: string) {
+  function defaultTarget(workspacePath: string, harnessId?: string) {
+    return harnessModelCatalog.defaultModel(
+      pimoteExtensionHost.harnesses,
+      configRuntime.snapshot().defaultModel,
+      harnessId ?? (workspacePath === config.managerRoot ? NATIVE_HARNESS_ID : undefined),
+    );
+  }
+
+  async function startConversation(workspacePath: string, firstMessage?: string, harnessId?: string, username?: string) {
     const release = taskWorkspaces.beginOpen(workspacePath);
     try {
+      const pinned = workspacePath === config.managerRoot || !!(await conversationManager.agentFolder(workspacePath));
+      if (pinned && harnessId && harnessId !== NATIVE_HARNESS_ID) {
+        throw new Error('Agent workspaces have one pinned conversation');
+      }
+      const target = pinned ? undefined : defaultTarget(workspacePath, harnessId);
+      if (target && target.harnessId !== NATIVE_HARNESS_ID) {
+        const external = managerExternal.current;
+        if (!external || workspacePath === config.managerRoot) {
+          throw new Error('External harnesses are not available for this workspace');
+        }
+        return await external.openConversation(workspacePath, firstMessage, target.harnessId, username, target);
+      }
       if (!taskWorkspaces.getByPath(workspacePath)) {
         await repoIndex.runOpenHooks(workspacePath);
       }
-      const sessionId = await sessionManager.openSession(workspacePath);
-      const slot = sessionManager.getSession(sessionId);
-      const agent = sessionManager.getAgent(sessionId);
-      await announceSession(sessionId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
+      const conversationId = pinned ? await conversationManager.openConversation(workspacePath) : await conversationManager.openConversation(workspacePath, undefined, target);
+      const slot = conversationManager.getConversation(conversationId);
+      const agent = conversationManager.getAgent(conversationId);
+      await announceConversation(conversationId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
       const message = firstMessage?.trim();
       if (message && agent) {
         await agent.submit(message);
       } else if (message) {
-        const target = sessionManager.getSession(sessionId);
+        const target = conversationManager.getConversation(conversationId);
         if (!target) {
-          throw new Error('Session closed before the first message could be sent.');
+          throw new Error('Conversation closed before the first message could be sent.');
         }
         target.session.prompt(message).catch((error: unknown) => console.error('[pimote] manager firstMessage prompt failed:', error));
       }
-      return sessionId;
+      return conversationId;
     } finally {
       release();
     }
   }
-  const resumeSession = async (sessionId: string, username?: string): Promise<SessionResumeOutcome> =>
-    runManagerSessionOperation(sessionId, async (): Promise<SessionResumeOutcome> => {
-      if (isAgentSessionId(sessionId)) {
-        const folder = await sessionManager.resolveAgentFolder(sessionId);
-        const alreadyOpen = sessionManager.getAgent(sessionId);
-        const agent = alreadyOpen ?? (folder && (await sessionManager.openAgent(folder)));
-        if (!agent || agent.id !== sessionId) {
-          return { sessionId, outcome: 'not_found' };
+  const resumeConversation = async (conversationId: string, username?: string): Promise<ConversationResumeOutcome> => {
+    const external = managerExternal.current;
+    if (external?.has(conversationId)) {
+      return external.resumeConversation(conversationId, username);
+    }
+    return runManagerConversationOperation(conversationId, async (): Promise<ConversationResumeOutcome> => {
+      if (isAgentConversationId(conversationId)) {
+        const folder = await conversationManager.resolveAgentFolder(conversationId);
+        const alreadyOpen = conversationManager.getAgent(conversationId);
+        const agent = alreadyOpen ?? (folder && (await conversationManager.openAgent(folder)));
+        if (!agent || agent.id !== conversationId) {
+          return { conversationId, outcome: 'not_found' };
         }
-        await announceSession(sessionId, agent.folder, username);
-        return { sessionId, workspacePath: agent.folder, outcome: alreadyOpen ? 'already_open' : 'resumed' };
+        await announceConversation(conversationId, agent.folder, username);
+        return { conversationId, workspacePath: agent.folder, outcome: alreadyOpen ? 'already_open' : 'resumed' };
       }
-      const existing = sessionManager.getSession(sessionId);
+      const existing = conversationManager.getConversation(conversationId);
       if (existing && taskWorkspaces.isBusy(existing.workspacePath)) {
         throw new Error('Task workspace is busy');
       }
       if (existing && !existing.session.sessionFile) {
-        await announceSession(sessionId, existing.workspacePath, username);
-        return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
+        await announceConversation(conversationId, existing.workspacePath, username);
+        return { conversationId, workspacePath: existing.workspacePath, outcome: 'already_open' };
       }
-      const resolved = existing?.session.sessionFile ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile } : await findSavedSession(sessionId);
+      const resolved = existing?.session.sessionFile
+        ? { workspacePath: existing.workspacePath, sessionFilePath: existing.session.sessionFile }
+        : await findSavedConversation(conversationId);
       if (!resolved) {
-        return { sessionId, outcome: 'not_found' };
+        return { conversationId, outcome: 'not_found' };
       }
 
-      const archived = sessionMetadataStore.isArchived(resolved.sessionFilePath);
+      const archived = conversationMetadataStore.isArchived(resolved.sessionFilePath);
       if (existing && !archived) {
-        await announceSession(sessionId, existing.workspacePath, username);
-        return { sessionId, workspacePath: existing.workspacePath, outcome: 'already_open' };
+        await announceConversation(conversationId, existing.workspacePath, username);
+        return { conversationId, workspacePath: existing.workspacePath, outcome: 'already_open' };
       }
 
-      let openedId = sessionId;
+      let openedId = conversationId;
       let slot = existing;
       if (!slot) {
         if (!taskWorkspaces.getByPath(resolved.workspacePath)) {
           await repoIndex.runOpenHooks(resolved.workspacePath);
         }
         try {
-          openedId = await sessionManager.openSession(resolved.workspacePath, resolved.sessionFilePath);
+          openedId = await conversationManager.openConversation(resolved.workspacePath, resolved.sessionFilePath);
         } catch (error) {
-          const failedSlot = sessionManager.getSession(sessionId);
+          const failedSlot = conversationManager.getConversation(conversationId);
           if (failedSlot) {
             try {
-              await closeSessionForObservers(sessionManager, clientRegistryRef.current, sessionId, failedSlot, archived ? 'archived' : undefined);
+              await closeConversationForObservers(conversationManager, clientRegistryRef.current, conversationId, failedSlot, archived ? 'archived' : undefined);
             } catch (cleanupError) {
-              throw new AggregateError([error, cleanupError], 'Session resume opening and cleanup failed', { cause: cleanupError });
+              throw new AggregateError([error, cleanupError], 'Conversation resume opening and cleanup failed', { cause: cleanupError });
             }
           }
           throw error;
         }
-        if (openedId !== sessionId) {
-          const error = new Error(`session resume changed the session id from ${sessionId} to ${openedId}`);
+        if (openedId !== conversationId) {
+          const error = new Error(`conversation resume changed the conversation id from ${conversationId} to ${openedId}`);
           try {
-            await sessionManager.closeSession(openedId);
+            await conversationManager.closeConversation(openedId);
           } catch (cleanupError) {
-            throw new AggregateError([error, cleanupError], 'Session resume validation and cleanup failed', { cause: cleanupError });
+            throw new AggregateError([error, cleanupError], 'Conversation resume validation and cleanup failed', { cause: cleanupError });
           }
           throw error;
         }
-        slot = sessionManager.getSession(openedId);
+        slot = conversationManager.getConversation(openedId);
         if (!slot) {
-          throw new Error(`session resume did not produce a live slot for ${sessionId}`);
+          throw new Error(`conversation resume did not produce a live slot for ${conversationId}`);
         }
       }
 
       const workspacePath = slot?.workspacePath ?? resolved.workspacePath;
       if (archived) {
         try {
-          await sessionMetadataStore.setArchived(resolved.sessionFilePath, false);
+          await conversationMetadataStore.setArchived(resolved.sessionFilePath, false);
         } catch (error) {
           // A rejected metadata transaction preserves the original archived entry.
           // Close the runtime without replacing its archivedAt timestamp.
           if (slot) {
             try {
-              await closeSessionForObservers(sessionManager, clientRegistryRef.current, openedId, slot, 'archived');
+              await closeConversationForObservers(conversationManager, clientRegistryRef.current, openedId, slot, 'archived');
             } catch (cleanupError) {
-              throw new AggregateError([error, cleanupError], 'Session resume metadata and cleanup failed', { cause: cleanupError });
+              throw new AggregateError([error, cleanupError], 'Conversation resume metadata and cleanup failed', { cause: cleanupError });
             }
           }
           throw error;
         }
-        notifyUnarchived(sessionId, workspacePath, resolved.workspacePath);
+        notifyUnarchived(conversationId, workspacePath, resolved.workspacePath);
       }
       if (slot) {
-        await announceSession(openedId, workspacePath, username);
-        WsHandler.broadcastSidebarUpdate(openedId, workspacePath, sessionManager, clientRegistryRef.current);
+        await announceConversation(openedId, workspacePath, username);
+        WsHandler.broadcastSidebarUpdate(openedId, workspacePath, conversationManager, clientRegistryRef.current, managerExternal.current?.workspaceActivity(workspacePath));
       }
-      return { sessionId, workspacePath, outcome: 'resumed' };
+      return { conversationId, workspacePath, outcome: 'resumed' };
     });
+  };
   const managerContext: ManagerToolContext = {
     serverId: localId,
     taskWorkspaces,
@@ -709,96 +786,88 @@ export async function main(options: StartOptions = {}) {
     queue: {
       subscriptions,
       listUsers: () => WsHandler.listUsers(userProfiles, clientRegistryRef.current),
-      close: (user, id) => WsHandler.closeForUser(sessionManager, clientRegistryRef.current, userProfiles, user, id),
+      close: (user, id) => WsHandler.closeForUser(conversationManager, clientRegistryRef.current, userProfiles, user, id),
       rotation,
     },
     completion: {
-      inspect: async (sessionId, signal) => rotation.inspectCompletion(await completionPath(sessionId, signal), sessionId),
-      accept: async ({ sessionId, scope, reviewToken }, signal) => rotation.acceptCompletion(await completionPath(sessionId, signal), sessionId, scope, reviewToken, signal),
-      unarchive: (sessionId, signal) =>
-        runManagerSessionOperation(sessionId, async () => {
-          const { workspacePath, sessionFilePath } = await resolveManagerRecord(sessionId, signal);
+      inspect: async (conversationId, signal) => rotation.inspectCompletion(await completionPath(conversationId, signal), conversationId),
+      accept: async ({ conversationId, scope, reviewToken }, signal) =>
+        rotation.acceptCompletion(await completionPath(conversationId, signal), conversationId, scope, reviewToken, signal),
+      unarchive: async (conversationId, signal) => {
+        signal?.throwIfAborted();
+        const external = managerExternal.current;
+        if (external?.has(conversationId)) {
+          return external.unarchiveConversation(conversationId);
+        }
+        return runManagerConversationOperation(conversationId, async () => {
+          const { workspacePath, sessionFilePath } = await resolveManagerRecord(conversationId, signal);
           signal?.throwIfAborted();
           const release = taskWorkspaces.beginOpen(workspacePath);
           try {
-            const changed = sessionMetadataStore.isArchived(sessionFilePath);
+            const changed = conversationMetadataStore.isArchived(sessionFilePath);
             if (changed) {
-              await sessionMetadataStore.setArchived(sessionFilePath, false);
-              notifyUnarchived(sessionId, workspacePath);
+              await conversationMetadataStore.setArchived(sessionFilePath, false);
+              notifyUnarchived(conversationId, workspacePath);
             }
-            return { sessionId, workspacePath, changed };
+            return { conversationId, workspacePath, changed };
           } finally {
             release();
           }
-        }),
+        });
+      },
     },
-    sessions: {
-      getAllSessions: () =>
-        [...sessionManager.getAllSessions(), ...sessionManager.agentActivity.listLiveSessions()].map((slot) => ({
-          sessionId: slot.sessionState.id,
-          workspacePath: slot.workspacePath,
-          name: 'session' in slot ? slot.session?.sessionName : basename(slot.workspacePath),
-          status: slot.sessionState.status,
-          needsAttention: slot.sessionState.needsAttention,
-        })),
-      // On-disk records for one workspace: SessionRecords listing enriched
-      // with the archived flag from the session metadata store, so search
-      // results carry the same archived state the WS list_sessions path serves.
-      listDiskSessions: async (workspacePath, signal) => {
-        const folder = await sessionManager.agentFolder(workspacePath);
+    conversations: {
+      listHarnesses: () => harnessModelCatalog.describeHarnesses(pimoteExtensionHost.harnesses, configRuntime.snapshot().defaultModel?.harnessId),
+      getAllConversations: liveConversations,
+      listDiskConversations: async (workspacePath, signal) => {
+        const folder = await conversationManager.agentFolder(workspacePath);
         if (folder) {
-          const info = sessionManager.agentActivity.info(folder, basename(folder));
+          const info = conversationManager.agentActivity.info(folder, basename(folder));
           return [{ ...info, name: info.name ?? '', firstMessage: '', archived: false }];
         }
-        const records = await sessionRecords.listSessionRecords(workspacePath, { signal });
-        const archivedLookup = sessionMetadataStore.getArchivedLookup(records.map((record) => record.path));
-        return records.map((record) => ({
-          id: record.id,
-          name: record.name,
-          firstMessage: record.firstMessage,
-          created: record.created.toISOString(),
-          modified: record.modified.toISOString(),
-          messageCount: record.messageCount,
-          archived: archivedLookup.get(record.path) === true,
-        }));
+        return listWorkspaceConversations(workspacePath, catalog, signal);
       },
-      // The same open path the open_session WS command uses; a firstMessage is
+      // The same open path the open_conversation WS command uses; a firstMessage is
       // prompted immediately and its agent run continues in the background.
-      openSession: startSession,
-      archiveSessions: async (sessionIds: Array<string>): Promise<Array<SessionArchiveOutcome>> => {
+      openConversation: startConversation,
+      archiveConversations: async (conversationIds: Array<string>): Promise<Array<ConversationArchiveOutcome>> => {
         const knownWorkspacePaths = [...(await workspaceRegistry.listLazy()).map((workspace) => workspace.path), ...taskWorkspaces.paths()];
-        return Promise.all(
-          sessionIds.map((sessionId) =>
-            runManagerSessionOperation(sessionId, async (): Promise<SessionArchiveOutcome> => {
-              if (isAgentSessionId(sessionId)) {
-                throw new Error('Pinned Agent conversations cannot be archived');
-              }
-              const slot = sessionManager.getSession(sessionId);
-              // Workspaceless lookup is the shared `resolveSessionAcrossWorkspaces`
-              // rule: known workspaces plus the manager root, deduplicated.
-              const resolved = slot?.session.sessionFile
-                ? { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile }
-                : await resolveSessionAcrossWorkspaces(sessionRecords, knownWorkspacePaths, config.managerRoot, sessionId);
-              if (!resolved) {
-                return { sessionId, outcome: 'not_found' };
-              }
+        const archive = async (conversationId: string): Promise<ConversationArchiveOutcome> => {
+          if (isAgentConversationId(conversationId)) {
+            throw new Error('Pinned Agent conversations cannot be archived');
+          }
+          const external = managerExternal.current;
+          if (external?.has(conversationId)) {
+            return external.archiveConversation(conversationId);
+          }
+          return runManagerConversationOperation(conversationId, async (): Promise<ConversationArchiveOutcome> => {
+            const slot = conversationManager.getConversation(conversationId);
+            // Workspaceless lookup is the shared `resolveConversationAcrossWorkspaces`
+            // rule: known workspaces plus the manager root, deduplicated.
+            const resolved = slot?.session.sessionFile
+              ? { workspacePath: slot.workspacePath, sessionFilePath: slot.session.sessionFile }
+              : await resolveConversationAcrossWorkspaces(conversationRecords, knownWorkspacePaths, config.managerRoot, conversationId);
+            if (!resolved) {
+              return { conversationId, outcome: 'not_found' };
+            }
 
-              rotation.assertManualArchive(sessionId);
-              if (slot && sessionManager.canArchive?.(slot) === false) {
-                throw new Error('Session is busy; wait for idle before archiving.');
-              }
-              const transcriptPath = await archiveSessionRecord(
-                resolved.sessionFilePath,
-                sessionMetadataStore,
-                slot && { slot, close: () => closeSessionForObservers(sessionManager, clientRegistryRef.current, sessionId, slot, 'archived') },
-              );
-              await archived(sessionId, resolved.workspacePath, transcriptPath);
-              return { sessionId, outcome: slot ? 'open_slot_evicted' : 'archived' };
-            }).catch((error: unknown): SessionArchiveOutcome => {
-              if (sessionIds.length === 1) {
+            assertArchiveAllowed(rotation, conversationId, !!slot && conversationManager.canArchive?.(slot) === false);
+            const transcriptPath = await archiveConversationRecord(
+              resolved.sessionFilePath,
+              conversationMetadataStore,
+              slot && { slot, close: () => closeConversationForObservers(conversationManager, clientRegistryRef.current, conversationId, slot, 'archived') },
+            );
+            await archived(conversationId, resolved.workspacePath, transcriptPath);
+            return { conversationId, outcome: slot ? 'open_slot_evicted' : 'archived' };
+          });
+        };
+        return Promise.all(
+          conversationIds.map((conversationId) =>
+            archive(conversationId).catch((error: unknown): ConversationArchiveOutcome => {
+              if (conversationIds.length === 1) {
                 throw error;
               }
-              return { sessionId, outcome: 'error', error: error instanceof Error ? error.message : String(error) };
+              return { conversationId, outcome: 'error', error: error instanceof Error ? error.message : String(error) };
             }),
           ),
         );
@@ -808,7 +877,7 @@ export async function main(options: StartOptions = {}) {
        *  concurrent ordinary open cannot attach to it halfway through the
        *  transition. The flag is cleared only after the original runtime is
        *  live; a failure therefore leaves the record archived and closed. */
-      resumeSession,
+      resumeConversation,
     },
     workspaces: workspaceRegistry,
     repos: repoIndex,
@@ -820,7 +889,7 @@ export async function main(options: StartOptions = {}) {
     themes: createManagerThemePort({
       profiles: userProfiles,
       preferences: managerThemePreferences,
-      broadcastUserThemeChanged: (user) => WsHandler.broadcastUserSessionsChanged(userProfiles, clientRegistryRef.current, user),
+      broadcastUserThemeChanged: (user) => WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user),
       prepareDemo: (themeFile, signal) => themeDemoBuilder.prepare(themeFile, signal),
     }),
     // The workspace creation tool invalidates the listing before sending this delta.
@@ -835,17 +904,17 @@ export async function main(options: StartOptions = {}) {
 
   const queueTools = (username: string): ManagerToolContext => ({
     ...managerContext,
-    sessions: {
-      ...managerContext.sessions,
-      openSession: (path, message) => startSession(path, message, username),
-      resumeSession: (id) => resumeSession(id, username),
+    conversations: {
+      ...managerContext.conversations,
+      openConversation: (path, message, harnessId) => startConversation(path, message, harnessId, username),
+      resumeConversation: (id) => resumeConversation(id, username),
     },
   });
-  const managerId = agentSessionId(config.managerRoot);
+  const managerId = agentConversationId(config.managerRoot);
   const queueMonitor: QueueMonitor = new QueueMonitor({
-    sessionId: managerId,
+    conversationId: managerId,
     subscriptions,
-    getChat: () => sessionManager.getAgent(managerId),
+    getChat: () => conversationManager.getAgent(managerId),
     tools: queueTools,
   });
   const monitorQueue = (username: string, signal: AbortSignal) => queueMonitor.start(username, signal);
@@ -855,7 +924,7 @@ export async function main(options: StartOptions = {}) {
     monitorQueue,
     config,
     configSupplier: () => configRuntime.snapshot(),
-    sessionManager,
+    conversationManager,
     clientRegistry: {
       get: (clientId) => clientRegistryRef.current.get(clientId),
     },
@@ -879,6 +948,18 @@ export async function main(options: StartOptions = {}) {
     });
   }
 
+  const getExternalHarnesses = () => pimoteExtensionHost.harnesses;
+  const describeCurrentHarnesses = () => harnessModelCatalog.describeHarnesses(getExternalHarnesses(), configRuntime.snapshot().defaultModel?.harnessId);
+  const serverCapabilities = () => ({
+    ...configRuntime.capabilities(),
+    harnesses: describeCurrentHarnesses(),
+  });
+  const broadcastServerCapabilities = (): void => {
+    const capabilities = serverCapabilities();
+    for (const handler of clientRegistryRef.current.values()) {
+      handler.sendToClient(capabilities);
+    }
+  };
   const reloadPimoteExtensions = async (): Promise<void> => {
     try {
       await packageSettings.reload();
@@ -891,8 +972,16 @@ export async function main(options: StartOptions = {}) {
     }
     await repoIndex.replaceUserSources(registry.sources);
     await themeCatalog.replaceExtensionFiles(registry.themeFiles ?? []);
+    broadcastServerCapabilities();
+    void harnessModelCatalog.probeHarnesses(getExternalHarnesses(), broadcastServerCapabilities);
   };
   const globalSettingsBase: WsServerDependencies = {
+    getExternalHarnesses,
+    externalConversationsDirectory,
+    externalReportStore: staticHostStore,
+    harnessModelCatalog,
+    conversationStore,
+    onModelsCatalogChanged: broadcastServerCapabilities,
     manifest: () =>
       new GlobalSettingsCatalog({
         home: homedir(),
@@ -900,9 +989,9 @@ export async function main(options: StartOptions = {}) {
         configPath: PIMOTE_CONFIG_PATH,
         settingsFiles: configRuntime.snapshot().settingsFiles,
         extensionFiles: pimoteExtensionHost.getRegistry().settingsFiles,
-      }).snapshot(sessionManager.getModelRuntime()),
+      }).snapshot(conversationManager.getModelRuntime(), describeCurrentHarnesses()),
     configRuntime,
-    capabilities: () => configRuntime.capabilities(),
+    capabilities: serverCapabilities,
     themeCatalog,
   };
   if (appServiceRef.current) {
@@ -914,23 +1003,25 @@ export async function main(options: StartOptions = {}) {
     topology,
     workQueue: { serve: serveWorkQueue(subscriptions, queueTools, delivery), connect: (link) => subscriptions.connect(link) },
     rotation,
-    onSessionDeleted: (id) => rotationFacts.clear(id),
+    rotationFacts,
+    onArchiveAfterReply: (by, id, path) => rotation.archiveAfterReply(by, id, path),
+    onConversationDeleted: (id) => rotationFacts.clear(id),
     refreshRotation: (id, path) => rotation.changed(id, taskWorkspaces.getByPath(path) ? path : undefined),
     taskWorkspaces,
     getAppService: () => appServiceRef.current,
     getVoiceOrchestrator: () => voiceOrchestratorRef.current?.orchestrator,
     getUpdateChecker: () => (configRuntime.snapshot().updateCheck === false ? undefined : updateChecker),
     changeHistoryRecorder,
-    notifySessionArchived: (path) => pimoteExtensionHost.notifySessionArchived(path),
+    notifyConversationArchived: (path) => pimoteExtensionHost.notifyConversationArchived(path),
     reloadPimoteExtensions,
   };
 
   const server = await createServer(
     config,
-    sessionManager,
-    sessionRecords,
+    conversationManager,
+    conversationRecords,
     pushNotificationService,
-    sessionMetadataStore,
+    conversationMetadataStore,
     voiceBoot?.orchestrator,
     staticHostRegistry,
     fileDownloads.manager,
@@ -942,24 +1033,23 @@ export async function main(options: StartOptions = {}) {
     userProfiles,
   );
   clientRegistryRef.current = server.clientRegistry;
+  managerExternal.current = server.externalConversationManagement;
+  void harnessModelCatalog.probeHarnesses(getExternalHarnesses(), broadcastServerCapabilities);
 
   const wireVoiceOrchestrator = (orchestrator: VoiceOrchestrator): void => {
-    // Suppress push notifications for sessions currently in a voice call.
-    // The user is on the line — we don't need to ping their phone for idle
-    // signals or extension UI prompts. Pushes resume automatically once the
-    // call ends and `isCallActive` flips back to false.
-    pushNotificationService.setSuppressionPredicate((sessionId) => orchestrator.hasMedia(sessionId));
+    // A reserved call alone must not silence notifications before the caller connects.
+    pushNotificationService.setSuppressionPredicate((conversationId) => orchestrator.hasMedia(conversationId));
 
-    // Tear down orchestrator bookkeeping when a session is being closed.
-    sessionManager.onBeforeSessionClose = async (sessionId) => {
-      if (!orchestrator.isCallActive(sessionId)) {
+    // Tear down orchestrator bookkeeping when a conversation is being closed.
+    conversationManager.onBeforeConversationClose = async (conversationId) => {
+      if (!orchestrator.isCallActive(conversationId)) {
         return;
       }
-      const holder = orchestrator.callHolder.get(sessionId);
-      const bindId = orchestrator.bindId(sessionId);
-      await orchestrator.endCall({ sessionId, reason: 'server_ended' });
+      const holder = orchestrator.callHolder.get(conversationId);
+      const bindId = orchestrator.bindId(conversationId);
+      await orchestrator.endCall({ conversationId, reason: 'server_ended' });
       if (holder) {
-        server.clientRegistry.get(holder)?.sendCallEndedEvent(sessionId, 'server_ended', bindId);
+        server.clientRegistry.get(holder)?.sendCallEndedEvent(conversationId, 'server_ended', bindId);
       }
     };
   };
@@ -974,7 +1064,7 @@ export async function main(options: StartOptions = {}) {
     const appsDisabled = Boolean(previous.apps) && !current.apps;
     const appsEnabled = !previous.apps && Boolean(current.apps);
     const broadcastAppsCapability = (enabled: boolean): void => {
-      const capabilities = configRuntime.capabilities();
+      const capabilities = serverCapabilities();
       if (capabilities.apps !== enabled) {
         return;
       }
@@ -1036,7 +1126,7 @@ export async function main(options: StartOptions = {}) {
         monitorQueue,
         config: current,
         configSupplier: () => configRuntime.snapshot(),
-        sessionManager,
+        conversationManager,
         clientRegistry: {
           get: (clientId) => clientRegistryRef.current.get(clientId),
         },
@@ -1074,11 +1164,8 @@ export async function main(options: StartOptions = {}) {
       });
     }
 
-    if (isVoiceConfigured(current) !== isVoiceConfigured(previous)) {
-      const capabilities = configRuntime.capabilities();
-      for (const handler of server.clientRegistry.values()) {
-        handler.sendToClient(capabilities);
-      }
+    if (isVoiceConfigured(current) !== isVoiceConfigured(previous) || JSON.stringify(current.defaultModel) !== JSON.stringify(previous.defaultModel)) {
+      broadcastServerCapabilities();
     }
 
     console.log('[pimote] Hot-reloaded config');
@@ -1086,61 +1173,71 @@ export async function main(options: StartOptions = {}) {
 
   await configRuntime.startWatching();
 
-  async function followUpSession(workspacePath: string, sessionId: string) {
-    const live = sessionManager.getSession(sessionId);
+  async function createPiFollowUp(workspacePath: string, target: OpenConversationOptions) {
+    if (!taskWorkspaces.getByPath(workspacePath)) {
+      await repoIndex.runOpenHooks(workspacePath);
+    }
+    const conversationId = await conversationManager.openConversation(workspacePath, undefined, target);
+    return { conversationId, close: () => conversationManager.closeConversation(conversationId) };
+  }
+
+  async function followUpConversation(workspacePath: string, conversationId: string) {
+    const live = conversationManager.getConversation(conversationId);
     if (live) {
       return live.session;
     }
-    const file = await sessionRecords.resolveSessionPath(workspacePath, sessionId);
-    if (file && sessionMetadataStore.isArchived(file)) {
+    const file = await conversationRecords.resolveConversationPath(workspacePath, conversationId);
+    if (file && conversationMetadataStore.isArchived(file)) {
       throw new Error('Follow-up is archived');
     }
-    await sessionManager.openSession(workspacePath, file, sessionId);
-    const slot = sessionManager.getSession(sessionId);
+    await conversationManager.openConversation(workspacePath, file, file ? conversationId : { ...defaultTarget(workspacePath, NATIVE_HARNESS_ID), draftId: conversationId });
+    const slot = conversationManager.getConversation(conversationId);
     if (!slot) {
-      throw new Error('Follow-up session unavailable');
+      throw new Error('Follow-up conversation unavailable');
     }
     return slot.session;
   }
 
-  userProfiles.onFollowUp = (user, { workspacePath, sessionId }, message) => {
-    void followUpSession(workspacePath, sessionId)
-      .then((session) => session.prompt(message))
-      .catch((error: unknown) => {
-        console.error('[rotation] Follow-up failed', error);
-        WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_error', message: 'Could not start follow-up: ' + message.slice(0, 80) });
-      });
+  userProfiles.onFollowUp = (user, { workspacePath, conversationId }, message) => {
+    const external = managerExternal.current;
+    const dispatch = external?.has(conversationId)
+      ? external.promptFollowUp(conversationId, message)
+      : followUpConversation(workspacePath, conversationId).then((session) => session.prompt(message));
+    void dispatch.catch((error: unknown) => {
+      console.error('[rotation] Follow-up failed', error);
+      WsHandler.sendToUser(clientRegistryRef.current, user, { type: 'rotation_error', message: 'Could not start follow-up: ' + message.slice(0, 80) });
+    });
   };
-  // Recreate fileless drafts before clients try to restore their open sessions.
+  // Recreate fileless drafts before clients try to restore their open conversations.
   for (const { name } of userProfiles.summaries()) {
-    for (const { sessionId, followUp } of userProfiles.schedule(name)) {
-      if (!followUp) {
+    for (const { conversationId, followUp } of userProfiles.schedule(name)) {
+      if (!followUp || managerExternal.current?.has(conversationId)) {
         continue;
       }
-      const ref = userProfiles.get(name).find((item) => item.sessionId === sessionId);
+      const ref = userProfiles.get(name).find((item) => item.conversationId === conversationId);
       if (ref) {
-        await followUpSession(ref.workspacePath, sessionId).catch((error: unknown) => console.warn('[rotation] Could not restore follow-up', error));
+        await followUpConversation(ref.workspacePath, conversationId).catch((error: unknown) => console.warn('[rotation] Could not restore follow-up', error));
       }
     }
   }
 
   conversations.recover(async (id) => {
-    if (isAgentSessionId(id)) {
-      const folder = await sessionManager.resolveAgentFolder(id);
-      return !!folder && (await sessionManager.openAgent(folder))?.id === id;
+    if (isAgentConversationId(id)) {
+      const folder = await conversationManager.resolveAgentFolder(id);
+      return !!folder && (await conversationManager.openAgent(folder))?.id === id;
     }
-    const saved = await findSavedSession(id);
-    if (!saved || sessionMetadataStore.isArchived(saved.sessionFilePath)) {
+    const saved = await findSavedConversation(id);
+    if (!saved || conversationMetadataStore.isArchived(saved.sessionFilePath)) {
       return false;
     }
-    return (await sessionManager.openSession(saved.workspacePath, saved.sessionFilePath)) === id;
+    return (await conversationManager.openConversation(saved.workspacePath, saved.sessionFilePath)) === id;
   });
 
-  // Start idle session reaping while no observers or voice call holders remain.
-  sessionManager.startIdleCheck(
+  // Start idle conversation reaping while no observers or voice call holders remain.
+  conversationManager.startIdleCheck(
     () => configRuntime.snapshot().idleTimeout,
-    (sessionId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(sessionId) ?? false,
-    (sessionId) => (sessionId === managerId && !!queueMonitor.owner) || userProfiles.hasFollowUp(sessionId) || conversations.busy(sessionId),
+    (conversationId) => voiceOrchestratorRef.current?.orchestrator.isCallActive(conversationId) ?? false,
+    (conversationId) => (conversationId === managerId && !!queueMonitor.owner) || userProfiles.hasFollowUp(conversationId) || conversations.busy(conversationId),
   );
 
   const host = options.loopback ? '127.0.0.1' : undefined;
@@ -1160,11 +1257,12 @@ export async function main(options: StartOptions = {}) {
       configRuntime.close();
       appServiceRef.current?.stop();
       await voiceOrchestratorRef.current?.shutdown();
+      await server.closeExternalConversations?.();
       await pimoteExtensionHost.shutdown();
       await themeCatalog.close();
       conversations.stop();
       rotation.dispose();
-      await sessionManager.dispose();
+      await conversationManager.dispose();
       await server.close();
       directory.close();
       process.exit(0);
@@ -1190,8 +1288,8 @@ async function canonicalizeForPlacement(path: string): Promise<string> {
   }
 }
 
-/** Init-only indirection breaks the session-manager/context construction cycle.
- * Bound once before createServer exposes any session commands. */
+/** Init-only indirection breaks the conversation-manager/context construction cycle.
+ * Bound once before createServer exposes any conversation commands. */
 class ManagerContextBinding {
   private context: ManagerToolContext | undefined;
 
@@ -1215,23 +1313,25 @@ function isDirectRun(): boolean {
 }
 
 /**
- * The static-host/download boot allow-list: every session recorded in any
+ * The static-host/download boot allow-list: every conversation recorded in any
  * workspace the workspace model discovers — canonical entry paths and occurrence
  * reach paths alike, deduplicated across the whole occurrence tree, shortcut
  * descendants included.
  *
  * Returns null when the enumeration cannot be proven complete — a root-access
- * scan warning, an exhausted scan work budget, or a strict session-record
+ * scan warning, an exhausted scan work budget, or a strict conversation-record
  * failure. Critical: never substitute an empty allow-list on failure; GC
  * against one would delete every persisted bundle on a transient I/O hiccup at
  * boot. The sweep is skipped instead and the next clean boot reclaims orphans.
  */
-async function enumerateSessions(
+async function enumerateConversations(
   roots: Array<string>,
   managerRoot: string,
-  sessionRecords: SessionRecords,
+  conversationRecords: ConversationRecords,
   taskPaths: Array<string>,
-  metadata: FileSessionMetadataStore,
+  metadata: FileConversationMetadataStore,
+  externalConversationsDirectory: string,
+  conversationStore: ConversationStore,
   sources?: RepoIndex,
 ) {
   try {
@@ -1247,29 +1347,30 @@ async function enumerateSessions(
       console.warn('[pimote] static-host GC: scan incomplete (root access or work budget), skipping sweep this boot');
       return null;
     }
-    const validSessionIds = new Set([agentSessionId(managerRoot)]);
+    const externalIds = await listExternalConversationIds(externalConversationsDirectory);
+    const validConversationIds = new Set([agentConversationId(managerRoot), ...externalIds, ...(await conversationStore.listIds())]);
     for (const entry of (await sources?.listSourceAgents({ requireComplete: true })) ?? []) {
-      validSessionIds.add(agentSessionId(await realpath(entry.path)));
+      validConversationIds.add(agentConversationId(await realpath(entry.path)));
     }
     for (const { entry } of walkWorkspaces(tree)) {
       if (entry.nature === 'agent') {
-        validSessionIds.add(agentSessionId(entry.path));
+        validConversationIds.add(agentConversationId(entry.path));
       }
     }
-    const archivedSessionIds = new Set<string>();
-    for (const workspacePath of new Set([...sessionEnumerationPaths(tree), managerRoot, ...taskPaths])) {
+    const archivedConversationIds = new Set<string>();
+    for (const workspacePath of new Set([...conversationEnumerationPaths(tree), managerRoot, ...taskPaths])) {
       // Strict enumeration: one unlistable workspace voids completeness too.
-      const records = await sessionRecords.listSessionRecords(workspacePath, { failOnError: true });
+      const records = await conversationRecords.listConversationRecords(workspacePath, { failOnError: true });
       for (const record of records) {
-        validSessionIds.add(record.id);
+        validConversationIds.add(record.id);
         if (metadata.isArchived(record.path)) {
-          archivedSessionIds.add(record.id);
+          archivedConversationIds.add(record.id);
         }
       }
     }
-    return { validSessionIds, archivedSessionIds };
+    return { validConversationIds, archivedConversationIds, externalIds };
   } catch (error) {
-    console.warn('[pimote] static-host GC: failed to enumerate sessions, skipping sweep this boot', error);
+    console.warn('[pimote] static-host GC: failed to enumerate conversations, skipping sweep this boot', error);
     return null;
   }
 }
@@ -1289,17 +1390,17 @@ function isRootAccessWarning(roots: ReadonlyArray<string>, warning: WorkspaceSca
 }
 
 /**
- * Every workspace path whose session directory may hold persisted sessions:
+ * Every workspace path whose session directory may hold persisted conversations:
  * canonical entry paths plus every occurrence reach path, deduplicated in
  * first-discovery order across the whole occurrence tree, shortcut descendants
- * included. Reach paths belong here because pi's session-directory encoding is
- * lexical: a session opened through a symlink alias (or recorded under a
+ * included. Reach paths belong here because pi's conversation-directory encoding is
+ * lexical: a conversation opened through a symlink alias (or recorded under a
  * pre-canonical path before the workspace-model rename) lives in that alias's
  * session directory, not the canonical one — enumerating only canonical paths
- * lets the sweep delete those sessions' hosting/download registrations on
+ * lets the sweep delete those conversations' hosting/download registrations on
  * every boot.
  */
-function sessionEnumerationPaths(tree: SparseTree): Array<string> {
+function conversationEnumerationPaths(tree: SparseTree): Array<string> {
   const seen = new Set<string>();
   const paths: Array<string> = [];
   const add = (path: string): void => {

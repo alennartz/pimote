@@ -89,8 +89,8 @@ class FakeSpeechmuxPeer : SpeechmuxPeer {
     /** Set non-null to make connect() throw. */
     var connectFailure: PeerConnectionFailed? = null
 
-    override suspend fun connect(signalUrl: String, sessionId: String) {
-        connectCalls.add(signalUrl to sessionId)
+    override suspend fun connect(signalUrl: String, conversationId: String) {
+        connectCalls.add(signalUrl to conversationId)
         connectFailure?.let { throw it }
         state.value = PeerState.Connecting
         state.value = PeerState.Negotiating

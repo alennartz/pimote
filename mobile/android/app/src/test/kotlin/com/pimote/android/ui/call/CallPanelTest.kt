@@ -25,7 +25,7 @@ class CallPanelTest {
     @get:Rule val compose = createEmptyComposeRule()
 
     @Test fun `call controls reflect mute and transfer to a dismissible end reason`() {
-        var state by mutableStateOf<CallState>(CallState.Binding("session", awaitingTakeover = true))
+        var state by mutableStateOf<CallState>(CallState.Binding("conversation", awaitingTakeover = true))
         var muted by mutableStateOf(false)
         var closed = false
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -35,8 +35,8 @@ class CallPanelTest {
                     CallPanel(state, "Android navigation", "Home", muted, held = false, handsFree = false,
                         systemMuted = false, speaker = null,
                         toggleMute = { muted = !muted }, toggleSpeaker = {},
-                        hangUp = { state = CallState.Ended("session", CallEndReason.USER_HANGUP) },
-                        close = { closed = true }, confirmTakeover = { state = CallState.Active("session") })
+                        hangUp = { state = CallState.Ended("conversation", CallEndReason.USER_HANGUP) },
+                        close = { closed = true }, confirmTakeover = { state = CallState.Active("conversation") })
                 }
             }
             compose.onNodeWithText("Home · In a call on another device").assertExists()

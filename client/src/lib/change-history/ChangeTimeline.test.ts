@@ -22,7 +22,7 @@ beforeEach(async () => {
   });
   recorded = history();
   const fixture = transport((command) => (command.type === 'get_change_history' ? { id: 'history', success: true, data: { history: recorded } } : undefined));
-  review = new ChangeHistoryReview(fixture.port, { sessionId: 'session', historyId: 'root' });
+  review = new ChangeHistoryReview(fixture.port, { conversationId: 'conversation', historyId: 'root' });
   await review.setConnectionState(true);
   target = document.createElement('div');
   document.body.append(target);
@@ -150,7 +150,7 @@ describe('compact timeline', () => {
 });
 
 describe('snapshot picker', () => {
-  it('compares a draft only after applying, resets to the whole session, and dismisses without changing the comparison', async () => {
+  it('compares a draft only after applying, resets to the whole conversation, and dismisses without changing the comparison', async () => {
     await click('Compare snapshots');
     await click('Change 2 ·');
     await click('Start here');

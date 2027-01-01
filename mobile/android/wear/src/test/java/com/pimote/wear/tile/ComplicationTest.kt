@@ -31,7 +31,7 @@ class ComplicationTest {
         assertNull(preview.monochromaticImage)
     }
 
-    @Test fun liveShortTextShowsActionableSessionsAndStillOpensTheQueue() = runBlocking {
+    @Test fun liveShortTextShowsActionableConversationsAndStillOpensTheQueue() = runBlocking {
         val queue = (service.application as WearApp).complication
         val request = ComplicationRequest(1, ComplicationType.SHORT_TEXT, false)
         queue.publish(Summary(2, 3, "private workspace"))

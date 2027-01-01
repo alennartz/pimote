@@ -87,9 +87,9 @@ it('keeps multiline editing and Escape local and returns focus to the chip', asy
   }
 });
 
-it('jumps only to the mounted question in the current session', async () => {
+it('jumps only to the mounted question in the current conversation', async () => {
   const { form } = render([desktop]);
-  form.classList.add('session-column');
+  form.classList.add('conversation-column');
   const question = document.createElement('button');
   question.dataset.replySource = desktop.source;
   question.scrollIntoView = vi.fn();

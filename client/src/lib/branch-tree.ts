@@ -45,7 +45,7 @@ function hasConversationText(node: PimoteTreeNode): boolean {
  * Remove non-conversation entries while attaching each message to its next
  * meaningful ancestor. Textless turns stay only when they have at least two
  * projected children, so they still mark a real branch point. The iterative
- * walk preserves wire order and handles very deep session trees without
+ * walk preserves wire order and handles very deep conversation trees without
  * consuming the call stack.
  */
 function projectTree(tree: Array<PimoteTreeNode>): Projection {
@@ -160,7 +160,7 @@ function activeMessageIds(projection: Projection, currentLeafId: string | null):
   return active;
 }
 
-/** Project a session tree into the branch explorer's visible rows. */
+/** Project a conversation tree into the branch explorer's visible rows. */
 export function buildBranchMap(tree: Array<PimoteTreeNode>, currentLeafId: string | null, expandedSegmentIds: ReadonlySet<string>): Array<BranchMapRow> {
   const projection = projectTree(tree);
   const activeIds = activeMessageIds(projection, currentLeafId);

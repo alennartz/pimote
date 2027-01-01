@@ -153,9 +153,9 @@ export class Control {
     const origin = path.at(-1);
     if (
       !this.topology.accept(peer, path, request.type === 'sendMessage' ? 'messages' : 'manager') ||
-      originOf(request.sender.sessionId) !== path[0] ||
+      originOf(request.sender.conversationId) !== path[0] ||
       !request.message.trim() ||
-      (request.type === 'sendMessage' && originOf(request.sessionId) !== origin)
+      (request.type === 'sendMessage' && originOf(request.conversationId) !== origin)
     ) {
       return offline;
     }

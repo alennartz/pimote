@@ -1,4 +1,4 @@
-import type { EventSocket } from '../session-manager.js';
+import type { EventSocket } from '../conversation-manager.js';
 import type { PimoteCommand, PimoteEvent } from '../../../shared/dist/index.js';
 import type { WsHandler } from '../ws-handler.js';
 import { catalogReader } from './catalog.js';
@@ -14,7 +14,7 @@ import type { Read, Reply, Request, Send } from './wire.js';
 import { Workspaces } from './workspaces.js';
 
 /** One browser's effective context. The native handler keeps local commands,
- * responses and session events unless composition or delegation is needed. */
+ * responses and conversation events unless composition or delegation is needed. */
 export class Gateway {
   private readonly workspaces: Workspaces;
   private readonly profile: Profile;
@@ -34,7 +34,7 @@ export class Gateway {
     private readonly clientId: string,
     private readonly user: string,
     private readonly invites: boolean,
-    private readonly local: Pick<WsHandler, 'readContribution' | 'viewSession'>,
+    private readonly local: Pick<WsHandler, 'readContribution' | 'viewConversation'>,
     autoAdvance: () => boolean,
   ) {
     this.peerClientId = `${topology.id}:${clientId}`;
@@ -85,7 +85,7 @@ export class Gateway {
       }
       const attached = this.attachments.get(origin) ?? new Map<string, boolean>();
       this.attachments.set(origin, attached);
-      const resume = Array.from(attached, ([sessionId, windowed]) => ({ sessionId, windowed }));
+      const resume = Array.from(attached, ([conversationId, windowed]) => ({ conversationId, windowed }));
       const peer = new Observer(
         route,
         this.topology,
@@ -129,18 +129,18 @@ export class Gateway {
     const attached = this.attachments.get(origin);
     if (attached) {
       switch (message.type) {
-        case 'session_closed':
-        case 'session_deleted':
-          attached.delete(message.sessionId);
+        case 'conversation_closed':
+        case 'conversation_deleted':
+          attached.delete(message.conversationId);
           break;
-        case 'session_replaced':
-          if (attached.has(message.oldSessionId)) {
-            attached.set(message.newSessionId, !!attached.get(message.oldSessionId));
-            attached.delete(message.oldSessionId);
+        case 'conversation_replaced':
+          if (attached.has(message.oldConversationId)) {
+            attached.set(message.newConversationId, !!attached.get(message.oldConversationId));
+            attached.delete(message.oldConversationId);
           }
           break;
-        case 'user_sessions_changed': {
-          const held = new Set(message.sessions.map((session) => session.sessionId));
+        case 'user_conversations_changed': {
+          const held = new Set(message.conversations.map((conversation) => conversation.conversationId));
           for (const id of attached.keys()) {
             if (!held.has(id)) {
               attached.delete(id);
@@ -149,11 +149,11 @@ export class Gateway {
           break;
         }
         case 'transcript_sync':
-          attached.set(message.sessionId, true);
+          attached.set(message.conversationId, true);
           break;
         case 'full_resync':
         case 'full_resync_start':
-          attached.set(message.sessionId, false);
+          attached.set(message.conversationId, false);
           break;
         default:
           break;
@@ -164,8 +164,8 @@ export class Gateway {
     }
     // Global settings, capabilities and Apps are always local.
     if (
-      'sessionId' in message ||
-      'oldSessionId' in message ||
+      'conversationId' in message ||
+      'oldConversationId' in message ||
       'sourceId' in message ||
       message.type === 'event_batch' ||
       message.type === 'rotation_changed' ||
@@ -190,8 +190,8 @@ export class Gateway {
     if (command.type === 'get_rotation' || command.type === 'list_repos' || command.type === 'list_workspace_parents') {
       return this.read(origin, command);
     }
-    if (!origin && command.type === 'view_session') {
-      await this.local.viewSession(command);
+    if (!origin && command.type === 'view_conversation') {
+      await this.local.viewConversation(command);
       return { success: true };
     }
     const peer = this.peers.get(origin);
@@ -202,8 +202,8 @@ export class Gateway {
     await this.surfaces.upload(origin, native);
     const reply = await peer.send(native, command.id);
     const data = 'data' in reply ? reply.data : undefined;
-    if (native.type === 'open_session' && reply.success && data && typeof data === 'object' && 'sessionId' in data && typeof data.sessionId === 'string') {
-      this.attachments.get(origin)?.set(data.sessionId, !!native.transcript);
+    if (native.type === 'open_conversation' && reply.success && data && typeof data === 'object' && 'conversationId' in data && typeof data.conversationId === 'string') {
+      this.attachments.get(origin)?.set(data.conversationId, !!native.transcript);
     }
     return projectReply(origin, command, reply);
   };

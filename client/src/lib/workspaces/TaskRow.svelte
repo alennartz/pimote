@@ -8,7 +8,7 @@
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import GitFork from '@lucide/svelte/icons/git-fork';
   import Layers from '@lucide/svelte/icons/layers';
-  import NewSessionButton from '#lib/home/NewSessionButton.svelte';
+  import NewConversationButton from '#lib/home/NewConversationButton.svelte';
   import { openUsersLabel } from '#lib/home/open-users.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
@@ -90,13 +90,13 @@
     <SymbolIcon class="size-4 shrink-0 text-(--link)" />
     <span class="min-w-0 flex-1">
       <span class="wrap-anywhere {expanded ? 'block' : 'md:line-clamp-2'}" title={task.name}>{task.name}</span>
-      {#if ready || archived || task.openSessionCount}
+      {#if ready || archived || task.openConversationCount}
         <span class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs font-normal">
           {#if ready || archived}
             <span class="bg-muted rounded px-1 text-[11px]">{ready ? 'Ready' : 'Archived'}</span>
           {/if}
-          {#if task.openSessionCount}
-            <span>{task.openSessionCount} open</span>
+          {#if task.openConversationCount}
+            <span>{task.openConversationCount} open</span>
             <span class="min-w-0 flex-1 truncate" title={openUsers}>{openUsers}</span>
           {/if}
         </span>
@@ -118,7 +118,7 @@
         <Trash2 class="size-4" />
       </Button>
     {:else}
-      <NewSessionButton name={task.name} onclick={onOpen} />
+      <NewConversationButton name={task.name} onclick={onOpen} />
     {/if}
     <ActionMenu class="size-8 max-md:h-11 max-md:w-9" bind:this={rowActions} label="Task actions for {task.name}" {items} />
   </fieldset>
@@ -129,7 +129,7 @@
 {#if expanded && detailError}
   <p class="text-destructive px-2 py-2 text-[13px] wrap-anywhere" role="alert">{detailError}</p>
 {:else if expanded && loading}
-  <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading sessions…</p>
+  <p class="text-muted-foreground px-2 py-2 text-[13px]" role="status">Loading conversations…</p>
 {/if}
 
 {#if checkoutDetails}

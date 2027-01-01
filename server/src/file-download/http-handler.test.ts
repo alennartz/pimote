@@ -88,7 +88,7 @@ describe('serveFileDownloadRoute', () => {
     (manager.claim as ReturnType<typeof vi.fn>).mockImplementation(async (requested: string) =>
       requested === id
         ? {
-            sessionId: 'session-1',
+            conversationId: 'conversation-1',
             sourcePath: join(root, 'report.pdf'),
             workspaceRoot: root,
             filename: 'report.pdf',
@@ -178,7 +178,7 @@ describe('serveFileDownloadRoute', () => {
     manager.claim.mockImplementationOnce(async () => {
       started.resolve();
       await closed.promise;
-      return { sessionId: 's', workspaceRoot: root, sourcePath: 'report.pdf', filename: 'report.pdf' };
+      return { conversationId: 's', workspaceRoot: root, sourcePath: 'report.pdf', filename: 'report.pdf' };
     });
 
     const reader = http.get(`http://127.0.0.1:${port}/d/slow`);

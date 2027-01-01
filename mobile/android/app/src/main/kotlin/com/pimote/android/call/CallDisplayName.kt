@@ -1,20 +1,20 @@
 package com.pimote.android.call
 
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.sessionDisplayName
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.conversationDisplayName
 
 internal fun callDisplayName(state: CallState, directory: CallDirectory): String? {
     val id = when (state) {
         is CallState.Dialing -> when (val target = state.target) {
-            SessionTarget.WorkQueue -> return SessionTarget.WorkQueue.NAME
-            is SessionTarget.ExistingSession -> target.sessionId
-            is SessionTarget.NewSessionInWorkspace -> return directory.workspaceLabel(target.workspacePath)
+            ConversationTarget.WorkQueue -> return ConversationTarget.WorkQueue.NAME
+            is ConversationTarget.ExistingConversation -> target.conversationId
+            is ConversationTarget.NewConversationInWorkspace -> return directory.workspaceLabel(target.workspacePath)
         }
-        is CallState.Binding -> state.sessionId
-        is CallState.Negotiating -> state.sessionId
-        is CallState.Active -> state.sessionId
-        is CallState.Ended -> state.sessionId
+        is CallState.Binding -> state.conversationId
+        is CallState.Negotiating -> state.conversationId
+        is CallState.Active -> state.conversationId
+        is CallState.Ended -> state.conversationId
         CallState.Idle -> null
     }
-    return directory.openSessions.firstOrNull { it.sessionId == id }?.let(::sessionDisplayName)
+    return directory.openConversations.firstOrNull { it.conversationId == id }?.let(::conversationDisplayName)
 }

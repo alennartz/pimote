@@ -25,7 +25,7 @@ export interface RepoInfo {
   /** For an isolated hub member, the checkout whose Git facts these are.
    *  The canonical `path` stays the source repository. */
   worktreePath?: string;
-  /** Epoch ms of last session activity in this repo, when known. */
+  /** Epoch ms of last conversation activity in this repo, when known. */
   lastActivity?: number;
   /** True when the repo path no longer exists on disk (deleted member, broken symlink). */
   missing?: boolean;
@@ -73,7 +73,7 @@ export interface WorkspaceSource {
   list(): Promise<Array<SourceEntry>>;
   /**
    * Awaited when a primary workspace opens or Manager touches it without starting
-   * a session, even if the workspace already exists.
+   * a conversation, even if the workspace already exists.
    * Check the path before provisioning a missing repository: every source
    * receives the call. Pimote materializes promised hubs before calling hooks.
    * A thrown error aborts the open and shows its message to the user.

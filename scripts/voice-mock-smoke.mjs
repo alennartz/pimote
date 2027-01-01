@@ -69,10 +69,10 @@ const speak = (text, timestamp) => {
   emit({ type: 'message_start', message });
   emit({ type: 'message_end', message, entryId: String(timestamp) });
 };
-const args = { sessionId: 's-1', clientId: 'A', bindId: 'bind-A', force: false, username: 'sam' };
+const args = { conversationId: 's-1', clientId: 'A', bindId: 'bind-A', force: false, username: 'sam' };
 try {
   const data = await orchestrator.bindCall(args);
-  assert.deepEqual(data, { sessionId: 's-1', webrtcSignalUrl: 'wss://mock/signal' });
+  assert.deepEqual(data, { conversationId: 's-1', webrtcSignalUrl: 'wss://mock/signal' });
   assert.equal(orchestrator.isCallActive('s-1'), true);
   assert.equal(sockets.size, 0);
   orchestrator.connected(args);
@@ -107,7 +107,7 @@ try {
     frames.flatMap((frame) => (frame.type === 'token' ? [frame.text] : [])),
     ['Hello there', 'How can I help?', 'New response'],
   );
-  await assert.rejects(orchestrator.bindCall({ ...args, sessionId: 'unknown' }), { code: 'call_bind_failed_session_not_found' });
+  await assert.rejects(orchestrator.bindCall({ ...args, conversationId: 'unknown' }), { code: 'call_bind_failed_conversation_not_found' });
   await assert.rejects(orchestrator.bindCall({ ...args, clientId: 'B' }), { code: 'call_bind_failed_owned' });
   const replacement = { ...args, clientId: 'B', bindId: 'bind-B', force: true };
   await orchestrator.bindCall(replacement);
@@ -116,8 +116,8 @@ try {
   socket.disconnect();
   assert.equal(sockets.size, 1);
   assert.equal(orchestrator.callHolder.get('s-1'), 'B');
-  assert.deepEqual(ended, [{ clientId: 'A', type: 'call_ended', bindId: 'bind-A', sessionId: 's-1', reason: 'displaced' }]);
-  await orchestrator.endCall({ sessionId: 's-1', reason: 'user_hangup' });
+  assert.deepEqual(ended, [{ clientId: 'A', type: 'call_ended', bindId: 'bind-A', conversationId: 's-1', reason: 'displaced' }]);
+  await orchestrator.endCall({ conversationId: 's-1', reason: 'user_hangup' });
   assert.equal(orchestrator.isCallActive('s-1'), false);
   assert.equal(resident.prompt, undefined);
   assert.equal(resident.recalled, inputs.at(-1).id);

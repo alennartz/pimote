@@ -14,7 +14,7 @@
     <span class="theme-preview-content">
       <span class="theme-preview-panel">
         <span class="theme-preview-row active"><b></b>Workspaces</span>
-        <span class="theme-preview-row">Sessions</span>
+        <span class="theme-preview-row">Conversations</span>
       </span>
       <span class="theme-preview-editor"><span class="keyword">const</span> x = <span class="number">42</span>;<br /><span class="comment">// Ready</span></span>
     </span>

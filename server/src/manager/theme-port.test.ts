@@ -21,7 +21,7 @@ describe('createManagerThemePort', () => {
   it('rejects an unknown user before changing preferences', async () => {
     const preferences = { setKnownUserTheme: vi.fn() };
     const port = createManagerThemePort({
-      profiles: { summaries: () => [{ name: 'alice', sessionCount: 1 }] },
+      profiles: { summaries: () => [{ name: 'alice', conversationCount: 1 }] },
       preferences,
       broadcastUserThemeChanged: vi.fn(),
       prepareDemo: vi.fn(),
@@ -35,7 +35,7 @@ describe('createManagerThemePort', () => {
     const preferences = { setKnownUserTheme: vi.fn(async (user: string, themeId: string | null) => selection(user, themeId)) };
     const broadcast = vi.fn();
     const port = createManagerThemePort({
-      profiles: { summaries: () => [{ name: 'alice', sessionCount: 1 }] },
+      profiles: { summaries: () => [{ name: 'alice', conversationCount: 1 }] },
       preferences,
       broadcastUserThemeChanged: broadcast,
       prepareDemo: vi.fn(),

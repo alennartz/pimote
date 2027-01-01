@@ -10,8 +10,8 @@ import { syntaxTagRoles } from '../../client/src/lib/codemirror-theme.js';
 /** A TypeScript module that exercises the scopes a reader meets most often. */
 export const typescriptSnippet = `import { readFile } from 'node:fs/promises';
 
-/** A session the registry tracks while it runs. */
-export interface SessionSnapshot {
+/** A conversation the registry tracks while it runs. */
+export interface ConversationSnapshot {
   id: string;
   title: string;
   running: boolean;
@@ -20,25 +20,25 @@ export interface SessionSnapshot {
 
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/;
 
-export class SessionRegistry {
-  #sessions = new Map<string, SessionSnapshot>();
+export class ConversationRegistry {
+  #conversations = new Map<string, ConversationSnapshot>();
 
-  register(snapshot: SessionSnapshot): void {
+  register(snapshot: ConversationSnapshot): void {
     if (!SLUG.test(snapshot.id)) {
-      throw new Error(\`invalid session id: \${snapshot.id}\`);
+      throw new Error(\`invalid conversation id: \${snapshot.id}\`);
     }
-    this.#sessions.set(snapshot.id, snapshot);
+    this.#conversations.set(snapshot.id, snapshot);
   }
 
-  async load(path: string): Promise<SessionSnapshot[]> {
+  async load(path: string): Promise<ConversationSnapshot[]> {
     const raw = await readFile(path, 'utf8'); // 0x00 bytes are dropped
-    return JSON.parse(raw) as SessionSnapshot[];
+    return JSON.parse(raw) as ConversationSnapshot[];
   }
 
   get running(): number {
     let count = 0;
-    for (const session of this.#sessions.values()) {
-      if (session.running) count += 1;
+    for (const conversation of this.#conversations.values()) {
+      if (conversation.running) count += 1;
     }
     return count;
   }

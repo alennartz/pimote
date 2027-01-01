@@ -1,20 +1,20 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte';
-  import type { SessionRecapResult } from '@pimote/shared';
+  import type { ConversationRecapResult } from '@pimote/shared';
   import Lock from '@lucide/svelte/icons/lock';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import TextBlock from './TextBlock.svelte';
   import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 
-  let { sessionId, hidden = false }: { sessionId: string; hidden?: boolean } = $props();
+  let { conversationId, hidden = false }: { conversationId: string; hidden?: boolean } = $props();
   let anchorId = $state<string | null | undefined>(undefined);
   let anchorError = $state('');
   let error = $state('');
   let notice = $state('');
-  let result = $state.raw<SessionRecapResult | null>(null);
+  let result = $state.raw<ConversationRecapResult | null>(null);
   let busy = $state<'recap' | 'mark' | null>(null);
   let expanded = $state(false);
   let markedThrough = $state<string | null>(null);
@@ -26,11 +26,11 @@
 
   onDestroy(() => {
     destroyed = true;
-    recapDialog.setEligible(sessionId, false);
+    recapDialog.setEligible(conversationId, false);
   });
 
   $effect(() => {
-    if (recapDialog.take(sessionId)) requested = true;
+    if (recapDialog.take(conversationId)) requested = true;
   });
 
   $effect(() => {
@@ -46,7 +46,7 @@
     visit++;
     anchorId = undefined;
     requested = eligible = false;
-    recapDialog.setEligible(sessionId, false);
+    recapDialog.setEligible(conversationId, false);
     anchorError = '';
     if (busy === 'recap') busy = null;
     if (!expanded) result = null;
@@ -55,7 +55,7 @@
 
   async function loadAnchor(forVisit: number) {
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_recap_anchor' });
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'get_recap_anchor' });
       if (destroyed || visit !== forVisit) return;
       if (!response.success) throw new Error(response.error || 'Could not load your participation marker.');
       const data = response.data;
@@ -63,7 +63,7 @@
         throw new Error('Invalid participation marker.');
       }
       eligible = 'eligible' in data && data.eligible === true;
-      recapDialog.setEligible(sessionId, eligible);
+      recapDialog.setEligible(conversationId, eligible);
       anchorId = data.anchorId;
     } catch (cause) {
       if (visit === forVisit) anchorError = cause instanceof Error ? cause.message : String(cause);
@@ -84,10 +84,10 @@
     busy = 'recap';
     error = notice = '';
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'request_recap', anchorId });
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'request_recap', anchorId });
       if (forVisit !== visit) return;
       if (!response.success) throw new Error(response.error || 'Could not get your recap.');
-      const data = response.data as SessionRecapResult | undefined;
+      const data = response.data as ConversationRecapResult | undefined;
       if (
         !data ||
         typeof data.text !== 'string' ||
@@ -110,10 +110,10 @@
     busy = 'mark';
     error = notice = '';
     try {
-      const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'mark_caught_up', throughId });
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'mark_caught_up', throughId });
       if (!response.success) throw new Error(response.error || 'Could not mark you caught up.');
       if (destroyed) return;
-      recapDialog.setEligible(sessionId, false);
+      recapDialog.setEligible(conversationId, false);
       markedThrough = throughId;
       notice = 'Marked caught up through this recap.';
     } catch (cause) {
@@ -124,7 +124,7 @@
   }
 
   function showSource(entryId: string) {
-    if (sessionRegistry.showTranscriptEntry(sessionId, entryId)) expanded = false;
+    if (conversationRegistry.showTranscriptEntry(conversationId, entryId)) expanded = false;
     else notice = 'This source is not in the current transcript.';
   }
 </script>
@@ -140,7 +140,7 @@
       </Dialog.Header>
       <div class="min-h-0 overflow-y-auto text-sm">
         {#if anchorError}
-          <p role="alert">{anchorError} Leave and reopen this session to try again.</p>
+          <p role="alert">{anchorError} Leave and reopen this conversation to try again.</p>
         {/if}
         {#if busy === 'recap' || (!result && !anchorError && !error)}
           <p class="text-muted-foreground" role="status">Preparing your recap…</p>

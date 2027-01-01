@@ -1,8 +1,9 @@
 import { sessionEntryToContextMessages } from '@earendil-works/pi-coding-agent';
 import type { SessionEntry, SessionManager } from '@earendil-works/pi-coding-agent';
-import type { PimoteAgentMessage, TranscriptEntry, TranscriptQuery, TranscriptWindow } from '../../shared/dist/index.js';
-import { mapAgentMessage, mapCustomEntry } from './message-mapper.js';
-import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './session-chat-posts.js';
+import type { PimoteAgentMessage, TranscriptAttachment, TranscriptEntry, TranscriptQuery, TranscriptWindow } from '../../shared/dist/index.js';
+import { extractHarnessSwitchDetails, mapAgentMessage, mapCustomEntry } from './message-mapper.js';
+import { CHAT_POST, CHAT_POST_HANDLED, CHAT_POST_REWOUND, CHAT_SHARED, readChatPost, rewoundPostIds, userMessageForPost } from './conversation-chat-posts.js';
+import type { ConversationSurfaceSync } from './conversation-surface.js';
 import { lightMessage } from './transcript-light.js';
 import { transcriptWindow } from './transcript-window.js';
 
@@ -10,17 +11,50 @@ type Manager = Pick<SessionManager, 'getBranch' | 'getLeafId' | 'getEntry'>;
 type Visible = (customType: string) => boolean;
 type Annotate = (messages: ReadonlyArray<PimoteAgentMessage>, liveTail: boolean) => Array<PimoteAgentMessage>;
 
-interface Item {
+interface Item<T> {
   position: number;
-  entry: SessionEntry;
+  entry: T;
   ref: TranscriptEntry;
   role?: string;
 }
 
-interface Row {
+interface Row<T> {
   liveTail?: boolean;
-  head: Item;
-  items: Array<Item>;
+  head: Item<T>;
+  items: Array<Item<T>>;
+}
+
+class TranscriptPath<T> {
+  readonly rows: Array<Row<T>> = [];
+  readonly items: Array<Item<T>> = [];
+  readonly pendingCalls = new Map<string, Row<T>>();
+
+  append(entry: T, id: string, parentId: string | null, type: string): Item<T> {
+    const item = { position: this.items.length, entry, ref: { id, parentId, type, visible: false } };
+    this.items.push(item);
+    return item;
+  }
+
+  group(item: Item<T>, resultId?: string): Row<T> | undefined {
+    if (resultId !== undefined) {
+      const owner = this.pendingCalls.get(resultId);
+      if (owner) {
+        this.pendingCalls.delete(resultId);
+        item.ref.ownerEntryId = owner.head.ref.id;
+        item.role = 'toolResult';
+        owner.items.push(item);
+        return;
+      }
+    }
+    if (!item.role) {
+      this.rows.at(-1)?.items.push(item);
+      return;
+    }
+    item.ref.visible = true;
+    const row = { head: item, items: this.rows.length ? [item] : [...this.items] };
+    this.rows.push(row);
+    return row;
+  }
 }
 
 function visibleRole(entry: SessionEntry, visible: Visible, basePrompt?: SessionEntry): string | undefined {
@@ -47,19 +81,14 @@ function visibleRole(entry: SessionEntry, visible: Visible, basePrompt?: Session
 function groupBranch(branch: ReadonlyArray<SessionEntry>, visible: Visible) {
   const basePrompt = branch.find((entry) => entry.type === 'message' && entry.message.role === 'system');
   const rewound = rewoundPostIds(branch);
-  const posts = new Map<string, Item>();
-  const pendingCalls = new Map<string, Row>();
-  let latestAssistant: Row | undefined;
-  const rows: Array<Row> = [];
-  const items: Array<Item> = [];
+  const posts = new Map<string, Item<SessionEntry>>();
+  const path = new TranscriptPath<SessionEntry>();
+  let latestAssistant: Row<SessionEntry> | undefined;
   for (const entry of branch) {
-    const { id, parentId, type } = entry;
-    const ref: TranscriptEntry = { id, parentId, type, visible: false };
-    const item: Item = { position: items.length, entry, ref };
-    items.push(item);
+    const item = path.append(entry, entry.id, entry.parentId, entry.type);
     if (entry.type === 'message' && entry.message.role === 'assistant') {
       latestAssistant = undefined;
-      pendingCalls.clear();
+      path.pendingCalls.clear();
     }
     if (
       entry.type === 'message' &&
@@ -69,7 +98,7 @@ function groupBranch(branch: ReadonlyArray<SessionEntry>, visible: Visible) {
         entry.message.content === null ||
         (entry.message.role === 'assistant' && !Array.isArray(entry.message.content)))
     ) {
-      rows.at(-1)?.items.push(item);
+      path.group(item);
       continue;
     }
     if (entry.type === 'custom' && entry.customType === CHAT_POST) {
@@ -79,45 +108,33 @@ function groupBranch(branch: ReadonlyArray<SessionEntry>, visible: Visible) {
         item.role = 'user';
       }
     } else if (entry.type === 'message' && entry.message.role === 'toolResult') {
-      const owner = pendingCalls.get(entry.message.toolCallId);
-      if (owner) {
-        pendingCalls.delete(entry.message.toolCallId);
-        ref.ownerEntryId = owner.head.ref.id;
-        item.role = 'toolResult';
-        owner.items.push(item);
-        continue;
-      }
+      path.group(item, entry.message.toolCallId);
+      continue;
     } else if (entry.type === 'message' && entry.message.role === 'user' && entry.submission) {
       const post = posts.get(entry.submission.id);
       if (post) {
-        post.ref.actionEntryId = id;
-        ref.ownerEntryId = post.ref.id;
+        post.ref.actionEntryId = entry.id;
+        item.ref.ownerEntryId = post.ref.id;
       } else {
         item.role = 'user';
       }
     } else {
       item.role = visibleRole(entry, visible, basePrompt);
     }
-    if (!item.role) {
-      rows.at(-1)?.items.push(item);
-      continue;
-    }
-    ref.visible = true;
-    const row = { head: item, items: rows.length ? [item] : [...items] };
-    rows.push(row);
-    if (entry.type === 'message' && entry.message.role === 'assistant') {
+    const row = path.group(item);
+    if (row && entry.type === 'message' && entry.message.role === 'assistant') {
       latestAssistant = row;
       for (const block of entry.message.content) {
         if (block.type === 'toolCall') {
-          pendingCalls.set(block.id, row);
+          path.pendingCalls.set(block.id, row);
         }
       }
     }
   }
-  return { rows, items, latestAssistant };
+  return { path, latestAssistant };
 }
 
-function messageFor({ entry, role }: Item): PimoteAgentMessage {
+function nativeMessage({ entry, role }: Item<SessionEntry>): PimoteAgentMessage {
   if (entry.type === 'custom') {
     const post = readChatPost(entry);
     if (!post) {
@@ -135,38 +152,38 @@ function messageFor({ entry, role }: Item): PimoteAgentMessage {
     mapped.submissionId = entry.submission.id;
     mapped.username = entry.submission.username;
   }
+  if (entry.type === 'compaction' && role === 'compactionSummary') {
+    const harnessSwitch = extractHarnessSwitchDetails(entry.details);
+    if (harnessSwitch) {
+      mapped.harnessSwitch = harnessSwitch;
+    }
+  }
   return mapped;
 }
 
-function projectRow(row: Row, include: (id: string) => boolean, light: boolean, annotate?: Annotate) {
-  const selected = row.items.filter((item) => item.role && include(item.ref.id));
-  if (!selected.length) {
-    return;
-  }
-  const source = annotate ? row.items.filter((item) => item.role) : selected;
-  const messages = source.map(messageFor);
-  const projected = annotate ? annotate(messages, row.liveTail === true) : messages;
-  for (const [index, item] of source.entries()) {
-    if (include(item.ref.id)) {
-      item.ref.message = light ? lightMessage(projected[index]) : projected[index];
+function transcriptReader<T>(
+  path: (leafId?: string) => TranscriptPath<T>,
+  messageFor: (item: Item<T>) => PimoteAgentMessage,
+  annotate?: Annotate,
+  itemById?: (id: string) => Item<T> | undefined,
+) {
+  function projectRow(row: Row<T>, include: (id: string) => boolean, light: boolean) {
+    const selected = row.items.filter((item) => item.role && include(item.ref.id));
+    if (!selected.length) {
+      return;
     }
-  }
-}
-
-export function createTranscriptHistory(manager: Manager, visible: Visible, annotate?: Annotate) {
-  function path(leafId = manager.getLeafId()) {
-    if (leafId !== null && !manager.getEntry(leafId)) {
-      throw new Error('Unknown transcript leaf');
+    const source = annotate ? row.items.filter((item) => item.role) : selected;
+    const messages = source.map(messageFor);
+    const projected = annotate ? annotate(messages, row.liveTail === true) : messages;
+    for (const [index, item] of source.entries()) {
+      if (include(item.ref.id)) {
+        item.ref.message = light ? lightMessage(projected[index]) : projected[index];
+      }
     }
-    const branch = groupBranch(leafId === null ? [] : manager.getBranch(leafId), visible);
-    if (annotate && branch.latestAssistant && leafId === manager.getLeafId()) {
-      branch.latestAssistant.liveTail = true;
-    }
-    return branch;
   }
 
   function window(query: TranscriptQuery): TranscriptWindow {
-    return transcriptWindow(path(query.leafId), query, (row, include) => projectRow(row, include, true, annotate));
+    return transcriptWindow(path(query.leafId), query, (row, include) => projectRow(row, include, true));
   }
 
   function content(entryIds: ReadonlyArray<string>, leafId?: string): TranscriptWindow {
@@ -183,7 +200,7 @@ export function createTranscriptHistory(manager: Manager, visible: Visible, anno
         if (found.has(id)) {
           continue;
         }
-        const item = itemById(id);
+        const item = itemById?.(id);
         if (!item) {
           throw new Error('Unknown transcript entry');
         }
@@ -196,10 +213,25 @@ export function createTranscriptHistory(manager: Manager, visible: Visible, anno
     }
     for (const row of rows) {
       if (row.items.some((item) => ids.has(item.ref.id))) {
-        projectRow(row, (id) => ids.has(id), false, annotate);
+        projectRow(row, (id) => ids.has(id), false);
       }
     }
     return { entries, hasOlder: false, hasNewer: false };
+  }
+
+  return { window, content };
+}
+
+export function createTranscriptHistory(manager: Manager, visible: Visible, annotate?: Annotate) {
+  function path(leafId = manager.getLeafId()) {
+    if (leafId !== null && !manager.getEntry(leafId)) {
+      throw new Error('Unknown transcript leaf');
+    }
+    const branch = groupBranch(leafId === null ? [] : manager.getBranch(leafId), visible);
+    if (annotate && branch.latestAssistant && leafId === manager.getLeafId()) {
+      branch.latestAssistant.liveTail = true;
+    }
+    return branch.path;
   }
 
   function actionTarget(entryId: string): string {
@@ -210,7 +242,7 @@ export function createTranscriptHistory(manager: Manager, visible: Visible, anno
     return path().items.find((item) => item.ref.id === entryId)?.ref.actionEntryId ?? entryId;
   }
 
-  function itemById(entryId: string): Item | undefined {
+  function itemById(entryId: string): Item<SessionEntry> | undefined {
     const entry = manager.getEntry(entryId);
     if (!entry) {
       return;
@@ -242,12 +274,65 @@ export function createTranscriptHistory(manager: Manager, visible: Visible, anno
         parentId = parent.parentId;
       }
     }
-    return groupBranch(context, visible).items.at(-1);
+    return groupBranch(context, visible).path.items.at(-1);
   }
 
   function reference(entryId: string): Omit<TranscriptEntry, 'message'> | undefined {
     return itemById(entryId)?.ref;
   }
 
-  return { window, content, actionTarget, reference };
+  return { ...transcriptReader(path, nativeMessage, annotate, itemById), actionTarget, reference };
+}
+
+function externalEntryId(message: PimoteAgentMessage, index: number): string {
+  return message.entryId ?? `external-message-${index}`;
+}
+
+export function externalTranscriptHistory(messages: ReadonlyArray<PimoteAgentMessage>) {
+  function path(leafId?: string) {
+    const branch = new TranscriptPath<PimoteAgentMessage>();
+    let parentId: string | null = null;
+    for (const [index, message] of messages.entries()) {
+      if (parentId === leafId) {
+        break;
+      }
+      const id = externalEntryId(message, index);
+      const item = branch.append(message, id, parentId, 'message');
+      parentId = id;
+      if (message.role === 'toolResult') {
+        branch.group(item, message.content.find((block) => block.type === 'tool_result')?.toolCallId);
+        continue;
+      }
+      if (message.role !== 'custom' || message.display !== false) {
+        item.role = message.role;
+      }
+      const row = branch.group(item);
+      if (row && message.role === 'assistant') {
+        // External calls can run concurrently across separate assistant messages.
+        for (const block of message.content) {
+          if (block.type === 'tool_call' && block.toolCallId) {
+            branch.pendingCalls.set(block.toolCallId, row);
+          }
+        }
+      }
+    }
+    if (leafId !== undefined && parentId !== leafId) {
+      throw new Error('Unknown transcript leaf');
+    }
+    return branch;
+  }
+
+  return transcriptReader(path, ({ entry, ref }) => (entry.entryId ? entry : { ...entry, entryId: ref.id }));
+}
+
+export function externalTranscriptSync(sync: ConversationSurfaceSync, attachment: TranscriptAttachment): ConversationSurfaceSync {
+  const { snapshot, ...rest } = sync;
+  if (!snapshot) {
+    return sync;
+  }
+  const { messages, branchEntryIds: _, ...baseline } = snapshot;
+  const last = messages.at(-1);
+  const leafId = last ? externalEntryId(last, messages.length - 1) : null;
+  const window = attachment.initial && externalTranscriptHistory(messages).window(attachment.initial);
+  return { ...rest, transcript: { ...baseline, type: 'transcript_sync', conversationId: snapshot.state.conversationId, leafId, window } };
 }

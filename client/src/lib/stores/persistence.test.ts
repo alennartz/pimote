@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import type { PersistedSession } from './persistence.js';
+import type { PersistedConversation } from './persistence.js';
 import { createMockStorage } from '../../test/storage-fixtures.js';
 
 // Storage mocks — Node v25 has a built-in localStorage that shadows jsdom's,
@@ -28,16 +28,16 @@ afterEach(() => {
 const {
   getClientId,
   setClientId,
-  getActiveSessions,
-  setActiveSessions,
-  clearActiveSessions,
+  getActiveConversations,
+  setActiveConversations,
+  clearActiveConversations,
   getUser,
   setUser,
   getShowArchived,
   setShowArchived,
-  getSessionDraft,
-  setSessionDraft,
-  clearSessionDraft,
+  getConversationDraft,
+  setConversationDraft,
+  clearConversationDraft,
 } = await import('./persistence.js');
 
 describe('Persistence — Client ID', () => {
@@ -101,111 +101,111 @@ describe('Persistence — User', () => {
   });
 });
 
-describe('Persistence — Active Sessions', () => {
+describe('Persistence — Active Conversations', () => {
   it('returns an empty array when nothing is stored', () => {
-    expect(getActiveSessions()).toEqual([]);
+    expect(getActiveConversations()).toEqual([]);
   });
 
-  it('round-trips a list of sessions through set and get', () => {
-    const sessions: Array<PersistedSession> = [
-      { sessionId: 's1', workspacePath: '/home/user/project-a' },
-      { sessionId: 's2', workspacePath: '/home/user/project-b' },
+  it('round-trips a list of conversations through set and get', () => {
+    const conversations: Array<PersistedConversation> = [
+      { conversationId: 's1', workspacePath: '/home/user/project-a' },
+      { conversationId: 's2', workspacePath: '/home/user/project-b' },
     ];
-    setActiveSessions(sessions);
-    expect(getActiveSessions()).toEqual(sessions);
+    setActiveConversations(conversations);
+    expect(getActiveConversations()).toEqual(conversations);
   });
 
   it('returns an empty array for an empty stored list', () => {
-    setActiveSessions([]);
-    expect(getActiveSessions()).toEqual([]);
+    setActiveConversations([]);
+    expect(getActiveConversations()).toEqual([]);
   });
 
-  it('filters out entries with missing sessionId', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1', workspacePath: '/path' }, { workspacePath: '/no-session-id' }]));
-    const result = getActiveSessions();
-    expect(result).toEqual([{ sessionId: 's1', workspacePath: '/path' }]);
+  it('filters out entries with missing conversationId', () => {
+    mockLocalStorage.setItem('pimote:activeConversations', JSON.stringify([{ conversationId: 's1', workspacePath: '/path' }, { workspacePath: '/no-conversation-id' }]));
+    const result = getActiveConversations();
+    expect(result).toEqual([{ conversationId: 's1', workspacePath: '/path' }]);
   });
 
   it('filters out entries with missing workspacePath', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: 's1' }, { sessionId: 's2', workspacePath: '/path' }]));
-    const result = getActiveSessions();
-    expect(result).toEqual([{ sessionId: 's2', workspacePath: '/path' }]);
+    mockLocalStorage.setItem('pimote:activeConversations', JSON.stringify([{ conversationId: 's1' }, { conversationId: 's2', workspacePath: '/path' }]));
+    const result = getActiveConversations();
+    expect(result).toEqual([{ conversationId: 's2', workspacePath: '/path' }]);
   });
 
   it('filters out non-object entries', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', JSON.stringify(['not-an-object', 42, null]));
-    expect(getActiveSessions()).toEqual([]);
+    mockLocalStorage.setItem('pimote:activeConversations', JSON.stringify(['not-an-object', 42, null]));
+    expect(getActiveConversations()).toEqual([]);
   });
 
   it('returns an empty array when stored value is not a JSON array', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', '"just a string"');
-    expect(getActiveSessions()).toEqual([]);
+    mockLocalStorage.setItem('pimote:activeConversations', '"just a string"');
+    expect(getActiveConversations()).toEqual([]);
   });
 
   it('returns an empty array when stored value is invalid JSON', () => {
-    mockLocalStorage.setItem('pimote:activeSessions', '{broken json');
-    expect(getActiveSessions()).toEqual([]);
+    mockLocalStorage.setItem('pimote:activeConversations', '{broken json');
+    expect(getActiveConversations()).toEqual([]);
   });
 
   it('returns an empty array when localStorage.getItem throws', () => {
     vi.spyOn(mockLocalStorage, 'getItem').mockImplementation(() => {
       throw new Error('SecurityError');
     });
-    expect(getActiveSessions()).toEqual([]);
+    expect(getActiveConversations()).toEqual([]);
   });
 
-  it('silently swallows errors on setActiveSessions', () => {
+  it('silently swallows errors on setActiveConversations', () => {
     vi.spyOn(mockLocalStorage, 'setItem').mockImplementation(() => {
       throw new Error('QuotaExceededError');
     });
-    expect(() => setActiveSessions([{ sessionId: 's1', workspacePath: '/p' }])).not.toThrow();
+    expect(() => setActiveConversations([{ conversationId: 's1', workspacePath: '/p' }])).not.toThrow();
   });
 
-  it('empties the active-session list on clearActiveSessions', () => {
-    setActiveSessions([
-      { sessionId: 's1', workspacePath: '/home/user/project-a' },
-      { sessionId: 's2', workspacePath: '/home/user/project-b' },
+  it('empties the active-conversation list on clearActiveConversations', () => {
+    setActiveConversations([
+      { conversationId: 's1', workspacePath: '/home/user/project-a' },
+      { conversationId: 's2', workspacePath: '/home/user/project-b' },
     ]);
 
-    clearActiveSessions();
+    clearActiveConversations();
 
-    expect(getActiveSessions()).toEqual([]);
-    expect(mockLocalStorage.getItem('pimote:activeSessions')).toBeNull();
+    expect(getActiveConversations()).toEqual([]);
+    expect(mockLocalStorage.getItem('pimote:activeConversations')).toBeNull();
   });
 });
 
-describe('Persistence — Session drafts', () => {
+describe('Persistence — Conversation drafts', () => {
   it('round-trips text through per-tab sessionStorage', () => {
-    setSessionDraft('s1', { text: 'unsent prompt' });
+    setConversationDraft('s1', { text: 'unsent prompt' });
 
-    expect(getSessionDraft('s1')).toEqual({ text: 'unsent prompt' });
-    expect(mockLocalStorage.getItem('pimote:sessionDrafts')).toBeNull();
+    expect(getConversationDraft('s1')).toEqual({ text: 'unsent prompt' });
+    expect(mockLocalStorage.getItem('pimote:conversationDrafts')).toBeNull();
   });
 
-  it('keeps drafts isolated by session id and user profile', () => {
-    setSessionDraft('s1', { text: 'first' });
+  it('keeps drafts isolated by conversation id and user profile', () => {
+    setConversationDraft('s1', { text: 'first' });
     setUser('other');
 
-    expect(getSessionDraft('s2')).toEqual({ text: '' });
-    expect(getSessionDraft('s1')).toEqual({ text: '' });
+    expect(getConversationDraft('s2')).toEqual({ text: '' });
+    expect(getConversationDraft('s1')).toEqual({ text: '' });
   });
 
   it('restores a legacy draft only for the local origin and does not resurrect it after sending', () => {
-    setSessionDraft('same', { text: 'unsent' });
-    expect(getSessionDraft('office~same', 'home').text).toBe('');
-    expect(getSessionDraft('home~same', 'home').text).toBe('unsent');
-    clearSessionDraft('home~same');
-    expect(getSessionDraft('home~same', 'home').text).toBe('');
+    setConversationDraft('same', { text: 'unsent' });
+    expect(getConversationDraft('office~same', 'home').text).toBe('');
+    expect(getConversationDraft('home~same', 'home').text).toBe('unsent');
+    clearConversationDraft('home~same');
+    expect(getConversationDraft('home~same', 'home').text).toBe('');
   });
 
-  it('clears one session draft without touching another', () => {
-    setSessionDraft('s1', { text: 'first' });
-    setSessionDraft('s2', { text: 'second' });
+  it('clears one conversation draft without touching another', () => {
+    setConversationDraft('s1', { text: 'first' });
+    setConversationDraft('s2', { text: 'second' });
 
-    clearSessionDraft('s1');
+    clearConversationDraft('s1');
 
-    expect(getSessionDraft('s1')).toEqual({ text: '' });
-    expect(getSessionDraft('s2')).toEqual({ text: 'second' });
+    expect(getConversationDraft('s1')).toEqual({ text: '' });
+    expect(getConversationDraft('s2')).toEqual({ text: 'second' });
   });
 });
 

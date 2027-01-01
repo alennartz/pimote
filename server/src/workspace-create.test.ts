@@ -5,8 +5,8 @@ import { join } from 'node:path';
 import type { WorkspaceInfo } from '../../shared/dist/index.js';
 import { WorkspaceListing } from './workspace-listing.js';
 import { createCodeWorkspace } from './workspace-create.js';
-import { SessionRecords } from './session-records.js';
-import { SessionSummaryIndex, sessionDirFor } from './session-summaries.js';
+import { ConversationRecords } from './conversation-records.js';
+import { ConversationSummaryIndex, sessionDirFor } from './conversation-summaries.js';
 
 function row(path: string): WorkspaceInfo {
   return {
@@ -18,7 +18,7 @@ function row(path: string): WorkspaceInfo {
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
   };
 }
@@ -56,9 +56,9 @@ describe('createCodeWorkspace()', () => {
       const listing = new WorkspaceListing({
         listRows: async () => [row(canonical)],
         enrichRows: async () => {},
-        sessionSummaries: { listMany: async () => new Map() },
+        conversationSummaries: { listMany: async () => new Map() },
         archivedLookup: () => new Map(),
-        listLiveSessions: () => [],
+        listLiveConversations: () => [],
       });
 
       const delta = await listing.buildDelta([created.workspacePath], []);
@@ -70,7 +70,7 @@ describe('createCodeWorkspace()', () => {
     }
   });
 
-  it('makes session records available through the canonical creation path', async () => {
+  it('makes conversation records available through the canonical creation path', async () => {
     const tempDir = await mkdtemp(join(tmpdir(), 'workspace-record-test-'));
     try {
       const actualRoot = join(tempDir, 'root');
@@ -84,16 +84,16 @@ describe('createCodeWorkspace()', () => {
       const canonicalPath = await realpath(aliasPath);
       const sessionDir = sessionDirFor(canonicalPath, agentDir);
       const aliasSessionDir = sessionDirFor(aliasPath, agentDir);
-      const sessionPath = join(sessionDir, 'session-1.jsonl');
+      const sessionPath = join(sessionDir, 'conversation-1.jsonl');
       expect(aliasPath).not.toBe(canonicalPath);
       expect(aliasSessionDir).not.toBe(sessionDir);
       expect(created.workspacePath).toBe(canonicalPath);
       await mkdir(sessionDir, { recursive: true });
-      await writeFile(sessionPath, JSON.stringify({ type: 'session', id: 'session-1', timestamp: '2026-01-01T00:00:00.000Z', cwd: canonicalPath }) + '\n', 'utf8');
+      await writeFile(sessionPath, JSON.stringify({ type: 'session', id: 'conversation-1', timestamp: '2026-01-01T00:00:00.000Z', cwd: canonicalPath }) + '\n', 'utf8');
 
-      const records = new SessionRecords(new SessionSummaryIndex(agentDir));
+      const records = new ConversationRecords(new ConversationSummaryIndex(agentDir));
 
-      await expect(records.resolveSessionPath(canonicalPath, 'session-1')).resolves.toBe(sessionPath);
+      await expect(records.resolveConversationPath(canonicalPath, 'conversation-1')).resolves.toBe(sessionPath);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }

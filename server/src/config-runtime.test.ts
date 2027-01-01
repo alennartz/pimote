@@ -120,7 +120,7 @@ describe('Native config runtime', () => {
     expect(events).toEqual(['First:start', 'First:end', 'First:next', 'Second:start', 'Second:end', 'Second:next']);
   });
 
-  it('reloads immediate and per-session fields while preserving startup-only port and managerRoot', async () => {
+  it('reloads immediate and per-conversation fields while preserving startup-only port and managerRoot', async () => {
     const original: PimoteConfig = {
       ...initial,
       appName: 'OldName',

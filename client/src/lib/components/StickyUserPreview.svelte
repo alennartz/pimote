@@ -8,7 +8,7 @@
 
   interface Props {
     message: PimoteAgentMessage | StreamingMessage;
-    sessionId: string;
+    conversationId: string;
     showUsernames?: boolean;
     abandonedBranchCount?: number;
     manager?: boolean;
@@ -23,7 +23,7 @@
 
   let {
     message,
-    sessionId,
+    conversationId,
     showUsernames = false,
     abandonedBranchCount = 0,
     manager = false,
@@ -43,6 +43,7 @@
     if ('author' in message && message.author) return message.author.name;
     if ('username' in message && (showUsernames || message.username !== userIdentity.connectionName)) return message.username;
   });
+  const hasActions = $derived(!manager && !readOnly && !!(store || onRedo || onFork));
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
   let text = $derived(
     message.content
@@ -67,34 +68,38 @@
 {#if entryId}
   <div class="sticky-preview">
     <div class="author-anchor" bind:this={anchor}>
-      <button
-        bind:this={authorButton}
-        type="button"
-        class="author"
-        aria-label={author ? `Message actions for ${author}` : 'Message actions'}
-        title="Message actions"
-        aria-expanded={menuOpen}
-        onclick={() => (menuOpen = !menuOpen)}
-      >
-        <span>{author || 'You'}</span>
-        <ChevronDown size={14} />
-      </button>
-      <div class="menu-pop" hidden={!menuOpen}>
-        <MessageActionMenu
-          open={menuOpen}
-          {entryId}
-          {sessionId}
-          {abandonedBranchCount}
-          {manager}
-          {readOnly}
-          {historyBusy}
-          {forkBusy}
-          {store}
-          {onRedo}
-          {onFork}
-          onClose={() => (menuOpen = false)}
-        />
-      </div>
+      {#if hasActions}
+        <button
+          bind:this={authorButton}
+          type="button"
+          class="author"
+          aria-label={author ? `Message actions for ${author}` : 'Message actions'}
+          title="Message actions"
+          aria-expanded={menuOpen}
+          onclick={() => (menuOpen = !menuOpen)}
+        >
+          <span>{author || 'You'}</span>
+          <ChevronDown size={14} />
+        </button>
+        <div class="menu-pop" hidden={!menuOpen}>
+          <MessageActionMenu
+            open={menuOpen}
+            {entryId}
+            {conversationId}
+            {abandonedBranchCount}
+            {manager}
+            {readOnly}
+            {historyBusy}
+            {forkBusy}
+            {store}
+            {onRedo}
+            {onFork}
+            onClose={() => (menuOpen = false)}
+          />
+        </div>
+      {:else}
+        <span class="author">{author || 'You'}</span>
+      {/if}
     </div>
     <button type="button" class="jump" aria-label="Jump to previous message" title={text || 'Jump to previous message'} onclick={onJump}>
       <span>{text || 'View message'}</span>
@@ -109,7 +114,7 @@
     display: flex;
     align-items: center;
     gap: 5px;
-    width: var(--session-column, min(852px, 100% - 32px));
+    width: var(--conversation-column, min(852px, 100% - 32px));
     padding: 4px 7px;
     border: 1px solid var(--border);
     border-radius: 12px;
@@ -126,7 +131,8 @@
     max-width: 40%;
   }
 
-  button {
+  button,
+  .author {
     display: flex;
     align-items: center;
     gap: 5px;
@@ -137,7 +143,13 @@
     cursor: pointer;
   }
 
-  button span {
+  span.author {
+    display: block;
+    cursor: default;
+  }
+
+  button span,
+  span.author {
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;

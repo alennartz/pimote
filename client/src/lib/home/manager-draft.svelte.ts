@@ -1,9 +1,9 @@
 import { isObject } from '#lib/wire-guards.js';
 import { submitManagerMessage } from '#lib/manager-composer.js';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { openNewSession, sessionRegistry, switchToSession } from '#lib/stores/session-registry.svelte.js';
+import { openNewConversation, conversationRegistry, switchToConversation } from '#lib/stores/conversation-registry.svelte.js';
 
-// The root page unmounts as soon as openNewSession selects its placeholder.
+// The root page unmounts as soon as openNewConversation selects its placeholder.
 export class ManagerDraft {
   text = $state('');
   busy = $state(false);
@@ -20,7 +20,7 @@ export class ManagerDraft {
     this.busy = true;
     this.error = '';
     try {
-      const response = await openNewSession(connection.managerRoot);
+      const response = await openNewConversation(connection.managerRoot);
       if (!response.success) {
         this.error = response.error || 'Could not open Manager.';
       }
@@ -40,17 +40,17 @@ export class ManagerDraft {
       const sent = await submitManagerMessage(
         { viewed: undefined, viewedIsManager: false, managerRoot, text: this.text },
         {
-          openManagerSession: async (root) => {
-            const { success, data, error } = await openNewSession(root);
+          openManagerConversation: async (root) => {
+            const { success, data, error } = await openNewConversation(root);
             if (!success && error) {
               this.error = `Could not open Manager: ${error}`;
             }
-            const sessionId = isObject(data) && 'sessionId' in data && typeof data.sessionId === 'string' ? data.sessionId : undefined;
-            return { success, sessionId };
+            const conversationId = isObject(data) && 'conversationId' in data && typeof data.conversationId === 'string' ? data.conversationId : undefined;
+            return { success, conversationId };
           },
-          sendMessage: async (sessionId, message) => {
+          sendMessage: async (conversationId, message) => {
             try {
-              const response = await connection.send({ type: 'submit_chat_message', sessionId, message, delivery: 'steer', clientMessageId: crypto.randomUUID() });
+              const response = await connection.send({ type: 'submit_chat_message', conversationId, message, delivery: 'steer', clientMessageId: crypto.randomUUID() });
               if (response.success) {
                 return true;
               }
@@ -58,14 +58,14 @@ export class ManagerDraft {
             } catch {
               this.error = 'Could not reach Manager.';
             }
-            const session = sessionRegistry.sessions[sessionId];
-            if (session && !session.draftText && !session.chatDraftImages?.length && !session.draftFiles.items.length) {
-              sessionRegistry.setDraftText(sessionId, this.text);
+            const conversation = conversationRegistry.conversations[conversationId];
+            if (conversation && !conversation.draftText && !conversation.chatDraftImages?.length && !conversation.draftFiles.items.length) {
+              conversationRegistry.setDraftText(conversationId, this.text);
               this.clear();
             }
             return false;
           },
-          switchToSession,
+          switchToConversation,
         },
       );
       if (sent) {

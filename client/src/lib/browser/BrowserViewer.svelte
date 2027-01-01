@@ -29,13 +29,13 @@
   import { forwardKey } from './input';
 
   let {
-    sessionId,
+    conversationId,
     names,
     preferred = '',
     connect,
     deliver,
   }: {
-    sessionId: string;
+    conversationId: string;
     names: string[];
     preferred?: string;
     connect: (name: string) => WebSocket;
@@ -70,7 +70,7 @@
   let sent = $state(false);
 
   $effect(() => {
-    void sessionId;
+    void conversationId;
     return () => {
       notes = [];
       cancel();
@@ -141,7 +141,13 @@
 <div class="viewer">
   <header>
     {#if isMobileViewport()}
-      <a class="return" href={resolve('/sessions/[sessionId]', { sessionId })} data-sveltekit-replacestate title="Return to conversation" aria-label="Return to conversation">
+      <a
+        class="return"
+        href={resolve('/conversations/[conversationId]', { conversationId })}
+        data-sveltekit-replacestate
+        title="Return to conversation"
+        aria-label="Return to conversation"
+      >
         <MessagesSquare size={16} /> Chat
       </a>
     {/if}
@@ -233,7 +239,7 @@
   {#if stream.error}
     <div class="error" role="alert"><span>{stream.error}</span><button aria-label="Dismiss error" onclick={() => (stream.error = '')}><X size={16} /></button></div>
   {/if}
-  {#key sessionId}
+  {#key conversationId}
     <BrowserSurface
       bind:this={surface}
       {stream}

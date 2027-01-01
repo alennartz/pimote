@@ -12,7 +12,7 @@ type Message = Page['entries'][number]['message'];
 function fixture(messages: Array<Message>) {
   const subscribers = new Set<Listener>();
   const chat = {
-    id: 'agent-session',
+    id: 'agent-conversation',
     folder: '/agents/Designer',
     isStreaming: true,
     settings: { model: { provider: 'test', id: 'test-model', name: 'Test' }, thinkingLevel: 'off', availableThinkingLevels: ['off'] },

@@ -63,7 +63,7 @@
     <div class="py-2">
       <div class="font-medium">
         <SwitchRow
-          label="Session alerts"
+          label="Conversation alerts"
           checked={settings.notifications}
           disabled={!matches || (signedOut && !settings.notifications)}
           toggle={() => open('settings.notifications', { enabled: !settings.notifications })}

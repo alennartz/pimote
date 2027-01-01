@@ -1,85 +1,88 @@
 <script lang="ts">
-  import {
-    DropdownMenu,
-    DropdownMenuContent,
-    DropdownMenuGroup,
-    DropdownMenuGroupHeading,
-    DropdownMenuItem,
-    DropdownMenuSeparator,
-    DropdownMenuTrigger,
-    DropdownMenuLabel,
-  } from '#lib/components/ui/dropdown-menu/index.js';
-  import ChevronDown from '@lucide/svelte/icons/chevron-down';
-  import Check from '@lucide/svelte/icons/check';
-  import { SvelteMap } from 'svelte/reactivity';
-  import Loader2 from '@lucide/svelte/icons/loader-2';
-  import { getAbortSignal, untrack } from 'svelte';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-  import { fuzzyFilter } from '#lib/fuzzy.js';
-  import { Input } from '#lib/components/ui/input/index.js';
+  import { untrack } from 'svelte';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+  import { getHarnessLabel, hasConversationFeature } from '#lib/conversation-harness.js';
+  import UnifiedModelPicker, { type UnifiedModelSelection } from './UnifiedModelPicker.svelte';
+  import SwitchHarnessDialog from './SwitchHarnessDialog.svelte';
+  import type { ConversationHarnessDescriptor, ConversationState } from '@pimote/shared';
 
-  interface AvailableModel {
-    provider: string;
-    id: string;
-    name: string;
+  type AvailableModel = NonNullable<ConversationState['model']>;
+
+  interface PendingHarnessSwitch {
+    conversationId: string;
+    fromHarnessId: string;
+    fromHarnessLabel: string;
+    fromModel?: string;
+    toHarnessId: string;
+    toHarnessLabel: string;
+    toProvider: string;
+    toModelId: string;
+    toModel: string;
   }
 
   let { variant = 'inline' }: { variant?: 'inline' | 'pane' } = $props();
 
   let models: AvailableModel[] = $state([]);
   let loading = $state(false);
-  let open = $state(false);
-  let filterQuery = $state('');
-  let searchInput: HTMLInputElement | null = $state(null);
-  let contentElement: HTMLDivElement | null = $state(null);
+  let changeError = $state<string>();
+  let pendingSwitch = $state<PendingHarnessSwitch | null>(null);
+  let switchError = $state<string>();
+  let fetchController: AbortController | null = null;
 
-  let filteredModels = $derived(fuzzyFilter(models, filterQuery, (model) => `${model.provider}/${model.name} ${model.id}`));
-  let conversation = $derived(sessionRegistry.viewedConversation);
-  let activeModel = $derived(conversation?.model);
+  const conversation = $derived(conversationRegistry.viewedConversation);
+  const canSwitchHarness = $derived(!conversationRegistry.viewedSubagentAttachment && !conversation?.durable);
+  const switchBusy = $derived((pendingSwitch ? conversationRegistry.conversations[pendingSwitch.conversationId] : conversation)?.isSwitchingHarness === true);
+  const activeModel = $derived(conversation?.model);
+  const activeHarnessId = $derived(conversation?.harnessId ?? 'pi');
+  const activeHarnessLabel = $derived(conversation ? getHarnessLabel(conversation) : 'Pi');
+  const streamingLock = $derived(conversation?.isStreaming === true && !hasConversationFeature(conversation, 'configureWhileRunning'));
+  const modelTitle = $derived(streamingLock ? 'Cannot change models while streaming' : activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected');
 
-  // Group filtered models by provider.
-  let grouped = $derived.by(() => {
-    const map = new SvelteMap<string, AvailableModel[]>();
-    for (const m of filteredModels) {
-      const list = map.get(m.provider) ?? [];
-      list.push(m);
-      map.set(m.provider, list);
+  const effectiveHarnesses = $derived.by(() => {
+    const catalog = canSwitchHarness ? serverCapabilities.harnesses : serverCapabilities.harnesses.filter((harness) => harness.id === activeHarnessId);
+    if (catalog.some((harness) => harness.id === activeHarnessId)) {
+      return catalog;
     }
-    return map;
+    const fallback: ConversationHarnessDescriptor = {
+      id: activeHarnessId,
+      label: activeHarnessLabel,
+      models,
+    };
+    return [fallback, ...catalog];
   });
 
   $effect(() => {
-    if (!open) return;
-    const sessionId = conversation?.sessionId;
-    if (!sessionId) return;
-    filterQuery = '';
-    const signal = getAbortSignal();
-    untrack(() => fetchModels(sessionId, signal));
+    void conversation?.conversationId;
+    void activeHarnessId;
+    untrack(() => {
+      fetchController?.abort();
+      fetchController = null;
+      models = [];
+      loading = false;
+      changeError = undefined;
+    });
+    return () => {
+      fetchController?.abort();
+      fetchController = null;
+    };
   });
 
-  function handleOpenAutoFocus(event: Event) {
-    event.preventDefault();
-    requestAnimationFrame(() => {
-      if (typeof window !== 'undefined' && window.matchMedia('(min-width: 768px)').matches) {
-        searchInput?.focus();
-      } else {
-        contentElement?.focus();
-      }
-    });
+  function handleOpen() {
+    const conversationId = conversation?.conversationId;
+    if (!conversationId) return;
+    changeError = undefined;
+    fetchController?.abort();
+    const controller = new AbortController();
+    fetchController = controller;
+    void fetchModels(conversationId, controller.signal);
   }
 
-  function handleSearchKeydown(event: KeyboardEvent) {
-    // Keep editing keys in the search field. Navigation/selection keys bubble
-    // to the dropdown menu so its built-in roving focus and Enter selection work.
-    if (['ArrowDown', 'ArrowUp', 'Home', 'End', 'Tab', 'Escape', 'Enter'].includes(event.key)) return;
-    event.stopPropagation();
-  }
-
-  async function fetchModels(sessionId: string, signal: AbortSignal) {
+  async function fetchModels(conversationId: string, signal: AbortSignal) {
     loading = true;
     try {
       for (const catalog of ['snapshot', 'refresh'] as const) {
-        const res = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_available_models', catalog });
+        const res = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'get_available_models', catalog });
         if (signal.aborted) return;
         const list = res.success && (res.data as { models?: unknown } | undefined)?.models;
         if (Array.isArray(list)) models = list;
@@ -91,81 +94,132 @@
     }
   }
 
-  async function selectModel(model: AvailableModel) {
-    const sessionId = conversation?.sessionId;
-    if (!sessionId) return;
-    const response = await sessionRegistry.sendSurfaceCommand(sessionId, {
-      type: 'set_model',
-      provider: model.provider,
-      modelId: model.id,
-    });
-    if (response.success) await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'get_session_meta' });
-    open = false;
+  async function selectSameHarnessModel(conversationId: string, model: AvailableModel) {
+    const refreshMetadata = hasConversationFeature(conversation, 'conversationMetadata');
+    changeError = undefined;
+    try {
+      const response = await conversationRegistry.sendSurfaceCommand(conversationId, {
+        type: 'set_model',
+        provider: model.provider,
+        modelId: model.id,
+      });
+      if (!response.success) {
+        changeError = response.error || 'Could not change model';
+      } else if (refreshMetadata) {
+        void conversationRegistry
+          .sendSurfaceCommand(conversationId, { type: 'get_conversation_meta' })
+          .catch((error) => console.error('Failed to refresh conversation metadata:', error));
+      }
+    } catch (error) {
+      changeError = (error instanceof Error && error.message) || 'Could not change model';
+    }
   }
 
-  function isSelected(model: AvailableModel): boolean {
-    return activeModel?.provider === model.provider && activeModel?.id === model.id;
+  async function switchEmptyDraftHarness(conversationId: string, selection: UnifiedModelSelection) {
+    changeError = undefined;
+    try {
+      await conversationRegistry.switchHarness(conversationId, {
+        harnessId: selection.harnessId,
+        ...(selection.provider ? { provider: selection.provider } : {}),
+        ...(selection.modelId ? { modelId: selection.modelId } : {}),
+      });
+    } catch (error) {
+      changeError = (error instanceof Error && error.message) || 'Could not switch harness';
+    }
+  }
+
+  function handleSelect(selection: UnifiedModelSelection | null) {
+    const conversationId = conversation?.conversationId;
+    if (!selection || !conversationId || streamingLock || switchBusy) return;
+
+    if (selection.harnessId === activeHarnessId) {
+      void selectSameHarnessModel(conversationId, {
+        provider: selection.provider,
+        id: selection.modelId,
+        name: selection.name,
+      });
+      return;
+    }
+
+    const isEmptyDraft =
+      conversation?.transcriptLoaded &&
+      !conversation.isRestoring &&
+      conversation.messageCount === 0 &&
+      conversation.messages.length === 0 &&
+      !conversation.isStreaming &&
+      !conversation.streamingMessage;
+    if (isEmptyDraft) {
+      void switchEmptyDraftHarness(conversationId, selection);
+      return;
+    }
+
+    switchError = undefined;
+    pendingSwitch = {
+      conversationId,
+      fromHarnessId: activeHarnessId,
+      fromHarnessLabel: activeHarnessLabel,
+      fromModel: activeModel?.name,
+      toHarnessId: selection.harnessId,
+      toHarnessLabel: selection.harnessLabel,
+      toProvider: selection.provider,
+      toModelId: selection.modelId,
+      toModel: selection.name,
+    };
+  }
+
+  async function confirmSwitch(compactionPrompt: string) {
+    const target = pendingSwitch;
+    if (!target || switchBusy) return;
+    switchError = undefined;
+    try {
+      await conversationRegistry.switchHarness(target.conversationId, {
+        harnessId: target.toHarnessId,
+        ...(target.toProvider ? { provider: target.toProvider } : {}),
+        ...(target.toModelId ? { modelId: target.toModelId } : {}),
+        ...(compactionPrompt.trim() ? { compactionPrompt: compactionPrompt.trim() } : {}),
+      });
+      pendingSwitch = null;
+    } catch (error) {
+      switchError = (error instanceof Error && error.message) || 'Could not switch harness';
+    }
   }
 </script>
 
-<DropdownMenu bind:open>
-  {#if variant === 'pane'}
-    <DropdownMenuTrigger
-      class="group focus-visible:ring-ring min-w-0 cursor-pointer space-y-1 rounded-md text-left outline-none focus-visible:ring-2"
-      title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
-    >
-      <span class="text-muted-foreground block text-xs">Model</span>
-      <span class="bg-secondary group-hover:bg-accent border-border flex min-h-11 items-center justify-between gap-1 rounded-lg border px-2 text-[13px] md:min-h-9">
-        <span class="truncate">{activeModel?.name ?? 'No model'}</span>
-        <ChevronDown class="text-muted-foreground size-4 shrink-0" aria-hidden="true" />
-      </span>
-    </DropdownMenuTrigger>
-  {:else}
-    <DropdownMenuTrigger
-      class="text-muted-foreground hover:text-foreground hover:bg-accent flex h-8 max-w-56 min-w-0 items-center gap-1 rounded-md px-2 text-xs"
-      title={activeModel ? `${activeModel.provider}/${activeModel.name}` : 'No model selected'}
-    >
-      <span class="truncate">{activeModel?.name ?? 'No model'}</span>
-      <ChevronDown class="size-3.5 shrink-0" aria-hidden="true" />
-    </DropdownMenuTrigger>
-  {/if}
-  <DropdownMenuContent
-    side={variant === 'pane' ? 'bottom' : 'top'}
-    bind:ref={contentElement}
-    align="start"
-    onOpenAutoFocus={handleOpenAutoFocus}
-    class="max-h-72 w-max max-w-[min(28rem,calc(100vw-1rem))] min-w-52 overflow-y-auto"
-  >
-    <DropdownMenuLabel>Models</DropdownMenuLabel>
-    <div class="px-1 pb-1">
-      <Input bind:ref={searchInput} bind:value={filterQuery} aria-label="Filter models" placeholder="Filter models…" class="h-8 text-sm" onkeydown={handleSearchKeydown} />
-    </div>
-    <DropdownMenuSeparator />
-    {#if loading && models.length === 0}
-      <div class="flex items-center justify-center py-4">
-        <Loader2 class="text-muted-foreground size-4 animate-spin" />
-      </div>
-    {:else if models.length === 0}
-      <div class="text-muted-foreground px-2 py-4 text-center text-xs">No models available</div>
-    {:else if filteredModels.length === 0}
-      <div class="text-muted-foreground px-2 py-4 text-center text-xs">No matching models</div>
-    {:else}
-      {#each [...grouped.entries()] as [provider, providerModels], i (provider)}
-        {#if i > 0}
-          <DropdownMenuSeparator />
-        {/if}
-        <DropdownMenuGroup>
-          <DropdownMenuGroupHeading>{provider}</DropdownMenuGroupHeading>
-          {#each providerModels as model (model.id)}
-            <DropdownMenuItem onclick={() => selectModel(model)} class="flex items-center justify-between gap-2">
-              <span class="min-w-0 break-words">{model.name}</span>
-              {#if isSelected(model)}
-                <Check class="text-primary size-3.5 shrink-0" />
-              {/if}
-            </DropdownMenuItem>
-          {/each}
-        </DropdownMenuGroup>
-      {/each}
-    {/if}
-  </DropdownMenuContent>
-</DropdownMenu>
+<UnifiedModelPicker
+  harnesses={effectiveHarnesses}
+  liveModels={models}
+  {activeHarnessId}
+  selectedHarnessId={activeHarnessId}
+  selectedProvider={activeModel?.provider}
+  selectedModelId={activeModel?.id}
+  selectedLabel={activeModel?.name ?? 'No model'}
+  showSwitchCue={canSwitchHarness}
+  {loading}
+  disabled={streamingLock || switchBusy}
+  title={modelTitle}
+  {variant}
+  error={changeError}
+  onOpen={handleOpen}
+  onSelect={handleSelect}
+/>
+
+{#if pendingSwitch}
+  <SwitchHarnessDialog
+    open={true}
+    fromHarnessId={pendingSwitch.fromHarnessId}
+    fromHarnessLabel={pendingSwitch.fromHarnessLabel}
+    fromModel={pendingSwitch.fromModel}
+    toHarnessId={pendingSwitch.toHarnessId}
+    toHarnessLabel={pendingSwitch.toHarnessLabel}
+    toModel={pendingSwitch.toModel}
+    busy={switchBusy}
+    error={switchError}
+    onCancel={() => {
+      if (!switchBusy) {
+        pendingSwitch = null;
+        switchError = undefined;
+      }
+    }}
+    onConfirm={confirmSwitch}
+  />
+{/if}

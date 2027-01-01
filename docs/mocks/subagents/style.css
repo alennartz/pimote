@@ -362,7 +362,7 @@ aside,
 .expanded aside {
   width: clamp(344px, 32%, 400px);
 }
-.session-title {
+.conversation-title {
   color: var(--muted);
   border-left: 1px solid var(--rail);
   padding-left: 12px;

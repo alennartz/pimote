@@ -1,5 +1,5 @@
 /**
- * Tracks which client submitted each message in a session's pi queues.
+ * Tracks which client submitted each message in a conversation's pi queues.
  *
  * For queue entries without submission IDs, the ledger matches text in Pi's
  * queue order. Chat entries resolve by ID when the queue drains.

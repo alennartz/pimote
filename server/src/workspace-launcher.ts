@@ -1,5 +1,5 @@
-import type { LauncherContextRow, LauncherSessionHit, SearchLauncherResponseData, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
-import type { SessionMetadata } from './workspace-listing.js';
+import type { LauncherContextRow, LauncherConversationHit, SearchLauncherResponseData, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
+import type { ConversationMetadata } from './workspace-listing.js';
 import { compareMatches, nameRank } from './workspace-search.js';
 import type { OrderKey, Ranked } from './workspace-search.js';
 
@@ -8,12 +8,12 @@ export type RankedLauncher = {
 };
 
 /** Each category's top N contains every possible winner of the combined top N. */
-export function launcherResponse({ workspaces, tasks, sessions, archivedTasks }: RankedLauncher): SearchLauncherResponseData {
+export function launcherResponse({ workspaces, tasks, conversations, archivedTasks }: RankedLauncher): SearchLauncherResponseData {
   return {
     workspaceOrder: [...workspaces, ...(tasks ?? [])].sort(compareMatches).map(({ row }) => row.path),
     workspaces: workspaces.map(({ row }) => row),
     tasks: tasks?.map(({ row }) => row),
-    sessions: sessions.map(({ row }) => row),
+    conversations: conversations.map(({ row }) => row),
     ...(archivedTasks && { archivedTasks: archivedTasks.map(({ row }) => row) }),
   };
 }
@@ -24,17 +24,21 @@ function decay(since: number, now: number): number {
   return 2 ** (-Math.max(0, now - since) / HALF_LIFE_MS);
 }
 
-export function launcherSessionWeight(modified: number, archived: boolean, now: number): number {
+export function launcherConversationWeight(modified: number, archived: boolean, now: number): number {
   return (archived ? 0.5 : 1) * decay(modified, now);
 }
 
-function activityScore(metadata: SessionMetadata | undefined, now: number): number {
+export function launcherActivityWeight(metadata: ConversationMetadata | undefined, now: number): number {
   if (!metadata) {
     return 0;
   }
-  // Exponential decay applies equally to the sum and to each individual session.
+  // Exponential decay applies equally to the sum and to each individual conversation.
   const { weight, measuredAt } = metadata.launcherActivity;
-  const total = weight * decay(measuredAt, now);
+  return weight * decay(measuredAt, now);
+}
+
+function activityScore(metadata: ConversationMetadata | undefined, now: number): number {
+  const total = launcherActivityWeight(metadata, now);
   return (75 * total) / (1 + total);
 }
 
@@ -44,13 +48,13 @@ const priority = { current: 200, parent: 190, done: 90, waiting: 60, draft: 36, 
 export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, tasks: ReadonlyArray<TaskWorkspace>, now: number) {
   const current = context.find((row) => row.phase === 'current')?.workspacePath;
   const parent = tasks.find((task) => task.path === current)?.primary;
-  const bySession = new Map(context.map((row) => [row.sessionId, row]));
+  const byConversation = new Map(context.map((row) => [row.conversationId, row]));
   const byPath = new Map<string, number>();
   for (const { workspacePath, phase } of context) {
     byPath.set(workspacePath, Math.max(byPath.get(workspacePath) ?? -Infinity, priority[phase]));
   }
 
-  function workspace(row: WorkspaceInfo | TaskWorkspace, metadata: SessionMetadata | undefined): OrderKey {
+  function workspace(row: WorkspaceInfo | TaskWorkspace, metadata: ConversationMetadata | undefined): OrderKey {
     const task = 'primary' in row;
     const activity = Math.max(metadata?.lastActivity ?? 0, task ? row.createdAt : 0);
     const favorite = Number(!task && row.favorite);
@@ -68,10 +72,10 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
     return { ...key, rank };
   }
 
-  function session(hit: LauncherSessionHit): Ranked<LauncherSessionHit> {
-    const entry = bySession.get(hit.sessionId);
+  function conversation(hit: LauncherConversationHit): Ranked<LauncherConversationHit> {
+    const entry = byConversation.get(hit.conversationId);
     const phase = entry?.phase;
-    const key = { activity: hit.modified, favorite: 0, name: '', id: hit.sessionId };
+    const key = { activity: hit.modified, favorite: 0, name: '', id: hit.conversationId };
     if (hit.archived || hit.taskArchived) {
       return { row: hit, key: { ...key, rank: -2 } };
     }
@@ -83,7 +87,7 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
     return { row, key: { ...key, rank } };
   }
 
-  return { workspace, session };
+  return { workspace, conversation };
 }
 
 /** A task matching only through its owner follows direct matches of the same strength. */

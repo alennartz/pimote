@@ -63,9 +63,9 @@ class TrustedBrowserTest {
     }
 
     @Test
-    fun `a session opens as a trusted web activity without waiting for a relationship callback`() {
+    fun `a conversation opens as a trusted web activity without waiting for a relationship callback`() {
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
-        val url = Uri.parse("$origin/?sessionId=abc&workspacePath=example")
+        val url = Uri.parse("$origin/?conversationId=abc&workspacePath=example")
         activity.lifecycleScope.async { activity.openTrustedWebActivity(url) }
         shadowOf(Looper.getMainLooper()).idle()
 
@@ -89,9 +89,9 @@ class TrustedBrowserTest {
         }
         val activity = Robolectric.buildActivity(ComponentActivity::class.java).setup().get()
         val main = shadowOf(Looper.getMainLooper())
-        activity.lifecycleScope.async { activity.openTrustedWebActivity(Uri.parse("$origin/sessions/test"), server = config) }
+        activity.lifecycleScope.async { activity.openTrustedWebActivity(Uri.parse("$origin/conversations/test"), server = config) }
         main.idle()
-        assertEquals("$origin/sessions/test?pimoteAndroid=1", shadowOf(app).nextStartedActivity.dataString)
+        assertEquals("$origin/conversations/test?pimoteAndroid=1", shadowOf(app).nextStartedActivity.dataString)
         callback.onNavigationEvent(CustomTabsCallback.TAB_SHOWN, null)
         callback.onNavigationEvent(CustomTabsCallback.NAVIGATION_FINISHED, null)
         callback.onRelationshipValidationResult(CustomTabsService.RELATION_USE_AS_ORIGIN, Uri.parse("https://other.example"), true, null)
@@ -138,14 +138,14 @@ class TrustedBrowserTest {
         assertTrue(messages.last().getJSONObject("settings").getBoolean("notifications"))
         shadowOf(app).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
         val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
-        fun alert(id: Int, session: String) {
+        fun alert(id: Int, conversation: String) {
             app.pimoteContainer.tray.receive(config.copy(notifications = true), JSONObject()
                 .put("user", "work").put("reason", "idle").put("notificationId", id)
-                .put("sessionId", session).put("workspacePath", "/example"))
+                .put("conversationId", conversation).put("workspacePath", "/example"))
         }
         fun sync(user: String) {
             val data = JSONObject().put("user", user).put("ids", JSONArray())
-                .put("version", 2).put("viewedSessionId", "active")
+                .put("version", 2).put("viewedConversationId", "active")
             callback.onPostMessage(JSONObject().put("channel", key).put("action", "notifications")
                 .put("data", data).toString(), null)
             main.idle()

@@ -15,7 +15,7 @@ function emptySnapshot(): LauncherSnapshot {
     workspaces: [],
     tasks: [],
     archivedTasks: [],
-    sessions: [],
+    conversations: [],
     commands: [],
   };
 }
@@ -29,13 +29,13 @@ export function createWsLauncherTransport(): LauncherSearchTransport {
         throw new Error(response.error ?? 'Search failed');
       }
       const data = response.data as Partial<SearchLauncherResponseData>;
-      if (!Array.isArray(data.workspaces) || !Array.isArray(data.sessions)) {
+      if (!Array.isArray(data.workspaces) || !Array.isArray(data.conversations)) {
         throw new Error('Malformed search response');
       }
       return {
         workspaceOrder: Array.isArray(data.workspaceOrder) ? data.workspaceOrder : undefined,
         workspaces: data.workspaces,
-        sessions: data.sessions,
+        conversations: data.conversations,
         tasks: Array.isArray(data.tasks) ? data.tasks : [],
         archivedTasks: Array.isArray(data.archivedTasks) ? data.archivedTasks : [],
       };
@@ -66,9 +66,9 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
   }
 
   async function runRemote(parsed: ParsedLauncherQuery, gen: number): Promise<void> {
-    const scope: LauncherSearchScope = parsed.category === 'workspaces' || parsed.category === 'sessions' ? parsed.category : 'all';
+    const scope: LauncherSearchScope = parsed.category === 'workspaces' || parsed.category === 'conversations' ? parsed.category : 'all';
     try {
-      const browseWorkspaces = mode === 'global' && !parsed.term && scope !== 'sessions';
+      const browseWorkspaces = mode === 'global' && !parsed.term && scope !== 'conversations';
       const limit = options.limit ?? (browseWorkspaces ? undefined : DEFAULT_LIMIT);
       const data = await options.transport.search({
         query: parsed.term,
@@ -87,10 +87,10 @@ export function createLauncherSearch(options: CreateLauncherSearchOptions): Laun
         error: null,
         includeArchived,
         workspaceOrder: data.workspaceOrder,
-        workspaces: scope === 'sessions' ? [] : mode === 'task' ? data.workspaces.filter((w) => !w.archived && w.taskCount !== undefined) : data.workspaces,
-        tasks: scope === 'sessions' || mode === 'task' || mode === 'primary' ? [] : (data.tasks ?? []),
+        workspaces: scope === 'conversations' ? [] : mode === 'task' ? data.workspaces.filter((w) => !w.archived && w.taskCount !== undefined) : data.workspaces,
+        tasks: scope === 'conversations' || mode === 'task' || mode === 'primary' ? [] : (data.tasks ?? []),
         archivedTasks: includeArchived && scope === 'all' ? (data.archivedTasks ?? []) : [],
-        sessions: scope === 'workspaces' ? [] : data.sessions,
+        conversations: scope === 'workspaces' ? [] : data.conversations,
       });
     } catch (error) {
       if (disposed || gen !== generation) {

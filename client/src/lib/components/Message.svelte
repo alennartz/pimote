@@ -1,6 +1,6 @@
 <script lang="ts">
-  import SessionReferences from './SessionReferences.svelte';
-  import { projectReferences } from '#lib/session-reference.js';
+  import ConversationReferences from './ConversationReferences.svelte';
+  import { projectReferences } from '#lib/conversation-reference.js';
   import type {
     AgentPath,
     AssistantRowUsage,
@@ -9,12 +9,12 @@
     PimoteCodemodeCall,
     PimoteImageContent,
     PimoteSubagentPresentation,
+    PimoteTokenTotals,
     StreamingMessage,
   } from '@pimote/shared';
-  import type { ReplyChip, ShowPassage } from '#lib/rich/interactive/replies.js';
-  import AttachmentChip from './AttachmentChip.svelte';
   import { splitAttachments } from '@pimote/shared';
-  import { decodeReply } from '#lib/rich/interactive/replies.js';
+  import { decodeReply, type ReplyChip, type ShowPassage } from '#lib/rich/interactive/replies.js';
+  import AttachmentChip from './AttachmentChip.svelte';
   import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
   import TextBlock from './TextBlock.svelte';
   import ThinkingBlock from './ThinkingBlock.svelte';
@@ -41,8 +41,10 @@
   import SubagentContent from './SubagentContent.svelte';
   import { hasSubagentRenderer } from '#lib/subagent-card.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
+  import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
   import AgentChip from './AgentChip.svelte';
-  import SessionSender, { readSessionMessage } from './SessionSender.svelte';
+  import HarnessIcon from './HarnessIcon.svelte';
+  import ConversationSender, { readConversationMessage } from './ConversationSender.svelte';
 
   const MAX_COLLAPSED_LINES = 10;
   const SKILL_COLLAPSED_LINES = 3;
@@ -66,9 +68,10 @@
     streaming = false,
     messageKey = '',
     assistantRowUsage = null,
-    sessionId = '',
+    turnTokenUsage,
+    conversationId = '',
     cwd,
-    subagentRootSessionId = '',
+    subagentRootConversationId = '',
     agentPath = undefined,
     abandonedBranchCount = 0,
     manager = false,
@@ -90,10 +93,11 @@
     streaming?: boolean;
     messageKey?: string;
     assistantRowUsage?: AssistantRowUsage | null;
-    sessionId?: string;
+    turnTokenUsage?: PimoteTokenTotals;
+    conversationId?: string;
     cwd?: string | null;
     /** Root identity for resolving subagent metadata from a child transcript. */
-    subagentRootSessionId?: string;
+    subagentRootConversationId?: string;
     /** The speaker path when this message belongs to a child view. */
     agentPath?: AgentPath;
     abandonedBranchCount?: number;
@@ -194,9 +198,9 @@
 
   function interactionKeys(key: string, text?: string) {
     return {
-      passageSource: sessionId && (entryId || messageKey) ? { sessionId, message: entryId ? `entry:${entryId}` : `row:${messageKey}`, block: key } : undefined,
-      interactionKey: addToReply ? JSON.stringify([sessionId, messageKey, key]) : undefined,
-      savedInteractionKey: addToReply && entryId && text?.includes('interactive') ? JSON.stringify([sessionId, 'entry', entryId, key]) : undefined,
+      passageSource: conversationId && (entryId || messageKey) ? { conversationId, message: entryId ? `entry:${entryId}` : `row:${messageKey}`, block: key } : undefined,
+      interactionKey: addToReply ? JSON.stringify([conversationId, messageKey, key]) : undefined,
+      savedInteractionKey: addToReply && entryId && text?.includes('interactive') ? JSON.stringify([conversationId, 'entry', entryId, key]) : undefined,
     };
   }
 
@@ -255,9 +259,13 @@
 
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : undefined);
 
-  // New navigation callers opt in by supplying a store or transcript-owned
-  // redo callback. Standalone Message instances retain their copy/TTS menu.
-  let navigationConfigured = $derived(Boolean(entryId && (store || onRedo) && sessionId));
+  const assistantUsage = $derived(
+    assistantRowUsage
+      ? { ...assistantRowUsage, contextLabel: abortedIsEmpty ? 'Interrupted assistant response' : 'Assistant response' }
+      : turnTokenUsage && { totalCostUsd: undefined, tokenBreakdown: turnTokenUsage, contextLabel: 'Turn' },
+  );
+
+  let navigationConfigured = $derived(Boolean(entryId && (store || onRedo || onFork) && conversationId));
   let showNavigationMenu = $derived(navigationConfigured && !manager && !readOnly && !agentSpeaker);
   const hasAssistantMenu = $derived(!hideSpeaker && !streaming && (textContent.length > 0 || showNavigationMenu));
 
@@ -277,7 +285,7 @@
 
   const attached = $derived(message.role === 'user' ? splitAttachments(getUserText(message)) : undefined);
   const userReply = $derived(attached ? decodeReply(attached.text) : undefined);
-  const incoming = $derived(readSessionMessage(message));
+  const incoming = $derived(readConversationMessage(message));
   let userText = $derived(incoming?.text ?? userReply?.text ?? getUserText(message));
   type CustomRow = PimoteSubagentPresentation | { label: string; text: string };
   let customRows = $derived.by((): ReadonlyArray<CustomRow> => {
@@ -305,7 +313,7 @@
       )
         return [];
       const author = post.author === 'user' ? 'User' : `@${post.author}`;
-      // Older sessions stored the two lists separately without their relative positions.
+      // Older conversations stored the two lists separately without their relative positions.
       const position = post.noticeIndex ?? index;
       if (!Number.isSafeInteger(position) || position < index || position > rows.length) return [];
       rows.splice(position, 0, { label: `${post.board === 'downstream' ? 'Downstream' : 'Local'} board · #${post.sequence} · ${author}`, text: post.message });
@@ -323,6 +331,7 @@
   let customNeedsCollapse = $derived(customLines.length > MAX_COLLAPSED_LINES);
   let systemSections = $derived(message.role === 'system' ? ((message as PimoteAgentMessage).sections ?? {}) : {});
   let systemSectionNames = $derived(Object.keys(systemSections));
+  const harnessSwitch = $derived(message.role === 'compactionSummary' && 'harnessSwitch' in message ? message.harnessSwitch : undefined);
 
   // Custom messages stay open while they stream. After streaming ends, keep
   // the body open until it first scrolls fully out of view.
@@ -346,7 +355,12 @@
   <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
-        <button class={userSpeakerName ? 'speaker-chip-button speaker-user' : 'message-icon user-icon'} onclick={() => (userMenuOpen = !userMenuOpen)}>
+        <button
+          class={userSpeakerName ? 'speaker-chip-button speaker-user' : 'message-icon user-icon'}
+          aria-label="Message actions"
+          aria-expanded={userMenuOpen}
+          onclick={() => (userMenuOpen = !userMenuOpen)}
+        >
           {#if userSpeakerName}
             <AgentChip leading="user" appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
           {:else}
@@ -358,7 +372,7 @@
             open={userMenuOpen}
             bind:compactionOpen={userCompactionOpen}
             {entryId}
-            {sessionId}
+            {conversationId}
             {abandonedBranchCount}
             {manager}
             {readOnly}
@@ -384,7 +398,7 @@
       {#if userReply?.chips.length}
         <div class="user-body">
           <ReplyChips chips={userReply.chips} {showPassage} />
-          {#if userText}<div class="user-text"><SessionReferences projection={projectReferences(userText, members)} /></div>{/if}
+          {#if userText}<div class="user-text"><ConversationReferences projection={projectReferences(userText, members)} /></div>{/if}
         </div>
       {:else if skillBlock}
         <!-- Skill-expanded user message: collapsible skill block + optional user text -->
@@ -412,12 +426,12 @@
         </div>
         {#if skillBlock.after}
           <div class="user-body skill-after">
-            <div class="user-text"><SessionReferences projection={projectReferences(skillBlock.after, members)} /></div>
+            <div class="user-text"><ConversationReferences projection={projectReferences(skillBlock.after, members)} /></div>
           </div>
         {/if}
       {:else if browserFeedback}
         <div class="user-body">
-          <div class="user-text"><SessionReferences projection={projectReferences(browserFeedback.message, members)} /></div>
+          <div class="user-text"><ConversationReferences projection={projectReferences(browserFeedback.message, members)} /></div>
           <details class="text-muted-foreground mt-2 text-xs">
             <summary class="cursor-pointer">Browser context</summary>
             <div class="mt-1 font-mono wrap-anywhere whitespace-pre-wrap">{browserFeedback.context}</div>
@@ -425,7 +439,7 @@
         </div>
       {:else if userText}
         <div class="user-body">
-          <div class="user-text"><SessionReferences projection={projectReferences(userText, members)} /></div>
+          <div class="user-text"><ConversationReferences projection={projectReferences(userText, members)} /></div>
         </div>
       {/if}
       {#if attached?.files.length}
@@ -477,7 +491,7 @@
           {#if block.type === 'tool_call' && block.presentation && hasSubagentRenderer(block.presentation)}
             <SubagentContent
               presentation={block.presentation}
-              rootSessionId={subagentRootSessionId}
+              rootConversationId={subagentRootConversationId}
               durationMs={toolExecution(block.toolCallId)?.durationMs}
               {readOnly}
               foldWhenOffscreen
@@ -492,7 +506,8 @@
             {@const exec = toolExecution(block.toolCallId)}
             <ToolCall
               content={block}
-              {sessionId}
+              args={!blockStreaming && (exec?.status === 'running' || exec?.status === 'completed') && exec.args !== undefined ? exec.args : block.args}
+              {conversationId}
               streaming={blockStreaming}
               inProgress={exec?.status === 'running'}
               completed={exec?.status === 'completed'}
@@ -503,11 +518,11 @@
               isError={exec?.isError}
               durationMs={exec?.durationMs}
               codemodeCalls={exec?.codemodeCallsByMessageKey?.[messageKey] ?? exec?.codemodeCalls}
-              rootSessionId={subagentRootSessionId}
+              rootConversationId={subagentRootConversationId}
               {readOnly}
             />
           {:else if block.type === 'tool_result'}
-            <ToolCall content={block} {sessionId} />
+            <ToolCall content={block} {conversationId} />
           {/if}
         {/each}
         {#if isAbortedAssistant}
@@ -518,10 +533,10 @@
         {/if}
       </div>
     {/if}
-    {#if hasAssistantMenu || assistantRowUsage || agentSpeakerPath}
+    {#if hasAssistantMenu || assistantUsage || agentSpeakerPath}
       <div class="assistant-actions">
         {#if agentSpeakerPath}
-          <span class="text-muted-foreground truncate text-xs"><AgentChip appearance="mention" path={agentSpeakerPath} rootSessionId={subagentRootSessionId} /></span>
+          <span class="text-muted-foreground truncate text-xs"><AgentChip appearance="mention" path={agentSpeakerPath} rootConversationId={subagentRootConversationId} /></span>
         {/if}
         {#if hasAssistantMenu}
           <div class="assistant-menu">
@@ -549,7 +564,7 @@
                 open={actionsOpen}
                 bind:compactionOpen
                 entryId={entryId ?? ''}
-                {sessionId}
+                {conversationId}
                 {abandonedBranchCount}
                 readOnly={!showNavigationMenu}
                 {historyBusy}
@@ -566,14 +581,9 @@
             {/if}
           </div>
         {/if}
-        {#if assistantRowUsage}
+        {#if assistantUsage}
           <div class="assistant-cost">
-            <CostBreakdownPopover
-              totalCostUsd={assistantRowUsage.totalCostUsd}
-              breakdown={assistantRowUsage.breakdown}
-              contextLabel={abortedIsEmpty ? 'Interrupted assistant response' : 'Assistant response'}
-              align="end"
-            />
+            <CostBreakdownPopover {...assistantUsage} align="end" />
           </div>
         {/if}
       </div>
@@ -589,7 +599,7 @@
     <div class="message custom-message">
       {#each customRows as row, index (index)}
         {#if 'kind' in row}
-          <SubagentContent presentation={row} rootSessionId={subagentRootSessionId} {readOnly} />
+          <SubagentContent presentation={row} rootConversationId={subagentRootConversationId} {readOnly} />
         {:else}
           <div class="custom-body">
             <div class="custom-label">{row.label}</div>
@@ -607,7 +617,7 @@
             type="button"
             class="custom-header transcript-disclosure"
             class:sender-toggle={incoming}
-            aria-label={incoming ? 'Session message' : undefined}
+            aria-label={incoming ? 'Conversation message' : undefined}
             aria-expanded={!customCollapsed}
             onclick={() => (customCollapsed = !customCollapsed)}
           >
@@ -620,7 +630,7 @@
             {/if}
           </button>
           {#if incoming}
-            <SessionSender sender={incoming.sender} />
+            <ConversationSender sender={incoming.sender} />
           {/if}
         </div>
         {#if !customCollapsed}
@@ -677,7 +687,21 @@
       {:else}
         <ChevronRight size={12} />
       {/if}
-      <span>{message.role === 'branchSummary' ? 'branch summary' : 'context compacted'}</span>
+      {#if harnessSwitch}
+        <span class="inline-flex flex-wrap items-center gap-1.5">
+          <HarnessIcon harnessId={harnessSwitch.toHarnessId} icon={serverCapabilities.harnessById(harnessSwitch.toHarnessId)?.icon} class="size-3 shrink-0" />
+          <span>
+            <span class="text-foreground font-medium">
+              {harnessSwitch.freshSessionOnly
+                ? `fresh ${harnessSwitch.toHarnessLabel} conversation`
+                : `switched to ${harnessSwitch.toHarnessLabel}${harnessSwitch.toModel ? ` · ${harnessSwitch.toModel}` : ''}`}
+            </span>
+            <span class="text-muted-foreground"> · context compacted</span>
+          </span>
+        </span>
+      {:else}
+        <span>{message.role === 'branchSummary' ? 'branch summary' : 'context compacted'}</span>
+      {/if}
     </button>
     {#if summaryExpanded}
       <div class="system-chip-body">

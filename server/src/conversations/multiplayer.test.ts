@@ -11,12 +11,13 @@ import type { PimoteCommand, PimoteResponse } from '../../../shared/dist/index.j
 import { AgentResources } from '../agents/models.js';
 import { AgentService } from '../agents/runtime.js';
 import { parseConfig } from '../config.js';
+import { ExternalConversations } from '../external-conversations.js';
 import { RotationFacts } from '../rotation-facts.js';
 import { Rotation } from '../rotation.js';
 import { createServer } from '../server.js';
-import { PimoteSessionManager } from '../session-manager.js';
-import { FileSessionMetadataStore } from '../session-metadata.js';
-import { SessionRecords } from '../session-records.js';
+import { PimoteConversationManager } from '../conversation-manager.js';
+import { FileConversationMetadataStore } from '../conversation-metadata.js';
+import { ConversationRecords } from '../conversation-records.js';
 import { UserProfiles } from '../user-profiles.js';
 import { ConversationDirectoryStore } from './directory.js';
 import { Conversations } from './router.js';
@@ -53,7 +54,7 @@ async function collaboration() {
     participants: () => [],
     emit(user, event) {
       if (event.type === 'rotation_advance') {
-        const phase = rotation.workRows(user).find((row) => row.sessionId === event.sourceId)?.phase;
+        const phase = rotation.workRows(user).find((row) => row.conversationId === event.sourceId)?.phase;
         advances.push({ user, sourceId: event.sourceId, reason: event.reason, phase });
       }
     },
@@ -67,7 +68,7 @@ async function collaboration() {
     workspaces: async () => [{ name: 'Designer', path: designer, nature: 'agent' }],
   });
   const push = { notify: vi.fn(), scheduleSync: vi.fn() } as never;
-  const manager = await PimoteSessionManager.create(config, push, {
+  const manager = await PimoteConversationManager.create(config, push, {
     rotationFacts: facts,
     agentFolders: async () => [designer],
     agents: (host) =>
@@ -83,8 +84,12 @@ async function collaboration() {
       }),
   });
   const errors = vi.fn();
-  const createRouter = () =>
-    new Conversations(directory, { manager, rotation, holders: (id) => profiles.holders(new Set([id])), linked: vi.fn(), changed: vi.fn(), error: errors });
+  const routers: Array<Conversations> = [];
+  const createRouter = () => {
+    const router = new Conversations(directory, { manager, rotation, holders: (id) => profiles.holders(new Set([id])), linked: vi.fn(), changed: vi.fn(), error: errors });
+    routers.push(router);
+    return router;
+  };
   const conversations = createRouter();
   manager.guestBusy = (id) => conversations.busy(id);
   manager.onAgentActivity = (id) => {
@@ -94,13 +99,13 @@ async function collaboration() {
     }
   };
   manager.onBeforePrompt = (slot) => conversations.prepareCoding(slot);
-  manager.onCodingReply = (slot, text, id) => conversations.reply(slot.sessionState.id, text, id);
-  const metadata = new FileSessionMetadataStore(join(root, 'metadata.json'));
+  manager.onCodingReply = (slot, text, id) => conversations.reply(slot.slotState.id, text, id);
+  const metadata = new FileConversationMetadataStore(join(root, 'metadata.json'));
   await metadata.initialize();
   const server = await createServer(
     config,
     manager,
-    new SessionRecords(),
+    new ConversationRecords(),
     push,
     metadata,
     undefined,
@@ -118,7 +123,9 @@ async function collaboration() {
   const responses: Array<PimoteResponse> = [];
   ws.on('message', (data) => responses.push(JSON.parse(data.toString())));
   onTestFinished(async () => {
-    conversations.stop();
+    for (const router of routers) {
+      router.stop();
+    }
     ws.terminate();
     await server.close();
     await manager.dispose();
@@ -136,16 +143,16 @@ async function collaboration() {
     expect(result, result.error).toMatchObject({ success: true });
     return result.data;
   };
-  const say = (sessionId: string, message: string) => send({ type: 'submit_chat_message', sessionId, message, delivery: 'steer', clientMessageId: randomUUID() });
+  const say = (conversationId: string, message: string) => send({ type: 'submit_chat_message', conversationId, message, delivery: 'steer', clientMessageId: randomUUID() });
   return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors };
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
   const { directory, rotation, manager, project, fake, send, say, errors } = await collaboration();
-  const id = await manager.openSession(project);
-  const slot = manager.getSession(id)!;
+  const id = await manager.openConversation(project);
+  const slot = manager.getConversation(id)!;
   await slot.session.setModel(fake.getModel());
-  await send({ type: 'open_session', sessionId: id });
+  await send({ type: 'open_conversation', conversationId: id });
   const prompts: Array<string> = [];
   fake.setResponses(
     ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
@@ -159,25 +166,98 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   await say(id, 'Suggest a design reviewer. @unknown');
   await slot.session.waitForIdle();
   await say(id, '@designer what would you change?');
-  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ sessionId: id, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, mentioned: true }]), { timeout: 7000 });
   expect(rotation.workRows('bob')).toHaveLength(0);
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain(project);
   expect(prompts[1]).toContain('Suggest a design reviewer');
   expect(prompts[1].match(/what would you change/g)).toHaveLength(1);
-  expect(slot.sessionSurface!.recentConversation().at(-1)).toMatchObject({ author: 'designer', message: 'Try a darker border, @alice.' });
+  expect(slot.conversationSurface!.recentConversation().at(-1)).toMatchObject({ author: 'designer', message: 'Try a darker border, @alice.' });
   const {
     agents: [resident, designer],
   } = await directory.list('alice');
   expect(directory.members(id)).toEqual([designer.id]);
   await directory.saveAgentAffinity(resident.id, [project]);
   await say(id, '@bob heads up.');
-  expect(rotation.workRows('bob')).toMatchObject([{ sessionId: id, mentioned: true }]);
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId: id, mentioned: true }]);
   expect(prompts).toHaveLength(2);
   await say(id, '@coding @bob please apply that.');
-  await vi.waitFor(() => expect(slot.sessionSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
+  await vi.waitFor(() => expect(slot.conversationSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
   expect(prompts[2]).toContain('Try a darker border');
   expect(directory.members(id)).toContain(resident.id);
+  expect(errors).not.toHaveBeenCalled();
+}, 20_000);
+
+it('resumes a guest in the original external conversation and delivers attributed context without rerunning the guest', async () => {
+  const { conversations, createRouter, directory, project, fake, errors } = await collaboration();
+  const prompts: Array<string> = [];
+  const prepare = vi.fn(async () => {});
+  const open = (router: Conversations) =>
+    ExternalConversations.load({
+      directory: join(project, 'external'),
+      conversations: router,
+      prepareExternalWorkspace: prepare,
+      registerMcp: async () => ({ server: { name: 'pimote', url: 'http://localhost/mcp', headers: [] } }),
+      harnesses: () => [
+        {
+          id: 'test',
+          label: 'Test',
+          open: async ({ emit }) => ({
+            externalId: 'original',
+            cancel: async () => {},
+            dispose: async () => {},
+            prompt: async (text) => {
+              prompts.push(text);
+              emit({ type: 'text', text: 'Done. @designer verify.' });
+              return 'completed';
+            },
+          }),
+        },
+      ],
+    });
+  const external = await open(conversations);
+  const slot = await external.create(project, 'test');
+  const observer = { clientId: 'alice' };
+  slot.attach(observer, () => true, 'alice');
+  const text = '@designer review the navigation.';
+  const address = (await conversations.address(slot.id, 'alice', text))!;
+  await slot.postPassive({ text, author: address.author, requestId: address.requestId }, observer, 'alice');
+  const seen: Array<string> = [];
+  fake.setResponses([
+    ({ messages }) => {
+      seen.push(JSON.stringify(messages));
+      conversations.stop();
+      return fauxAssistantMessage('@coding fix the contrast.');
+    },
+    fauxAssistantMessage('Verified.'),
+  ]);
+  await address.accepted();
+  await expect(external.archive(slot.id, project, true)).rejects.toThrow(/guest Agent/);
+  await vi.waitFor(() => expect(conversations.busy(slot.id)).toBe(false), { timeout: 7000 });
+  expect(directory.relays()).toHaveLength(1);
+  expect(prompts).toEqual([]);
+  expect(seen[0]).toContain(project);
+  expect(seen[0].match(/review the navigation/g)).toHaveLength(1);
+  await external.shutdown();
+
+  const next = createRouter();
+  const restarted = await open(next);
+  onTestFinished(() => restarted.shutdown());
+  next.recover(async () => false);
+  await vi.waitFor(
+    () => {
+      expect(restarted.getLive(slot.id)?.recentConversation().at(-1)?.message).toBe('Verified.');
+      expect(next.busy(slot.id)).toBe(false);
+    },
+    { timeout: 7000 },
+  );
+  expect(restarted.getRecord(slot.id)?.messages.map((message) => message.author?.handle ?? message.role)).toEqual(['alice', 'designer', 'assistant', 'designer']);
+  expect(prepare).toHaveBeenCalledWith(project);
+  expect(fake.state.callCount).toBe(2);
+  expect(prompts).toHaveLength(1);
+  expect(prompts[0]).toContain('review the navigation');
+  expect(prompts[0]).toContain('From @designer:');
+  expect(prompts[0]).toContain('@coding fix the contrast.');
   expect(errors).not.toHaveBeenCalled();
 }, 20_000);
 
@@ -189,7 +269,7 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   } = await directory.list('alice');
   await send({ type: 'save_team', name: 'Review', members: [alice, bob, designer], workspaces: [] });
   const [team] = directory.teams();
-  await send({ type: 'open_session', sessionId: team.id });
+  await send({ type: 'open_conversation', conversationId: team.id });
   await say(team.id, 'We changed the mobile layout. @manager @carol');
   expect(directory.posts(team.id)[0].mentions).toEqual([]);
   expect(manager.getAgents()).toHaveLength(0);
@@ -201,13 +281,14 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
     },
   ]);
   await say(team.id, '@designer please review');
-  await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ sessionId: team.id, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ conversationId: team.id, mentioned: true }]), { timeout: 7000 });
   expect(seen[0]).toContain('We changed the mobile layout.');
   expect(directory.posts(team.id).map((p) => p.author.handle)).toEqual(['alice', 'alice', 'designer']);
   expect(directory.posts(team.id).at(-1)?.mentions).toEqual([bob]);
   expect(rotation.workRows('carol')).toEqual([]);
   expect(await manager.getAgents()[0].recentConversation()).toEqual([]);
-  expect(rotation.workRows('alice')).toMatchObject([{ phase: 'active' }]);
+  expect(rotation.workRows('alice')).toEqual([]);
+  expect((await rotation.snapshot('alice')).rows).toMatchObject([{ conversationId: team.id, phase: 'active' }]);
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 
@@ -215,7 +296,7 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   const { directory, fake, say, send, conversations, createRouter, errors } = await collaboration();
   const { agents } = await directory.list('alice');
   const team = await directory.saveTeam('alice', { name: 'Review', members: agents, workspaces: [] });
-  await send({ type: 'open_session', sessionId: team.id });
+  await send({ type: 'open_conversation', conversationId: team.id });
   fake.setResponses([
     () => {
       conversations.stop();
@@ -237,9 +318,9 @@ it('reattaches a completed durable guest turn after the relay stops without runn
 it('advances the sender’s queue for direct Agent requests and queued messages, but not human-only posts', async () => {
   const { directory, advances, fake, say, send } = await collaboration();
   const { agents } = await directory.list('alice');
-  const sessionId = agents[0].id;
-  await send({ type: 'open_session', sessionId });
-  await say(sessionId, '@bob take a look.');
+  const conversationId = agents[0].id;
+  await send({ type: 'open_conversation', conversationId });
+  await say(conversationId, '@bob take a look.');
   expect(advances).toEqual([]);
 
   const response = Promise.withResolvers<void>();
@@ -251,10 +332,10 @@ it('advances the sender’s queue for direct Agent requests and queued messages,
     fauxAssistantMessage('Updated.'),
   ]);
   try {
-    await say(sessionId, 'Review the layout.');
-    const receipt = { user: 'alice', sourceId: sessionId, reason: 'dispatch', phase: 'working' };
+    await say(conversationId, 'Review the layout.');
+    const receipt = { user: 'alice', sourceId: conversationId, reason: 'dispatch', phase: 'working' };
     expect(advances).toEqual([receipt]);
-    await say(sessionId, 'Include mobile.');
+    await say(conversationId, 'Include mobile.');
     expect(advances).toEqual([receipt, receipt]);
   } finally {
     response.resolve();
@@ -264,8 +345,8 @@ it('advances the sender’s queue for direct Agent requests and queued messages,
 it('marks a fulfilled direct request Done without closing the chat or clearing another user’s mention', async () => {
   const { directory, rotation, fake, say, send } = await collaboration();
   const { agents } = await directory.list('alice');
-  const sessionId = agents[0].id;
-  await send({ type: 'open_session', sessionId });
+  const conversationId = agents[0].id;
+  await send({ type: 'open_conversation', conversationId });
   const finish = Promise.withResolvers<void>();
   const answering = Promise.withResolvers<void>();
   fake.setResponses([
@@ -279,20 +360,20 @@ it('marks a fulfilled direct request Done without closing the chat or clearing a
   ]);
   const rows = () => rotation.workRows('alice');
   try {
-    await say(sessionId, '@manager review the layout. FYI @bob');
+    await say(conversationId, '@manager review the layout. FYI @bob');
     await answering.promise;
-    expect(rows()).toMatchObject([{ sessionId, phase: 'working' }]);
+    expect(rows()).toMatchObject([{ conversationId, phase: 'working' }]);
   } finally {
     finish.resolve();
   }
-  await vi.waitFor(() => expect(rows()).toMatchObject([{ sessionId, durable: true, phase: 'done' }]));
-  await send({ type: 'detach_session', sessionId });
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, durable: true, phase: 'done' }]));
+  await send({ type: 'detach_conversation', conversationId });
   expect(rows()).toEqual([]);
-  expect(rotation.workRows('bob')).toMatchObject([{ sessionId, phase: 'waiting', mentioned: true }]);
-  await send({ type: 'open_session', sessionId });
-  expect(rows()).toMatchObject([{ sessionId, phase: 'done' }]);
-  await say(sessionId, 'Try another size.');
-  await vi.waitFor(() => expect(rows()).toMatchObject([{ sessionId, phase: 'waiting' }]));
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, phase: 'waiting', mentioned: true }]);
+  await send({ type: 'open_conversation', conversationId });
+  expect(rows()).toMatchObject([{ conversationId, phase: 'done' }]);
+  await say(conversationId, 'Try another size.');
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, phase: 'waiting' }]));
 }, 15_000);
 
 it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {
@@ -300,21 +381,21 @@ it('keeps direct chats between the resident and humans even when another Agent h
   const {
     agents: [resident, designer],
   } = await directory.list('alice');
-  const sessionId = resident.id;
+  const conversationId = resident.id;
   await directory.saveAgentAffinity(designer.id, [resident.workspacePath!]);
-  await send({ type: 'open_session', sessionId });
-  const agent = manager.getAgent(sessionId)!;
+  await send({ type: 'open_conversation', conversationId });
+  const agent = manager.getAgent(conversationId)!;
   fake.setResponses([fauxAssistantMessage('Pick blue. @designer @bob @alice'), fauxAssistantMessage('Will do.')]);
 
-  await say(sessionId, '@designer Which color?');
-  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ sessionId, mentioned: true }]), { timeout: 7000 });
+  await say(conversationId, '@designer Which color?');
+  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId, mentioned: true }]), { timeout: 7000 });
   expect((await agent.recentConversation()).at(-1)).toMatchObject({ author: 'assistant', message: 'Pick blue. @designer @bob @alice' });
   expect(rotation.workRows('bob')).toEqual([]);
 
-  await say(sessionId, '@bob @designer take a look.');
-  expect(rotation.workRows('bob')).toMatchObject([{ sessionId, mentioned: true }]);
+  await say(conversationId, '@bob @designer take a look.');
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, mentioned: true }]);
   expect(fake.state.callCount).toBe(1);
-  await say(sessionId, '@manager @bob apply it.');
+  await say(conversationId, '@manager @bob apply it.');
   await vi.waitFor(async () => expect((await agent.recentConversation()).at(-1)?.message).toBe('Will do.'), { timeout: 7000 });
   expect(fake.state.callCount).toBe(2);
   expect(manager.getAgents()).toEqual([agent]);

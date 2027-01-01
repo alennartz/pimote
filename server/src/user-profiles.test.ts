@@ -4,8 +4,8 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { UserProfiles, resolveUserName } from './user-profiles.js';
-import { agentSessionId } from './agents/id.js';
-import type { SessionRef, ViewRef } from './user-profiles.js';
+import { agentConversationId } from './agents/id.js';
+import type { ConversationRef, ViewRef } from './user-profiles.js';
 
 let tempDir: string;
 
@@ -21,8 +21,8 @@ function storePath(name = 'user-profiles.json'): string {
   return join(tempDir, name);
 }
 
-const S1: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-a' };
-const S2: SessionRef = { sessionId: 's2', workspacePath: '/home/user/project-b' };
+const S1: ConversationRef = { conversationId: 's1', workspacePath: '/home/user/project-a' };
+const S2: ConversationRef = { conversationId: 's2', workspacePath: '/home/user/project-b' };
 
 describe('UserProfiles — boot', () => {
   it('starts with an empty store when the profile file does not exist', async () => {
@@ -35,7 +35,7 @@ describe('UserProfiles — boot', () => {
   });
 
   it('preserves earlier custom cost cutoffs when adding a fourth threshold', async () => {
-    await writeFile(storePath(), JSON.stringify({ version: 1, users: { alice: { sessions: [], costBands: [2, 4, 8] }, bob: { sessions: [], costBands: [5, 20, 50] } } }));
+    await writeFile(storePath(), JSON.stringify({ version: 1, users: { alice: { conversations: [], costBands: [2, 4, 8] }, bob: { conversations: [], costBands: [5, 20, 50] } } }));
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     expect(profiles.costBands('alice')).toEqual([2, 4, 8, 30]);
@@ -54,8 +54,8 @@ describe('UserProfiles — boot', () => {
 });
 
 describe('UserProfiles — notifications', () => {
-  function record(profiles: UserProfiles, sessionId: string, reason: PendingNotification['reason'], itemId?: string): PendingNotification {
-    return { sessionId, reason, itemId, notificationId: profiles.recordNotification({ sessionId, reason, itemId }) };
+  function record(profiles: UserProfiles, conversationId: string, reason: PendingNotification['reason'], itemId?: string): PendingNotification {
+    return { conversationId, reason, itemId, notificationId: profiles.recordNotification({ conversationId, reason, itemId }) };
   }
 
   it('orders snapshots and pushes together and only acknowledges the latest idle for one holder', async ({ onTestFinished }) => {
@@ -96,7 +96,7 @@ describe('UserProfiles — notifications', () => {
     expect(removals).toEqual(changes);
   });
 
-  it('retires only the resumed session’s completion for all holders, including across restart', async () => {
+  it('retires only the resumed conversation’s completion for all holders, including across restart', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.link('alice', S1);
     await profiles.link('alice', S2);
@@ -125,7 +125,7 @@ describe('UserProfiles — notifications', () => {
     });
   });
 
-  it('resolves live items by session, reason and item for all holders, not by idle acknowledgement', async () => {
+  it('resolves live items by conversation, reason and item for all holders, not by idle acknowledgement', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.link('alice', S1);
     await profiles.link('bob', S1);
@@ -197,7 +197,7 @@ describe('UserProfiles — fresh semantics', () => {
 });
 
 describe('UserProfiles — link', () => {
-  it('adds a session to a user profile', async () => {
+  it('adds a conversation to a user profile', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -205,7 +205,7 @@ describe('UserProfiles — link', () => {
     expect(profiles.get('alice')).toEqual([S1]);
   });
 
-  it('re-links a held session without duplicating it or reporting a change', async () => {
+  it('re-links a held conversation without duplicating it or reporting a change', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -214,12 +214,12 @@ describe('UserProfiles — link', () => {
     expect(profiles.get('alice')).toEqual([S1]);
   });
 
-  it('re-links a held session under a new workspace instead of duplicating it', async () => {
+  it('re-links a held conversation under a new workspace instead of duplicating it', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
     await profiles.link('alice', S1);
-    const moved: SessionRef = { sessionId: 's1', workspacePath: '/home/user/project-moved' };
+    const moved: ConversationRef = { conversationId: 's1', workspacePath: '/home/user/project-moved' };
     expect(await profiles.link('alice', moved)).toBe(true);
     expect(profiles.get('alice')).toEqual([moved]);
   });
@@ -235,7 +235,7 @@ describe('UserProfiles — link', () => {
 });
 
 describe('UserProfiles — unlink', () => {
-  it('removes one session from one user and keeps their other sessions', async () => {
+  it('removes one conversation from one user and keeps their other conversations', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -245,7 +245,7 @@ describe('UserProfiles — unlink', () => {
     expect(profiles.get('alice')).toEqual([S2]);
   });
 
-  it('reports no change when the user does not hold the session', async () => {
+  it('reports no change when the user does not hold the conversation', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -255,7 +255,7 @@ describe('UserProfiles — unlink', () => {
     expect(profiles.get('alice')).toEqual([S1]);
   });
 
-  it("leaves another user's link to the same session in place", async () => {
+  it("leaves another user's link to the same conversation in place", async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -269,7 +269,7 @@ describe('UserProfiles — unlink', () => {
 });
 
 describe('UserProfiles — unlinkAll', () => {
-  it('removes a session from every user holding it and names the affected users', async () => {
+  it('removes a conversation from every user holding it and names the affected users', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -288,7 +288,7 @@ describe('UserProfiles — unlinkAll', () => {
     expect(profiles.get('carol')).toEqual([S2]);
   });
 
-  it('names no users when nobody holds the session', async () => {
+  it('names no users when nobody holds the conversation', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -298,7 +298,7 @@ describe('UserProfiles — unlinkAll', () => {
 });
 
 describe('UserProfiles — emptiness', () => {
-  it('keeps a user profile listed after its last session is unlinked', async () => {
+  it('keeps a user profile listed after its last conversation is unlinked', async () => {
     const path = storePath();
     const profiles = new UserProfiles(path);
     await profiles.load();
@@ -306,17 +306,17 @@ describe('UserProfiles — emptiness', () => {
     await profiles.link('alice', S1);
     await profiles.unlink('alice', 's1');
 
-    expect(profiles.summaries()).toEqual([{ name: 'alice', sessionCount: 0 }]);
+    expect(profiles.summaries()).toEqual([{ name: 'alice', conversationCount: 0 }]);
 
     const reloaded = new UserProfiles(path);
     await reloaded.load();
-    expect(reloaded.summaries()).toEqual([{ name: 'alice', sessionCount: 0 }]);
+    expect(reloaded.summaries()).toEqual([{ name: 'alice', conversationCount: 0 }]);
     expect(reloaded.isFresh('alice')).toBe(false);
   });
 });
 
 describe('UserProfiles — gc', () => {
-  it('prunes entries naming sessions outside the valid set', async () => {
+  it('prunes entries naming conversations outside the valid set', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -334,18 +334,18 @@ describe('UserProfiles — gc', () => {
     const path = storePath();
     const profiles = new UserProfiles(path);
     await profiles.load();
-    const agent = { sessionId: agentSessionId(S1.workspacePath), workspacePath: S1.workspacePath };
+    const agent = { conversationId: agentConversationId(S1.workspacePath), workspacePath: S1.workspacePath };
     await profiles.link('alice', agent);
     await profiles.link('alice', S1);
-    await profiles.select('alice', S1.sessionId);
-    const records = new Set([S1.sessionId, agent.sessionId]);
+    await profiles.select('alice', S1.conversationId);
+    const records = new Set([S1.conversationId, agent.conversationId]);
     await profiles.gc(records);
-    expect(records.has(S1.sessionId)).toBe(true);
+    expect(records.has(S1.conversationId)).toBe(true);
     await profiles.load();
     expect(profiles.get('alice')).toEqual([agent]);
   });
 
-  it('keeps the user key when gc empties their session list', async () => {
+  it('keeps the user key when gc empties their conversation list', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -354,7 +354,7 @@ describe('UserProfiles — gc', () => {
 
     expect(profiles.get('alice')).toEqual([]);
     expect(profiles.isFresh('alice')).toBe(false);
-    expect(profiles.summaries()).toEqual([{ name: 'alice', sessionCount: 0 }]);
+    expect(profiles.summaries()).toEqual([{ name: 'alice', conversationCount: 0 }]);
   });
 
   it('prunes orphaned participation entries in gc and unlinkAll', async () => {
@@ -385,16 +385,16 @@ describe('UserProfiles — gc', () => {
     await profiles.load();
 
     await Promise.all([
-      profiles.link('alice', { sessionId: 's1', workspacePath: '/a' }),
-      profiles.link('alice', { sessionId: 's2', workspacePath: '/b' }),
-      profiles.link('alice', { sessionId: 's3', workspacePath: '/c' }),
-      profiles.link('bob', { sessionId: 's4', workspacePath: '/d' }),
+      profiles.link('alice', { conversationId: 's1', workspacePath: '/a' }),
+      profiles.link('alice', { conversationId: 's2', workspacePath: '/b' }),
+      profiles.link('alice', { conversationId: 's3', workspacePath: '/c' }),
+      profiles.link('bob', { conversationId: 's4', workspacePath: '/d' }),
     ]);
 
     const reloaded = new UserProfiles(path);
     await reloaded.load();
-    expect(reloaded.get('alice').map((s) => s.sessionId)).toEqual(['s1', 's2', 's3']);
-    expect(reloaded.get('bob').map((s) => s.sessionId)).toEqual(['s4']);
+    expect(reloaded.get('alice').map((s) => s.conversationId)).toEqual(['s1', 's2', 's3']);
+    expect(reloaded.get('bob').map((s) => s.conversationId)).toEqual(['s4']);
   });
 });
 
@@ -415,9 +415,9 @@ describe('UserProfiles — persistence', () => {
     expect(reloaded.isFresh('bob')).toBe(false);
   });
 
-  it('preserves open sessions from profiles saved before the workspace rename', async () => {
+  it('preserves open conversations from profiles saved before the workspace rename', async () => {
     const path = storePath();
-    await writeFile(path, JSON.stringify({ version: 1, users: { alice: { sessions: [{ sessionId: S1.sessionId, folderPath: S1.workspacePath }] } } }));
+    await writeFile(path, JSON.stringify({ version: 1, users: { alice: { conversations: [{ conversationId: S1.conversationId, folderPath: S1.workspacePath }] } } }));
     const profiles = new UserProfiles(path);
     await profiles.load();
     expect(profiles.get('alice')).toEqual([S1]);
@@ -434,7 +434,7 @@ describe('UserProfiles — persistence', () => {
       JSON.stringify({
         version: 1,
         users: {
-          alice: { sessions: [{ sessionId: 's1', workspacePath: '/home/user/project-a' }] },
+          alice: { conversations: [{ conversationId: 's1', workspacePath: '/home/user/project-a' }] },
         },
       }),
       'utf8',
@@ -448,7 +448,7 @@ describe('UserProfiles — persistence', () => {
 
     await profiles.link('alice', S2);
     const raw = JSON.parse(await readFile(path, 'utf8'));
-    expect(raw.users.alice.sessions).toHaveLength(2);
+    expect(raw.users.alice.conversations).toHaveLength(2);
   });
 
   it('keys profiles by arbitrary user names without encoding them', async () => {
@@ -462,7 +462,7 @@ describe('UserProfiles — persistence', () => {
     const reloaded = new UserProfiles(path);
     await reloaded.load();
     expect(reloaded.get(name)).toEqual([S1]);
-    expect(reloaded.summaries()).toEqual([{ name, sessionCount: 1 }]);
+    expect(reloaded.summaries()).toEqual([{ name, conversationCount: 1 }]);
   });
 
   it('keys profiles by names colliding with Object prototype members', async () => {
@@ -488,7 +488,7 @@ describe('UserProfiles — persistence', () => {
 });
 
 describe('UserProfiles — summaries', () => {
-  it('lists every profile alphabetically with its session count', async () => {
+  it('lists every profile alphabetically with its conversation count', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
 
@@ -499,15 +499,15 @@ describe('UserProfiles — summaries', () => {
     await profiles.unlink('bob', 's1');
 
     expect(profiles.summaries()).toEqual([
-      { name: 'alice', sessionCount: 2 },
-      { name: 'bob', sessionCount: 0 },
-      { name: 'carol', sessionCount: 1 },
+      { name: 'alice', conversationCount: 2 },
+      { name: 'bob', conversationCount: 0 },
+      { name: 'carol', conversationCount: 1 },
     ]);
   });
 });
 
 describe('UserProfiles — order', () => {
-  it('orders sessions as they were linked and appends a new one at the end', async () => {
+  it('orders conversations as they were linked and appends a new one at the end', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -515,7 +515,7 @@ describe('UserProfiles — order', () => {
 
     expect(profiles.order('alice')).toEqual(['s1', 's2']);
 
-    await profiles.link('alice', { sessionId: 's3', workspacePath: '/home/user/project-c' });
+    await profiles.link('alice', { conversationId: 's3', workspacePath: '/home/user/project-c' });
     expect(profiles.order('alice')).toEqual(['s1', 's2', 's3']);
   });
 
@@ -527,9 +527,9 @@ describe('UserProfiles — order', () => {
         version: 1,
         users: {
           alice: {
-            sessions: [
-              { sessionId: 's2', workspacePath: '/home/user/project-b' },
-              { sessionId: 's1', workspacePath: '/home/user/project-a' },
+            conversations: [
+              { conversationId: 's2', workspacePath: '/home/user/project-b' },
+              { conversationId: 's1', workspacePath: '/home/user/project-a' },
             ],
           },
         },
@@ -576,10 +576,10 @@ describe('UserProfiles — order', () => {
     await profiles.reorder('alice', ['ghost', 's2'], 0);
 
     expect(profiles.order('alice')).toEqual(['s2', 's1']);
-    expect(profiles.get('alice').map((ref) => ref.sessionId)).toEqual(['s1', 's2']);
+    expect(profiles.get('alice').map((ref) => ref.conversationId)).toEqual(['s1', 's2']);
   });
 
-  it('prunes the order when a session leaves every profile', async () => {
+  it('prunes the order when a conversation leaves every profile', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -589,7 +589,7 @@ describe('UserProfiles — order', () => {
     expect(profiles.order('alice')).toEqual(['s2']);
   });
 
-  it('prunes the order when gc drops a session that no longer exists', async () => {
+  it('prunes the order when gc drops a conversation that no longer exists', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -615,7 +615,7 @@ describe('UserProfiles — order', () => {
 });
 
 describe('UserProfiles — selection', () => {
-  it('selects a session the user holds and reports the change once', async () => {
+  it('selects a conversation the user holds and reports the change once', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -626,7 +626,7 @@ describe('UserProfiles — selection', () => {
     expect(await profiles.select('alice', 's2')).toBe(false);
   });
 
-  it('refuses a session outside the user set', async () => {
+  it('refuses a conversation outside the user set', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -635,7 +635,7 @@ describe('UserProfiles — selection', () => {
     expect(profiles.selection('alice')).toBeNull();
   });
 
-  it('clears the selection when the selected session leaves the set', async () => {
+  it('clears the selection when the selected conversation leaves the set', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -646,7 +646,7 @@ describe('UserProfiles — selection', () => {
     expect(profiles.selection('alice')).toBeNull();
   });
 
-  it('clears the selection when gc drops the selected session', async () => {
+  it('clears the selection when gc drops the selected conversation', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.link('alice', S1);
@@ -664,9 +664,9 @@ describe('UserProfiles — selection', () => {
         version: 1,
         users: {
           alice: {
-            sessions: [{ sessionId: 's1', workspacePath: '/home/user/project-a' }],
+            conversations: [{ conversationId: 's1', workspacePath: '/home/user/project-a' }],
             order: ['ghost', 's1'],
-            selectedSessionId: 'ghost',
+            selectedConversationId: 'ghost',
             orderVersion: 4,
           },
         },
@@ -703,7 +703,7 @@ describe('UserProfiles — persistence failures', () => {
 });
 
 describe('UserProfiles — open child views', () => {
-  const VIEW: ViewRef = { sessionId: 'child-1', rootSessionId: 's1', path: ['worker'], workspacePath: '/home/user/project-a' };
+  const VIEW: ViewRef = { conversationId: 'child-1', rootConversationId: 's1', path: ['worker'], workspacePath: '/home/user/project-a' };
 
   it('links a view once per root-relative path and reloads it from disk', async () => {
     const profiles = new UserProfiles(storePath());
@@ -711,12 +711,12 @@ describe('UserProfiles — open child views', () => {
 
     expect(await profiles.linkView('alice', VIEW)).toBe(true);
     expect(await profiles.linkView('alice', VIEW)).toBe(false);
-    expect(await profiles.linkView('alice', { ...VIEW, sessionId: 'child-2' })).toBe(true);
-    expect(profiles.views('alice')).toEqual([{ ...VIEW, sessionId: 'child-2' }]);
+    expect(await profiles.linkView('alice', { ...VIEW, conversationId: 'child-2' })).toBe(true);
+    expect(profiles.views('alice')).toEqual([{ ...VIEW, conversationId: 'child-2' }]);
 
     const reloaded = new UserProfiles(storePath());
     await reloaded.load();
-    expect(reloaded.views('alice')).toEqual([{ ...VIEW, sessionId: 'child-2' }]);
+    expect(reloaded.views('alice')).toEqual([{ ...VIEW, conversationId: 'child-2' }]);
   });
 
   it('keeps chip order and selection root-only', async () => {
@@ -727,9 +727,9 @@ describe('UserProfiles — open child views', () => {
     await profiles.linkView('alice', VIEW);
 
     expect(profiles.order('alice')).toEqual(['s1', 's2']);
-    await profiles.select('alice', VIEW.sessionId);
+    await profiles.select('alice', VIEW.conversationId);
     expect(profiles.selection('alice')).toBeNull();
-    await profiles.reorder('alice', [VIEW.sessionId], profiles.orderVersion('alice'));
+    await profiles.reorder('alice', [VIEW.conversationId], profiles.orderVersion('alice'));
     expect(profiles.order('alice')).toEqual(['s1', 's2']);
   });
 
@@ -737,7 +737,7 @@ describe('UserProfiles — open child views', () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
     await profiles.linkView('alice', VIEW);
-    await profiles.linkView('alice', { ...VIEW, path: ['worker', 'scout'], sessionId: 'child-2' });
+    await profiles.linkView('alice', { ...VIEW, path: ['worker', 'scout'], conversationId: 'child-2' });
 
     expect(await profiles.unlinkView('alice', 's1', ['worker'])).toBe(true);
     expect(await profiles.unlinkView('alice', 's1', ['worker'])).toBe(false);
@@ -747,7 +747,7 @@ describe('UserProfiles — open child views', () => {
   it('removes only the departing user’s views under that root, even without a root link', async () => {
     const profiles = new UserProfiles(storePath());
     await profiles.load();
-    const other = { ...VIEW, rootSessionId: 's2', sessionId: 'child-2' };
+    const other = { ...VIEW, rootConversationId: 's2', conversationId: 'child-2' };
     await profiles.linkView('alice', VIEW);
     await profiles.linkView('alice', other);
     await profiles.linkView('bob', VIEW);
@@ -775,12 +775,12 @@ describe('UserProfiles — open child views', () => {
     await profiles.link('alice', S1);
     await profiles.link('alice', S2);
     await profiles.linkView('alice', VIEW);
-    await profiles.linkView('alice', { ...VIEW, rootSessionId: 's2', sessionId: 'child-2' });
+    await profiles.linkView('alice', { ...VIEW, rootConversationId: 's2', conversationId: 'child-2' });
 
     await profiles.gc(new Set(['s2']));
 
-    expect(profiles.get('alice').map((ref) => ref.sessionId)).toEqual(['s2']);
-    expect(profiles.views('alice').map((view) => view.rootSessionId)).toEqual(['s2']);
+    expect(profiles.get('alice').map((ref) => ref.conversationId)).toEqual(['s2']);
+    expect(profiles.views('alice').map((view) => view.rootConversationId)).toEqual(['s2']);
   });
 
   it('drops every view at boot because a view needs a live borrowed runtime', async () => {
@@ -792,7 +792,7 @@ describe('UserProfiles — open child views', () => {
     await profiles.dropAllViews();
 
     expect(profiles.views('alice')).toEqual([]);
-    expect(profiles.get('alice').map((ref) => ref.sessionId)).toEqual(['s1']);
+    expect(profiles.get('alice').map((ref) => ref.conversationId)).toEqual(['s1']);
   });
 });
 

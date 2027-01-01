@@ -19,6 +19,11 @@ describe('formatCacheHitRate', () => {
     expect(formatCacheHitRate({ input: 0, cacheRead: 0, cacheWrite: 0 })).toBeNull();
   });
 
+  it('does not estimate a cache rate from incomplete counts', () => {
+    expect(formatCacheHitRate({ input: 500, cacheRead: 50 })).toBeNull();
+    expect(formatCacheHitRate({ input: 500, cacheWrite: 50 })).toBeNull();
+  });
+
   it('omits invalid token totals', () => {
     expect(formatCacheHitRate({ input: -1, cacheRead: 2, cacheWrite: 0 })).toBeNull();
     expect(formatCacheHitRate({ input: Number.NaN, cacheRead: 2, cacheWrite: 0 })).toBeNull();

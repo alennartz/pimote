@@ -18,7 +18,7 @@ export class CallBindError extends Error {
 }
 
 export interface BindCallArgs {
-  sessionId: string;
+  conversationId: string;
   clientId: string;
   username?: string;
   force: boolean;
@@ -28,13 +28,13 @@ export interface BindCallArgs {
 }
 
 export interface EndCallArgs {
-  sessionId: string;
+  conversationId: string;
   reason: CallEndReason;
   ifBound?: { clientId: string; bindId: string };
 }
 
-export interface VoiceSessionBusResolver {
-  getEventBus(sessionId: string): EventBusController | null;
+export interface VoiceConversationBusResolver {
+  getEventBus(conversationId: string): EventBusController | null;
 }
 
 interface QueueLease {
@@ -45,11 +45,11 @@ interface QueueLease {
 export interface VoiceOrchestratorOptions {
   config: PimoteConfig;
   configSupplier?: () => PimoteConfig;
-  busResolver: VoiceSessionBusResolver;
+  busResolver: VoiceConversationBusResolver;
   preconnect?: SpeechmuxClientFactory;
   monitorQueue?: (username: string, signal: AbortSignal) => Promise<QueueLease>;
-  notifyCallEnded?: (sessionId: string) => void;
-  notifyClientCallEnded?: (clientId: string, event: { type: 'call_ended'; sessionId: string; reason: CallEndReason; bindId?: string }) => void;
+  notifyCallEnded?: (conversationId: string) => void;
+  notifyClientCallEnded?: (clientId: string, event: { type: 'call_ended'; conversationId: string; reason: CallEndReason; bindId?: string }) => void;
 }
 
 interface Binding {
@@ -73,23 +73,23 @@ export class VoiceOrchestrator {
 
   async stop(): Promise<void> {
     this.stopped = true;
-    for (const sessionId of this.bindings.keys()) {
-      this.release(sessionId);
+    for (const conversationId of this.bindings.keys()) {
+      this.release(conversationId);
     }
   }
 
-  private release(sessionId: string, fromResident = false): void {
-    const binding = this.bindings.get(sessionId);
+  private release(conversationId: string, fromResident = false): void {
+    const binding = this.bindings.get(conversationId);
     if (!binding) {
       return;
     }
-    this.bindings.delete(sessionId);
-    this.callHolder.delete(sessionId);
+    this.bindings.delete(conversationId);
+    this.callHolder.delete(conversationId);
     clearTimeout(binding.timeout);
     binding.unsubscribe?.();
     binding.controller.abort();
     if (!fromResident && binding.unsubscribe) {
-      const deactivate: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', sessionId };
+      const deactivate: VoiceDeactivateMessage = { type: 'pimote:voice:deactivate', conversationId };
       binding.bus.emit(deactivate.type, deactivate);
     }
     binding.socket?.close();
@@ -97,56 +97,56 @@ export class VoiceOrchestrator {
   }
 
   async bindCall(args: BindCallArgs): Promise<CallBindResultData> {
-    const { sessionId, clientId } = args;
-    const bus = this.opts.busResolver.getEventBus(sessionId);
+    const { conversationId, clientId } = args;
+    const bus = this.opts.busResolver.getEventBus(conversationId);
     if (!bus) {
-      throw new CallBindError('call_bind_failed_session_not_found');
+      throw new CallBindError('call_bind_failed_conversation_not_found');
     }
     const { voice, defaultVoiceModel } = this.opts.configSupplier?.() ?? this.opts.config;
     if (this.stopped || !voice?.speechmuxSignalUrl || !voice.speechmuxLlmWsUrl) {
       throw new CallBindError('call_bind_failed_internal', 'Voice unavailable');
     }
-    const holder = this.callHolder.get(sessionId);
+    const holder = this.callHolder.get(conversationId);
     if (holder !== undefined) {
       if (!args.force) {
         throw new CallBindError('call_bind_failed_owned');
       }
-      const priorId = this.bindId(sessionId);
-      this.release(sessionId);
+      const priorId = this.bindId(conversationId);
+      this.release(conversationId);
       if (holder !== clientId) {
-        this.opts.notifyClientCallEnded?.(holder, { type: 'call_ended', sessionId, reason: 'displaced', ...(priorId && { bindId: priorId }) });
+        this.opts.notifyClientCallEnded?.(holder, { type: 'call_ended', conversationId, reason: 'displaced', ...(priorId && { bindId: priorId }) });
       }
     }
 
     // Signaling and microphone permission can outlive a cancelled client request.
     // Never interrupt the resident or acquire a subscription until media is ready.
     const timeout = setTimeout(() => {
-      if (this.bindings.get(sessionId)?.timeout === timeout) {
-        this.release(sessionId);
-        this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', sessionId, reason: 'error', bindId: args.bindId });
+      if (this.bindings.get(conversationId)?.timeout === timeout) {
+        this.release(conversationId);
+        this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', conversationId, reason: 'error', bindId: args.bindId });
       }
     }, 60_000).unref();
     const binding: Binding = { bus, args, timeout, speechmuxWsUrl: voice.speechmuxLlmWsUrl, voiceModel: defaultVoiceModel, controller: new AbortController() };
-    this.bindings.set(sessionId, binding);
-    this.callHolder.set(sessionId, clientId);
+    this.bindings.set(conversationId, binding);
+    this.callHolder.set(conversationId, clientId);
     if (this.opts.preconnect) {
       // Speechmux can commit the caller's first utterance before the client reports RTC ready.
       // Have the backend listening before giving the client its signaling URL.
       try {
         const socket = await this.opts.preconnect({ wsUrl: binding.speechmuxWsUrl });
-        if (this.bindings.get(sessionId) !== binding) {
+        if (this.bindings.get(conversationId) !== binding) {
           socket.close();
           throw new CallBindError('call_bind_failed_internal', 'Call cancelled');
         }
         binding.socket = socket;
       } catch (error) {
-        if (this.bindings.get(sessionId) === binding) {
-          this.release(sessionId);
+        if (this.bindings.get(conversationId) === binding) {
+          this.release(conversationId);
         }
         throw error;
       }
     }
-    return { sessionId, webrtcSignalUrl: voice.speechmuxSignalUrl };
+    return { conversationId, webrtcSignalUrl: voice.speechmuxSignalUrl };
   }
 
   private async startQueue(binding: Binding, username: string) {
@@ -163,8 +163,8 @@ export class VoiceOrchestrator {
     return lease.snapshot;
   }
 
-  connected({ sessionId, clientId, bindId }: { sessionId: string; clientId: string; bindId: string }): boolean {
-    const binding = this.bindings.get(sessionId);
+  connected({ conversationId, clientId, bindId }: { conversationId: string; clientId: string; bindId: string }): boolean {
+    const binding = this.bindings.get(conversationId);
     if (!binding || binding.args.clientId !== clientId || binding.args.bindId !== bindId) {
       return false;
     }
@@ -173,32 +173,32 @@ export class VoiceOrchestrator {
     }
     clearTimeout(binding.timeout);
     const { bus, args, speechmuxWsUrl } = binding;
-    if (this.opts.busResolver.getEventBus(sessionId) !== bus) {
-      this.release(sessionId);
+    if (this.opts.busResolver.getEventBus(conversationId) !== bus) {
+      this.release(conversationId);
       return false;
     }
     const username = args.username ?? 'default';
     try {
       binding.unsubscribe = bus.on('pimote:voice:deactivate', (message) => {
-        if (this.bindings.get(sessionId) !== binding || !isVoiceDeactivateMessage(message) || message.sessionId !== sessionId) {
+        if (this.bindings.get(conversationId) !== binding || !isVoiceDeactivateMessage(message) || message.conversationId !== conversationId) {
           return;
         }
         const reason = args.car && message.reason === 'user_hangup' ? 'user_hangup' : 'error';
-        this.release(sessionId, true);
-        this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', sessionId, bindId, reason });
-        this.opts.notifyCallEnded?.(sessionId);
+        this.release(conversationId, true);
+        this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', conversationId, bindId, reason });
+        this.opts.notifyCallEnded?.(conversationId);
       });
       const queueSnapshot = args.queue ? this.startQueue(binding, username) : undefined;
       // A runtime can disappear during activation, before the resident accepts the promise.
       void queueSnapshot?.catch(() => {
-        if (this.bindings.get(sessionId) === binding) {
-          this.release(sessionId);
-          this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', sessionId, bindId, reason: 'error' });
+        if (this.bindings.get(conversationId) === binding) {
+          this.release(conversationId);
+          this.opts.notifyClientCallEnded?.(clientId, { type: 'call_ended', conversationId, bindId, reason: 'error' });
         }
       });
       const activate: VoiceActivateMessage = {
         type: 'pimote:voice:activate',
-        sessionId,
+        conversationId,
         speechmuxWsUrl,
         username,
         ...(binding.voiceModel && { voiceModel: binding.voiceModel }),
@@ -208,32 +208,32 @@ export class VoiceOrchestrator {
       };
       bus.emit(activate.type, activate);
       binding.socket = undefined;
-      return this.bindings.get(sessionId) === binding;
+      return this.bindings.get(conversationId) === binding;
     } catch (error) {
-      if (this.bindings.get(sessionId) === binding) {
-        this.release(sessionId);
+      if (this.bindings.get(conversationId) === binding) {
+        this.release(conversationId);
       }
       throw error;
     }
   }
 
-  async endCall({ sessionId, ifBound }: EndCallArgs): Promise<void> {
-    if (ifBound && (this.callHolder.get(sessionId) !== ifBound.clientId || this.bindings.get(sessionId)?.args.bindId !== ifBound.bindId)) {
+  async endCall({ conversationId, ifBound }: EndCallArgs): Promise<void> {
+    if (ifBound && (this.callHolder.get(conversationId) !== ifBound.clientId || this.bindings.get(conversationId)?.args.bindId !== ifBound.bindId)) {
       return;
     }
-    this.release(sessionId);
+    this.release(conversationId);
   }
 
-  bindId(sessionId: string) {
-    return this.bindings.get(sessionId)?.args.bindId;
+  bindId(conversationId: string) {
+    return this.bindings.get(conversationId)?.args.bindId;
   }
 
-  hasMedia(sessionId: string): boolean {
-    const binding = this.bindings.get(sessionId);
+  hasMedia(conversationId: string): boolean {
+    const binding = this.bindings.get(conversationId);
     return !!binding?.unsubscribe && (!binding.args.queue || !!binding.queue);
   }
 
-  isCallActive(sessionId: string): boolean {
-    return this.bindings.has(sessionId);
+  isCallActive(conversationId: string): boolean {
+    return this.bindings.has(conversationId);
   }
 }

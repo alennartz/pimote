@@ -1,6 +1,6 @@
-.PHONY: all install build patch-dependencies build-shared build-sdk build-server build-client package version \
+.PHONY: all install install-antigravity install-claude build patch-dependencies build-shared build-sdk build-server build-client package version \
         dev dev-server dev-client \
-        start test clean help \
+        start test validate-upgrade validate-upgrade-real clean help \
         format format-check lint check \
         android-image android-build android-test android-connect android-install android-run android-uninstall android-shell \
         android-gradle android-clean android-tooling-test
@@ -23,6 +23,16 @@ all: build
 
 install: ## Install workspace dependencies
 	npm install
+
+install-antigravity: build-sdk ## Install or update the Antigravity adapter without restarting Pimote
+	npm ci --prefix adapters
+	npm run build --prefix adapters
+	node ./scripts/install-antigravity.mjs
+
+install-claude: build-sdk ## Install or update the opt-in Claude Agent adapter without restarting Pimote
+	npm ci --prefix adapters/claude --ignore-scripts
+	npm run build --prefix adapters/claude
+	node ./scripts/install-claude.mjs
 
 # ── Build
 
@@ -83,6 +93,13 @@ check: ## Run type checking (svelte-check + tsc)
 	npm run check
 
 # ── Test
+
+validate-upgrade: build ## Rehearse an upgrade from UPGRADE_FROM with isolated fixtures and Chromium
+	node --test scripts/upgrade/*.test.mjs
+	bash scripts/validate-upgrade.sh
+
+validate-upgrade-real: build-server ## Compare a private copy of installed state offline (Linux, bubblewrap)
+	bash scripts/validate-upgrade.sh --real
 
 test: patch-dependencies ## Run server, client, patch, and version tests
 	npm run test --workspace=@pimote/server -- --run

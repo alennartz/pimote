@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Assertions.*
 import org.junit.jupiter.api.Test
 
 class ResumeTest {
-    private val key = Decision("session", "revision", "ask")
+    private val key = Decision("conversation", "revision", "ask")
     private val original = Item(key, "project", "Decision", false, "Which option?")
     private val visible = Page.Queue(Summary(1, 0, "project"), original)
     private val sent = mutableListOf<Pair<Decision, Action>>()

@@ -5,7 +5,7 @@ import com.pimote.android.protocol.CallBindResponseData
 import com.pimote.android.protocol.CallConnectedCommand
 import com.pimote.android.protocol.CallReadyEvent
 import com.pimote.android.protocol.PimoteEvent
-import com.pimote.android.protocol.UserSessionsChangedEvent
+import com.pimote.android.protocol.UserConversationsChangedEvent
 import com.pimote.android.theme.UiTheme
 import com.pimote.android.theme.fallback
 import com.pimote.android.theme.uiThemes
@@ -102,31 +102,31 @@ class WsClientTest {
 
         val deferred = scope.async {
             client.request(
-                CallBindCommand(id = "R1", sessionId = "S"),
+                CallBindCommand(id = "R1", conversationId = "S"),
                 CallBindResponseData.serializer(),
             )
         }
         advanceUntilIdle()
 
         // The command went out on the wire with id=R1.
-        assertEquals(Json.parseToJsonElement("""{"type":"call_bind","id":"R1","sessionId":"S"}"""),
+        assertEquals(Json.parseToJsonElement("""{"type":"call_bind","id":"R1","conversationId":"S"}"""),
             Json.parseToJsonElement(conn.sent.single()))
 
         // Server responds.
         conn.emit(
             WsTransport.Event.TextMessage(
-                """{"id":"R1","success":true,"data":{"sessionId":"S","webrtcSignalUrl":"wss://x"}}""",
+                """{"id":"R1","success":true,"data":{"conversationId":"S","webrtcSignalUrl":"wss://x"}}""",
             ),
         )
         advanceUntilIdle()
 
         val resp = deferred.await()
         assertEquals(true, resp.success)
-        assertEquals("S", resp.data?.sessionId)
+        assertEquals("S", resp.data?.conversationId)
     }
 
     @Test
-    fun `binding the work queue omits sessionId and returns the Manager and signaling endpoint`() = runTest {
+    fun `binding the work queue omits conversationId and returns the Manager and signaling endpoint`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()
         val client = WsClientImpl(transport, FakeNetworkMonitor().apply { emit(true) }, backgroundScope)
@@ -140,11 +140,11 @@ class WsClientTest {
         runCurrent()
         assertEquals(Json.parseToJsonElement("""{"type":"call_bind","id":"bind","queue":true}"""),
             Json.parseToJsonElement(conn.sent.single()))
-        conn.emit(WsTransport.Event.TextMessage("""{"id":"bind","success":true,"data":{"sessionId":"manager","webrtcSignalUrl":"wss://test"}}"""))
+        conn.emit(WsTransport.Event.TextMessage("""{"id":"bind","success":true,"data":{"conversationId":"manager","webrtcSignalUrl":"wss://test"}}"""))
         assertEquals(CallBindResponseData("manager", "wss://test"), opening.await().data)
         val confirmation = async { client.request(CallConnectedCommand("rtc", "manager", "bind"), Unit.serializer()) }
         runCurrent()
-        assertEquals(Json.parseToJsonElement("""{"type":"call_connected","id":"rtc","sessionId":"manager","bindId":"bind"}"""),
+        assertEquals(Json.parseToJsonElement("""{"type":"call_connected","id":"rtc","conversationId":"manager","bindId":"bind"}"""),
             Json.parseToJsonElement(conn.sent.last()))
         conn.emit(WsTransport.Event.TextMessage("""{"id":"rtc","success":true}"""))
         assertTrue(confirmation.await().success)
@@ -171,7 +171,7 @@ class WsClientTest {
         conn.emit(WsTransport.Event.Open)
         runCurrent()
         respond(fallback(false).toJson().toString())
-        val profile = """{"type":"user_sessions_changed","sessions":[],"selectedThemeId":"alice/sky"}"""
+        val profile = """{"type":"user_conversations_changed","conversations":[],"selectedThemeId":"alice/sky"}"""
         receive(profile)
         respond("""{"id":"alice/sky","colorScheme":"dark","ui":{"background":"#aabbcc88","foreground":"#ffffffff","primary":"#405060ff"}}""")
         assertEquals(0x88aabbcc.toInt(), seen.last().color("background"))
@@ -200,7 +200,7 @@ class WsClientTest {
         val def = scope.async {
             runCatching {
                 client.request(
-                    CallBindCommand(id = "T1", sessionId = "S"),
+                    CallBindCommand(id = "T1", conversationId = "S"),
                     CallBindResponseData.serializer(),
                     timeoutMillis = 100,
                 )
@@ -228,7 +228,7 @@ class WsClientTest {
         val def = scope.async {
             runCatching {
                 client.request(
-                    CallBindCommand(id = "C1", sessionId = "S"),
+                    CallBindCommand(id = "C1", conversationId = "S"),
                     CallBindResponseData.serializer(),
                 )
             }
@@ -257,15 +257,15 @@ class WsClientTest {
         val job = scope.launch { client.events.collect { collected.add(it) } }
         advanceUntilIdle()
 
-        conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","sessionId":"S"}"""))
+        conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","conversationId":"S"}"""))
         advanceUntilIdle()
 
-        assertTrue(collected.any { it is CallReadyEvent && it.sessionId == "S" })
+        assertTrue(collected.any { it is CallReadyEvent && it.conversationId == "S" })
         job.cancel()
     }
 
     @Test
-    fun `transcript, session chat, subagent, and presentation frames do not surface as events`() = runTest {
+    fun `transcript, conversation chat, subagent, and presentation frames do not surface as events`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()
         val net = FakeNetworkMonitor().apply { emit(true) }
@@ -280,21 +280,21 @@ class WsClientTest {
         advanceUntilIdle()
 
         listOf(
-            """{"type":"presentation_update","sessionId":"S","toolCallId":"call-1","presentation":{"kind":"subagent"}}""",
-            """{"type":"presentation_update","sessionId":"S","toolCallId":"call-1","ops":[{"op":"append","path":["body"],"text":"x"}]}""",
-            """{"type":"subagent_snapshot","sessionId":"S","sequence":3,"ready":true,"rootCwd":"/w","nodes":[{"path":["worker"],"held":true}]}""",
-            """{"type":"subagent_event","sessionId":"S","cursor":9,"sequence":4,"kind":"node_updated","node":{"path":["worker"],"held":false}}""",
-            """{"type":"subagent_event","sessionId":"S","cursor":10,"sequence":5,"kind":"runtime_replaced","path":["worker"],"incarnation":"i2","oldSessionId":"a","newSessionId":"b"}""",
-            """{"type":"subagent_event","sessionId":"S","cursor":11,"sequence":6,"kind":"ready"}""",
-            """{"type":"full_resync","sessionId":"S","chat":{"participants":["alice"],"pending":[]},"messages":[{"role":"user","username":"alice","submissionId":"post-1"},{"role":"custom","presentations":[{"kind":"subagent"}]}]}""",
-            """{"type":"session_chat","sessionId":"S","cursor":12,"chat":{"participants":["alice","bob"],"pending":[]}}""",
-            """{"type":"full_resync_data_chunk","sessionId":"S","snapshotId":"ss","field":"chat","offset":0,"data":"{}","final":true}""",
-            """{"type":"message_end","sessionId":"S","cursor":12,"message":{"content":[{"type":"tool_call","presentation":{"kind":"subagent"}}]}}""",
+            """{"type":"presentation_update","conversationId":"S","toolCallId":"call-1","presentation":{"kind":"subagent"}}""",
+            """{"type":"presentation_update","conversationId":"S","toolCallId":"call-1","ops":[{"op":"append","path":["body"],"text":"x"}]}""",
+            """{"type":"subagent_snapshot","conversationId":"S","sequence":3,"ready":true,"rootCwd":"/w","nodes":[{"path":["worker"],"held":true}]}""",
+            """{"type":"subagent_event","conversationId":"S","cursor":9,"sequence":4,"kind":"node_updated","node":{"path":["worker"],"held":false}}""",
+            """{"type":"subagent_event","conversationId":"S","cursor":10,"sequence":5,"kind":"runtime_replaced","path":["worker"],"incarnation":"i2","oldConversationId":"a","newConversationId":"b"}""",
+            """{"type":"subagent_event","conversationId":"S","cursor":11,"sequence":6,"kind":"ready"}""",
+            """{"type":"full_resync","conversationId":"S","chat":{"participants":["alice"],"pending":[]},"messages":[{"role":"user","username":"alice","submissionId":"post-1"},{"role":"custom","presentations":[{"kind":"subagent"}]}]}""",
+            """{"type":"conversation_chat","conversationId":"S","cursor":12,"chat":{"participants":["alice","bob"],"pending":[]}}""",
+            """{"type":"full_resync_data_chunk","conversationId":"S","snapshotId":"ss","field":"chat","offset":0,"data":"{}","final":true}""",
+            """{"type":"message_end","conversationId":"S","cursor":12,"message":{"content":[{"type":"tool_call","presentation":{"kind":"subagent"}}]}}""",
         ).forEach { conn.emit(WsTransport.Event.TextMessage(it)) }
-        conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","sessionId":"S"}"""))
+        conn.emit(WsTransport.Event.TextMessage("""{"type":"call_ready","conversationId":"S"}"""))
         advanceUntilIdle()
 
-        assertEquals(listOf<PimoteEvent>(CallReadyEvent(sessionId = "S")), collected)
+        assertEquals(listOf<PimoteEvent>(CallReadyEvent(conversationId = "S")), collected)
         job.cancel()
     }
 
@@ -477,20 +477,20 @@ class WsClientTest {
     }
 
     @Test
-    fun `delivers the connect burst profile to session consumers`() = runTest {
+    fun `delivers the connect burst profile to conversation consumers`() = runTest {
         val transport = FakeWsTransport()
         val conn = transport.nextConnection()
         val client = WsClientImpl(transport, FakeNetworkMonitor(), backgroundScope)
         val snapshot = async {
-            client.events.first { it is UserSessionsChangedEvent } as UserSessionsChangedEvent
+            client.events.first { it is UserConversationsChangedEvent } as UserConversationsChangedEvent
         }
         client.connect("https://pimote.example.com", user = "alice")
         runCurrent()
         conn.emit(WsTransport.Event.Open)
         conn.emit(WsTransport.Event.TextMessage(
-            """{"type":"user_sessions_changed","sessions":[{"sessionId":"open","workspacePath":"/work"}],"views":[],"order":["open"],"selectedSessionId":"open","orderVersion":0,"fresh":false}""",
+            """{"type":"user_conversations_changed","conversations":[{"conversationId":"open","workspacePath":"/work"}],"views":[],"order":["open"],"selectedConversationId":"open","orderVersion":0,"fresh":false}""",
         ))
 
-        assertEquals("open", snapshot.await().sessions.single().sessionId)
+        assertEquals("open", snapshot.await().conversations.single().conversationId)
     }
 }

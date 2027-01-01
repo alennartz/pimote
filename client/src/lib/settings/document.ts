@@ -1,3 +1,4 @@
+import type { DefaultModelConfig } from '@pimote/shared';
 import { applyEdits, findNodeAtLocation, getNodeValue, modify, parseTree } from 'jsonc-parser';
 import type { Node, ParseError } from 'jsonc-parser';
 import { isObject } from '#lib/wire-guards.js';
@@ -73,7 +74,7 @@ function fieldError(field: Field, value: SettingValue): string | undefined {
   if (Array.isArray(value) && value.some((item) => !item.trim())) {
     return 'Fill in or remove empty entries.';
   }
-  if (field.key === 'sessionDoneCriteria' && typeof value === 'string' && !value.trim()) {
+  if (field.key === 'conversationDoneCriteria' && typeof value === 'string' && !value.trim()) {
     return 'Enter criteria or reset to the default.';
   }
   if (field.type === 'number' && typeof value === 'number' && (!Number.isSafeInteger(value) || value < field.min || (field.max !== undefined && value > field.max))) {
@@ -131,7 +132,7 @@ export function matchesConfiguration(query: string) {
 }
 
 /** Patch just the edited path. Unrelated values (including numbers beyond JS precision) stay in the source. */
-export function setSetting(draft: string, key: string, value: SettingValue): string {
+export function setSetting(draft: string, key: string, value: SettingValue | DefaultModelConfig): string {
   const source = draft || '{}\n';
   const path = key.split('.');
   if (value === undefined) {

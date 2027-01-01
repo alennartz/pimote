@@ -2,7 +2,7 @@
 
 set -euo pipefail
 
-METADATA_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/pimote/session-metadata.json"
+METADATA_FILE="${XDG_STATE_HOME:-$HOME/.local/state}/pimote/conversation-metadata.json"
 CONFIG_FILE="${XDG_CONFIG_HOME:-$HOME/.config}/pimote/config.json"
 SESSION_BASE="$HOME/.pi/agent/sessions"
 DRY_RUN=false
@@ -28,9 +28,9 @@ if os.path.isfile(metadata_file):
     with open(metadata_file) as f:
         metadata = json.load(f)
 else:
-    metadata = {"version": 1, "sessions": {}}
+    metadata = {"version": 1, "conversations": {}}
 
-sessions = metadata.setdefault("sessions", {})
+conversations = metadata.setdefault("conversations", {})
 now = datetime.now(timezone.utc).isoformat()
 
 new_count = 0
@@ -49,17 +49,17 @@ for root in roots:
         if not os.path.isdir(session_dir):
             continue
         for jsonl in sorted(glob.glob(os.path.join(session_dir, "*.jsonl"))):
-            if jsonl in sessions and sessions[jsonl].get("archived"):
+            if jsonl in conversations and conversations[jsonl].get("archived"):
                 skip_count += 1
                 continue
             new_count += 1
             if dry_run:
                 print(f"  [dry-run] would archive: {os.path.basename(jsonl)}")
             else:
-                sessions[jsonl] = {"archived": True, "archivedAt": now}
+                conversations[jsonl] = {"archived": True, "archivedAt": now}
 
 total = new_count + skip_count
-print(f"\nTotal sessions found: {total}")
+print(f"\nTotal conversations found: {total}")
 print(f"Already archived:     {skip_count}")
 print(f"Newly archived:       {new_count}")
 

@@ -5,13 +5,14 @@ import LoaderCircle from '@lucide/svelte/icons/loader-circle';
 import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
-import { isTeamSessionId } from '@pimote/shared';
+import { isTeamConversationId } from '@pimote/shared';
 import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
-import { getSessionDisplayName, shortSessionId } from '#lib/session-summary.js';
+import { getHarnessLabel } from '#lib/conversation-harness.js';
+import { getConversationDisplayName, shortConversationId } from '#lib/conversation-summary.js';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { conversations } from '#lib/stores/conversations.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
-import type { PerSessionState } from '#lib/stores/session-registry.svelte.js';
+import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
 
 import type { MenuAnchor } from './rotation-gesture.js';
@@ -40,37 +41,37 @@ export interface Entry {
   id: string;
   name: string;
   subtitle: string;
-  session: PerSessionState;
+  conversation: PerConversationState;
   agentChat: boolean;
   row?: RotationRow;
   archives: Array<{ label: string; menuOnly?: boolean; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
-export function completionActionId(sessionId: string) {
-  return `completion-action-${sessionId}`;
+export function completionActionId(conversationId: string) {
+  return `completion-action-${conversationId}`;
 }
 
-export function doneRevision(session: PerSessionState | null) {
-  if (!session || session.isStreaming || session.isCompacting) {
+export function doneRevision(conversation: PerConversationState | null) {
+  if (!conversation || conversation.isStreaming || conversation.isCompacting) {
     return undefined;
   }
-  const row = rotation.snapshot.rows.find((row) => row.sessionId === session.sessionId);
-  return row?.phase === 'done' && row.revision !== session.submittedDoneRevision ? row.revision : undefined;
+  const row = rotation.snapshot.rows.find((row) => row.conversationId === conversation.conversationId);
+  return row?.phase === 'done' && row.revision !== conversation.submittedDoneRevision ? row.revision : undefined;
 }
 
-export async function compactSession(session: PerSessionState, customInstructions?: string) {
-  const { sessionId } = session;
-  const revision = doneRevision(session);
+export async function compactConversation(conversation: PerConversationState, customInstructions?: string) {
+  const { conversationId } = conversation;
+  const revision = doneRevision(conversation);
   if (revision) {
-    session.submittedDoneRevision = revision;
+    conversation.submittedDoneRevision = revision;
   }
   try {
-    const response = await sessionRegistry.sendSurfaceCommand(sessionId, { type: 'compact', customInstructions });
+    const response = await conversationRegistry.sendSurfaceCommand(conversationId, { type: 'compact', customInstructions });
     if (!response.success) {
-      throw new Error(response.error ?? 'Could not compact session.');
+      throw new Error(response.error ?? 'Could not compact conversation.');
     }
   } catch (error) {
-    const current = sessionRegistry.getSessionState(sessionId);
+    const current = conversationRegistry.getConversationState(conversationId);
     if (revision && current?.submittedDoneRevision === revision) {
       delete current.submittedDoneRevision;
     }
@@ -80,37 +81,37 @@ export async function compactSession(session: PerSessionState, customInstruction
 
 export function toggleParking(row: RotationRow, anchor?: MenuAnchor): Panel | null {
   if (!row.park) {
-    return { kind: 'park', id: row.sessionId, anchor };
+    return { kind: 'park', id: row.conversationId, anchor };
   }
-  void rotation.act({ op: 'park', sessionId: row.sessionId, park: null });
+  void rotation.act({ op: 'park', conversationId: row.conversationId, park: null });
   return null;
 }
 
-function needsAbort(row: RotationRow, session: PerSessionState) {
+function needsAbort(row: RotationRow, conversation: PerConversationState) {
   return (
     row.requiresAbort ||
     row.phase === 'working' ||
-    session.isStreaming ||
-    session.isCompacting ||
-    !!session.chat?.kickoff ||
-    Object.values(session.bashExecutions).some((execution) => execution.status === 'running') ||
-    !!sessionRegistry.getSubagentRoot(row.sessionId)?.nodes.some((child) => child.state === 'running' || child.state === 'waiting' || child.held)
+    conversation.isStreaming ||
+    conversation.isCompacting ||
+    !!conversation.chat?.kickoff ||
+    Object.values(conversation.bashExecutions).some((execution) => execution.status === 'running') ||
+    !!conversationRegistry.getSubagentRoot(row.conversationId)?.nodes.some((child) => child.state === 'running' || child.state === 'waiting' || child.held)
   );
 }
 
-export function archiveChoices(row: RotationRow, session: PerSessionState): Entry['archives'] {
-  if (session.durable || row.durable) {
+export function archiveChoices(row: RotationRow, conversation: PerConversationState): Entry['archives'] {
+  if (conversation.durable || row.durable) {
     return [];
   }
-  const { sessionId, revision, task } = row;
-  const base = { op: 'archive' as const, sessionId, revision, ...(task && { token: task.token }) };
-  if (needsAbort(row, session)) {
-    return [{ label: 'Abort and archive', action: { ...base, scope: 'session', abort: true } }];
+  const { conversationId, revision, task } = row;
+  const base = { op: 'archive' as const, conversationId, revision, ...(task && { token: task.token }) };
+  if (needsAbort(row, conversation)) {
+    return [{ label: 'Abort and archive', action: { ...base, scope: 'conversation', abort: true } }];
   }
-  const choices: Entry['archives'] = [{ label: 'Archive session', action: { ...base, scope: 'session' } }];
+  const choices: Entry['archives'] = [{ label: 'Archive conversation', action: { ...base, scope: 'conversation' } }];
   if (row.phase === 'done' && task?.allDone) {
     choices.push({
-      label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} sessions)`,
+      label: task.remaining === 1 ? 'Archive entire task' : `Archive entire task (${task.remaining} conversations)`,
       action: { ...base, scope: 'task' },
       menuOnly: task.taskGoalComplete === false,
     });
@@ -119,20 +120,20 @@ export function archiveChoices(row: RotationRow, session: PerSessionState): Entr
 }
 
 /** Snapshot order is FIFO, independent of the registry's profile order. A
- * locally opening session stays reachable but isn't actionable until synced. */
+ * locally opening conversation stays reachable but isn't actionable until synced. */
 export function rotationView() {
   const { rows, archives, tasks } = rotation.snapshot;
-  const pending = new Set(archives.flatMap((archive) => archive.sessionIds));
-  const sessions = new Map(sessionRegistry.activeSessions.map((session) => [session.sessionId, session]));
+  const pending = new Set(archives.flatMap((archive) => archive.conversationIds));
+  const conversations = new Map(conversationRegistry.activeConversations.map((conversation) => [conversation.conversationId, conversation]));
   const taskNames = new Map(tasks.map((task) => [task.id, task.name]));
   const groups: Record<Group, Array<Entry>> = { waiting: [], done: [], working: [], active: [], parked: [], draft: [] };
   const entries = new Map<string, Entry>();
-  function add(session: PerSessionState, row?: RotationRow) {
-    const id = session.sessionId;
+  function add(conversation: PerConversationState, row?: RotationRow) {
+    const id = conversation.conversationId;
     const park = row?.park;
-    const team = isTeamSessionId(id);
-    const workspace = connection.managerLabel(session.workspacePath) ?? session.workspaceName;
-    const teamName = team ? conversations.teams.find((item) => item.id === id || item.workspacePath === session.workspacePath)?.name : undefined;
+    const team = isTeamConversationId(id);
+    const workspace = connection.managerLabel(conversation.workspacePath) ?? conversation.workspaceName;
+    const teamName = team ? conversationDirectory.teams.find((item) => item.id === id || item.workspacePath === conversation.workspacePath)?.name : undefined;
     let subtitle = team ? 'Team' : (row?.task?.name ?? workspace);
     if (park?.kind === 'manual') {
       subtitle = 'Until I unpark';
@@ -140,39 +141,39 @@ export function rotationView() {
     if (park?.kind === 'until') {
       subtitle = `Until ${new Date(park.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
     }
-    if (park && ('sessionIds' in park || 'taskIds' in park)) {
-      const sessionIds = 'sessionIds' in park ? park.sessionIds : [];
+    if (park && ('conversationIds' in park || 'taskIds' in park)) {
+      const conversationIds = 'conversationIds' in park ? park.conversationIds : [];
       const taskIds = 'taskIds' in park ? park.taskIds : [];
-      const names = sessionIds.map((sessionId) => {
-        const target = sessions.get(sessionId);
-        return target ? (getSessionDisplayName(target) ?? target.workspaceName) : `Closed session ${shortSessionId(sessionId)}`;
+      const names = conversationIds.map((conversationId) => {
+        const target = conversations.get(conversationId);
+        return target ? (getConversationDisplayName(target) ?? target.workspaceName) : `Closed conversation ${shortConversationId(conversationId)}`;
       });
       subtitle = `Until archived: ${[...names, ...taskIds.map((taskId) => taskNames.get(taskId))].filter(Boolean).join(', ')}`;
     }
     const entry: Entry = {
       id,
-      session,
-      agentChat: !!(session.durable || row?.durable) && !session.team,
-      name: row?.followUp ?? teamName ?? row?.teamName ?? getSessionDisplayName(session) ?? (team ? 'Team' : workspace),
-      subtitle,
+      conversation,
+      agentChat: !!(conversation.durable || row?.durable) && !conversation.team,
+      name: row?.followUp ?? teamName ?? row?.teamName ?? getConversationDisplayName(conversation) ?? (team ? 'Team' : workspace),
+      subtitle: team || conversation.durable || row?.durable ? subtitle : `${subtitle} · ${getHarnessLabel(conversation)}`,
       row,
-      archives: row && !pending.has(id) ? archiveChoices(row, session) : [],
+      archives: row && !pending.has(id) ? archiveChoices(row, conversation) : [],
     };
     groups[park ? 'parked' : (row?.phase ?? (team ? 'active' : 'draft'))].push(entry);
     entries.set(id, entry);
   }
   for (const row of rows) {
-    const session = sessions.get(row.sessionId);
-    if (session) {
-      add(session, row);
+    const conversation = conversations.get(row.conversationId);
+    if (conversation) {
+      add(conversation, row);
     }
   }
-  for (const [id, session] of sessions) {
+  for (const [id, conversation] of conversations) {
     if (!entries.has(id)) {
-      add(session);
+      add(conversation);
     }
   }
-  return { entries, groups, highestAtTop: rotation.snapshot.queuePriorityPosition === 'top', current: entries.get(sessionRegistry.viewedSessionId ?? '') };
+  return { entries, groups, highestAtTop: rotation.snapshot.queuePriorityPosition === 'top', current: entries.get(conversationRegistry.viewedConversationId ?? '') };
 }
 
 export type View = ReturnType<typeof rotationView>;

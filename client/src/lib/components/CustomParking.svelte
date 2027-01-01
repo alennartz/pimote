@@ -164,7 +164,7 @@
     </p>
     <div class="flex gap-2">
       <Button variant="outline" class="h-12" onclick={back}><ChevronLeft /> Back</Button>
-      <Button type="submit" class="h-12 flex-1" disabled={!preview}>Park session</Button>
+      <Button type="submit" class="h-12 flex-1" disabled={!preview}>Park conversation</Button>
     </div>
   </form>
 {/if}

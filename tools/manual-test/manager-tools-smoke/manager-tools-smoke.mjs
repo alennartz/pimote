@@ -9,7 +9,7 @@
 // symlinks + `git init` + `.gitignore` + generated AGENTS.md).
 //
 // Covers, hard and without an LLM: the manager toolset registers by name
-// (workspace and session tools plus theme tools, including the restored `pimote_disband_hub`; no `*_projects`
+// (workspace and conversation tools plus theme tools, including the restored `pimote_disband_hub`; no `*_projects`
 // or retired search/repo/tree names survive),
 // pimote_find_workspaces returns complete WorkspaceInfo rows with schema defaults
 // (and the nature filter separates code and Agent homes; hub rows carry their member
@@ -18,9 +18,9 @@
 // (discovery invalidation + workspaces_changed pairing). Legacy worktree hubs
 // are exercised through discovery, representation-aware membership edits
 // via pimote_update_hub_members, and the guarded pimote_disband_hub
-// rejections (symlink hub, working-or-observed session, dirty checkout,
+// rejections (symlink hub, working-or-observed conversation, dirty checkout,
 // unreachable detached HEAD) followed by a successful disband that closes
-// the idle observerless hub session itself and preserves branches. The final
+// the idle observerless hub conversation itself and preserves branches. The final
 // direct registry probes also verify generated-content safety and a retry
 // after a deliberately injected partial worktree-removal failure.
 // The destructive disband fixture is always fabricated inside the sandbox —
@@ -153,26 +153,27 @@ async function main() {
     // Git facts fill in per served row; the probe stubs the refresh seam.
     requestStatusRefresh: async () => {},
   };
-  // Session slots the disband guard sees, split by the guard's rule: an idle
+  // Conversation slots the disband guard sees, split by the guard's rule: an idle
   // observerless slot closes during disband (recorded for assertion); a
   // working or observed slot stays and keeps the hub busy.
-  const workingSessionCwds = [];
-  let idleSessionCwd = null;
-  const closedSessionCwds = [];
+  const workingConversationCwds = [];
+  let idleConversationCwd = null;
+  const closedConversationCwds = [];
   const workspaces = new WorkspaceRegistry(
     repos,
     storeDir,
     tree,
     new HubWorktrees(defaultWorktreeGitRunner),
     new HubActivity({
-      // Stand-in for the session manager's close seam: idle observerless
+      // Stand-in for the conversation manager's close seam: idle observerless
       // slots close during the guard, working or observed slots remain.
-      closeIdleSessionsAt: async (paths) => {
-        if (idleSessionCwd && hostedBy(idleSessionCwd, paths)) {
-          closedSessionCwds.push(idleSessionCwd);
-          idleSessionCwd = null;
+      closeIdleExternalConversationsAt: async () => [],
+      closeIdlePiConversationsAt: async (paths) => {
+        if (idleConversationCwd && hostedBy(idleConversationCwd, paths)) {
+          closedConversationCwds.push(idleConversationCwd);
+          idleConversationCwd = null;
         }
-        return workingSessionCwds.filter((cwd) => hostedBy(cwd, paths));
+        return workingConversationCwds.filter((cwd) => hostedBy(cwd, paths));
       },
       externalPiWorkingDirectories: async () => [],
     }),
@@ -181,14 +182,14 @@ async function main() {
     workspaces,
     repos,
     tree,
-    sessions: {
-      getAllSessions: () => [],
-      listDiskSessions: async () => [],
-      openSession: async () => {
+    conversations: {
+      getAllConversations: () => [],
+      listDiskConversations: async () => [],
+      openConversation: async () => {
         throw new Error('not used by this probe');
       },
-      archiveSessions: async () => [],
-      resumeSession: async (sessionId) => ({ sessionId, outcome: 'not_found' }),
+      archiveConversations: async () => [],
+      resumeConversation: async (conversationId) => ({ conversationId, outcome: 'not_found' }),
     },
     creators: {
       create: async () => {
@@ -251,11 +252,11 @@ async function main() {
   const names = [...tools.keys()];
   const expected = [
     'pimote_find_workspaces',
-    'pimote_find_sessions',
+    'pimote_find_conversations',
     'pimote_touch_workspace',
-    'pimote_start_session',
-    'pimote_resume_session',
-    'pimote_archive_sessions',
+    'pimote_start_conversation',
+    'pimote_resume_conversation',
+    'pimote_archive_conversations',
     'pimote_create_workspace',
     'pimote_update_workspace',
     'pimote_update_hub_members',
@@ -267,10 +268,10 @@ async function main() {
   assert(tools.get('pimote_set_theme')?.exposure === 'deferred', 'theme assignment is deferred');
   assert(tools.get('pimote_theme_demo')?.exposure === 'model-only', 'theme demo is model-only');
   assert(names.length === expected.length + 2, `the fixture registers the direct tools plus theme tools (got: ${names.length})`);
-  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === expected.length, 'the fixture exposes the direct workspace and session tools');
+  assert([...tools.values()].filter((tool) => tool.exposure === 'direct').length === expected.length, 'the fixture exposes the direct workspace and conversation tools');
   assert(!names.some((name) => name.includes('project')), `no registered tool name contains "project" (got: ${names.join(', ')})`);
   assert(
-    !['pimote_list_projects', 'pimote_project_tree', 'pimote_search_sessions', 'pimote_list_repos', 'pimote_workspace_tree'].some((name) => tools.has(name)),
+    !['pimote_list_projects', 'pimote_project_tree', 'pimote_search_conversations', 'pimote_list_repos', 'pimote_workspace_tree'].some((name) => tools.has(name)),
     'the retired tool names stay gone',
   );
 
@@ -297,10 +298,10 @@ async function main() {
   assert(westRow?.repos?.length === 2 && westRow?.repos?.every((r) => typeof r.branch === 'string'), 'west row lists both member repos with branch info');
   assert(!rows.some((row) => row.name === 'Omega Agent'), 'no row uses the Agent name as its workspace name');
 
-  // The unified sessions view still executes
+  // The unified conversations view still executes
   section('remaining workspace-view tools execute');
-  const sessionsResult = await tools.get('pimote_find_sessions').execute('call-4', {});
-  assert(sessionsResult.isError !== true && Array.isArray(sessionsResult.structuredContent?.sessions), 'list_sessions executes against the sessions port');
+  const conversationsResult = await tools.get('pimote_find_conversations').execute('call-4', {});
+  assert(conversationsResult.isError !== true && Array.isArray(conversationsResult.structuredContent?.conversations), 'list_conversations executes against the conversations port');
 
   // pimote_find_workspaces nature filter
   section('pimote_find_workspaces nature filter');
@@ -411,21 +412,21 @@ async function main() {
   assert(disbandSymlink.isError === true && disbandError(disbandSymlink).includes('Not a worktree hub'), 'a symlink hub rejects disband');
   assert(await exists(west), 'the rejected symlink hub stays on disk');
 
-  // A working or observed session slot stays hosted: the guard rejects.
-  workingSessionCwds.push(checkout);
+  // A working or observed conversation slot stays hosted: the guard rejects.
+  workingConversationCwds.push(checkout);
   const disbandBusy = await disband('call-db2', wtHubC);
-  assert(disbandBusy.isError === true && disbandError(disbandBusy).includes('in use'), 'a hub with a working or observed session in its subtree rejects disband');
+  assert(disbandBusy.isError === true && disbandError(disbandBusy).includes('in use'), 'a hub with a working or observed conversation in its subtree rejects disband');
   assert(await exists(wtHub), 'the busy hub stays on disk');
-  workingSessionCwds.length = 0;
+  workingConversationCwds.length = 0;
 
   // An idle, observerless slot closes during the guard, so disband proceeds
   // to the worktree guards: here the dirty checkout still rejects, and the
   // closed slot is recorded.
-  idleSessionCwd = checkout;
+  idleConversationCwd = checkout;
   await writeFile(join(checkout, 'scratch.txt'), 'uncommitted\n');
   const disbandDirty = await disband('call-db3', wtHubC);
-  assert(disbandDirty.isError === true && disbandError(disbandDirty).includes('uncommitted changes'), 'a dirty checkout rejects disband after the idle session closed');
-  assert(closedSessionCwds.includes(checkout), 'the guard closed the idle observerless hub session during the disband attempt');
+  assert(disbandDirty.isError === true && disbandError(disbandDirty).includes('uncommitted changes'), 'a dirty checkout rejects disband after the idle conversation closed');
+  assert(closedConversationCwds.includes(checkout), 'the guard closed the idle observerless hub conversation during the disband attempt');
   assert(await exists(wtHub), 'the dirty-rejected hub stays on disk');
   await rm(join(checkout, 'scratch.txt'), { force: true });
 
@@ -509,7 +510,7 @@ async function main() {
     join(sandbox, 'retry-store'),
     tree,
     flakyWorktrees,
-    new HubActivity({ closeIdleSessionsAt: async () => [], externalPiWorkingDirectories: async () => [] }),
+    new HubActivity({ closeIdlePiConversationsAt: async () => [], closeIdleExternalConversationsAt: async () => [], externalPiWorkingDirectories: async () => [] }),
   );
   await seedLegacyWorktreeHub(retryHub, [codeA, codeB]);
   let partialError = '';

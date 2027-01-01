@@ -1,30 +1,32 @@
 # Agents and Teams
 
-Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home. Select an Agent to open its direct chat, or a Team to open its board. To bring someone into a coding session instead, mention them right in the chat. The directory and mention picker are local to the server you're using.
+Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home. Select an Agent to open its direct chat, or a Team to open its board. To bring someone into a coding conversation instead, mention them right in the chat. The directory and mention picker are local to the server you're using.
 
-Change the model and thinking level in the desktop composer or under **Session actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
+Each Agent has one identity, memory and commitments across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
 
-You can [call an Agent](sessions.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
+Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
+
+You can [call an Agent](conversations.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
 
 ## Who replies?
 
-Type `@` to search by name or handle. In a desktop coding session, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding session or direct chat you can mention any local user. In a coding session the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
+Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
-| Message                                 | Who gets called                                                                        |
-| --------------------------------------- | -------------------------------------------------------------------------------------- |
-| `Review the latest diff.`               | Pi in a coding chat, or the resident Agent in its direct chat. Nobody on a Team board. |
-| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding session this can invite Ada to join.     |
-| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current Pi chat.                                  |
+| Message                                 | Who gets called                                                                                    |
+| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `Review the latest diff.`               | The coding agent in a workspace, or the resident Agent in its direct chat. Nobody on a Team board. |
+| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding conversation this can invite Ada to join.            |
+| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                          |
 
 Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
 
 While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘+Enter** queues a follow-up. Team boards support immediate posts only.
 
-When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](sessions.md#session-rotation). The history stays available. Send another request to continue in the same chat.
+When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](conversations.md#work-queue). The history stays available. Send another request to continue in the same chat.
 
-Direct chats, Team boards and guest requests are text-only. Send images to Pi without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
+Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
 
-A mention of a person opens or reopens the conversation in their [work queue](sessions.md#session-rotation) as **Waiting**. Reading it doesn't count as a reply. Send a message to clear the mention, **Park** to defer it or **Close** to take the conversation out of your queue. A new mention brings it back. Other participants have their own queues.
+A mention puts a **Waiting** item in the person’s [work queue](conversations.md#work-queue), even if they closed the conversation. Reading doesn’t clear it. Reply or choose **Close** to remove the mention from your queue. Choose **Park** to defer it. A new mention brings it back. Other people’s items are unaffected.
 
 In Pi chat, `@` also searches files. If a filename matches a handle, choose the file result to insert a quoted path like `@"ada"`. To discuss a handle without calling anyone, put it in inline code. Mentions inside code blocks and quoted lines do not call anyone either.
 
@@ -36,13 +38,13 @@ If someone changes the Team while you’re editing it, reopen the editor to revi
 
 A dot in the Agents directory marks new posts from others on an open board you’re not viewing. Viewing the board clears the dot. It doesn’t clear a mention from your work queue.
 
-The board keeps the posts and their authors when everyone closes it. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](sessions.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
+A board stays available for the life of its Team. Archiving the board would require disbanding the Team, which Pimote doesn’t currently support. Members can reopen it from **Agents** with the posts and their authors intact. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](conversations.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
 
 ## Workspace affinity
 
 Choose **… → Edit workspace affinity** on an Agent or Team. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
 
-A match suggests the Agent, or the Agents on a matching Team. In coding sessions, Pi and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
+A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
 
 ## Create an Agent
 

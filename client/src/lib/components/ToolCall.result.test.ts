@@ -12,19 +12,19 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-it('links directly to a dispatched Manager session without expanding the tool call', async () => {
+it('links directly to a dispatched Manager conversation without expanding the tool call', async () => {
   const target = document.createElement('div');
   const component = mount(ToolCall, {
     target,
     props: {
-      content: { type: 'tool_call', toolName: 'pimote_ask_manager', toolCallId: 'request', args: { message: 'Find the release session.' } },
+      content: { type: 'tool_call', toolName: 'pimote_ask_manager', toolCallId: 'request', args: { message: 'Find the release conversation.' } },
       completed: true,
-      data: { sessionId: 'manager-1' },
+      data: { conversationId: 'manager-1' },
     },
   });
   destroy = () => unmount(component);
   await tick();
-  expect(target.querySelector('a')?.getAttribute('href')).toBe('/sessions/manager-1');
+  expect(target.querySelector('a')?.getAttribute('href')).toBe('/conversations/manager-1');
 });
 
 describe('question results', () => {
@@ -490,5 +490,45 @@ describe('tool results', () => {
     expect(colored?.getAttribute('style')).toContain('color:');
     expect(pre?.innerHTML).toContain('&lt;img src=x');
     expect(target.querySelector('.tool-content img')).toBeNull();
+  });
+
+  it('renders an empty generic tool call as a static non-expandable row', async () => {
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_call', toolName: 'update_steps', toolCallId: 'empty-1', args: {} },
+        completed: true,
+      },
+    });
+    destroy = () => unmount(component);
+    await tick();
+
+    expect(target.querySelector('button[aria-expanded]')).toBeNull();
+    expect(target.querySelector('.tool-chevron')).toBeNull();
+    expect(target.querySelector('.tool-header-static')?.textContent).toContain('update_steps');
+    expect(target.querySelector('.tool-content')).toBeNull();
+  });
+
+  it('renders live raw args and output passed separately for an unrecognized tool', async () => {
+    await ensureHljs();
+    const target = document.createElement('div');
+    const component = mount(ToolCall, {
+      target,
+      props: {
+        content: { type: 'tool_call', toolName: 'manage_task', toolCallId: 'live-raw-1' },
+        args: { Action: 'list' },
+        completed: true,
+        result: JSON.stringify({ tasks: [] }, null, 2),
+      },
+    });
+    destroy = () => unmount(component);
+
+    const header = target.querySelector<HTMLButtonElement>('button.tool-header');
+    expect(header?.getAttribute('aria-expanded')).toBe('false');
+    header?.click();
+    await tick();
+
+    expect(target.querySelector('.tool-content')?.textContent).toMatch(/Input[\s\S]*"Action":\s*"list"[\s\S]*Output[\s\S]*"tasks":\s*\[\]/);
   });
 });

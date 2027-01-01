@@ -1,8 +1,8 @@
 <script lang="ts">
   import { Folder, Users } from '@lucide/svelte';
   import AgentList from '#lib/agents/AgentList.svelte';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { tick, untrack } from 'svelte';
   import { desktopPanes } from '#lib/desktop-panes.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
@@ -16,7 +16,7 @@
   import WorkspaceSearch from './WorkspaceSearch.svelte';
   import WorkspaceList from './WorkspaceList.svelte';
   import CreateWorkspaceDialog from './CreateWorkspaceDialog.svelte';
-  import SessionItem from './SessionItem.svelte';
+  import ConversationItem from './ConversationItem.svelte';
   import AppTiles, { matchingApps } from './AppTiles.svelte';
   import { Button } from '#lib/components/ui/button/index.js';
   import { dismissShare, shareTarget } from '#lib/stores/share-target.svelte.js';
@@ -25,7 +25,9 @@
   let scrollElement = $state<HTMLDivElement | null>(null);
   let toolbar: WorkspaceSearch;
   let agentToolbar = $state<AgentList>();
-  const unread = $derived([...conversations.agents, ...conversations.teams].some(({ id }) => sessionRegistry.sessions[connection.publicSessionId(id)]?.needsAttention));
+  const unread = $derived(
+    [...conversationDirectory.agents, ...conversationDirectory.teams].some(({ id }) => conversationRegistry.conversations[connection.publicConversationId(id)]?.needsAttention),
+  );
   let creating = $state(false);
   let target = $state.raw<HomeTarget>();
   let managerLoading = $state(false);
@@ -36,18 +38,18 @@
   const term = $derived(search.trim().toLowerCase());
   const searching = $derived(!!term);
   const apps = $derived(searching && serverCapabilities.apps && appsStore.loaded ? matchingApps(appsStore.apps, term) : []);
-  const managerSessions = $derived.by(() => {
+  const managerConversations = $derived.by(() => {
     if (!term) return [];
     return managers.flatMap(({ label, managerRoot }) => {
-      const rows = workspaceStore.sessions.get(managerRoot) ?? [];
-      const sessions = rows.filter(
+      const rows = workspaceStore.conversations.get(managerRoot) ?? [];
+      const conversations = rows.filter(
         (row) => !row.durable && (workspaceStore.showArchived || !row.archived) && [label, row.name, row.firstMessage].some((text) => text?.toLowerCase().includes(term)),
       );
-      return sessions.length ? [{ managerRoot, label, sessions }] : [];
+      return conversations.length ? [{ managerRoot, label, conversations }] : [];
     });
   });
   const waiting = $derived(directoryState.loading || taskState.loading || managerLoading);
-  const empty = $derived(!taskState.count && !directoryState.count && !managerSessions.length && !apps.length);
+  const empty = $derived(!taskState.count && !directoryState.count && !managerConversations.length && !apps.length);
 
   $effect(() => {
     if (!searching || !connection.ready || !managers.length) return;
@@ -55,7 +57,7 @@
     let active = true;
     untrack(
       () =>
-        void Promise.all(managers.map(({ managerRoot }) => workspaceStore.loadSessions(managerRoot))).finally(() => {
+        void Promise.all(managers.map(({ managerRoot }) => workspaceStore.loadConversations(managerRoot))).finally(() => {
           if (active) managerLoading = false;
         }),
     );
@@ -109,7 +111,7 @@
       {:else if shareTarget.loading}
         <p role="status">Loading shared files…</p>
       {:else}
-        <p role="status">Choose a session to attach {shareTarget.count === 1 ? 'the shared file' : `${shareTarget.count} shared files`}.</p>
+        <p role="status">Choose a conversation to attach {shareTarget.count === 1 ? 'the shared file' : `${shareTarget.count} shared files`}.</p>
       {/if}
       {#if !shareTarget.loading}<Button variant="ghost" size="sm" onclick={dismissShare}>{shareTarget.count ? 'Cancel' : 'Dismiss'}</Button>{/if}
     </div>
@@ -145,10 +147,10 @@
             <WorkspaceList {tasks} bind:expandedIds {search} {scrollElement} {target} onHandled={() => (target = undefined)} onSearchState={(value) => (directoryState = value)} />
           {/snippet}
         </HomeTasks>
-        {#each managerSessions as { managerRoot, label, sessions } (managerRoot)}
-          <section aria-label="{label} sessions">
-            <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{sessions.length}</span></h2>
-            {#each sessions as session (session.id)}<SessionItem compact {session} workspacePath={managerRoot} />{/each}
+        {#each managerConversations as { managerRoot, label, conversations } (managerRoot)}
+          <section aria-label="{label} conversations">
+            <h2 class="mx-2 mb-1 text-sm font-semibold">{label} <span class="text-muted-foreground text-xs font-normal">{conversations.length}</span></h2>
+            {#each conversations as conversation (conversation.id)}<ConversationItem compact {conversation} workspacePath={managerRoot} />{/each}
           </section>
         {/each}
         {#if apps.length}
@@ -162,7 +164,7 @@
             {#if waiting}
               <p role="status">Searching…</p>
             {:else}
-              <p role="status">No matching tasks, workspaces, sessions or apps.</p>
+              <p role="status">No matching tasks, workspaces, conversations or apps.</p>
             {/if}
           </div>
         {/if}

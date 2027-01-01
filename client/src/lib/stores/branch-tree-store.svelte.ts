@@ -1,11 +1,11 @@
-import type { GetTreeResponseData, NavigateTreeCommand, PimoteEvent, PimoteResponse, PimoteSessionSurfaceCommand, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
+import type { GetTreeResponseData, NavigateTreeCommand, PimoteEvent, PimoteResponse, PimoteConversationSurfaceCommand, PimoteTreeNode, SetTreeLabelCommand } from '@pimote/shared';
 import { createTextSearch } from '#lib/conversation-find.js';
 import type { FindMatch } from '#lib/conversation-find.js';
 import { buildBranchMap, segmentsToExpose, segmentsToExposeMany } from '#lib/branch-tree.js';
 import { updateTreeNodeLabel } from '#lib/tree-dialog-utils.js';
 import { SvelteMap } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
-import { sessionRegistry } from './session-registry.svelte.js';
+import { conversationRegistry } from './conversation-registry.svelte.js';
 
 function isObject(value: unknown): value is object {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -62,16 +62,16 @@ function isTreeResponseData(data: unknown): data is GetTreeResponseData {
 }
 
 export interface BranchTreeTransport {
-  send(command: PimoteSessionSurfaceCommand): Promise<PimoteResponse>;
+  send(command: PimoteConversationSurfaceCommand): Promise<PimoteResponse>;
   onEvent(listener: (event: PimoteEvent) => void): () => void;
-  onSessionUnavailable?: (listener: (sessionId: string) => void) => () => void;
+  onConversationUnavailable?: (listener: (conversationId: string) => void) => () => void;
 }
 
 export type BranchSearchScope = 'anchors' | 'all';
 
 export interface BranchTreeState {
   open: boolean;
-  sessionId: string | null;
+  conversationId: string | null;
   tree: Array<PimoteTreeNode>;
   currentLeafId: string | null;
   busy: boolean;
@@ -86,10 +86,10 @@ export interface BranchTreeState {
 
 const EMPTY_SEGMENT_IDS: ReadonlySet<string> = new Set<string>();
 
-function createBranchTreeState(sessionId: string | null): BranchTreeState {
+function createBranchTreeState(conversationId: string | null): BranchTreeState {
   return {
-    open: sessionId !== null,
-    sessionId,
+    open: conversationId !== null,
+    conversationId,
     tree: [],
     currentLeafId: null,
     busy: false,
@@ -106,7 +106,7 @@ function createBranchTreeState(sessionId: string | null): BranchTreeState {
 /** Reactive state container keeping large immutable tree/match arrays raw (no deep Proxy). */
 class ReactiveBranchTreeState implements BranchTreeState {
   open = $state(false);
-  sessionId = $state<string | null>(null);
+  conversationId = $state<string | null>(null);
   tree = $state.raw<Array<PimoteTreeNode>>([]);
   currentLeafId = $state<string | null>(null);
   busy = $state(false);
@@ -222,7 +222,7 @@ export class BranchTreeStore {
   private cacheSequence = 0;
   private readonly cacheVersions = new SvelteMap<string, number>();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- internal navigation bookkeeping, not reactive UI state
-  private readonly navigationBySession = new Map<string, NavigationState>();
+  private readonly navigationByConversation = new Map<string, NavigationState>();
   private openGeneration = 0;
   private cachedConversationTree: ReadonlyArray<PimoteTreeNode> | null = null;
   private cachedConversationNodes: Array<PimoteTreeNode> = [];
@@ -233,23 +233,23 @@ export class BranchTreeStore {
   } | null = null;
   private cachedAnchorNodes: Array<PimoteTreeNode> = [];
   private readonly unsubscribeTransport: () => void;
-  private readonly unsubscribeSessionUnavailable?: () => void;
+  private readonly unsubscribeConversationUnavailable?: () => void;
 
   constructor(private readonly _transport: BranchTreeTransport) {
     this.unsubscribeTransport = _transport.onEvent((event) => this.receiveEvent(event));
-    this.unsubscribeSessionUnavailable = _transport.onSessionUnavailable?.((sessionId) => this.evictSession(sessionId));
+    this.unsubscribeConversationUnavailable = _transport.onConversationUnavailable?.((conversationId) => this.evictConversation(conversationId));
   }
 
-  /** Return the reactive cache revision for a session surface. */
-  cacheVersion(sessionId: string): number {
-    return this.cacheVersions.get(sessionId) ?? 0;
+  /** Return the reactive cache revision for a conversation surface. */
+  cacheVersion(conversationId: string): number {
+    return this.cacheVersions.get(conversationId) ?? 0;
   }
 
-  /** Read a session snapshot without opening the explorer. */
-  async load(sessionId: string): Promise<GetTreeResponseData | null> {
-    const cached = this.cache.get(sessionId);
+  /** Read a conversation snapshot without opening the explorer. */
+  async load(conversationId: string): Promise<GetTreeResponseData | null> {
+    const cached = this.cache.get(conversationId);
     if (cached) {
-      if (this.state.sessionId === sessionId) {
+      if (this.state.conversationId === conversationId) {
         this.state.error = null;
       }
       return { tree: cached.tree, currentLeafId: cached.currentLeafId };
@@ -257,11 +257,11 @@ export class BranchTreeStore {
 
     const sequence = ++this.cacheSequence;
     const generation = this.openGeneration;
-    const version = this.cacheVersion(sessionId);
+    const version = this.cacheVersion(conversationId);
     let snapshot: GetTreeResponseData | null = null;
     let error: string | null = null;
     try {
-      const response = await this._transport.send({ type: 'get_tree', sessionId });
+      const response = await this._transport.send({ type: 'get_tree', conversationId });
       if (response.success && isTreeResponseData(response.data)) {
         snapshot = response.data;
       } else {
@@ -271,44 +271,44 @@ export class BranchTreeStore {
       error = error_ instanceof Error ? error_.message : 'Unable to load the branch tree.';
     }
 
-    if (this.cacheVersion(sessionId) !== version) {
-      return this.load(sessionId);
+    if (this.cacheVersion(conversationId) !== version) {
+      return this.load(conversationId);
     }
-    const newer = this.cache.get(sessionId);
+    const newer = this.cache.get(conversationId);
     if (newer && newer.sequence > sequence) {
       return { tree: newer.tree, currentLeafId: newer.currentLeafId };
     }
-    if (generation === this.openGeneration && this.state.sessionId === sessionId) {
+    if (generation === this.openGeneration && this.state.conversationId === conversationId) {
       this.state.error = error;
     }
     if (!snapshot) {
       return null;
     }
     const stored = cloneSnapshot(snapshot);
-    this.cache.set(sessionId, { ...stored, sequence });
+    this.cache.set(conversationId, { ...stored, sequence });
     return { tree: stored.tree, currentLeafId: stored.currentLeafId };
   }
 
   /** Open a tree, using a supplied snapshot or the per-surface cache. */
-  open(sessionId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
-    return this.openTree(sessionId, suppliedSnapshot);
+  open(conversationId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
+    return this.openTree(conversationId, suppliedSnapshot);
   }
 
   /** Open the explorer and expose the segment containing an entry. */
-  openFocused(sessionId: string, entryId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
-    return this.openTree(sessionId, suppliedSnapshot, entryId);
+  openFocused(conversationId: string, entryId: string, suppliedSnapshot?: GetTreeResponseData): Promise<void> {
+    return this.openTree(conversationId, suppliedSnapshot, entryId);
   }
 
-  private async openTree(sessionId: string, suppliedSnapshot?: GetTreeResponseData, entryId?: string): Promise<void> {
-    this.resetExplorer(sessionId);
+  private async openTree(conversationId: string, suppliedSnapshot?: GetTreeResponseData, entryId?: string): Promise<void> {
+    this.resetExplorer(conversationId);
     const generation = this.openGeneration;
     let snapshot: GetTreeResponseData | null;
     if (suppliedSnapshot) {
       const stored = cloneSnapshot(suppliedSnapshot);
-      this.cache.set(sessionId, { ...stored, sequence: ++this.cacheSequence });
+      this.cache.set(conversationId, { ...stored, sequence: ++this.cacheSequence });
       snapshot = stored;
     } else {
-      snapshot = await this.load(sessionId);
+      snapshot = await this.load(conversationId);
     }
     if (!snapshot || generation !== this.openGeneration) {
       return;
@@ -372,17 +372,17 @@ export class BranchTreeStore {
 
   /** Navigate with optional compaction. Failures set error and leave the explorer open. */
   async navigate(entryId: string, opts?: { compactionPrompt?: string }): Promise<{ cancelled: boolean; editorText?: string } | null> {
-    const sessionId = this.state.sessionId;
-    if (!sessionId) {
-      this.state.error = 'No session is open.';
+    const conversationId = this.state.conversationId;
+    if (!conversationId) {
+      this.state.error = 'No conversation is open.';
       return null;
     }
-    return this.navigateInSession(sessionId, entryId, opts);
+    return this.navigateInConversation(conversationId, entryId, opts);
   }
 
-  /** Navigate a session without opening or changing the explorer selection. */
-  async navigateInSession(sessionId: string, entryId: string, opts?: { compactionPrompt?: string }): Promise<{ cancelled: boolean; editorText?: string } | null> {
-    const command: NavigateTreeCommand = { type: 'navigate_tree', sessionId, targetId: entryId };
+  /** Navigate a conversation without opening or changing the explorer selection. */
+  async navigateInConversation(conversationId: string, entryId: string, opts?: { compactionPrompt?: string }): Promise<{ cancelled: boolean; editorText?: string } | null> {
+    const command: NavigateTreeCommand = { type: 'navigate_tree', conversationId, targetId: entryId };
     if (opts) {
       command.summarize = true;
     }
@@ -391,54 +391,54 @@ export class BranchTreeStore {
       command.replaceInstructions = false;
     }
 
-    const tracksBusy = this.state.open && this.state.sessionId === sessionId;
+    const tracksBusy = this.state.open && this.state.conversationId === conversationId;
     if (tracksBusy) {
       this.state.busy = true;
     }
-    if (this.state.sessionId === sessionId) {
+    if (this.state.conversationId === conversationId) {
       this.state.error = null;
     }
     try {
       const response = await this._transport.send(command);
       if (!response.success || !response.data) {
-        if (this.state.sessionId === sessionId) {
+        if (this.state.conversationId === conversationId) {
           this.state.error = response.error ?? 'Navigation failed.';
         }
-        this.clearNavigationFailure(sessionId);
+        this.clearNavigationFailure(conversationId);
         return null;
       }
       const result = navigationResult(response.data);
       if (result.cancelled) {
-        this.clearNavigationFailure(sessionId);
-      } else if (tracksBusy && this.state.sessionId === sessionId && !this.navigationBySession.get(sessionId)?.inProgress) {
+        this.clearNavigationFailure(conversationId);
+      } else if (tracksBusy && this.state.conversationId === conversationId && !this.navigationByConversation.get(conversationId)?.inProgress) {
         this.state.busy = false;
       }
       return result;
     } catch (error) {
-      if (this.state.sessionId === sessionId) {
+      if (this.state.conversationId === conversationId) {
         this.state.error = error instanceof Error ? error.message : 'Navigation failed.';
       }
-      this.clearNavigationFailure(sessionId);
+      this.clearNavigationFailure(conversationId);
       return null;
     }
   }
 
   async setLabel(entryId: string, label: string | undefined): Promise<void> {
-    const sessionId = this.state.sessionId;
-    if (!sessionId) {
-      this.state.error = 'No session is open.';
+    const conversationId = this.state.conversationId;
+    if (!conversationId) {
+      this.state.error = 'No conversation is open.';
       return;
     }
 
     const normalizedLabel = label === '' ? undefined : label;
     try {
-      const command: SetTreeLabelCommand = { type: 'set_tree_label', sessionId, entryId };
+      const command: SetTreeLabelCommand = { type: 'set_tree_label', conversationId, entryId };
       if (normalizedLabel !== undefined) {
         command.label = normalizedLabel;
       }
       const response = await this._transport.send(command);
       if (!response.success) {
-        if (this.state.sessionId === sessionId) {
+        if (this.state.conversationId === conversationId) {
           this.state.error = response.error ?? 'Unable to set the branch label.';
         }
         return;
@@ -446,14 +446,14 @@ export class BranchTreeStore {
 
       // eslint-disable-next-line svelte/prefer-svelte-reactivity -- one-shot timestamp string, not reactive state
       const labelTimestamp = new Date().toISOString();
-      const cached = this.cache.get(sessionId);
-      const active = this.state.sessionId === sessionId;
+      const cached = this.cache.get(conversationId);
+      const active = this.state.conversationId === conversationId;
       if (!cached && !active) {
         return;
       }
       const nextTree = updateTreeNodeLabel(cached?.tree ?? this.state.tree, entryId, normalizedLabel, labelTimestamp);
       if (cached) {
-        this.cache.set(sessionId, { ...cached, tree: nextTree, sequence: ++this.cacheSequence });
+        this.cache.set(conversationId, { ...cached, tree: nextTree, sequence: ++this.cacheSequence });
       }
       if (active) {
         this.state.error = null;
@@ -464,15 +464,15 @@ export class BranchTreeStore {
         }
       }
     } catch (error) {
-      if (this.state.sessionId === sessionId) {
+      if (this.state.conversationId === conversationId) {
         this.state.error = error instanceof Error ? error.message : 'Unable to set the branch label.';
       }
     }
   }
 
-  private resetExplorer(sessionId: string | null): void {
+  private resetExplorer(conversationId: string | null): void {
     this.openGeneration += 1;
-    Object.assign(this.state, createBranchTreeState(sessionId));
+    Object.assign(this.state, createBranchTreeState(conversationId));
   }
 
   private getConversationNodes(tree: ReadonlyArray<PimoteTreeNode>): Array<PimoteTreeNode> {
@@ -504,103 +504,104 @@ export class BranchTreeStore {
     return findMatches(this.getAnchorNodes(), query);
   }
 
-  private clearNavigationFailure(sessionId: string): void {
-    this.navigationBySession.delete(sessionId);
-    if (this.state.sessionId === sessionId) {
+  private clearNavigationFailure(conversationId: string): void {
+    this.navigationByConversation.delete(conversationId);
+    if (this.state.conversationId === conversationId) {
       this.state.busy = false;
     }
   }
 
-  private invalidateCache(sessionId: string): void {
-    this.cache.delete(sessionId);
-    this.cacheVersions.set(sessionId, this.cacheVersion(sessionId) + 1);
+  private invalidateCache(conversationId: string): void {
+    this.cache.delete(conversationId);
+    this.cacheVersions.set(conversationId, this.cacheVersion(conversationId) + 1);
   }
 
-  private evictSession(sessionId: string): void {
-    this.cache.delete(sessionId);
-    this.cacheVersions.delete(sessionId);
-    this.navigationBySession.delete(sessionId);
-    if (this.state.sessionId === sessionId) {
+  private evictConversation(conversationId: string): void {
+    this.cache.delete(conversationId);
+    this.cacheVersions.delete(conversationId);
+    this.navigationByConversation.delete(conversationId);
+    if (this.state.conversationId === conversationId) {
       this.close();
     }
   }
 
-  private handleTreeNavigationStart(sessionId: string, summarizing: boolean): void {
-    this.navigationBySession.set(sessionId, { inProgress: true, summarizing, closeOnResync: false });
-    if (this.state.sessionId === sessionId) {
+  private handleTreeNavigationStart(conversationId: string, summarizing: boolean): void {
+    this.navigationByConversation.set(conversationId, { inProgress: true, summarizing, closeOnResync: false });
+    if (this.state.conversationId === conversationId) {
       this.state.busy = true;
     }
   }
 
-  private handleTreeNavigationEnd(sessionId: string): void {
-    this.navigationBySession.set(sessionId, { inProgress: false, summarizing: false, closeOnResync: true });
-    if (this.state.sessionId === sessionId) {
+  private handleTreeNavigationEnd(conversationId: string): void {
+    this.navigationByConversation.set(conversationId, { inProgress: false, summarizing: false, closeOnResync: true });
+    if (this.state.conversationId === conversationId) {
       this.state.busy = false;
     }
   }
 
-  private handleFullResync(sessionId: string): void {
-    this.invalidateCache(sessionId);
-    const navigation = this.navigationBySession.get(sessionId);
+  private handleFullResync(conversationId: string): void {
+    this.invalidateCache(conversationId);
+    const navigation = this.navigationByConversation.get(conversationId);
     if (!navigation) {
       return;
     }
     if (navigation.closeOnResync) {
-      this.navigationBySession.delete(sessionId);
-      if (this.state.sessionId === sessionId) {
+      this.navigationByConversation.delete(conversationId);
+      if (this.state.conversationId === conversationId) {
         this.close();
       }
-    } else if (this.state.sessionId === sessionId && navigation.inProgress && navigation.summarizing) {
+    } else if (this.state.conversationId === conversationId && navigation.inProgress && navigation.summarizing) {
       this.state.busy = true;
     }
   }
 
   private receiveEvent(input: PimoteEvent): void {
-    if (input.type === 'session_closed') {
-      this.evictSession(input.sessionId);
+    if (input.type === 'conversation_closed') {
+      this.evictConversation(input.conversationId);
       return;
     }
-    if (input.type === 'session_replaced') {
-      this.evictSession(input.oldSessionId);
+    if (input.type === 'conversation_replaced') {
+      this.evictConversation(input.oldConversationId);
       return;
     }
     if (input.type === 'subagent_view_snapshot') {
-      this.handleFullResync(input.childSessionId);
+      this.handleFullResync(input.childConversationId);
       return;
     }
     if (input.type === 'subagent_view_event') {
       const inner = input.event;
       if (inner.type === 'tree_navigation_start') {
-        this.handleTreeNavigationStart(input.childSessionId, inner.summarizing);
+        this.handleTreeNavigationStart(input.childConversationId, inner.summarizing);
       } else if (inner.type === 'tree_navigation_end') {
-        this.handleTreeNavigationEnd(input.childSessionId);
+        this.handleTreeNavigationEnd(input.childConversationId);
       } else if (inner.type === 'agent_end') {
-        this.invalidateCache(input.childSessionId);
+        this.invalidateCache(input.childConversationId);
       } else if (inner.type === 'full_resync') {
-        this.handleFullResync(input.childSessionId);
+        this.handleFullResync(input.childConversationId);
       }
       return;
     }
     if (input.type === 'tree_navigation_start') {
-      this.handleTreeNavigationStart(input.sessionId, input.summarizing);
+      this.handleTreeNavigationStart(input.conversationId, input.summarizing);
       return;
     }
     if (input.type === 'tree_navigation_end') {
-      this.handleTreeNavigationEnd(input.sessionId);
+      this.handleTreeNavigationEnd(input.conversationId);
       return;
     }
     if (input.type === 'agent_end') {
-      this.invalidateCache(input.sessionId);
+      this.invalidateCache(input.conversationId);
       return;
     }
     if (input.type === 'full_resync') {
-      this.handleFullResync(input.sessionId);
+      this.handleFullResync(input.conversationId);
     }
   }
 }
 
 export const branchTreeStore = new BranchTreeStore({
-  send: (command) => (command.sessionId ? sessionRegistry.sendSurfaceCommand(command.sessionId, { ...command }) : Promise.reject(new Error('sessionId is required'))),
+  send: (command) =>
+    command.conversationId ? conversationRegistry.sendSurfaceCommand(command.conversationId, { ...command }) : Promise.reject(new Error('conversationId is required')),
   onEvent: (listener) => connection.onEvent(listener),
-  onSessionUnavailable: (listener) => connection.onSessionUnavailable(listener),
+  onConversationUnavailable: (listener) => connection.onConversationUnavailable(listener),
 });

@@ -39,13 +39,13 @@ function register() {
   );
   const index = (req: TaskIndexRequest) => Promise.resolve(buildTaskIndex(req, { offset: req.offset ?? 0, limit: req.limit ?? 100 }, primaries, tasks, new Map(), undefined));
   const request = vi.fn(async (_req: TaskRequest): Promise<TaskResult> => ({}));
-  const openSession = vi.fn(async () => 'opened');
+  const openConversation = vi.fn(async () => 'opened');
   type Tool = { name: string; execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<JsonToolResult> };
   const tools = new Map<string, Tool>();
   const pi = { registerTool: (tool: Tool) => tools.set(tool.name, tool) } as unknown as ExtensionAPI;
-  registerManagerTaskTools(pi, { request, paths: () => [], primaryFor: () => '/server', decorate: (rows) => rows }, { openSession }, index);
+  registerManagerTaskTools(pi, { request, paths: () => [], primaryFor: () => '/server', decorate: (rows) => rows }, { openConversation }, index);
   const call = (name: string, params: unknown, signal?: AbortSignal) => tools.get(name)!.execute('call', params, signal);
-  return { call, openSession, request, tasks };
+  return { call, openConversation, request, tasks };
 }
 
 it('pages through matching tasks across primaries and narrows by primary and state', async () => {
@@ -58,34 +58,34 @@ it('pages through matching tasks across primaries and narrows by primary and sta
 });
 
 it('previews an oversized first message without reopening the task and preserves the complete transcript', async () => {
-  const { call, openSession, request } = register();
+  const { call, openConversation, request } = register();
   const transcript = [
     { role: 'user' as const, text: `Request ${'🐝'.repeat(20_000)}` },
     { role: 'assistant' as const, text: 'Delivered.' },
   ];
   request.mockResolvedValueOnce({ transcript });
-  const result = await call('pimote_task_transcript', { taskId: '/server-archived', sessionId: 's1' });
-  expect(request).toHaveBeenCalledWith({ op: 'transcript', id: '/server-archived', sessionId: 's1' });
-  expect(openSession).not.toHaveBeenCalled();
+  const result = await call('pimote_task_transcript', { taskId: '/server-archived', conversationId: 's1' });
+  expect(request).toHaveBeenCalledWith({ op: 'transcript', id: '/server-archived', conversationId: 's1' });
+  expect(openConversation).not.toHaveBeenCalled();
   expect(result.structuredContent).toEqual({ transcript });
   expect(result.content[0].text).toContain('Request');
   expect(Buffer.byteLength(result.content[0].text)).toBeLessThan(20_000);
   const { spill } = JSON.parse(result.content[0].text);
   expect(await readFile(spill.file, 'utf8')).toEqual(transcript.map((row) => `${JSON.stringify(row)}\n`).join(''));
-  request.mockRejectedValueOnce(new Error('Session not found in task'));
-  expect(await call('pimote_task_transcript', { taskId: '/client-archived', sessionId: 's1' })).toMatchObject({
+  request.mockRejectedValueOnce(new Error('Conversation not found in task'));
+  expect(await call('pimote_task_transcript', { taskId: '/client-archived', conversationId: 's1' })).toMatchObject({
     isError: true,
-    structuredContent: { error: 'Session not found in task' },
+    structuredContent: { error: 'Conversation not found in task' },
   });
 });
 
 it('does not start a new conversation after cancellation during task creation', async () => {
-  const { call, request, openSession, tasks } = register();
+  const { call, request, openConversation, tasks } = register();
   const abort = new AbortController();
   request.mockImplementationOnce(async () => {
     abort.abort();
     return { task: tasks[0] };
   });
   await expect(call('pimote_create_task', { primary: '/server', name: 'Fix', firstMessage: 'Start' }, abort.signal)).rejects.toMatchObject({ name: 'AbortError' });
-  expect(openSession).not.toHaveBeenCalled();
+  expect(openConversation).not.toHaveBeenCalled();
 });

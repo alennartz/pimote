@@ -18,7 +18,7 @@ export interface NotificationSnapshot {
 
 interface PushIdentity extends Partial<Workspace>, Partial<Identity> {
   reason?: string;
-  sessionId?: string;
+  conversationId?: string;
   sentAt?: number;
   expiresAt?: number;
   state?: NotificationSnapshot;
@@ -27,13 +27,13 @@ interface PushIdentity extends Partial<Workspace>, Partial<Identity> {
 interface SystemNotification {
   title: string;
   body: string;
-  data: { sessionId?: string; workspacePath?: string; openDownloads?: boolean };
+  data: { conversationId?: string; workspacePath?: string; openDownloads?: boolean };
 }
 
 type PlanDelivery = () => Promise<SystemNotification | (() => void) | undefined>;
 
 interface IdleEntry {
-  sessionId: string;
+  conversationId: string;
   notificationId: number;
   title: string;
   body: string;
@@ -46,7 +46,7 @@ interface IdleCard extends Workspace, Identity {
 
 interface Receipt {
   id: number;
-  idleSession?: string;
+  idleConversation?: string;
   expiresAt: number;
 }
 
@@ -56,7 +56,7 @@ interface DeliveryHistory {
 }
 
 function isReceipt(value: unknown): value is Receipt {
-  return hasExpiry(value) && 'id' in value && Number.isSafeInteger(value.id) && (!('idleSession' in value) || typeof value.idleSession === 'string');
+  return hasExpiry(value) && 'id' in value && Number.isSafeInteger(value.id) && (!('idleConversation' in value) || typeof value.idleConversation === 'string');
 }
 
 function hasExpiry(value: unknown): value is { expiresAt: number } {
@@ -104,8 +104,8 @@ export function isNotificationState(value: unknown): value is NotificationStateE
         item !== null &&
         'notificationId' in item &&
         Number.isSafeInteger(item.notificationId) &&
-        'sessionId' in item &&
-        typeof item.sessionId === 'string' &&
+        'conversationId' in item &&
+        typeof item.conversationId === 'string' &&
         'reason' in item &&
         (item.reason === 'idle' || item.reason === 'interaction' || item.reason === 'download'),
     )
@@ -216,7 +216,7 @@ export class NotificationTray {
       const removed = await this.#prune(state.user);
       const history = await this.#load(state.user);
       for (const item of state.pending) {
-        if (item.reason === 'idle' && removed.has(item.sessionId)) {
+        if (item.reason === 'idle' && removed.has(item.conversationId)) {
           history.silent.push(item.notificationId);
         }
       }
@@ -254,7 +254,7 @@ export class NotificationTray {
             return true;
           }
           if (data.user === user) {
-            removed.add(entry.sessionId);
+            removed.add(entry.conversationId);
           }
           return false;
         });
@@ -277,7 +277,7 @@ export class NotificationTray {
   }
 
   deliver(push: PushIdentity, plan: PlanDelivery): Promise<void> {
-    const { user, notificationId, sessionId, reason, workspacePath, workspaceName, state } = push;
+    const { user, notificationId, conversationId, reason, workspacePath, workspaceName, state } = push;
     if (user !== undefined && state) {
       this.#observe(user, state);
     }
@@ -289,18 +289,18 @@ export class NotificationTray {
         const now = Date.now();
         return now < expiresAt && now <= deadline && !(user !== undefined && notificationId !== undefined && this.#cleared(user, notificationId));
       };
-      const idleSession = reason === 'idle' ? sessionId : undefined;
+      const idleConversation = reason === 'idle' ? conversationId : undefined;
       const removed = state || Date.now() >= this.#nextExpiry ? await this.#prune(user) : undefined;
-      let silent = !!idleSession && !!removed?.has(idleSession);
+      let silent = !!idleConversation && !!removed?.has(idleConversation);
       let duplicate = false;
       if (user !== undefined) {
         const history = await this.#load(user);
         if (notificationId !== undefined && fresh()) {
-          duplicate = history.receipts.some((item) => item.id === notificationId || (idleSession && item.idleSession === idleSession && item.id > notificationId));
+          duplicate = history.receipts.some((item) => item.id === notificationId || (idleConversation && item.idleConversation === idleConversation && item.id > notificationId));
           if (!duplicate) {
             silent ||= history.silent.includes(notificationId);
             history.silent = history.silent.filter((id) => id !== notificationId);
-            history.receipts.push({ id: notificationId, idleSession, expiresAt });
+            history.receipts.push({ id: notificationId, idleConversation, expiresAt });
           }
         }
         if (state || !duplicate) {
@@ -311,7 +311,7 @@ export class NotificationTray {
         return;
       }
 
-      // Even a delayed completion supersedes older text for that session
+      // Even a delayed completion supersedes older text for that conversation
       // when the server could not fit a snapshot in the push.
       let notification = fresh() ? await plan() : undefined;
       if (!fresh()) {
@@ -321,11 +321,11 @@ export class NotificationTray {
         notification();
         notification = undefined;
       }
-      if (user !== undefined && notificationId !== undefined && idleSession && workspacePath) {
-        await this.#updateIdle({ user, workspacePath, workspaceName }, { sessionId: idleSession, notificationId, expiresAt }, silent, fresh, notification);
+      if (user !== undefined && notificationId !== undefined && idleConversation && workspacePath) {
+        await this.#updateIdle({ user, workspacePath, workspaceName }, { conversationId: idleConversation, notificationId, expiresAt }, silent, fresh, notification);
       } else if (notification) {
         const { title, body, data } = notification;
-        const tag = JSON.stringify([user, reason, sessionId, notificationId]);
+        const tag = JSON.stringify([user, reason, conversationId, notificationId]);
         await this.#show(title, body, { ...data, user, notificationId, reason, expiresAt }, tag, false);
       }
     });
@@ -356,7 +356,7 @@ export class NotificationTray {
         !!clicked &&
         expiry(clicked) > Date.now() &&
         !this.#cleared(data.user, clicked.notificationId) &&
-        !history.receipts.some((entry) => entry.idleSession === clicked.sessionId && entry.id > clicked.notificationId)
+        !history.receipts.some((entry) => entry.idleConversation === clicked.conversationId && entry.id > clicked.notificationId)
       );
     });
   }
@@ -376,18 +376,18 @@ export class NotificationTray {
 
   async #updateIdle(
     workspace: Workspace,
-    update: Pick<IdleEntry, 'sessionId' | 'notificationId' | 'expiresAt'>,
+    update: Pick<IdleEntry, 'conversationId' | 'notificationId' | 'expiresAt'>,
     silent: boolean,
     fresh: () => boolean,
     delivery?: SystemNotification,
   ): Promise<void> {
-    const { sessionId, notificationId } = update;
+    const { conversationId, notificationId } = update;
     const { displayed, entries } = await this.#idleCards(workspace);
-    const existing = entries.find((entry) => entry.sessionId === sessionId);
+    const existing = entries.find((entry) => entry.conversationId === conversationId);
     if ((existing && existing.notificationId >= notificationId) || (!delivery && !existing) || this.#cleared(workspace.user, notificationId)) {
       return;
     }
-    const remaining = entries.filter((entry) => entry.sessionId !== sessionId);
+    const remaining = entries.filter((entry) => entry.conversationId !== conversationId);
     if (delivery && fresh()) {
       remaining.push({ ...update, title: delivery.title, body: delivery.body });
     }
@@ -401,16 +401,16 @@ export class NotificationTray {
     for (const members of groups) {
       const latest = members[0];
       const summary = members.length > 1;
-      const tag = JSON.stringify([user, 'idle', workspacePath, summary ? null : latest.sessionId]);
+      const tag = JSON.stringify([user, 'idle', workspacePath, summary ? null : latest.conversationId]);
       keep.add(tag);
       const current: unknown = displayed.find((n) => n.tag === tag)?.data;
       if (!summary && hasIdentity(current) && current.notificationId === latest.notificationId) {
         continue;
       }
-      const title = summary ? `${workspaceName || workspacePath} — ${members.length} sessions updated` : latest.title;
+      const title = summary ? `${workspaceName || workspacePath} — ${members.length} conversations updated` : latest.title;
       const body = summary ? summaryBody(members) : latest.body;
       const expiresAt = Math.min(...members.map((entry) => expiry(entry)));
-      const data = { user, workspacePath, workspaceName, reason: 'idle', members, sessionId: latest.sessionId, notificationId: latest.notificationId, expiresAt };
+      const data = { user, workspacePath, workspaceName, reason: 'idle', members, conversationId: latest.conversationId, notificationId: latest.notificationId, expiresAt };
       await this.#show(title, body, data, tag, summary || !alertNew);
     }
     for (const previous of displayed) {

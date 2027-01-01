@@ -1,6 +1,6 @@
 import type { Models } from '@earendil-works/pi-ai/models';
 import type { ModelRuntime } from '@earendil-works/pi-coding-agent';
-import type { GetAvailableModelsCommand, SessionState } from '../../shared/dist/index.js';
+import type { GetAvailableModelsCommand, ConversationState } from '../../shared/dist/index.js';
 
 type Catalog = Models & Partial<Pick<ModelRuntime, 'getAvailableSnapshot'>>;
 
@@ -16,7 +16,7 @@ function refreshModelCatalogs(runtime: Models) {
   return refresh;
 }
 
-export function mapModel(model: unknown): SessionState['model'] {
+export function mapModel(model: unknown): ConversationState['model'] {
   if (typeof model !== 'object' || model === null || !('provider' in model) || typeof model.provider !== 'string' || !('id' in model) || typeof model.id !== 'string') {
     return null;
   }

@@ -7,29 +7,29 @@ import '#lib/nav.js';
 import type { PimoteEvent, RotationRow, SubagentNodeSnapshot } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { rotation } from '#lib/stores/rotation.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { domRect } from '../../test/dom-fixtures.js';
 import RotationIdle from './RotationIdle.svelte';
 
-vi.mock('$app/state', () => ({ page: { route: { id: '/sessions' }, params: {} }, navigating: { to: null } }));
+vi.mock('$app/state', () => ({ page: { route: { id: '/conversations' }, params: {} }, navigating: { to: null } }));
 
-const root = 'session';
-const row: RotationRow = { sessionId: root, workspacePath: '/app', phase: 'working', since: Date.now(), revision: '1' };
+const root = 'conversation';
+const row: RotationRow = { conversationId: root, workspacePath: '/app', phase: 'working', since: Date.now(), revision: '1' };
 let component: ReturnType<typeof mount>;
 
 beforeEach(() => {
   vi.spyOn(connection, 'send').mockResolvedValue({ id: 'test', success: true });
-  sessionRegistry.addSession(root, row.workspacePath, 'Shop');
-  sessionRegistry.sessions[root].sessionName = 'Checkout';
+  conversationRegistry.addConversation(root, row.workspacePath, 'Shop');
+  conversationRegistry.conversations[root].conversationName = 'Checkout';
   rotation.snapshot = { autoAdvance: false, rows: [row], tasks: [], archives: [] };
   component = mount(RotationIdle, { target: document.body });
 });
 
 afterEach(async () => {
   await unmount(component);
-  sessionRegistry.adoptHomeRoute();
-  sessionRegistry.clearSubagentRoot(root);
-  sessionRegistry.removeSession(root);
+  conversationRegistry.adoptHomeRoute();
+  conversationRegistry.clearSubagentRoot(root);
+  conversationRegistry.removeConversation(root);
   connection.status = 'disconnected';
   connection.ready = false;
   rotation.snapshot = { ...rotation.snapshot, rows: [] };
@@ -79,7 +79,7 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
   }
 });
 
-it('keeps parked sessions off Live on desktop and mobile', async () => {
+it('keeps parked conversations off Live on desktop and mobile', async () => {
   rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, park: { kind: 'manual' } }] };
   await tick();
   expect(document.body.textContent).not.toContain('Checkout');
@@ -98,7 +98,7 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
   rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'waiting' }] };
   await tick();
 
-  const navigation = document.querySelector('[data-mobile-session-navigation]')!;
+  const navigation = document.querySelector('[data-mobile-conversation-navigation]')!;
   expect(navigation.querySelector('[aria-label="Back to workspaces"]')).not.toBeNull();
   expect(navigation.textContent).not.toContain('Open next');
   expect(document.querySelector('dl')?.textContent).toMatch(/Done\s*0\s*Waiting\s*1\s*Drafts\s*0/);
@@ -110,27 +110,34 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
 });
 
 it('keeps the request above only the current step in a compact tile', async () => {
-  const session = sessionRegistry.sessions[root];
-  session.messages = [
+  const conversation = conversationRegistry.conversations[root];
+  conversation.messages = [
     { role: 'assistant', content: [{ type: 'text', text: 'Earlier request' }] },
     { role: 'user', content: [{ type: 'text', text: 'Check the totals' }] },
     { role: 'assistant', content: [{ type: 'tool_call', toolName: 'read', args: { path: 'prices.ts' } }] },
     { role: 'toolResult', content: [{ type: 'tool_result', text: 'raw output' }] },
     { role: 'assistant', display: false, content: [{ type: 'text', text: 'hidden' }] },
   ];
-  session.streamingMessage = { role: 'assistant', content: [{ type: 'thinking', text: 'internal' }] };
+  conversation.streamingMessage = { role: 'assistant', content: [{ type: 'thinking', text: 'internal' }] };
   await tick();
   const tile = document.querySelector('article')!;
   expect(tile.textContent).toMatch(/Check the totals.*prices\.ts/);
   expect(tile.textContent).not.toMatch(/Earlier request|internal|raw output|hidden/);
 
-  sessionRegistry.handleEvent({ type: 'message_start', role: 'assistant', cursor: 1, sessionId: root });
-  sessionRegistry.handleEvent({ type: 'message_update', subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' }, cursor: 2, sessionId: root });
-  sessionRegistry.handleEvent({ type: 'message_update', subtype: 'delta', contentIndex: 0, content: { type: 'text', text: 'Checking rounding' }, cursor: 3, sessionId: root });
+  conversationRegistry.handleEvent({ type: 'message_start', role: 'assistant', cursor: 1, conversationId: root });
+  conversationRegistry.handleEvent({ type: 'message_update', subtype: 'start', contentIndex: 0, content: { type: 'text', text: '' }, cursor: 2, conversationId: root });
+  conversationRegistry.handleEvent({
+    type: 'message_update',
+    subtype: 'delta',
+    contentIndex: 0,
+    content: { type: 'text', text: 'Checking rounding' },
+    cursor: 3,
+    conversationId: root,
+  });
   await tick();
   expect(tile.textContent).toMatch(/Check the totals.*Checking rounding/);
   expect(tile.textContent).not.toContain('prices.ts');
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'message_update',
     subtype: 'start',
     contentIndex: 1,
@@ -138,24 +145,24 @@ it('keeps the request above only the current step in a compact tile', async () =
     toolName: 'codemode',
     toolCallId: 'script',
     cursor: 4,
-    sessionId: root,
+    conversationId: root,
   });
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'message_update',
     subtype: 'delta',
     contentIndex: 1,
     content: { type: 'tool_call', text: '{"code":"await tools.bash(' },
     cursor: 5,
-    sessionId: root,
+    conversationId: root,
   });
   await tick();
   expect(tile.textContent).toContain('await tools.bash(');
-  sessionRegistry.handleEvent({
+  conversationRegistry.handleEvent({
     type: 'codemode_call_update',
     parentToolCallId: 'script',
     call: { id: 'nested', name: 'bash', argsPreview: 'npm test', status: 'running' },
     cursor: 6,
-    sessionId: root,
+    conversationId: root,
   });
   await tick();
   expect(tile.textContent).toMatch(/Check the totals.*npm test/);
@@ -179,7 +186,7 @@ it.each([
   vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(mobile);
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
-  sessionRegistry.sessions[root].messages = [
+  conversationRegistry.conversations[root].messages = [
     { role: 'user', content: [{ type: 'text', text: 'Check the totals' }] },
     { role: 'assistant', content: [{ type: 'text', text: 'Earlier step' }] },
     { role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args: { command: 'npm test' } }] },
@@ -201,8 +208,8 @@ it.each([
   await tick();
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
-  const session = sessionRegistry.sessions[root];
-  session.messages = [
+  const conversation = conversationRegistry.conversations[root];
+  conversation.messages = [
     { role: 'user', content: [{ type: 'text', text: 'Fix the rounding' }] },
     {
       role: 'assistant',
@@ -217,10 +224,10 @@ it.each([
   await tick();
   expect(document.querySelector('[aria-label="Edit preview"]')?.textContent).toContain('roundToNearest()');
   const args = { command: 'npm test' };
-  session.messages.push({ role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args }] });
-  sessionRegistry.handleEvent({ type: 'tool_execution_start', sessionId: root, cursor: 1, toolCallId: 'test', toolName: 'bash', args });
+  conversation.messages.push({ role: 'assistant', content: [{ type: 'tool_call', toolName: 'bash', toolCallId: 'test', args }] });
+  conversationRegistry.handleEvent({ type: 'tool_execution_start', conversationId: root, cursor: 1, toolCallId: 'test', toolName: 'bash', args });
   for (const [i, content] of ['Running tests', 'Running tests\nAll passed'].entries()) {
-    sessionRegistry.handleEvent({ type: 'tool_execution_update', sessionId: root, cursor: i + 2, toolCallId: 'test', content, replace: true });
+    conversationRegistry.handleEvent({ type: 'tool_execution_update', conversationId: root, cursor: i + 2, toolCallId: 'test', content, replace: true });
     await tick();
   }
   await vi.waitFor(() => expect(document.body.textContent).toContain('All passed'));
@@ -230,7 +237,7 @@ it.each([
 });
 
 it('updates total cost and its color band when spending or profile preferences change', async () => {
-  const session = sessionRegistry.sessions[root];
+  const conversation = conversationRegistry.conversations[root];
   for (const [cost, band] of [
     [0.99, 'low'],
     [1, 'typical'],
@@ -239,7 +246,7 @@ it('updates total cost and its color band when spending or profile preferences c
     [29.99, 'high'],
     [30, 'very-high'],
   ] as const) {
-    session.lifetimeCostUsd = cost;
+    conversation.lifetimeCostUsd = cost;
     await tick();
     expect(document.querySelector(`[aria-label="Total cost: $${cost.toFixed(2)}"]`)?.getAttribute('data-band')).toBe(band);
   }
@@ -276,26 +283,43 @@ it.each([
   await tick();
   vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(width);
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(height);
-  const session = sessionRegistry.sessions[root];
-  session.gitBranch = 'fix/prices';
-  session.contextUsage = { percent: 54, contextWindow: 200_000 };
-  session.usageBreakdown = { tokens: { input: 50, output: 100, cacheRead: 450, cacheWrite: 0, total: 600 }, cost: { input: 0.04, output: 0.13, cacheRead: 0.01, cacheWrite: 0 } };
+  const conversation = conversationRegistry.conversations[root];
+  conversation.gitBranch = 'fix/prices';
+  conversation.contextUsage = { percent: 54, contextWindow: 200_000 };
+  conversation.usageBreakdown = {
+    tokens: { input: 50, output: 100, cacheRead: 450, cacheWrite: 0, total: 600 },
+    cost: { input: 0.04, output: 0.13, cacheRead: 0.01, cacheWrite: 0 },
+  };
   rotation.snapshot = { ...rotation.snapshot, rows: [row] };
   await vi.waitFor(() => expect(document.body.textContent).toContain('2 added · 3 modified'));
   expect(document.body.textContent).toContain('54% of 200k');
   expect(document.body.textContent).toContain('90% cache hit');
   expect(document.body.textContent).toContain(breakdown ? 'Usage' : '↑50 ↓100');
-  session.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking the invoice' }] };
+  conversation.streamingMessage = { role: 'assistant', content: [{ type: 'text', text: 'Checking the invoice' }] };
   await tick();
   expect(document.body.textContent).toContain('Checking the invoice');
-  expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', sessionId: root }]]);
+  expect(send.mock.calls).toEqual([[{ type: 'get_change_history_preview', conversationId: root }]]);
+});
+
+it('shows external token totals without cost or an unadvertised Git preview on Live', async () => {
+  await unmount(component);
+  vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(820);
+  vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(960);
+  const conversation = conversationRegistry.conversations[root];
+  conversation.features = ['usage'];
+  conversation.tokenUsage = { input: 30, output: 4, total: 34 };
+  connection.status = 'connected';
+  component = mount(RotationIdle, { target: document.body });
+  await tick();
+  expect(document.querySelector('[aria-label="Token breakdown"]')?.textContent).toContain('34 tok');
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'get_change_history_preview' }));
 });
 
 function runningChild(name: string): SubagentNodeSnapshot {
   return {
     path: [name],
     incarnation: name,
-    sessionId: name,
+    conversationId: name,
     state: 'running',
     task: name,
     activity: 'Checking changes',
@@ -310,17 +334,17 @@ function runningChild(name: string): SubagentNodeSnapshot {
 it('shows the total including idle descendants without making the count a control', async () => {
   const parent = { ...runningChild('tests'), hasSubgroup: true };
   const nested = { ...runningChild('audit'), path: ['tests', 'audit'], state: 'idle' as const };
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [parent, nested] });
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes: [parent, nested] });
   await tick();
   const count = document.querySelector<HTMLElement>('[aria-label="All 2 subagents for Checkout"]')!;
   expect(count.closest('button, [role="button"]')).toBeNull();
   count.click();
   await tick();
   expect(document.querySelector('[role="dialog"]')).toBeNull();
-  expect(sessionRegistry.viewedSessionId).toBeNull();
+  expect(conversationRegistry.viewedConversationId).toBeNull();
   document.querySelector<HTMLButtonElement>('[aria-label="Open Checkout"]')!.click();
   await tick();
-  expect(sessionRegistry.viewedSessionId).toBe(root);
+  expect(conversationRegistry.viewedConversationId).toBe(root);
 });
 
 it('traces live mentions only between visible teammates and clears them when a tile is replaced', async () => {
@@ -339,9 +363,9 @@ it('traces live mentions only between visible teammates and clears them when a t
     connection.connect();
     component = mount(RotationIdle, { target: document.body });
     const nodes = ['tests', 'review', 'docs'].map(runningChild);
-    deliver({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
+    deliver({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes });
     const board = { boardId: 'checkout', parentPath: [], members: ['parent', 'tests', 'review', 'docs'], latest: 0 };
-    deliver({ type: 'subagent_boards', sessionId: root, boards: [board, { ...board, boardId: 'nested', parentPath: ['tests'] }] });
+    deliver({ type: 'subagent_boards', conversationId: root, boards: [board, { ...board, boardId: 'nested', parentPath: ['tests'] }] });
     await tick();
     const group = document.querySelector<HTMLElement>('[aria-label="Subagents of Checkout"]')!;
     group.style.columnGap = '6px';
@@ -359,8 +383,8 @@ it('traces live mentions only between visible teammates and clears them when a t
       message: '@all ready',
       mentions: ['parent', 'review', 'docs'],
     };
-    const event = { type: 'subagent_board_post' as const, sessionId: root, cursor: 1, post };
-    deliver({ type: 'buffered_events', sessionId: root, events: [event] });
+    const event = { type: 'subagent_board_post' as const, conversationId: root, cursor: 1, post };
+    deliver({ type: 'buffered_events', conversationId: root, events: [event] });
     deliver({ ...event, cursor: 2, post: { ...post, boardId: 'nested' } });
     deliver({ ...event, cursor: 3, post: { ...post, sequence: 2, author: 'docs', mentions: ['tests'] } });
     await tick();
@@ -369,9 +393,9 @@ it('traces live mentions only between visible teammates and clears them when a t
     deliver({ ...event, cursor: 4, post: { ...post, sequence: 3 } });
     await tick();
     expect(traces()).toHaveLength(2);
-    expect(sessionRegistry.subagentRoots[root].boards.current?.unread).toBe(3);
+    expect(conversationRegistry.subagentRoots[root].boards.current?.unread).toBe(3);
 
-    deliver({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes: [nodes[0], nodes[2]] });
+    deliver({ type: 'subagent_snapshot', conversationId: root, sequence: 2, ready: true, nodes: [nodes[0], nodes[2]] });
     await tick();
     expect(traces()).toHaveLength(0);
   } finally {
@@ -386,7 +410,7 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(210);
   const task = { id: 'refunds', name: 'Refunds', path: row.workspacePath, primary: '/repos/Shop' };
   rotation.snapshot = { ...rotation.snapshot, tasks: [task] };
-  sessionRegistry.sessions[root].messages = [
+  conversationRegistry.conversations[root].messages = [
     { role: 'user', content: [{ type: 'text', text: 'Check refunds' }] },
     { role: 'assistant', content: [{ type: 'text', text: 'Checking invoices' }] },
   ];
@@ -399,11 +423,11 @@ it('keeps a labeled task conversation and the chips that fit when another subage
   vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(272);
   component = mount(RotationIdle, { target: document.body });
   const nodes = ['tests', 'review', 'docs'].map(runningChild);
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: nodes.slice(0, 2) });
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes: nodes.slice(0, 2) });
   await tick();
   const chips = () => document.querySelectorAll<HTMLElement>('[aria-label="Subagents of Checkout"] > div');
   expect(chips()).toHaveLength(2);
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 2, ready: true, nodes });
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 2, ready: true, nodes });
   await tick();
   expect(chips()).toHaveLength(2);
   const count = document.querySelector('[aria-label="All 3 subagents for Checkout"]')!;
@@ -427,12 +451,12 @@ it('fills spare Live space with failures then recently idle agents without crowd
   const mobile = { ...runningChild('mobile'), state: 'errored' as const, lastError: 'Emulator disconnected' };
   const trace = runningChild('trace');
   const nodes: Array<SubagentNodeSnapshot> = [{ ...runningChild('old'), state: 'idle' }, tests, { ...runningChild('gone'), state: 'dead' }, mobile, review, trace];
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
-  sessionRegistry.handleEvent({ type: 'subagent_boards', sessionId: root, boards: [{ boardId: 'board', parentPath: [], members: ['parent', 'tests'], latest: 4 }] });
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes });
+  conversationRegistry.handleEvent({ type: 'subagent_boards', conversationId: root, boards: [{ boardId: 'board', parentPath: [], members: ['parent', 'tests'], latest: 4 }] });
   component = mount(RotationIdle, { target: document.body });
   const visible = () => Array.from(document.querySelectorAll<HTMLElement>('[data-member]'), (tile) => tile.dataset.member);
   async function settle(sequence: number, node: SubagentNodeSnapshot) {
-    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, state: 'idle' } });
+    conversationRegistry.handleEvent({ type: 'subagent_event', conversationId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, state: 'idle' } });
     await tick();
   }
   await tick();
@@ -456,7 +480,7 @@ it('fills spare Live space with failures then recently idle agents without crowd
 
 it('uses a tall side column for an idle teammate only while the active transcript still fits', async () => {
   const nodes: Array<SubagentNodeSnapshot> = [runningChild('tests'), { ...runningChild('trace'), state: 'idle' }, { ...runningChild('gone'), state: 'dead' }];
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes });
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes });
   async function resize(height: number) {
     await unmount(component);
     vi.spyOn(Element.prototype, 'clientWidth', 'get').mockReturnValue(1440);
@@ -473,7 +497,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   const node: SubagentNodeSnapshot = {
     path: ['tests'],
     incarnation: 'first',
-    sessionId: 'child',
+    conversationId: 'child',
     state: 'running',
     task: 'Test refunds',
     activity: 'read(refunds.ts)',
@@ -483,15 +507,15 @@ it('monitors active descendants without opening them and keeps activity scoped t
     hasSubgroup: false,
     held: false,
   };
-  const open = vi.spyOn(sessionRegistry, 'openSubagentView').mockResolvedValue(null);
+  const open = vi.spyOn(conversationRegistry, 'openSubagentView').mockResolvedValue(null);
   const listeners = new Set<(event: PimoteEvent) => void>();
   vi.spyOn(connection, 'onEvent').mockImplementation((listener) => {
     listeners.add(listener);
     return () => listeners.delete(listener);
   });
   connection.ready = true;
-  const nested = { ...node, path: ['tests', 'review'], sessionId: 'grandchild', task: 'Review refunds' };
-  sessionRegistry.handleEvent({ type: 'subagent_snapshot', sessionId: root, sequence: 1, ready: true, nodes: [node, nested] });
+  const nested = { ...node, path: ['tests', 'review'], conversationId: 'grandchild', task: 'Review refunds' };
+  conversationRegistry.handleEvent({ type: 'subagent_snapshot', conversationId: root, sequence: 1, ready: true, nodes: [node, nested] });
   await tick();
   expect(document.querySelectorAll('article')).toHaveLength(1);
   expect(document.querySelector('article [aria-label="All 2 subagents for Checkout"]')).not.toBeNull();
@@ -517,14 +541,14 @@ it('monitors active descendants without opening them and keeps activity scoped t
   expect(group?.querySelector('[aria-label="1 subagent"]')).toBeNull();
   expect(group?.querySelector('[aria-label="Subagents of Checkout / tests"]')?.textContent).toContain('Review refunds');
   await tick();
-  const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step' && command.expectedSessionId === 'child')?.[0];
+  const watch = vi.mocked(connection.send).mock.calls.find(([command]) => command.type === 'subagent_watch_step' && command.expectedConversationId === 'child')?.[0];
   if (watch?.type !== 'subagent_watch_step') {
     throw new Error('Expected a passive child watch');
   }
   for (const listener of listeners) {
     listener({
       type: 'subagent_step',
-      sessionId: root,
+      conversationId: root,
       watchId: watch.watchId,
       step: {
         block: { type: 'tool_call', toolName: 'bash', toolCallId: 'id', args: { command: 'npm test' } },
@@ -538,7 +562,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   expect(document.body.textContent).toMatch(/Test refunds.*Refund tests passed/s);
   expect(document.body.textContent).toContain('Avg $0.25/turn · last 3');
   function update(sequence: number, change: Partial<SubagentNodeSnapshot>) {
-    sessionRegistry.handleEvent({ type: 'subagent_event', sessionId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, ...change } });
+    conversationRegistry.handleEvent({ type: 'subagent_event', conversationId: root, sequence, cursor: sequence, kind: 'node_updated', node: { ...node, ...change } });
   }
   update(2, { activity: 'bash(npm test)' });
   await tick();
@@ -554,7 +578,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   expect(child()?.closest('article')?.textContent).not.toMatch(/npm test|refunds\.ts|Refund tests passed/);
   expect(connection.send).toHaveBeenCalledWith({ ...watch, enabled: false });
   expect(open).not.toHaveBeenCalled();
-  update(4, { incarnation: 'second', sessionId: 'replacement', activity: 'Checking cancellation' });
+  update(4, { incarnation: 'second', conversationId: 'replacement', activity: 'Checking cancellation' });
   await tick();
   expect(child()?.closest('article')?.textContent).toContain('Checking cancellation');
   expect(document.body.textContent).not.toContain('Waiting for review');
@@ -562,7 +586,7 @@ it('monitors active descendants without opening them and keeps activity scoped t
   child()?.click();
   expect(rotation.select).toHaveBeenCalledWith(root);
   expect(open).toHaveBeenCalledWith(root, node.path);
-  update(5, { state: 'idle', incarnation: 'second', sessionId: 'replacement' });
+  update(5, { state: 'idle', incarnation: 'second', conversationId: 'replacement' });
   await tick();
   expect(child()).toBeNull();
   rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'done' }] };

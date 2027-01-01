@@ -32,8 +32,8 @@
     const byId = new Map(result.tasks?.map((task) => [task.id, task]));
     return selection.map((id) => {
       const task = byId.get(id);
-      const open = task?.sessions.filter((session) => session.openUsers?.length) ?? [];
-      const names = open.map((session) => `${session.name || session.id} (${openUsersLabel(session.openUsers)})`);
+      const open = task?.conversations.filter((conversation) => conversation.openUsers?.length) ?? [];
+      const names = open.map((conversation) => `${conversation.name || conversation.id} (${openUsersLabel(conversation.openUsers)})`);
       const blocked = task?.primary === path && task.state === 'ready' ? '' : 'No longer ready for cleanup.';
       return { id, task, name: task?.name ?? id, reason: blocked, names };
     });
@@ -106,15 +106,15 @@
           <li class="bg-sidebar rounded-lg px-3 py-2.5">
             <strong class="font-semibold">{name}</strong>
             {#if task}<p class="text-muted-foreground text-[13px]">Task worktrees: {worktrees(task)}</p>{/if}
-            {#if names.length}<p class="text-status-reconnecting text-[13px]">Open: {names.join(', ')}. Close active sessions before cleanup.</p>{/if}
+            {#if names.length}<p class="text-status-reconnecting text-[13px]">Open: {names.join(', ')}. Close active conversations before cleanup.</p>{/if}
             {#if reason}<p class="text-status-reconnecting text-[13px]">{reason}</p>{/if}
           </li>
         {/each}
       </ul>
       {#if count}
         <p class="leading-relaxed">
-          Primary files, shared files, commit IDs and conversation history stay. Git-ignored files in removed worktrees will be deleted. Tasks with active sessions, observers, or
-          uncommitted changes are skipped. You can review unmerged commits before archiving.
+          Primary files, shared files, commit IDs and conversation history stay. Git-ignored files in removed worktrees will be deleted. Tasks with active conversations, observers,
+          or uncommitted changes are skipped. You can review unmerged commits before archiving.
         </p>
       {/if}
       <div class="mt-4 flex flex-wrap justify-end gap-2 border-t pt-3">

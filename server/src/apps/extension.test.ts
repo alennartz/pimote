@@ -8,11 +8,11 @@ import type { ExtensionAPI, ExtensionContext, ToolDefinition } from '@earendil-w
 import { AppService, createAppsExtension, FileAppGatewayStore, FileAppStore } from './index.js';
 import type { AppRouteReconciler } from './index.js';
 
-function createMockContext(sessionId = 'sess-123', cwd = '/srv/project'): ExtensionContext {
+function createMockContext(conversationId = 'sess-123', cwd = '/srv/project'): ExtensionContext {
   return {
     cwd,
     sessionManager: {
-      getSessionId: () => sessionId,
+      getSessionId: () => conversationId,
     },
   } as unknown as ExtensionContext;
 }
@@ -85,7 +85,7 @@ describe('createAppsExtension', () => {
       app: {
         slug: 'calc',
         url: 'https://calc.apps.example.com',
-        createdBySessionId: 'sess-123',
+        createdByConversationId: 'sess-123',
         workspacePath: '/srv/project',
       },
       sync: { status: 'synced' },

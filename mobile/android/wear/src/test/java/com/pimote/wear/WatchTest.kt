@@ -63,8 +63,8 @@ class WatchTest {
         assertEquals(question, watch.queue().item)
     }
 
-    @Test fun `Next works even if the current session cannot be opened`() = runTest {
-        val remote = FakeQueue(question, done).apply { inaccessible = first.sessionId }
+    @Test fun `Next works even if the current conversation cannot be opened`() = runTest {
+        val remote = FakeQueue(question, done).apply { inaccessible = first.conversationId }
         val watch = startQueue(backgroundScope, remote)
         runCurrent()
         val unavailable = requireNotNull(watch.queue().item)
@@ -82,10 +82,10 @@ class WatchTest {
         val items = MutableStateFlow(initial.toList())
         override val changes = items
         val sent = mutableListOf<Pair<Decision, Action>>()
-        override suspend fun rotation() = items.value.map { Row(it.key.sessionId, it.key.revision, it.workspace, it.done) }
-        override suspend fun open(row: Row, alert: SessionAlert?): Item {
+        override suspend fun rotation() = items.value.map { Row(it.key.conversationId, it.key.revision, it.workspace, it.done) }
+        override suspend fun open(row: Row, alert: ConversationAlert?): Item {
             if (row.id == inaccessible) throw CommandRejected()
-            return items.value.first { it.key.sessionId == row.id }
+            return items.value.first { it.key.conversationId == row.id }
         }
         override suspend fun submit(item: Item, action: Action) {
             sent += item.key to action

@@ -173,7 +173,7 @@ export class Surfaces {
       return reject(res, 404);
     }
     if (req.method === 'POST' && raw.startsWith('/api/attachments?')) {
-      const origin = originOf(new URL(raw, PEER_URL).searchParams.get('sessionId'));
+      const origin = originOf(new URL(raw, PEER_URL).searchParams.get('conversationId'));
       if (!origin || origin === this.topology.id) {
         return false;
       }
@@ -292,12 +292,12 @@ export class Surfaces {
       query.set('clientId', `${path[0]}:${query.get('clientId') ?? ''}`);
       return false;
     }
-    const session = query.get('sessionId') ?? '';
-    const origin = originOf(session);
+    const conversation = query.get('conversationId') ?? '';
+    const origin = originOf(conversation);
     if (!origin) {
       return false;
     }
-    query.set('sessionId', unqualify(origin, session));
+    query.set('conversationId', unqualify(origin, conversation));
     const upstream = this.request(origin, url.pathname + url.search, {
       ...forwardHeaders(req, ['sec-websocket-key', 'sec-websocket-version', 'sec-websocket-protocol']),
       origin: PEER_URL.origin,

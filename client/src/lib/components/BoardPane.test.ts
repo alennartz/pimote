@@ -3,20 +3,20 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse, SubagentBoard, SubagentBoardPost } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { fromStore, writable } from 'svelte/store';
 import TeamPane from './TeamPane.svelte';
 
 const { isMobileViewport, closeDrawer } = vi.hoisted(() => ({ isMobileViewport: vi.fn(() => false), closeDrawer: vi.fn() }));
 vi.mock('#lib/mobile-viewport.svelte.js', () => ({ isMobileViewport }));
-vi.mock('#lib/mobile-session-router.js', () => ({ mobileSessionNavigation: { close: closeDrawer } }));
+vi.mock('#lib/mobile-conversation-router.js', () => ({ mobileConversationNavigation: { close: closeDrawer } }));
 
 const root: SubagentBoard = { boardId: 'a', parentPath: [], latest: 0, members: ['parent', 'worker'] };
 const nested: SubagentBoard = { boardId: 'b', parentPath: ['worker', 'design'], latest: 0, members: ['parent', 'scout'] };
 let component: ReturnType<typeof mount>;
 
 function directory(...boards: Array<SubagentBoard>): void {
-  sessionRegistry.handleEvent({ type: 'subagent_boards', sessionId: 'root', boards });
+  conversationRegistry.handleEvent({ type: 'subagent_boards', conversationId: 'root', boards });
 }
 
 function post(sequence: number, message: string, extra: Partial<SubagentBoardPost> = {}): SubagentBoardPost {
@@ -28,7 +28,7 @@ function page(...posts: Array<SubagentBoardPost>): PimoteResponse {
 }
 
 function push(value: SubagentBoardPost): void {
-  sessionRegistry.handleEvent({ type: 'subagent_board_post', sessionId: 'root', cursor: value.sequence, post: value });
+  conversationRegistry.handleEvent({ type: 'subagent_board_post', conversationId: 'root', cursor: value.sequence, post: value });
 }
 
 function button(label: string): HTMLButtonElement {
@@ -64,7 +64,7 @@ function mountPane(mobile = false) {
   return mount(TeamPane, {
     target: document.body,
     props: {
-      rootSessionId: 'root',
+      rootConversationId: 'root',
       get agents() {
         return agents.current;
       },
@@ -85,8 +85,8 @@ function messages(): Array<string> {
 
 beforeEach(() => {
   connection.ready = true;
-  sessionRegistry.addSession('root', '/workspace', 'project');
-  sessionRegistry.switchTo('root');
+  conversationRegistry.addConversation('root', '/workspace', 'project');
+  conversationRegistry.switchTo('root');
   vi.clearAllMocks();
   component = mountPane();
 });
@@ -95,9 +95,9 @@ afterEach(async () => {
   await unmount(component);
   vi.restoreAllMocks();
   connection.ready = false;
-  sessionRegistry.clearSubagentRoot('root');
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.clearSubagentRoot('root');
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   sessionStorage.clear();
   document.body.replaceChildren();
 });
@@ -116,7 +116,7 @@ it('reads a nested team from the root, refreshes its roster and keeps each draft
   expect(button(nestedLabel).textContent).toContain('design · scout');
   button(nestedLabel).click();
   await vi.waitFor(() => expect(messages()).toEqual(['Check the route']));
-  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'subagent_board_read', sessionId: 'root', boardId: nested.boardId });
+  expect(send).toHaveBeenCalledExactlyOnceWith({ type: 'subagent_board_read', conversationId: 'root', boardId: nested.boardId });
   expect(document.querySelector('[role="log"]')?.textContent).toContain('Assignment');
   expect(composer().value).toBe('');
   button('Mention scout').click();
@@ -142,13 +142,17 @@ it('merges pages with live and replayed posts, pauses unread progress while scro
   await vi.waitFor(() => expect(messages()).toEqual(['Three']));
   button('Load earlier posts').click();
   await vi.waitFor(() => expect(messages()).toEqual(['One', 'Two', 'Three']));
-  expect(send).toHaveBeenLastCalledWith({ type: 'subagent_board_read', sessionId: 'root', boardId: root.boardId, before: 3 });
+  expect(send).toHaveBeenLastCalledWith({ type: 'subagent_board_read', conversationId: 'root', boardId: root.boardId, before: 3 });
   const log = document.querySelector<HTMLElement>('[role="log"]')!;
   Object.defineProperties(log, { clientHeight: { value: 180 }, scrollHeight: { value: 900 } });
   log.scrollTop = 0;
   log.dispatchEvent(new Event('scroll'));
   push(post(4, 'Four'));
-  sessionRegistry.handleEvent({ type: 'buffered_events', sessionId: 'root', events: [{ type: 'subagent_board_post', sessionId: 'root', cursor: 7, post: post(4, 'Four') }] });
+  conversationRegistry.handleEvent({
+    type: 'buffered_events',
+    conversationId: 'root',
+    events: [{ type: 'subagent_board_post', conversationId: 'root', cursor: 7, post: post(4, 'Four') }],
+  });
   await tick();
   expect(log.scrollTop).toBe(0);
   expect(messages()).toEqual(['One', 'Two', 'Three', 'Four']);
@@ -162,7 +166,7 @@ it('merges pages with live and replayed posts, pauses unread progress while scro
   send.mockResolvedValueOnce(page(post(4, 'Four'), post(5, 'Five'), post(6, 'Six')));
   connection.ready = true;
   await vi.waitFor(() => expect(messages()).toEqual(['One', 'Two', 'Three', 'Four', 'Five', 'Six']));
-  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
+  expect(conversationRegistry.subagentRoots.root.boards.unread).toBe(0);
 });
 
 it('posts only to the chosen board, preserves failed drafts and deduplicates the live echo and confirmation', async () => {
@@ -179,7 +183,7 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   await vi.waitFor(() => expect(document.querySelector('[role="alert"]')?.textContent).toContain('Please try again'));
   expect(composer().value).toBe('@all What’s left?');
   composer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }));
-  expect(send).toHaveBeenLastCalledWith({ type: 'subagent_board_post', sessionId: 'root', boardId: nested.boardId, message });
+  expect(send).toHaveBeenLastCalledWith({ type: 'subagent_board_post', conversationId: 'root', boardId: nested.boardId, message });
   const published = post(1, message, { boardId: nested.boardId, author: 'user', mentions: ['parent', 'scout'] });
   push(published);
   write('Next question');
@@ -189,7 +193,7 @@ it('posts only to the chosen board, preserves failed drafts and deduplicates the
   expect(composer().value).toBe('Next question');
   await choose('Root board');
   expect(messages()).toEqual([]);
-  expect(sessionRegistry.viewed?.messages).toEqual([]);
+  expect(conversationRegistry.viewed?.messages).toEqual([]);
   expect(send).toHaveBeenCalledTimes(2);
 });
 
@@ -221,7 +225,7 @@ it('retries failed history and ignores late responses and events for a replaceme
   await tick();
   expect(composer().value).toBe('');
   expect(messages()).toEqual([]);
-  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(0);
+  expect(conversationRegistry.subagentRoots.root.boards.unread).toBe(0);
 });
 
 it('keeps the reader’s place and draft while Subagents is open, without marking either board read', async () => {
@@ -250,7 +254,7 @@ it('keeps the reader’s place and draft while Subagents is open, without markin
   expect(button('Switch board').textContent).toContain('1 unread');
   button('1 new').click();
   await tick();
-  expect(sessionRegistry.subagentRoots.root.boards.unread).toBe(1);
+  expect(conversationRegistry.subagentRoots.root.boards.unread).toBe(1);
 });
 
 it('switches boards in the maximized pane and restores the Subagents tab without losing either draft', async () => {
@@ -285,7 +289,7 @@ it('switches boards in the maximized pane and restores the Subagents tab without
 it('opens the current child and parent by their full paths on mobile, not former members or the user', async () => {
   await unmount(component);
   component = mountPane(true);
-  const open = vi.spyOn(sessionRegistry, 'openSubagentView').mockResolvedValue(null);
+  const open = vi.spyOn(conversationRegistry, 'openSubagentView').mockResolvedValue(null);
   const authors = ['scout', 'parent', 'former', 'user'];
   vi.spyOn(connection, 'send').mockResolvedValue(page(...authors.map((author, index) => post(index + 1, author, { boardId: nested.boardId, author }))));
   directory({ ...nested, latest: authors.length });
@@ -301,8 +305,8 @@ it('opens the current child and parent by their full paths on mobile, not former
 });
 
 it('shows the tree without boards and reveals the root chat from an expanded board', async () => {
-  const select = vi.spyOn(sessionRegistry, 'selectSubagentView');
-  expect(button('Show root session')).toBeDefined();
+  const select = vi.spyOn(conversationRegistry, 'selectSubagentView');
+  expect(button('Show root conversation')).toBeDefined();
   vi.spyOn(connection, 'send').mockResolvedValue(page(post(1, 'Welcome', { author: 'parent' })));
   directory({ ...root, latest: 1 });
   await vi.waitFor(() => expect(messages()).toEqual(['Welcome']));
@@ -311,7 +315,7 @@ it('shows the tree without boards and reveals the root chat from an expanded boa
   await tick();
   await vi.waitFor(() => expect(document.activeElement).toBe(button('Restore right pane')));
   expect(document.querySelector('[aria-label="Close pane"]')).toBeNull();
-  expect(document.querySelector('[aria-label="Show root session"]')).toBeNull();
+  expect(document.querySelector('[aria-label="Show root conversation"]')).toBeNull();
   expect(composer().value).toBe('Wait for review');
   button('Root chat').click();
   await tick();

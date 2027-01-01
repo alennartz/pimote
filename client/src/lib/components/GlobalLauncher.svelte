@@ -11,17 +11,17 @@
   import Terminal from '@lucide/svelte/icons/terminal';
   import X from '@lucide/svelte/icons/x';
   import Users from '@lucide/svelte/icons/users';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { openConversation } from '#lib/agents/directory.js';
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
   import TaskCleanup from '#lib/workspaces/TaskCleanup.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-  import type { LauncherContextRow, LauncherSessionHit } from '@pimote/shared';
+  import type { LauncherContextRow, LauncherConversationHit } from '@pimote/shared';
   import { groupColor } from './rotation-view.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { matchingApps } from './AppTiles.svelte';
@@ -36,13 +36,17 @@
 
   let { transport, getCommands, actions = defaultActions, debounceMs }: GlobalLauncherProps = $props();
 
-  const titles = { global: 'Find or start work', pick: 'New session', primary: 'New session in primary', task: 'New task' };
+  const titles = { global: 'Find or start work', pick: 'New conversation', primary: 'New conversation in primary', task: 'New task' };
   const id = $props.id();
   const defaultTransport = createWsLauncherTransport();
+  function startConversation(path: string) {
+    open = false;
+    return actions.startConversationInWorkspace(path);
+  }
   const controller = createLauncherSearch({
     getContext: launcherContext,
     transport: { search: (params) => (transport ?? defaultTransport).search(params) },
-    getCommands: () => getCommands?.() ?? getDefaultLauncherCommands(actions),
+    getCommands: () => getCommands?.() ?? getDefaultLauncherCommands({ ...actions, startConversationInWorkspace: startConversation }),
     debounceMs: untrack(() => debounceMs),
     onChange(next) {
       snapshot = next;
@@ -64,7 +68,7 @@
   let input: HTMLInputElement | undefined = $state();
   let list: HTMLDivElement | undefined = $state();
   const apps = $derived(open && serverCapabilities.apps && snapshot.query.category === 'all' ? matchingApps(appsStore.apps, snapshot.query.term) : []);
-  const hits = $derived(launcherResults(snapshot, mode, apps, connection.managers, [...conversations.agents, ...conversations.teams]));
+  const hits = $derived(launcherResults(snapshot, mode, apps, connection.managers, [...conversationDirectory.agents, ...conversationDirectory.teams]));
   // Arrow presses during a search wrap against the incoming list, not the loading state.
   const selected = $derived(hits.length ? ((cursor % hits.length) + hits.length) % hits.length : 0);
   const global = $derived(mode === 'global');
@@ -91,22 +95,22 @@
   );
 
   function launcherContext(): Array<LauncherContextRow> {
-    const current = sessionRegistry.viewed;
+    const current = conversationRegistry.viewed;
     const { rows, archives } = rotation.snapshot;
-    const retiring = new Set(archives.flatMap((archive) => archive.sessionIds));
+    const retiring = new Set(archives.flatMap((archive) => archive.conversationIds));
     const context: Array<LauncherContextRow> = [];
-    if (current) context.push({ workspacePath: current.workspacePath, sessionId: current.sessionId, phase: 'current', since: 0 });
-    for (const { sessionId, workspacePath, phase, park, since } of rows) {
-      if (sessionId === current?.sessionId || !sessionRegistry.isActiveSession(sessionId)) continue;
-      context.push({ sessionId, workspacePath, phase: park || retiring.has(sessionId) ? 'parked' : phase, since });
+    if (current) context.push({ workspacePath: current.workspacePath, conversationId: current.conversationId, phase: 'current', since: 0 });
+    for (const { conversationId, workspacePath, phase, park, since } of rows) {
+      if (conversationId === current?.conversationId || !conversationRegistry.isActiveConversation(conversationId)) continue;
+      context.push({ conversationId, workspacePath, phase: park || retiring.has(conversationId) ? 'parked' : phase, since });
     }
     return context;
   }
 
-  function sessionColor(session: LauncherSessionHit) {
-    const row = rotation.snapshot.rows.find((entry) => entry.sessionId === session.sessionId);
-    const phase = row?.park ? 'parked' : (row?.phase ?? session.open?.phase ?? session.phase);
-    return !session.archived && !session.taskArchived && phase && phase !== 'current' ? groupColor[phase] : 'text-muted-foreground';
+  function conversationColor(conversation: LauncherConversationHit) {
+    const row = rotation.snapshot.rows.find((entry) => entry.conversationId === conversation.conversationId);
+    const phase = row?.park ? 'parked' : (row?.phase ?? conversation.open?.phase ?? conversation.phase);
+    return !conversation.archived && !conversation.taskArchived && phase && phase !== 'current' ? groupColor[phase] : 'text-muted-foreground';
   }
 
   function launch(target: RotationLaunch) {
@@ -199,8 +203,7 @@
   }
 
   function start(path: string) {
-    open = false;
-    void perform(() => actions.startSessionInWorkspace(path));
+    void perform(() => startConversation(path));
   }
 
   function activate(hit: LauncherHit, index: number) {
@@ -217,11 +220,11 @@
       case 'task':
         start(hit.task.path);
         break;
-      case 'conversation':
+      case 'directory':
         void perform(() => openConversation(hit.entry));
         break;
-      case 'session':
-        void perform(() => actions.openSession(hit.session));
+      case 'conversation':
+        void perform(() => actions.openConversation(hit.conversation));
         break;
       case 'command':
         void perform(() => hit.command.run());
@@ -307,7 +310,7 @@
       </button>
     </header>
     <Dialog.Description class="sr-only">
-      {workspace ? 'Choose a workspace action' : global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Choose a workspace'}
+      {workspace ? 'Choose a workspace action' : global ? 'Search workspaces, agents, teams, conversations, or commands' : 'Choose a workspace'}
     </Dialog.Description>
     {#if error || busy}
       <div role={error ? 'alert' : 'status'} class="shrink-0 border-b px-3 py-2 text-xs {error ? 'text-destructive' : 'text-muted-foreground'}">{error || 'Working…'}</div>
@@ -330,9 +333,9 @@
           value={query}
           oninput={(event) => search(event.currentTarget.value)}
           onkeydown={navigate}
-          placeholder={global ? 'Search workspaces, agents, teams, sessions, or commands…' : 'Choose a workspace…'}
+          placeholder={global ? 'Search workspaces, agents, teams, conversations, or commands…' : 'Choose a workspace…'}
           role="combobox"
-          aria-label={global ? 'Search workspaces, agents, teams, sessions, or commands' : 'Search workspaces'}
+          aria-label={global ? 'Search workspaces, agents, teams, conversations, or commands' : 'Search workspaces'}
           aria-expanded="true"
           aria-controls={id}
           aria-autocomplete="list"
@@ -375,14 +378,14 @@
               class="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-left text-sm max-md:min-h-11 [&_svg]:size-4 [&_svg]:shrink-0"
               onclick={() => activate(hit, i)}
             >
-              {#if hit.kind === 'session'}
-                {@const color = sessionColor(hit.session)}
-                {#if hit.session.taskId}
+              {#if hit.kind === 'conversation'}
+                {@const color = conversationColor(hit.conversation)}
+                {#if hit.conversation.taskId}
                   <Layers class={color} />
                 {:else}
-                  <WorkspaceNatureIcon kind={hit.session.workspace ? workspaceIconKind(hit.session.workspace) : 'repository'} class={color} />
+                  <WorkspaceNatureIcon kind={hit.conversation.workspace ? workspaceIconKind(hit.conversation.workspace) : 'repository'} class={color} />
                 {/if}
-              {:else if hit.kind === 'conversation'}
+              {:else if hit.kind === 'directory'}
                 {#if 'members' in hit.entry}<Users class="text-muted-foreground" />
                 {:else if hit.entry.workspacePath === connection.managerRoot}<Sparkles class="text-muted-foreground" />
                 {:else}<WorkspaceNatureIcon kind="agent" class="text-muted-foreground" />{/if}
@@ -400,8 +403,8 @@
                 {#if hit.detail}
                   <span class="text-muted-foreground flex items-baseline gap-2 text-xs">
                     <span class="truncate" title={hit.kind === 'task' ? hit.task.primary : hit.detail}>{hit.detail}</span>
-                    {#if hit.kind === 'session' && hit.session.open?.otherUsers.length}
-                      {@const names = hit.session.open.otherUsers.join(', ')}
+                    {#if hit.kind === 'conversation' && hit.conversation.open?.otherUsers.length}
+                      {@const names = hit.conversation.open.otherUsers.join(', ')}
                       <span class="ml-auto max-w-1/2 shrink-0 truncate" title="Open by {names}"><span class="sr-only">Open by </span>{names}</span>
                     {/if}
                   </span>
@@ -429,7 +432,7 @@
           <span class="max-md:hidden"><kbd>↑ ↓</kbd> select <kbd>↵</kbd> open <kbd>→</kbd> actions</span>
           <span class="flex gap-2">
             <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('#')}># workspaces</button>
-            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('@')}>@ sessions</button>
+            <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('@')}>@ conversations</button>
             <button type="button" class="hover:text-foreground max-md:min-h-10" disabled={busy} onclick={() => narrow('>')}>&gt; commands</button>
           </span>
           <button type="button" class="text-foreground ml-auto min-h-7 hover:underline max-md:min-h-10" aria-pressed={archived} disabled={busy} onclick={toggleArchive}>

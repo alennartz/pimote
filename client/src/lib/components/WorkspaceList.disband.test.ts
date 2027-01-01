@@ -45,7 +45,7 @@ function makeWorkspace(overrides: Partial<WorkspaceInfo> & Pick<WorkspaceInfo, '
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
     ...overrides,
   };
@@ -138,12 +138,12 @@ let destroy: (() => void) | null = null;
 
 beforeEach(() => {
   vi.mocked(connection.send).mockReset();
-  vi.mocked(connection.send).mockImplementation(async (command: any) => ({ id: '1', success: true, data: command.type === 'list_sessions' ? { sessions: [] } : {} }));
+  vi.mocked(connection.send).mockImplementation(async (command: any) => ({ id: '1', success: true, data: command.type === 'list_conversations' ? { conversations: [] } : {} }));
   workspaceStore.workspaces = [worktreeHub];
   workspaceStore.loading = false;
   workspaceStore.showArchived = false;
   workspaceStore.roots = [];
-  workspaceStore.sessions.clear();
+  workspaceStore.conversations.clear();
 });
 
 afterEach(async () => {
@@ -216,7 +216,7 @@ describe('row context menu — guarded worktree disband', () => {
 
   it('keeps the dialog open and lists the blocking state when validation fails', async () => {
     vi.mocked(connection.send).mockImplementation(async (command: any) =>
-      command.type === 'disband_hub' ? { id: '1', success: false, error: 'Cannot disband: one has uncommitted changes' } : { id: '1', success: true, data: { sessions: [] } },
+      command.type === 'disband_hub' ? { id: '1', success: false, error: 'Cannot disband: one has uncommitted changes' } : { id: '1', success: true, data: { conversations: [] } },
     );
     workspaceStore.workspaces = [worktreeHub];
     destroy = render();

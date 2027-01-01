@@ -2,12 +2,14 @@
   import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
-  import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage } from '@pimote/shared';
-  import { indexToolResultUsage, mentionChoices, summarizeAssistantRowUsage } from '@pimote/shared';
-  import type { BashExecutionState, PerSessionState, SubagentAttachmentState } from '#lib/stores/session-registry.svelte.js';
-  import { abortSession, forkSession, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import type { GetTreeResponseData, PimoteAgentMessage, StreamingMessage, AssistantRowUsage, ForkConversationResponseData } from '@pimote/shared';
+  import { isPimoteTokenTotals, indexToolResultUsage, mentionChoices, summarizeAssistantRowUsage } from '@pimote/shared';
+  import type { BashExecutionState, PerConversationState, SubagentAttachmentState } from '#lib/stores/conversation-registry.svelte.js';
+  import { abortConversation, forkConversation, openExistingConversation, conversationRegistry, switchToConversation } from '#lib/stores/conversation-registry.svelte.js';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
+  import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
-  import { conversations } from '#lib/stores/conversations.svelte.js';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -26,7 +28,7 @@
   import BashExecution from './BashExecution.svelte';
   import StreamingIndicator from './StreamingIndicator.svelte';
   import ChatKickoff from './ChatKickoff.svelte';
-  import SessionRotationControls from './SessionRotationControls.svelte';
+  import ConversationRotationControls from './ConversationRotationControls.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import Pause from '@lucide/svelte/icons/pause';
   import ArrowDown from '@lucide/svelte/icons/arrow-down';
@@ -34,46 +36,92 @@
   interface Props {
     /** When true, suppresses mutating actions and non-detached pointer interaction. */
     readOnly?: boolean;
-    /** Render a detached transcript instead of the viewed session. */
+    /** Render a detached transcript instead of the viewed conversation. */
     source?:
-      | (Partial<PerSessionState> &
-          Pick<PerSessionState, 'sessionId' | 'messages' | 'messageKeys' | 'toolExecutions'> & {
-            toolExecutionsByMessageKey?: Readonly<Record<string, PerSessionState['toolExecutions']>>;
+      | (Partial<PerConversationState> &
+          Pick<PerConversationState, 'conversationId' | 'messages' | 'messageKeys' | 'toolExecutions'> & {
+            toolExecutionsByMessageKey?: Readonly<Record<string, PerConversationState['toolExecutions']>>;
             assistantRowUsageByMessageKey?: Readonly<Record<string, AssistantRowUsage | null>>;
           })
       | null;
     /** Focus this persisted entry in a detached transcript. */
     anchorEntryId?: string | null;
-    /** Explicit child source. Child state stays outside root sessions and URL routing. */
+    /** Explicit child source. Child state stays outside root conversations and URL routing. */
     child?: SubagentAttachmentState | null;
-    onAddToReply?: (sessionId: string, chip: ReplyChip, focus?: boolean) => boolean;
+    navigationPending?: boolean;
+    onAddToReply?: (conversationId: string, chip: ReplyChip, focus?: boolean) => boolean;
   }
-  let { readOnly = false, source = null, anchorEntryId = null, child = null, onAddToReply }: Props = $props();
+  let { readOnly = false, source = null, anchorEntryId = null, child = null, navigationPending = false, onAddToReply }: Props = $props();
 
-  let childSurface = $derived(source ? null : (child ?? sessionRegistry.viewedSubagentAttachment));
-  let session = $derived(source ?? childSurface ?? sessionRegistry.viewedConversation);
+  let childSurface = $derived(source ? null : (child ?? conversationRegistry.viewedSubagentAttachment));
+  let conversation = $derived(source ?? childSurface ?? conversationRegistry.viewedConversation);
   const addToReply = $derived.by(() => {
     const stage = onAddToReply;
-    const sessionId = session?.sessionId;
-    if (!stage || !sessionId || source || readOnly || sessionId !== sessionRegistry.viewedSurfaceSessionId) return;
-    return (chip: ReplyChip, focus?: boolean) => stage(sessionId, chip, focus);
+    const conversationId = conversation?.conversationId;
+    if (!stage || !conversationId || source || readOnly || conversationId !== conversationRegistry.viewedSurfaceConversationId) return;
+    return (chip: ReplyChip, focus?: boolean) => stage(conversationId, chip, focus);
   });
-  const directory = $derived(session && !childSurface && !source && conversations.conversationId === session.sessionId ? conversations : null);
-  const members = $derived(directory ? mentionChoices(directory, 'human', session?.team).map(({ member }) => member) : []);
-  const showUsernames = $derived(Boolean(session?.team) || (session?.chat?.participants.length ?? 0) > 1 || (directory?.members.length ?? 0) > 2);
+  const showUsage = $derived(hasConversationFeature(conversation, 'usage'));
+  const directory = $derived(conversation && !childSurface && !source && conversationDirectory.conversationId === conversation.conversationId ? conversationDirectory : null);
+  const members = $derived(directory ? mentionChoices(directory, 'human', conversation?.team).map(({ member }) => member) : []);
+  const showUsernames = $derived(
+    Boolean(conversation?.team) ||
+      (hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1) ||
+      (directory?.members.length ?? 0) > 2,
+  );
   const defaultAgent = $derived.by(() => {
-    if (!directory || session?.team || !showUsernames) return;
-    const localId = session?.sessionId.split('~').at(-1);
+    if (!directory || conversation?.team || !showUsernames) return;
+    const localId = conversation?.conversationId.split('~').at(-1);
     return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
   });
   const typingNameFormat = new Intl.ListFormat('en', { style: 'long', type: 'conjunction' });
-  const history = $derived(!source && !childSurface && session?.durable ? new ConversationHistory(session.sessionId) : undefined);
-  const transcript = $derived(history?.page ?? session);
+  const history = $derived(!source && !childSurface && conversation?.durable ? new ConversationHistory(conversation.conversationId) : undefined);
+  const transcript = $derived(history?.page ?? conversation);
   let surfaceToolExecutions = $derived(transcript?.toolExecutions ?? {});
-  let forkBusy = $derived(Boolean(session?.isCompacting || session?.isNavigatingTree));
-  let historyBusy = $derived(Boolean(session?.isStreaming || forkBusy));
-  let forkAction = $derived(source || childSurface || readOnly || session?.durable ? undefined : handleFork);
-  let redoAction = $derived(source || readOnly || session?.durable ? undefined : handleRedo);
+  let forkBusy = $derived(Boolean(conversation?.isCompacting || conversation?.isNavigatingTree));
+  let historyBusy = $derived(Boolean(conversation?.isStreaming || forkBusy));
+  const canUseTree = $derived(!source && !readOnly && hasConversationFeature(conversation, 'treeNavigation'));
+  const redoAction = $derived(canUseTree ? handleRedo : undefined);
+  const canFork = $derived(!source && !readOnly && !childSurface && hasConversationFeature(conversation, 'fork'));
+  const forkAction = $derived(canFork ? handleFork : undefined);
+  let conversationForkPending = $state(false);
+  const canConversationFork = $derived(
+    Boolean(
+      conversation &&
+      !source &&
+      !readOnly &&
+      !childSurface &&
+      !canFork &&
+      hasConversationFeature(conversation, 'forkConversation') &&
+      !conversationForkPending &&
+      !historyBusy &&
+      conversation.status === 'idle' &&
+      !conversation.isRestoring &&
+      !conversation.streamingMessage,
+    ),
+  );
+  const conversationForkTipIndex = $derived.by(() => {
+    if (!canConversationFork || !conversation) return -1;
+    const message = conversation.messages.at(-1);
+    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return -1;
+    return conversation.messages.length - 1;
+  });
+  function canForkExternalMessage(messageIndex: number | null): boolean {
+    if (!canConversationFork || !conversation || messageIndex === null) return false;
+    const message = conversation.messages[messageIndex];
+    if (message?.role !== 'assistant' || !message.entryId || message.aborted || message.errorMessage || message.display === false) return false;
+    return messageIndex === conversationForkTipIndex || message.canFork === true;
+  }
+
+  let conversationForkView = { active: true };
+  $effect(() => {
+    void conversationRegistry.viewedSurfaceConversationId;
+    const view = { active: !navigationPending };
+    conversationForkView = view;
+    return () => {
+      view.active = false;
+    };
+  });
 
   // Transcript redo and draft flow
 
@@ -96,42 +144,42 @@
   async function handleRedo(entryId: string, opts?: { compactionPrompt?: string }) {
     // Child surfaces retain identity-preserving redo and tree navigation. Root
     // lifecycle actions remain unavailable to a child transcript.
-    if (readOnly || source) return;
-    const sessionId = session?.sessionId;
-    if (!sessionId) return;
+    if (!canUseTree) return;
+    const conversationId = conversation?.conversationId;
+    if (!conversationId) return;
 
-    const result = await branchTreeStore.navigateInSession(sessionId, entryId, opts);
+    const result = await branchTreeStore.navigateInConversation(conversationId, entryId, opts);
     if (!result || result.cancelled || typeof result.editorText !== 'string') return;
 
-    const currentDraft = sessionRegistry.getSessionState(sessionId)?.draftText ?? '';
+    const currentDraft = conversationRegistry.getConversationState(conversationId)?.draftText ?? '';
     const editorText = result.editorText;
     if (needsDraftPrompt(currentDraft, editorText)) {
       const choice = await promptDraftChoice();
       const nextText = applyDraftChoice(currentDraft, editorText, choice);
       if (nextText !== null) {
-        if (session) sessionRegistry.setDraftText(sessionId, nextText);
+        if (conversation) conversationRegistry.setDraftText(conversationId, nextText);
       }
     } else {
-      if (session) sessionRegistry.setDraftText(sessionId, editorText);
+      if (conversation) conversationRegistry.setDraftText(conversationId, editorText);
     }
   }
 
-  let forkRequest = $state<{ sessionId: string; entryId: string } | null>(null);
+  let forkRequest = $state<{ conversationId: string; entryId: string } | null>(null);
   let forkWorkspacePath = $state('');
   let forkPending = $state(false);
   let forkError = $state('');
 
   function handleFork(entryId: string) {
-    if (readOnly || source || childSurface || forkPending) {
+    if (!canFork || forkPending) {
       return;
     }
-    const viewed = sessionRegistry.viewed;
+    const viewed = conversationRegistry.viewed;
     if (!viewed) {
       return;
     }
     forkWorkspacePath = viewed.workspacePath;
     forkError = '';
-    forkRequest = { sessionId: viewed.sessionId, entryId };
+    forkRequest = { conversationId: viewed.conversationId, entryId };
   }
 
   async function submitFork(event: SubmitEvent) {
@@ -139,38 +187,81 @@
     if (!forkRequest || forkPending || !forkWorkspacePath.trim()) {
       return;
     }
-    const { sessionId, entryId } = forkRequest;
-    const currentDraft = sessionRegistry.getSessionState(sessionId)?.draftText ?? '';
+    const { conversationId, entryId } = forkRequest;
+    const currentDraft = conversationRegistry.getConversationState(conversationId)?.draftText ?? '';
     forkPending = true;
     forkError = '';
     try {
-      const result = await forkSession(sessionId, entryId, forkWorkspacePath.trim());
+      const result = await forkConversation(conversationId, entryId, forkWorkspacePath.trim());
       forkRequest = null;
       if (!result) {
         return;
       }
 
-      const { sessionId: newSessionId, selectedText } = result;
+      const { conversationId: newConversationId, selectedText } = result;
       let draft = selectedText || currentDraft;
-      if (selectedText && needsDraftPrompt(currentDraft, selectedText) && sessionRegistry.viewedSessionId === sessionId) {
+      if (selectedText && needsDraftPrompt(currentDraft, selectedText) && conversationRegistry.viewedConversationId === conversationId) {
         draft = applyDraftChoice(currentDraft, selectedText, await promptDraftChoice()) ?? currentDraft;
       }
       if (draft) {
-        sessionRegistry.setDraftText(newSessionId, draft);
+        conversationRegistry.setDraftText(newConversationId, draft);
       }
-      if (sessionRegistry.viewedSessionId === sessionId) {
-        sessionRegistry.switchTo(newSessionId);
-        sessionRegistry.selectSession(newSessionId);
+      if (conversationRegistry.viewedConversationId === conversationId) {
+        conversationRegistry.switchTo(newConversationId);
+        conversationRegistry.selectConversation(newConversationId);
       }
     } catch (error) {
-      forkError = error instanceof Error ? error.message : 'Could not fork this session.';
+      forkError = error instanceof Error ? error.message : 'Could not fork this conversation.';
     } finally {
       forkPending = false;
     }
   }
 
+  async function handleConversationFork(entryId: string) {
+    const conversationId = conversation?.conversationId;
+    if (!conversationId || !conversation) return;
+    const messageIndex = conversation.messages.findIndex((message) => message.entryId === entryId);
+    if (messageIndex < 0 || !canForkExternalMessage(messageIndex)) return;
+    const view = conversationForkView;
+    const stillViewingSource = () => view.active && !navigationPending && !source && !readOnly && !childSurface && conversationRegistry.viewedConversationId === conversationId;
+    if (!stillViewingSource()) return;
+    conversationForkPending = true;
+
+    try {
+      const response = await connection.send({ type: 'fork_conversation', conversationId, entryId });
+      if (!response.success) {
+        conversationRegistry.openError = response.error ? `Could not fork conversation: ${response.error}` : 'Could not fork conversation.';
+        return;
+      }
+      const fork = response.data as ForkConversationResponseData | undefined;
+      if (
+        typeof fork?.conversationId !== 'string' ||
+        !fork.conversationId ||
+        fork.conversationId === conversationId ||
+        typeof fork.workspacePath !== 'string' ||
+        !fork.workspacePath
+      ) {
+        conversationRegistry.openError = 'Could not open the fork: the server did not return a new conversation.';
+        return;
+      }
+      if (!stillViewingSource()) return;
+      const opened = await openExistingConversation(fork.conversationId, fork.workspacePath, { switchTo: false });
+      if (!opened) {
+        conversationRegistry.openError = 'The conversation was forked, but the new conversation could not be opened.';
+        return;
+      }
+      if (stillViewingSource()) {
+        switchToConversation(fork.conversationId);
+      }
+    } catch (error) {
+      conversationRegistry.openError = error instanceof Error ? `Could not confirm the conversation fork: ${error.message}` : 'Could not confirm the conversation fork.';
+    } finally {
+      conversationForkPending = false;
+    }
+  }
+
   function handleAbort() {
-    if (session) void abortSession(session.sessionId);
+    if (conversation && hasConversationFeature(conversation, 'cancel')) void abortConversation(conversation.conversationId);
   }
 
   const wheel = createTranscriptWheel();
@@ -216,10 +307,10 @@
     return () => clearTimeout(timer);
   });
 
-  const liveMatches = $derived(findQueryDebounced && session ? findInConversation(session.messages, findQueryDebounced) : []);
+  const liveMatches = $derived(findQueryDebounced && conversation ? findInConversation(conversation.messages, findQueryDebounced) : []);
   const findMatches = $derived(history?.matches.length ? [...history.matches, ...liveMatches] : liveMatches);
   const findPending = $derived(findQuery.trim() !== findQueryDebounced);
-  const earlierCursor = $derived(history && session?.hasOlder ? session.messages[0]?.entryId : undefined);
+  const earlierCursor = $derived(history && conversation?.hasOlder ? conversation.messages[0]?.entryId : undefined);
 
   $effect(() => {
     const view = history;
@@ -306,8 +397,8 @@
   }
 
   type EntryTarget =
-    | { kind: 'viewed'; sessionId: string; entryId: string; turnEndEntryId?: string }
-    | { kind: 'detached'; sessionId: string; entryId: string; source: NonNullable<Props['source']> };
+    | { kind: 'viewed'; conversationId: string; entryId: string; turnEndEntryId?: string }
+    | { kind: 'detached'; conversationId: string; entryId: string; source: NonNullable<Props['source']> };
 
   function hasUnambiguousToolResults(messages: ReadonlyArray<PimoteAgentMessage>): boolean {
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- local ephemeral sets inside pure helper
@@ -338,12 +429,19 @@
   }
 
   function currentBranchContainsTurn(entryId: string, turnEndEntryId: string): boolean {
-    if (!session || session.isNavigatingTree || session.isStreaming || session.isCompacting || !session.branchEntryIds || !hasUnambiguousToolResults(session.messages))
+    if (
+      !conversation ||
+      conversation.isNavigatingTree ||
+      conversation.isStreaming ||
+      conversation.isCompacting ||
+      !conversation.branchEntryIds ||
+      !hasUnambiguousToolResults(conversation.messages)
+    )
       return false;
-    const anchorIndex = session.branchEntryIds.indexOf(entryId);
-    const endIndex = session.branchEntryIds.indexOf(turnEndEntryId);
+    const anchorIndex = conversation.branchEntryIds.indexOf(entryId);
+    const endIndex = conversation.branchEntryIds.indexOf(turnEndEntryId);
     if (anchorIndex >= 0 && endIndex >= anchorIndex) return true;
-    const ids = session.messages.map((message) => message.entryId);
+    const ids = conversation.messages.map((message) => message.entryId);
     const messageAnchorIndex = ids.indexOf(entryId);
     const messageEndIndex = ids.indexOf(turnEndEntryId);
     return (
@@ -352,10 +450,12 @@
   }
 
   function targetMatches(key: string, target: EntryTarget): boolean {
-    if (session?.sessionId !== target.sessionId || messageEntryIds.get(target.entryId) !== key) return false;
+    if (conversation?.conversationId !== target.conversationId || messageEntryIds.get(target.entryId) !== key) return false;
     if (target.kind === 'detached') return source === target.source;
     return (
-      !source && sessionRegistry.viewedConversation?.sessionId === target.sessionId && (!target.turnEndEntryId || currentBranchContainsTurn(target.entryId, target.turnEndEntryId))
+      !source &&
+      conversationRegistry.viewedConversation?.conversationId === target.conversationId &&
+      (!target.turnEndEntryId || currentBranchContainsTurn(target.entryId, target.turnEndEntryId))
     );
   }
 
@@ -370,7 +470,7 @@
       }
       const row = rowElements.get(key);
       if (!row?.isConnected || (target && !targetMatches(key, target))) {
-        if (jump && target?.kind === 'viewed' && sessionRegistry.viewedConversation?.sessionId === target.sessionId) jump.invalidated();
+        if (jump && target?.kind === 'viewed' && conversationRegistry.viewedConversation?.conversationId === target.conversationId) jump.invalidated();
         else jump?.settled();
         return;
       }
@@ -390,21 +490,21 @@
     const view = history;
     view?.cancel();
     if (view && !messageEntryIds.has(entryId)) {
-      if (view.page && session?.messages.some((message) => message.entryId === entryId)) view.latest();
+      if (view.page && conversation?.messages.some((message) => message.entryId === entryId)) view.latest();
       else if (!(await view.open({ kind: 'around', entryId })) || view !== history) return;
     }
     return messageEntryIds.get(entryId);
   }
 
   export async function showPassage(quote: PassageQuote): Promise<boolean> {
-    if (session?.sessionId !== quote.sessionId) return false;
+    if (conversation?.conversationId !== quote.conversationId) return false;
     const key = quote.message.startsWith('entry:') ? await resolveEntry(quote.message.slice(6)) : quote.message.slice(4);
     if (!key) return false;
     wheel.cancel();
     mountEntryPage(key);
     await tick();
     const row = rowElements.get(key);
-    if (!scrollContainer || !row?.isConnected || session?.sessionId !== quote.sessionId) return false;
+    if (!scrollContainer || !row?.isConnected || conversation?.conversationId !== quote.conversationId) return false;
     const range = passageRange(row, quote);
     if (!range) return false;
     clearPassage?.();
@@ -412,12 +512,13 @@
     return true;
   }
 
-  function showViewedEntry(sessionId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
-    if (source || !scrollContainer?.isConnected || session?.sessionId !== sessionId || sessionRegistry.viewedConversation?.sessionId !== sessionId) return false;
+  function showViewedEntry(conversationId: string, entryId: string, turnEndEntryId?: string, jump?: PendingTranscriptJump): boolean {
+    if (source || !scrollContainer?.isConnected || conversation?.conversationId !== conversationId || conversationRegistry.viewedConversation?.conversationId !== conversationId)
+      return false;
     if (turnEndEntryId !== undefined && !currentBranchContainsTurn(entryId, turnEndEntryId)) return false;
     const key = messageEntryIds.get(entryId);
     if (!key) return false;
-    scrollToEntry(key, { kind: 'viewed', sessionId, entryId, turnEndEntryId }, jump);
+    scrollToEntry(key, { kind: 'viewed', conversationId, entryId, turnEndEntryId }, jump);
     return true;
   }
 
@@ -500,19 +601,19 @@
     { ignoreInputs: false, preventDefault: false },
   );
 
-  const hasPersistedEntries = $derived(Boolean(session && session.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')));
+  const hasPersistedEntries = $derived(Boolean(conversation && conversation.messages.some((message) => 'entryId' in message && typeof message.entryId === 'string')));
 
   $effect(() => {
-    const sessionId = session?.sessionId;
-    if (sessionId) branchTreeStore.cacheVersion(sessionId);
-    if (!sessionId || source || session?.durable || readOnly || !hasPersistedEntries) {
+    const conversationId = conversation?.conversationId;
+    if (conversationId) branchTreeStore.cacheVersion(conversationId);
+    if (!conversationId || !canUseTree || !hasPersistedEntries) {
       treeSnapshot = null;
       return;
     }
-    // `branchTreeStore.cacheVersion(sessionId)` invalidates on agent_end and
+    // `branchTreeStore.cacheVersion(conversationId)` invalidates on agent_end and
     // full_resync; avoid cloning the cached tree on every intermediate message_end.
-    void branchTreeStore.load(sessionId).then((snapshot) => {
-      if (sessionRegistry.viewedConversation?.sessionId === sessionId) treeSnapshot = snapshot;
+    void branchTreeStore.load(conversationId).then((snapshot) => {
+      if (canUseTree && conversationRegistry.viewedConversation?.conversationId === conversationId) treeSnapshot = snapshot;
     });
   });
 
@@ -548,7 +649,7 @@
     media?.addEventListener?.('change', updateMobile);
     const resize = () => updateStickyTargets();
     window.addEventListener('resize', resize);
-    const unregisterTranscript = sessionRegistry.registerTranscriptView(showViewedEntry);
+    const unregisterTranscript = conversationRegistry.registerTranscriptView(showViewedEntry);
     return () => {
       unregisterTranscript();
       media?.removeEventListener?.('change', updateMobile);
@@ -589,13 +690,12 @@
   // Pi puts the summary first in model context. Show it at its native
   // branch position instead, after the retained rows and before new turns.
   const beforeCompaction = $derived.by(() => {
-    const first = session?.messages[0];
+    const first = conversation?.messages[0];
     if (source || history?.page || first?.role !== 'compactionSummary' || !first.entryId || first.display === false) return;
-    const branch = session?.branchEntryIds;
+    const branch = conversation?.branchEntryIds;
     if (!branch) return;
     const index = branch.indexOf(first.entryId);
     if (index < 0) return;
-    // eslint-disable-next-line svelte/prefer-svelte-reactivity -- immutable snapshot lookup
     return new Set(branch.slice(0, index));
   });
 
@@ -626,19 +726,19 @@
   // Keep saved row identities stable while streaming usage snapshots change.
   let displayEntries = $derived.by(() => {
     const entries: DisplayEntry[] = [...savedDisplayEntries];
-    if (!session || history?.page) return entries;
-    if (session.streamingMessage && session.streamingKey) {
-      if (session.streamingMessage.display !== false) {
+    if (!conversation || history?.page) return entries;
+    if (conversation.streamingMessage && conversation.streamingKey) {
+      if (conversation.streamingMessage.display !== false) {
         entries.push({
           kind: 'message',
-          key: session.streamingKey,
-          message: session.streamingMessage,
+          key: conversation.streamingKey,
+          message: conversation.streamingMessage,
           streaming: true,
           messageIndex: null,
         });
       }
     }
-    for (const execution of Object.values(session.bashExecutions ?? {})) {
+    for (const execution of Object.values(conversation.bashExecutions ?? {})) {
       entries.push({ kind: 'bash', key: `bash-${execution.id}`, execution });
     }
     return entries;
@@ -649,7 +749,7 @@
   // Rendered window
   //
   // Building a transcript row costs about a millisecond, and a view that mounts
-  // every row of a long session blocks the click that asked for it. A fresh
+  // every row of a long conversation blocks the click that asked for it. A fresh
   // view mounts the tail, and the rows above the reader's reach are prepared
   // while the main thread is idle, so a scroll gesture never builds rows inside
   // its own frame.
@@ -669,7 +769,7 @@
 
   let windowAnchor = $state<{ view: string; key: string } | null>(null);
 
-  const windowViewKey = $derived(session?.sessionId ?? '');
+  const windowViewKey = $derived(conversation?.conversationId ?? '');
   const tailWindowStart = $derived(Math.max(0, displayEntries.length - TRANSCRIPT_WINDOW_ROWS));
   const windowStart = $derived.by(() => {
     const anchor = windowAnchor;
@@ -681,9 +781,9 @@
   const visibleEntries = $derived(displayEntries.slice(windowStart));
 
   async function loadOlderMessages() {
-    const id = session?.sessionId;
+    const id = conversation?.conversationId;
     if (!id) return;
-    await sessionRegistry.loadOlderMessages(id);
+    await conversationRegistry.loadOlderMessages(id);
     if (windowViewKey === id && displayEntries.length) windowAnchor = { view: id, key: displayEntries[0].key };
   }
 
@@ -788,19 +888,19 @@
   }
 
   function getAssistantRowUsage(entry: Extract<DisplayEntry, { kind: 'message' }>): AssistantRowUsage | null {
-    if (entry.message.role !== 'assistant' || !session) return null;
-    if (entry.streaming) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
+    if (entry.message.role !== 'assistant' || !conversation) return null;
+    if (entry.streaming) return summarizeAssistantRowUsage(entry.message, conversation.messages, toolResultUsageIndex);
     if (entry.messageIndex === null) return null;
     if (source?.assistantRowUsageByMessageKey) return source.assistantRowUsageByMessageKey[entry.key] ?? null;
     if (history?.page) return summarizeAssistantRowUsage(entry.message, history.page.messages, toolResultUsageIndex);
-    if (source) return summarizeAssistantRowUsage(entry.message, session.messages, toolResultUsageIndex);
-    return sessionRegistry.getAssistantRowUsage(session.sessionId, entry.messageIndex, toolResultUsageIndex);
+    if (source) return summarizeAssistantRowUsage(entry.message, conversation.messages, toolResultUsageIndex);
+    return conversationRegistry.getAssistantRowUsage(conversation.conversationId, entry.messageIndex, toolResultUsageIndex);
   }
 
   // Show streaming indicator when streaming but nothing visible has arrived yet.
   let showStreamingIndicator = $derived.by(() => {
-    if (history?.page || !session?.isStreaming) return false;
-    const streamingMessage = session.streamingMessage;
+    if (history?.page || !conversation?.isStreaming) return false;
+    const streamingMessage = conversation.streamingMessage;
     // A hidden in-flight message renders no row, so the turn must still show as running.
     if (streamingMessage?.display === false) return true;
     return !streamingMessage || streamingMessage.content.length === 0;
@@ -829,7 +929,7 @@
     const detached = source;
     const entryId = anchorEntryId;
     const key = detached && entryId ? messageEntryIds.get(entryId) : null;
-    if (detached && entryId && key) untrack(() => scrollToEntry(key, { kind: 'detached', sessionId: detached.sessionId, entryId, source: detached }));
+    if (detached && entryId && key) untrack(() => scrollToEntry(key, { kind: 'detached', conversationId: detached.conversationId, entryId, source: detached }));
   });
 
   $effect(() => {
@@ -845,9 +945,9 @@
   });
 
   async function handleBashCancel(_executionId: string): Promise<void> {
-    if (!session) return;
+    if (!conversation) return;
     try {
-      await sessionRegistry.sendSurfaceCommand(session.sessionId, { type: 'abort_bash' });
+      await conversationRegistry.sendSurfaceCommand(conversation.conversationId, { type: 'abort_bash' });
     } catch (error) {
       console.error('Failed to send bash abort:', error);
     }
@@ -872,11 +972,11 @@
 
   let lastActivityText = $derived.by(() => {
     // Don't show during active streaming — check before reading timestamp or `now`
-    // so streaming sessions don't subscribe to activity timestamp updates.
-    if (history?.page || session?.isStreaming) return null;
+    // so streaming conversations don't subscribe to activity timestamp updates.
+    if (history?.page || conversation?.isStreaming) return null;
     // Touch `now` to re-evaluate on timer ticks
     void now;
-    const lastActivity = session?.lastBotActivityTimestamp;
+    const lastActivity = conversation?.lastBotActivityTimestamp;
     if (!lastActivity) return null;
     return formatRelativeTime(lastActivity);
   });
@@ -899,7 +999,7 @@
     onscrollend={resumePaging}
   >
     <div class="message-list-inner" class:pointer-events-none={readOnly && !source}>
-      {#if displayEntries.length === 0 && !session?.isStreaming}
+      {#if displayEntries.length === 0 && !conversation?.isStreaming}
         <div class="empty-state">
           <p>No messages yet</p>
         </div>
@@ -911,11 +1011,11 @@
             Load earlier messages
           </button>
         {/if}
-      {:else if !source && session?.durable && session.hasOlder && windowStart === 0}
-        <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={session.loadingOlder} onclick={loadOlderMessages}>
-          {session.loadingOlder ? 'Loading…' : 'Load earlier messages'}
+      {:else if !source && conversation?.durable && conversation.hasOlder && windowStart === 0}
+        <button type="button" class="text-muted-foreground hover:text-foreground mx-auto block p-3 text-sm" disabled={conversation.loadingOlder} onclick={loadOlderMessages}>
+          {conversation.loadingOlder ? 'Loading…' : 'Load earlier messages'}
         </button>
-        {#if session.historyError}<p role="alert" class="text-destructive text-center text-sm">{session.historyError}</p>{/if}
+        {#if conversation.historyError}<p role="alert" class="text-destructive text-center text-sm">{conversation.historyError}</p>{/if}
       {/if}
       {#each visibleEntries as entry (entry.key)}
         <div
@@ -927,19 +1027,23 @@
           aria-current={focusedEntryKey === entry.key ? 'location' : undefined}
         >
           {#if entry.kind === 'bash'}
-            <BashExecution execution={entry.execution} onCancel={readOnly ? undefined : () => handleBashCancel(entry.execution.id)} />
+            <BashExecution
+              execution={entry.execution}
+              onCancel={!readOnly && hasConversationFeature(conversation, 'shell') ? () => handleBashCancel(entry.execution.id) : undefined}
+            />
           {:else}
-            {@const assistantRowUsage = getAssistantRowUsage(entry)}
+            {@const turnTokens = !entry.streaming && 'turnTokenUsage' in entry.message ? entry.message.turnTokenUsage : undefined}
             <Message
               message={entry.message}
               streaming={entry.streaming}
               messageKey={entry.key}
-              {assistantRowUsage}
+              assistantRowUsage={showUsage ? getAssistantRowUsage(entry) : null}
+              turnTokenUsage={showUsage && isPimoteTokenTotals(turnTokens) ? turnTokens : undefined}
               {addToReply}
               {showPassage}
-              sessionId={session?.sessionId ?? ''}
-              cwd={session?.cwd}
-              subagentRootSessionId={childSurface?.rootSessionId ?? session?.sessionId ?? ''}
+              conversationId={conversation?.conversationId ?? ''}
+              cwd={conversation?.cwd}
+              subagentRootConversationId={childSurface?.rootConversationId ?? conversation?.conversationId ?? ''}
               agentPath={childSurface?.path}
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
@@ -950,9 +1054,9 @@
               {historyBusy}
               {forkBusy}
               toolExecutions={source?.toolExecutionsByMessageKey ? (source.toolExecutionsByMessageKey[entry.key] ?? {}) : surfaceToolExecutions}
-              store={session?.durable ? undefined : branchTreeStore}
+              store={canUseTree ? branchTreeStore : undefined}
               onRedo={redoAction}
-              onFork={forkAction}
+              onFork={forkAction ?? (canForkExternalMessage(entry.messageIndex) ? handleConversationFork : undefined)}
             />
           {/if}
         </div>
@@ -971,7 +1075,7 @@
       {/if}
 
       <!-- Compacting indicator (context compaction runs in the transcript's tail) -->
-      {#if session?.isCompacting}
+      {#if conversation?.isCompacting}
         <div class="compacting-indicator-row">
           <StreamingIndicator />
           <span class="compacting-label">Compacting context…</span>
@@ -988,19 +1092,19 @@
   {#if scrollContainer && addToReply}
     {#key windowViewKey}<QuoteSelection container={scrollContainer} {addToReply} />{/key}
   {/if}
-  {#if !source && !readOnly && !session?.durable && !mobileViewport && stickyEntryId}
+  {#if !source && !readOnly && !conversation?.durable && !mobileViewport && stickyEntryId}
     {@const stickyEntry = displayEntries.find((entry) => entry.kind === 'message' && entry.key === stickyEntryId)}
-    {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && session?.sessionId}
+    {#if stickyEntry && stickyEntry.kind === 'message' && stickyEntry.message.role === 'user' && conversation?.conversationId}
       {#key stickyEntryId}
         <div class="sticky-host" style={listClientWidth ? `--band-w: ${listClientWidth}px` : undefined}>
           <StickyUserPreview
             message={stickyEntry.message}
             {showUsernames}
-            sessionId={session.sessionId}
+            conversationId={conversation.conversationId}
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}
             {forkBusy}
-            store={branchTreeStore}
+            store={canUseTree ? branchTreeStore : undefined}
             onRedo={redoAction}
             onFork={forkAction}
             onJump={() => scrollToEntry(stickyEntryId)}
@@ -1030,12 +1134,12 @@
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
   {/if}
 
-  {#if !source && !readOnly && session?.chat}
-    {@const kickoff = !session.isStreaming ? session.chat.kickoff : undefined}
+  {#if !source && !readOnly && hasConversationFeature(conversation, 'sharedChat') && conversation?.chat}
+    {@const kickoff = !conversation.isStreaming ? conversation.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
-    {@const typingUsers = showUsernames ? (session.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
+    {@const typingUsers = showUsernames ? (conversation.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
     {#if kickoff || typingUsers.length}
-      <div class="mx-auto flex w-(--session-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
+      <div class="mx-auto flex w-(--conversation-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
         {#if manualHeld || typingUsers.length}
           <div class="pointer-events-none min-w-0 flex-1" role="status">
             <div class="text-muted-foreground max-w-full text-left text-[13px] wrap-anywhere">
@@ -1047,8 +1151,8 @@
           </div>
         {/if}
         {#if kickoff}
-          {#key session.sessionId}
-            <ChatKickoff sessionId={session.sessionId} {kickoff} />
+          {#key conversation.conversationId}
+            <ChatKickoff conversationId={conversation.conversationId} {kickoff} />
           {/key}
         {/if}
       </div>
@@ -1066,8 +1170,8 @@
   >
     <Dialog.Content showCloseButton={false}>
       <Dialog.Header>
-        <Dialog.Title>Fork session</Dialog.Title>
-        <Dialog.Description>Keep this working directory or enter a different one. The original session stays open.</Dialog.Description>
+        <Dialog.Title>Fork conversation</Dialog.Title>
+        <Dialog.Description>Keep this working directory or enter a different one. The original conversation stays open.</Dialog.Description>
       </Dialog.Header>
       <form class="grid gap-4" onsubmit={submitFork}>
         <label class="grid gap-2 text-sm font-medium">
@@ -1092,7 +1196,7 @@
           >
             Cancel
           </Button>
-          <Button type="submit" disabled={forkPending || !forkWorkspacePath.trim()}>{forkPending ? 'Forking…' : 'Fork session'}</Button>
+          <Button type="submit" disabled={forkPending || !forkWorkspacePath.trim()}>{forkPending ? 'Forking…' : 'Fork conversation'}</Button>
         </Dialog.Footer>
       </form>
     </Dialog.Content>
@@ -1119,9 +1223,9 @@
   </Dialog.Root>
 
   {#if !source && !readOnly && isMobileViewport()}
-    <div class="absolute right-3 {session?.chat?.kickoff && !session.isStreaming ? 'bottom-20' : 'bottom-3'}">
-      {#key sessionRegistry.viewedSessionId}
-        <SessionRotationControls onabort={session?.isStreaming ? handleAbort : undefined} />
+    <div class="absolute right-3 {conversation?.chat?.kickoff && !conversation.isStreaming ? 'bottom-20' : 'bottom-3'}">
+      {#key conversationRegistry.viewedConversationId}
+        <ConversationRotationControls onabort={conversation?.isStreaming && hasConversationFeature(conversation, 'cancel') ? handleAbort : undefined} />
       {/key}
     </div>
   {/if}
@@ -1298,7 +1402,7 @@
 
   .last-activity {
     /* Replace the composer’s Working row without moving the pinned transcript. */
-    height: var(--session-working-height, auto);
+    height: var(--conversation-working-height, auto);
     text-align: right;
     font-size: 0.7rem;
     color: var(--muted-foreground);

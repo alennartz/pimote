@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONArray
 
-private const val CHANNEL = "session-alerts"
+private const val CHANNEL = "conversation-alerts"
 private const val TARGET = "com.pimote.android.alert"
 private const val MEMBERS = "com.pimote.android.alert.members"
 private const val ID = 1
@@ -61,12 +61,12 @@ internal class WatchAlerts(
         for (item in existing) visibleTokens.addAll(item.notification.extras.getStringArrayList(MEMBERS).orEmpty())
         val previous = existing.mapNotNull { it.notification.target() }
         if (cards.length() > 0) manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Session alerts", NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL, "Conversation alerts", NotificationManager.IMPORTANCE_DEFAULT)
         )
         for (i in 0 until cards.length()) {
             val card = cards.getJSONObject(i)
             val uri = Uri.parse(card.getString("uri"))
-            val alert = SessionAlert.parse(uri) ?: continue
+            val alert = ConversationAlert.parse(uri) ?: continue
             if (selection == null || !alert.matches(selection.origin, selection.profile)) continue
             val token = card.getString("token")
             val members = card.optJSONArray("members")?.let { ids -> List(ids.length()) { ids.getString(it) } }.orEmpty()
@@ -110,7 +110,7 @@ internal class WatchAlerts(
                 .addAction(Notification.Action.Builder(null, "Open on watch", local).build())
                 .addAction(transfer)
             if (card.optBoolean("summary") || token in visibleTokens || (alert.kind == "idle" && previous.any {
-                    it.kind == "idle" && it.sessionId == alert.sessionId
+                    it.kind == "idle" && it.conversationId == alert.conversationId
                 })) builder.setGroup("updates").setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
             manager.notify(token, ID, builder.build())
             displayed.add(token)
@@ -121,12 +121,12 @@ internal class WatchAlerts(
         prefs.edit().putStringSet("seen", current).putStringSet("remainder", remainder.intersect(current)).apply()
     }
 
-    private fun Notification.target() = extras.getString(TARGET)?.let { SessionAlert.parse(Uri.parse(it)) }
+    private fun Notification.target() = extras.getString(TARGET)?.let { ConversationAlert.parse(Uri.parse(it)) }
 
     @Synchronized
     fun reconcile(credentials: Credentials, version: Long, pending: Set<Long>) {
         // The authenticated watch queue may resolve an alert before its phone preview arrives.
-        val account = SessionAlert.accountFor(credentials)
+        val account = ConversationAlert.accountFor(credentials)
         if (version <= prefs.getLong("version:$account", -1)) return
         prefs.edit().putLong("version:$account", version)
             .putStringSet("pending:$account", pending.mapTo(mutableSetOf()) { it.toString() }).apply()
@@ -140,7 +140,7 @@ internal class WatchAlerts(
 
     // Only a live, authenticated queue can confirm that this exact alert actually opened.
     @Synchronized
-    fun opened(alert: SessionAlert) {
+    fun opened(alert: ConversationAlert) {
         val card = visible().singleOrNull { it.notification.target() == alert } ?: return
         clear(card)
     }

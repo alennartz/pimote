@@ -1,7 +1,7 @@
 import type { AgentSession, EventBus } from '@earendil-works/pi-coding-agent';
 import type { SubagentPresentationProvider } from './presentation.js';
 
-/** Root-relative identity of a child runtime. The root session is the empty path. */
+/** Root-relative identity of a child runtime. The root conversation is the empty path. */
 export type AgentPath = ReadonlyArray<string>;
 
 /** One team: the parent at parentPath and its immediate children. */
@@ -44,7 +44,7 @@ export interface SubagentBoards {
 
 /** The child runtime that is starting a turn. */
 export type SubagentTurnStartSource = Readonly<{
-  sessionId: string;
+  conversationId: string;
   /** Working directory reported by the child runtime. */
   cwd: string;
   sessionFile?: string;
@@ -54,7 +54,7 @@ export type SubagentTurnStartSource = Readonly<{
 
 /** The persisted message anchor and extent for a child turn. */
 export type SubagentTurnSource = Readonly<{
-  sessionId: string;
+  conversationId: string;
   /** The persisted assistant entry used to navigate to the turn. */
   messageEntryId: string;
   /** The runtime's persisted leaf at turn end, after tool results. */
@@ -95,8 +95,8 @@ export type SubagentNodeSnapshot = Readonly<{
   path: AgentPath;
   /** Unique for each spawn or resurrection at a path. Stable across runtime replacement. */
   incarnation: string;
-  /** Current native session id. Changes on runtime replacement. */
-  sessionId: string;
+  /** Current conversation ID. Changes on runtime replacement. */
+  conversationId: string;
   /** Child runtime working directory. */
   cwd?: string;
   task?: string;
@@ -124,7 +124,7 @@ export type SubagentTopologySnapshot = Readonly<{
   sequence: number;
   /** False until the provider has restored every persisted child. Absence is not final until then. */
   ready: boolean;
-  /** Root session working directory, used to identify children that override it. */
+  /** Root conversation working directory, used to identify children that override it. */
   rootCwd?: string;
   nodes: ReadonlyArray<SubagentNodeSnapshot>;
 }>;
@@ -134,14 +134,14 @@ export type SubagentTopologyEvent = Readonly<{ sequence: number }> &
   (
     | Readonly<{ kind: 'node_added' | 'node_updated'; node: SubagentNodeSnapshot }>
     | Readonly<{ kind: 'node_removed'; node: SubagentNodeSnapshot; reason: 'removed' | 'stale' }>
-    | Readonly<{ kind: 'runtime_replaced'; path: AgentPath; incarnation: string; oldSessionId: string; newSessionId: string }>
+    | Readonly<{ kind: 'runtime_replaced'; path: AgentPath; incarnation: string; oldConversationId: string; newConversationId: string }>
     | Readonly<{ kind: 'ready' }>
   );
 
 export type SubagentTeardownResult = Readonly<{
   path: AgentPath;
   removed: boolean;
-  sessionId?: string;
+  conversationId?: string;
   incarnation?: string;
   reason?: 'not_found' | 'already_removed' | 'removed';
 }>;
@@ -152,16 +152,16 @@ export type SubagentRuntimeRef = Readonly<{
   incarnation: string;
 }>;
 
-/** Stop the current run of a child. Rejected when the runtime is not `expectedSessionId`. */
-export type SubagentStopRequest = SubagentRuntimeRef & Readonly<{ expectedSessionId: string }>;
+/** Stop the current run of a child. Rejected when the runtime is not `expectedConversationId`. */
+export type SubagentStopRequest = SubagentRuntimeRef & Readonly<{ expectedConversationId: string }>;
 
 /** Set or clear the user hold on a child. */
 export type SubagentHoldRequest = SubagentRuntimeRef & Readonly<{ held: boolean }>;
 
 /** Input to the normal resurrection path. */
 export type SubagentResurrectRequest = Readonly<{
-  /** Saved child session id returned by teardown. */
-  sessionId: string;
+  /** Saved child conversation ID returned by teardown. */
+  conversationId: string;
   /** Owning root-relative parent path. */
   parentPath: AgentPath;
   /** New local id under `parentPath`. */
@@ -174,7 +174,7 @@ export type SubagentResurrectRequest = Readonly<{
 export type SubagentResurrectResult = Readonly<{
   path: AgentPath;
   node?: SubagentNodeSnapshot;
-  sessionId?: string;
+  conversationId?: string;
   incarnation?: string;
 }>;
 
@@ -209,7 +209,7 @@ export interface SubagentBashOptions {
 export interface SubagentSettings {
   availableThinkingLevels: ReadonlyArray<string>;
   autoCompactionEnabled: boolean;
-  sessionName?: string;
+  conversationName?: string;
 }
 
 export interface SubagentCommandInfo {

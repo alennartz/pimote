@@ -19,27 +19,27 @@ import type {
   SubagentTopologyEvent,
   SubagentTopologySnapshot,
 } from '@pimote/sdk/subagents';
-import { SessionEventGate } from './session-resync.js';
-import type { SnapshotProjection } from './session-resync.js';
+import { ConversationEventGate } from './conversation-resync.js';
+import type { SnapshotProjection } from './conversation-resync.js';
 import { SUBAGENT_BOARD_MESSAGE_LIMIT } from '../../shared/dist/index.js';
 import type { PimoteSurfaceEvent, SubagentOpenViewErrorCode, SubagentOpenViewResponseData, SubagentStepEvent } from '../../shared/dist/index.js';
 import { followStep } from './subagent-step.js';
-import { createSessionSurface, createSessionCapabilities, createSessionInteractionState } from './session-surface.js';
+import { createConversationSurface, createConversationCapabilities, createConversationInteractionState } from './conversation-surface.js';
 import type {
-  SessionInteractionState,
-  SessionSurface,
-  SessionSurfaceCapabilities,
-  SessionSurfaceCallerContext,
-  SessionSurfaceCommand,
-  SessionSurfaceCommandResult,
-  SessionSurfaceSnapshot,
-} from './session-surface.js';
+  ConversationInteractionState,
+  ConversationSurface,
+  ConversationSurfaceCapabilities,
+  ConversationSurfaceCallerContext,
+  ConversationSurfaceCommand,
+  ConversationSurfaceCommandResult,
+  ConversationSurfaceSnapshot,
+} from './conversation-surface.js';
 
 export type SubagentViewClosedReason = 'replaced' | 'unavailable' | 'teardown';
 
 export type SubagentViewChange =
-  | { type: 'snapshot'; snapshot: SessionSurfaceSnapshot }
-  | { type: 'generation'; childSessionId: string }
+  | { type: 'snapshot'; snapshot: ConversationSurfaceSnapshot }
+  | { type: 'generation'; childConversationId: string }
   | { type: 'event'; event: PimoteSurfaceEvent }
   | { type: 'closed'; reason: SubagentViewClosedReason };
 
@@ -58,8 +58,8 @@ export interface SubagentViewObserver {
 export interface SubagentViewReference {
   readonly path: AgentPath;
   readonly incarnation: string;
-  /** Native child session the client rendered. */
-  readonly expectedSessionId: string;
+  /** Native child conversation the client rendered. */
+  readonly expectedConversationId: string;
 }
 
 /** A view open failed with an answer the client acts on. */
@@ -85,7 +85,7 @@ export interface SubagentHostOptions {
   provider: SubagentPresentationProvider;
   /** Topology and board events arrive in provider order, independent of open views. */
   emitParentEvent: (event: SubagentHostEvent) => void;
-  childCapabilities?: (session: BorrowedAgentSession) => SessionSurfaceCapabilities;
+  childCapabilities?: (session: BorrowedAgentSession) => ConversationSurfaceCapabilities;
   bufferCapacity?: number;
   /** How long a view without observers keeps its surface and replay buffer. */
   lingerMs?: number;
@@ -101,15 +101,20 @@ export interface SubagentHost {
     observer: SubagentViewObserver,
     path: AgentPath,
     after?: number,
-    onAttach?: (childSessionId: string) => Promise<void>,
+    onAttach?: (childConversationId: string) => Promise<void>,
     viewGeneration?: string,
   ): Promise<SubagentOpenViewResponseData>;
   closeView(observer: SubagentViewObserver, path: AgentPath, onDetach?: () => Promise<void>): Promise<void>;
   /** Read the branch of an existing matching view without acquiring a lease. */
-  readViewBranch(path: AgentPath | undefined, sessionId: string, sessionFile: string): ReadonlyArray<string> | undefined;
+  readViewBranch(path: AgentPath | undefined, conversationId: string, sessionFile: string): ReadonlyArray<string> | undefined;
   /** Detach every view one connection observes. */
   detachObserver(observer: SubagentViewObserver): Promise<void>;
-  dispatch(observer: SubagentViewObserver, view: SubagentViewReference, command: SessionSurfaceCommand, caller?: SessionSurfaceCallerContext): Promise<SessionSurfaceCommandResult>;
+  dispatch(
+    observer: SubagentViewObserver,
+    view: SubagentViewReference,
+    command: ConversationSurfaceCommand,
+    caller?: ConversationSurfaceCallerContext,
+  ): Promise<ConversationSurfaceCommandResult>;
   stop(request: SubagentStopRequest): Promise<void>;
   setHold(request: SubagentHoldRequest): Promise<void>;
   teardown(ref: SubagentRuntimeRef): Promise<SubagentTeardownResult>;
@@ -125,12 +130,12 @@ type ViewRecord = {
   readonly path: AgentPath;
   readonly incarnation: string;
   readonly lease: SubagentLease;
-  surface: SessionSurface;
+  surface: ConversationSurface;
   surfaceUnsubscribe: () => void;
   viewGeneration: string;
   cancelRebind?: () => void;
   leaseUnsubscribe: () => void;
-  readonly observers: Map<SubagentViewObserver, SessionEventGate>;
+  readonly observers: Map<SubagentViewObserver, ConversationEventGate>;
   linger: ReturnType<typeof setTimeout> | undefined;
   closed: boolean;
 };
@@ -155,8 +160,8 @@ function isCancelledResult(value: unknown): boolean {
   return typeof value === 'object' && value !== null && 'cancelled' in value && value.cancelled === true;
 }
 
-function providerCapabilities(leaseCapabilities: SubagentCapabilities, localCapabilities: SessionSurfaceCapabilities): SessionSurfaceCapabilities {
-  const merged: SessionSurfaceCapabilities = { ...localCapabilities };
+function providerCapabilities(leaseCapabilities: SubagentCapabilities, localCapabilities: ConversationSurfaceCapabilities): ConversationSurfaceCapabilities {
+  const merged: ConversationSurfaceCapabilities = { ...localCapabilities };
   if (leaseCapabilities.operations !== undefined) {
     merged.operations = [...leaseCapabilities.operations];
   }
@@ -199,11 +204,11 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const { provider } = options;
   const stepLifetime = new AbortController();
   const lingerMs = options.lingerMs ?? DEFAULT_LINGER_MS;
-  const interactions = new WeakMap<BorrowedAgentSession, SessionInteractionState>();
-  const interactionFor = (session: BorrowedAgentSession): SessionInteractionState => {
+  const interactions = new WeakMap<BorrowedAgentSession, ConversationInteractionState>();
+  const interactionFor = (session: BorrowedAgentSession): ConversationInteractionState => {
     let state = interactions.get(session);
     if (!state) {
-      state = createSessionInteractionState();
+      state = createConversationInteractionState();
       interactions.set(session, state);
     }
     return state;
@@ -281,12 +286,12 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     record: Pick<ViewRecord, 'key' | 'path' | 'incarnation' | 'observers'>,
     session: BorrowedAgentSession,
     capabilities: SubagentCapabilities,
-  ): SessionSurface => {
-    const surface: SessionSurface = createSessionSurface({
-      sessionId: session.sessionId,
+  ): ConversationSurface => {
+    const surface: ConversationSurface = createConversationSurface({
+      conversationId: session.sessionId,
       session,
       kind: 'child',
-      capabilities: providerCapabilities(capabilities, options.childCapabilities?.(session) ?? createSessionCapabilities(session)),
+      capabilities: providerCapabilities(capabilities, options.childCapabilities?.(session) ?? createConversationCapabilities(session)),
       baseCursor: surfaceBaseCursor(lastCursor.get(record.key) ?? 0),
       bufferCapacity: options.bufferCapacity,
       interaction: interactionFor(session),
@@ -302,10 +307,10 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       incarnation: record.incarnation,
       presenters: provider.presenters,
       stop: async (request) => {
-        if (request.expectedSessionId !== session.sessionId) {
+        if (request.expectedConversationId !== session.sessionId) {
           throw new Error('stale child runtime');
         }
-        await provider.stop({ path: clonePath(record.path), incarnation: record.incarnation, expectedSessionId: request.expectedSessionId });
+        await provider.stop({ path: clonePath(record.path), incarnation: record.incarnation, expectedConversationId: request.expectedConversationId });
       },
       onCompaction: () => {
         const current = views.get(record.key);
@@ -328,8 +333,8 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     record.surfaceUnsubscribe();
     record.surface.close();
     record.viewGeneration = randomUUID();
-    broadcast(record, { type: 'generation', childSessionId: session.sessionId });
-    let surface: SessionSurface;
+    broadcast(record, { type: 'generation', childConversationId: session.sessionId });
+    let surface: ConversationSurface;
     try {
       surface = buildSurface(record, session, capabilities);
     } catch (error) {
@@ -394,10 +399,10 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
       lease.release();
       throw retry('subagent host is shut down');
     }
-    const pending = { key, path: clonePath(path), incarnation: lease.incarnation, observers: new Map<SubagentViewObserver, SessionEventGate>() };
+    const pending = { key, path: clonePath(path), incarnation: lease.incarnation, observers: new Map<SubagentViewObserver, ConversationEventGate>() };
     const published: PublishedRecord = {};
     const queued: Array<SubagentLeaseEvent> = [];
-    let surface: SessionSurface | undefined;
+    let surface: ConversationSurface | undefined;
     let leaseUnsubscribe: (() => void) | undefined;
     try {
       leaseUnsubscribe = lease.subscribe((event) => (published.record ? handleLeaseEvent(published.record, event) : queued.push(event)));
@@ -470,7 +475,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     return next;
   };
 
-  const detach = (record: ViewRecord, observer: SubagentViewObserver, gate?: SessionEventGate): void => {
+  const detach = (record: ViewRecord, observer: SubagentViewObserver, gate?: ConversationEventGate): void => {
     if (record.closed || (gate !== undefined && record.observers.get(observer) !== gate) || !record.observers.delete(observer)) {
       return;
     }
@@ -489,7 +494,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     observer: SubagentViewObserver,
     path: AgentPath,
     after?: number,
-    onAttach?: (childSessionId: string) => Promise<void>,
+    onAttach?: (childConversationId: string) => Promise<void>,
     viewGeneration?: string,
   ): Promise<SubagentOpenViewResponseData> => {
     const { record, surface, gate, result } = await serialize(observer, path, async () => {
@@ -520,14 +525,14 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         opened.linger = undefined;
       }
       const previous = opened.observers.get(observer);
-      const gate = new SessionEventGate((event) => emitTo(observer, opened, { type: 'event', event }), observer.projectSnapshot);
+      const gate = new ConversationEventGate((event) => emitTo(observer, opened, { type: 'event', event }), observer.projectSnapshot);
       opened.observers.set(observer, gate);
       try {
-        if (!emitTo(observer, opened, { type: 'generation', childSessionId: surface.sessionId })) {
+        if (!emitTo(observer, opened, { type: 'generation', childConversationId: surface.conversationId })) {
           throw new Error('WebSocket delivery failed');
         }
         const result = gate.synchronize(surface, observer.clientId, after, undefined, replayId);
-        await onAttach?.(surface.sessionId);
+        await onAttach?.(surface.conversationId);
         return { record: opened, surface, gate, result };
       } catch (error) {
         if (previous && opened.observers.get(observer) === gate) {
@@ -578,9 +583,9 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
   const dispatch = async (
     observer: SubagentViewObserver,
     view: SubagentViewReference,
-    command: SessionSurfaceCommand,
-    caller?: SessionSurfaceCallerContext,
-  ): Promise<SessionSurfaceCommandResult> => {
+    command: ConversationSurfaceCommand,
+    caller?: ConversationSurfaceCallerContext,
+  ): Promise<ConversationSurfaceCommandResult> => {
     const { record, surface, execution } = await serialize(observer, view.path, async () => {
       assertOpen();
       const record = views.get(pathKey(view.path));
@@ -592,7 +597,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         throw new Error('stale child incarnation');
       }
       const surface = record.surface;
-      if (record.cancelRebind || view.expectedSessionId !== surface.sessionId || node.sessionId !== surface.sessionId) {
+      if (record.cancelRebind || view.expectedConversationId !== surface.conversationId || node.conversationId !== surface.conversationId) {
         throw new Error('stale child runtime');
       }
       // Start the command in order without making a close wait for tool or metadata work.
@@ -625,7 +630,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
         const key = pathKey(event.path);
         const node = nodes.get(key);
         if (node && node.incarnation === event.incarnation) {
-          nodes.set(key, { ...node, sessionId: event.newSessionId });
+          nodes.set(key, { ...node, conversationId: event.newConversationId });
         }
         break;
       }
@@ -770,13 +775,13 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     async watchStep(ref, signal, publish) {
       assertOpen();
       const node = nodes.get(pathKey(ref.path));
-      if (!node || node.incarnation !== ref.incarnation || node.sessionId !== ref.expectedSessionId || (node.state !== 'running' && node.state !== 'waiting')) {
+      if (!node || node.incarnation !== ref.incarnation || node.conversationId !== ref.expectedConversationId || (node.state !== 'running' && node.state !== 'waiting')) {
         throw new Error('No matching active subagent');
       }
       const lifetime = AbortSignal.any([signal, stepLifetime.signal]);
       const lease = await provider.acquire({ path: clonePath(ref.path), incarnation: node.incarnation });
       try {
-        if (lifetime.aborted || lease.session.sessionId !== ref.expectedSessionId) {
+        if (lifetime.aborted || lease.session.sessionId !== ref.expectedConversationId) {
           lease.release();
           return;
         }
@@ -788,29 +793,29 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     },
     openView,
     closeView,
-    readViewBranch(path, sessionId, sessionFile) {
-      const matchingSession = (record: ViewRecord | undefined): BorrowedAgentSession | null | undefined => {
+    readViewBranch(path, conversationId, sessionFile) {
+      const matchingConversation = (record: ViewRecord | undefined): BorrowedAgentSession | null | undefined => {
         if (!record || record.closed || record.cancelRebind) {
           return undefined;
         }
         const node = nodes.get(record.key);
-        if (node?.incarnation !== record.incarnation || node.sessionId !== sessionId || record.surface.sessionId !== sessionId) {
+        if (node?.incarnation !== record.incarnation || node.conversationId !== conversationId || record.surface.conversationId !== conversationId) {
           return undefined;
         }
         try {
           const session = record.lease.session;
-          return session.sessionId === sessionId && session.sessionFile === sessionFile ? session : undefined;
+          return session.sessionId === conversationId && session.sessionFile === sessionFile ? session : undefined;
         } catch {
           return null;
         }
       };
-      let session = path ? matchingSession(views.get(pathKey(path))) : undefined;
+      let session = path ? matchingConversation(views.get(pathKey(path))) : undefined;
       if (session === null) {
         return undefined;
       }
       if (!session) {
         for (const record of views.values()) {
-          const candidate = matchingSession(record);
+          const candidate = matchingConversation(record);
           if (candidate === null) {
             return undefined;
           }
@@ -833,7 +838,7 @@ export function createSubagentHost(options: SubagentHostOptions): SubagentHost {
     async stop(request) {
       assertOpen();
       const node = nodes.get(pathKey(request.path));
-      if (!node || node.incarnation !== request.incarnation || node.sessionId !== request.expectedSessionId) {
+      if (!node || node.incarnation !== request.incarnation || node.conversationId !== request.expectedConversationId) {
         throw new Error('stale child runtime');
       }
       await provider.stop({ ...request, path: clonePath(request.path) });

@@ -1,10 +1,10 @@
 # Subagents
 
-The subagents module lets an extension show its child agents in Pimote. One provider per root session supplies:
+The subagents module lets an extension show its child agents in Pimote. One provider per root conversation supplies:
 
 - the child hierarchy
 - guarded lifecycle controls
-- leases on existing child sessions
+- leases on existing child conversations
 - pure presenters that turn native pi data into typed cards
 - optional subagent boards and child-turn notifications
 
@@ -54,9 +54,9 @@ interface SubagentPresentationProvider extends SubagentProviderControls {
 
 `ready` is false until the provider has restored every persisted child. Before `ready`, an absent path does not mean the child is gone.
 
-Each node carries a path, an `incarnation`, and the current `sessionId`. The path is the public identity. The incarnation is unique for each spawn or resurrection at a path and survives runtime replacement. `held` and `heldSettlement` report the user hold.
+Each node carries a path, an `incarnation`, and the current `conversationId`. A `runtime_replaced` event carries `oldConversationId` and `newConversationId`. The path is the public identity. The incarnation is unique for each spawn or resurrection at a path and survives runtime replacement. `held` and `heldSettlement` report the user hold.
 
-Report the current session’s totals in `usage`, including descendant usage recorded in that session. Emit `node_updated` when these totals change, even when no child view is open. Do not add totals from several nodes: a parent’s total can already include a descendant’s usage.
+Report the current conversation’s totals in `usage`, including descendant usage recorded in that conversation. Emit `node_updated` when these totals change, even when no child view is open. Do not add totals from several nodes: a parent’s total can already include a descendant’s usage.
 
 ### Subagent boards
 
@@ -89,21 +89,21 @@ This lets Pimote set the tree’s shared browser namespace and the agent’s def
 
 Turn-boundary subscriptions are optional. A provider can omit either method. They report child runtime events and do not open or lease a child view. Each subscription returns an unsubscribe function. Unsubscribe stops future delivery.
 
-The provider awaits start listeners before the child model request and tool effects. The start source carries the child runtime's `sessionId`, `cwd`, optional `sessionFile`, and optional root-relative `childPath`.
+The provider awaits start listeners before the child model request and tool effects. The start source carries the child runtime's `conversationId`, `cwd`, optional `sessionFile`, and optional root-relative `childPath`.
 
-The provider also awaits end listeners. The end source carries `sessionId`, the persisted assistant `messageEntryId`, optional persisted `turnEndEntryId`, optional `cwd`, optional `sessionFile`, and optional `childPath`. The `messageEntryId` identifies the turn's saved assistant entry. The `turnEndEntryId` identifies the runtime's saved leaf after the turn. `cwd` can be absent for providers that cannot report it.
+The provider also awaits end listeners. The end source carries `conversationId`, the persisted assistant `messageEntryId`, optional persisted `turnEndEntryId`, optional `cwd`, optional `sessionFile`, and optional `childPath`. The `messageEntryId` identifies the turn's saved assistant entry. The `turnEndEntryId` identifies the runtime's saved leaf after the turn. `cwd` can be absent for providers that cannot report it.
 
 The my-pi provider forwards managed child boundaries, including nested child turns, without requiring an open child view or release of a hold. Pimote uses these notifications to record child work in the root checkout scope or in a separate history for an outside checkout. The provider reports boundaries. It does not capture Git state.
 
 ### Controls
 
-| Member                                           | Contract                                            |
-| ------------------------------------------------ | --------------------------------------------------- |
-| `acquire({ path, incarnation })`                 | Lease an existing child session for a view.         |
-| `stop({ path, incarnation, expectedSessionId })` | Stop the current run. Rejected for another runtime. |
-| `setHold({ path, incarnation, held })`           | Hold or release the child's settled results.        |
-| `teardown({ path, incarnation })`                | Remove the child and its subtree.                   |
-| `resurrect(request)`                             | Revive a torn-down child from its saved session.    |
+| Member                                                | Contract                                              |
+| ----------------------------------------------------- | ----------------------------------------------------- |
+| `acquire({ path, incarnation })`                      | Lease an existing child conversation for a view.      |
+| `stop({ path, incarnation, expectedConversationId })` | Stop the current run. Rejected for another runtime.   |
+| `setHold({ path, incarnation, held })`                | Hold or release the child's settled results.          |
+| `teardown({ path, incarnation })`                     | Remove the child and its subtree.                     |
+| `resurrect(request)`                                  | Revive a torn-down child from its saved conversation. |
 
 Every control validates the full path and incarnation inside the owner's mutation queue.
 
@@ -136,7 +136,7 @@ interface SubagentPresenters {
   readonly customTypes: ReadonlyArray<string>;
   presentToolCall(input: SubagentToolCallInput): SubagentPresentation | undefined;
   presentMessage(input: SubagentMessageInput): ReadonlyArray<SubagentPresentation> | undefined;
-  runningToolProgress(input: { sessionId: string; toolCallId: string }): unknown;
+  runningToolProgress(input: { conversationId: string; toolCallId: string }): unknown;
 }
 ```
 

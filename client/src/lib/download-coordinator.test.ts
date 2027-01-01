@@ -11,7 +11,7 @@ describe('coordinateDownloadUpdate', () => {
     coordinateDownloadUpdate(
       {
         type: 'download_update',
-        sessionId: 'session-1',
+        conversationId: 'conversation-1',
         cause: 'offered',
         offeredDownloadId: 'opaque-new',
         downloads: [older, offered],
@@ -31,7 +31,7 @@ describe('coordinateDownloadUpdate', () => {
   it.each(['restored', 'consumed', 'revoked'] as const)('keeps a %s replacement snapshot silent', (cause) => {
     const showDownloadToast = vi.fn();
 
-    coordinateDownloadUpdate({ type: 'download_update', sessionId: 'session-1', cause, downloads: [offered] }, { showDownloadToast });
+    coordinateDownloadUpdate({ type: 'download_update', conversationId: 'conversation-1', cause, downloads: [offered] }, { showDownloadToast });
 
     expect(showDownloadToast).not.toHaveBeenCalled();
   });

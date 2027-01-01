@@ -118,7 +118,7 @@
 <div
   class="text-block markdown-content"
   bind:this={container}
-  data-passage-session={passageSource?.sessionId}
+  data-passage-conversation={passageSource?.conversationId}
   data-passage-message={passageSource?.message}
   data-passage-block={passageSource?.block}
 ></div>

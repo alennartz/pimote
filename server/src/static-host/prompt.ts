@@ -1,7 +1,9 @@
 export const STATIC_HOST_TOOL_SNIPPET = 'Publish quick design mockups and explicitly requested HTML reports.';
 
+export const PI_READ_IMAGE_GUIDELINE =
+  'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.';
+
 export const STATIC_HOST_TOOL_GUIDELINES = [
-  'Images returned by read are already visible to the user in chat and can be opened full screen. Do not show them again or offer a download unless the user asks.',
   'For UI or layout exploration, use pimote_static_host to show a quick mockup without a separate permission request.',
   'For anything other than a mockup, use pimote_static_host only when the user explicitly requests a report; otherwise answer in chat.',
   'After pimote_static_host publishes a report or mockup, keep chat to a one-to-three-sentence summary plus the card.',
@@ -12,12 +14,12 @@ export const STATIC_HOST_TOOL_GUIDELINES = [
 export const STATIC_HOST_TOOL_DESCRIPTION = [
   'Serve a local HTML/asset bundle verbatim, with source edits visible without rehosting, and return {slug,url}.',
   'An already-hosted folder returns its existing slug and URL without another registration, with alreadyHosted and a message in the result.',
-  'Slug collisions change the returned slug for a different folder, while new registrations create a session card and request immediate browser navigation.',
+  'Slug collisions change the returned slug for a different folder, while new registrations create a Conversation card and request immediate browser navigation.',
 ].join(' ');
 
 export const STATIC_HOST_REMOVE_TOOL_SNIPPET = 'Stop serving a hosted bundle that is no longer needed.';
 
 export const STATIC_HOST_REMOVE_TOOL_DESCRIPTION = [
-  'Unregister a hosted bundle owned by this session and remove its card, leaving source files intact.',
-  'Returns {removed}, with false for unknown slugs or bundles owned by another session.',
+  'Unregister a hosted bundle owned by this Conversation and remove its card, leaving source files intact.',
+  'Returns {removed}, with false for unknown slugs or bundles owned by another Conversation.',
 ].join(' ');

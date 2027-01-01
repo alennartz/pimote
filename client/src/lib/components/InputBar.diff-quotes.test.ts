@@ -4,7 +4,7 @@ import { mount, tick, unmount } from 'svelte';
 import { beforeNavigate } from '../../test/mocks/app-navigation.js';
 import type { PimoteEvent, PimoteResponse } from '@pimote/shared';
 import { connection } from '#lib/stores/connection.svelte.js';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { decodeReply, encodeReply } from '#lib/rich/interactive/replies.js';
 import ReplyChips from '#lib/rich/interactive/ReplyChips.svelte';
 import InputBar from './InputBar.svelte';
@@ -15,7 +15,7 @@ const quote = {
   ref: 'diff:1',
   title: 'app.ts · L7',
   body: 'Use a constant',
-  diff: { ...ref, sessionId: 'root', repoLabel: 'client', path: 'src/app.ts', patch: '@@ -7,1 +7,1 @@\n-let a = 1\n+let a = "<b>"' },
+  diff: { ...ref, conversationId: 'root', repoLabel: 'client', path: 'src/app.ts', patch: '@@ -7,1 +7,1 @@\n-let a = 1\n+let a = "<b>"' },
 };
 const answer = { source: 'q:1', ref: 'q:1', title: 'Which option?', body: 'Second' };
 const draft = encodeReply([answer, quote], 'Also run tests');
@@ -24,8 +24,8 @@ const stale = { id: 'check', success: true, data: { stale: [0] } };
 const mounted: Array<ReturnType<typeof mount>> = [];
 
 beforeEach(() => {
-  sessionRegistry.addSession('root', '/workspace', 'workspace');
-  sessionRegistry.switchTo('root');
+  conversationRegistry.addConversation('root', '/workspace', 'workspace');
+  conversationRegistry.switchTo('root');
   connection.ready = true;
 });
 
@@ -34,17 +34,17 @@ afterEach(async () => {
     await unmount(component);
   }
   document.body.replaceChildren();
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   connection.ready = false;
   vi.restoreAllMocks();
 });
 
 async function render(message = draft) {
-  sessionRegistry.setDraftText('root', message);
+  conversationRegistry.setDraftText('root', message);
   mounted.push(mount(InputBar, { target: document.body }));
   await tick();
-  return document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+  return document.querySelector<HTMLTextAreaElement>('#conversation-composer')!;
 }
 
 function sendButton() {
@@ -66,7 +66,7 @@ it('edits only the comment, reorders mixed chips, and discloses the original lin
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => (command.type === 'submit_chat_message' ? submit.promise : fresh));
   const field = await render();
   expect(field.value).toBe('Also run tests');
-  expect(send).toHaveBeenCalledWith({ type: 'check_change_quotes', sessionId: 'root', quotes: [ref] });
+  expect(send).toHaveBeenCalledWith({ type: 'check_change_quotes', conversationId: 'root', quotes: [ref] });
   document.querySelector<HTMLButtonElement>(`button[title="${quote.title}"]`)!.click();
   await tick();
   expect(document.querySelector('pre')?.textContent).toBe(quote.diff.patch);
@@ -79,13 +79,13 @@ it('edits only the comment, reorders mixed chips, and discloses the original lin
   document.querySelector(`[aria-label="Reorder ${quote.title}"]`)!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
   await tick();
   const updated = encodeReply([{ ...quote, body: comment.value }, answer], field.value);
-  const session = sessionRegistry.sessions.root;
-  expect(session.draftText).toBe(updated);
+  const conversation = conversationRegistry.conversations.root;
+  expect(conversation.draftText).toBe(updated);
   expect(send).toHaveBeenCalledTimes(1);
   enter(field);
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: updated, delivery: 'steer' })));
   expect(field.value).toBe('');
-  const message = session.messages[0].content.find((item) => item.type === 'text')!.text!;
+  const message = conversation.messages[0].content.find((item) => item.type === 'text')!.text!;
   const transcript = document.createElement('div');
   document.body.append(transcript);
   mounted.push(mount(ReplyChips, { target: transcript, props: { chips: decodeReply(message).chips } }));
@@ -95,8 +95,8 @@ it('edits only the comment, reorders mixed chips, and discloses the original lin
   expect(transcript.querySelector('pre')?.textContent).toBe(quote.diff.patch);
   expect(transcript.querySelector('textarea, b, [role="slider"]')).toBeNull();
   submit.resolve({ id: 'submit', success: false, error: 'rejected' });
-  await vi.waitFor(() => expect(session.draftText).toBe(updated));
-  expect(session.messages).toHaveLength(0);
+  await vi.waitFor(() => expect(conversation.draftText).toBe(updated));
+  expect(conversation.messages).toHaveLength(0);
 });
 
 it.each([
@@ -104,9 +104,9 @@ it.each([
   { delivery: 'followUp', streaming: true, key: { ctrlKey: true } },
   { delivery: 'nextTurn', streaming: false, key: { ctrlKey: true } },
 ])('rechecks before $delivery, keeps stale drafts and allows sending after re-review', async ({ delivery, streaming, key }) => {
-  const session = sessionRegistry.sessions.root;
-  session.chat = { participants: [], pending: [] };
-  session.isStreaming = streaming;
+  const conversation = conversationRegistry.conversations.root;
+  conversation.chat = { participants: [], pending: [] };
+  conversation.isStreaming = streaming;
   const send = vi.spyOn(connection, 'send').mockResolvedValueOnce(fresh).mockResolvedValueOnce(stale).mockResolvedValue(fresh);
   const field = await render();
   await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
@@ -115,10 +115,10 @@ it.each([
   expect(new URL(document.querySelector('a')!.href).searchParams.get('quote')).toBe(quote.source);
   expect(sendButton().disabled).toBe(true);
   enter(field, key);
-  expect(session.draftText).toBe(draft);
+  expect(conversation.draftText).toBe(draft);
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   const updated = encodeReply([answer, { ...quote, diff: { ...quote.diff, to: 6, revision: { through: 6, digest: 'def' } } }], field.value);
-  sessionRegistry.setDraftText('root', updated);
+  conversationRegistry.setDraftText('root', updated);
   await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
   enter(field, key);
   await vi.waitFor(() => expect(send).toHaveBeenLastCalledWith(expect.objectContaining({ type: 'submit_chat_message', delivery, message: updated })));
@@ -130,22 +130,22 @@ it('checks after uploading, keeps images for review, and unblocks the ordinary r
   const send = vi.spyOn(connection, 'send').mockResolvedValueOnce(fresh).mockResolvedValueOnce(stale);
   const field = await render();
   const image = 'data:image/png;base64,AQIDBA==';
-  sessionRegistry.sessions.root.chatDraftImages = [image];
+  conversationRegistry.conversations.root.chatDraftImages = [image];
   await vi.waitFor(() => expect(sendButton().disabled).toBe(false));
   enter(field);
   await tick();
   expect(send).toHaveBeenCalledTimes(1);
   upload.resolve(['/i/abc']);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Review latest'));
-  beforeNavigate.mock.lastCall?.[0]({ to: { route: { id: '/change-history/[sessionId]/[historyId]' } } });
+  beforeNavigate.mock.lastCall?.[0]({ to: { route: { id: '/change-history/[conversationId]/[historyId]' } } });
   await tick();
-  const session = sessionRegistry.sessions.root;
-  expect(session.chatDraftImages).toEqual([image]);
-  expect(session.draftText).toBe(draft);
+  const conversation = conversationRegistry.conversations.root;
+  expect(conversation.chatDraftImages).toEqual([image]);
+  expect(conversation.draftText).toBe(draft);
   document.querySelector<HTMLButtonElement>(`[aria-label="Remove ${quote.title}"]`)!.click();
   await tick();
   expect(sendButton().disabled).toBe(false);
-  expect(session.draftText).toBe(encodeReply([answer], 'Also run tests'));
+  expect(conversation.draftText).toBe(encodeReply([answer], 'Also run tests'));
 });
 
 it('invalidates in-flight approval when a newer snapshot arrives and checks again on reconnect', async () => {
@@ -162,11 +162,11 @@ it('invalidates in-flight approval when a newer snapshot arrives and checks agai
   enter(field);
   expect(send).toHaveBeenCalledTimes(2);
   for (const listener of listeners) {
-    listener({ type: 'change_history_changed', sessionId: 'root', historyId: 'h1' });
+    listener({ type: 'change_history_changed', conversationId: 'root', historyId: 'h1' });
   }
   pending.resolve(fresh);
   await vi.waitFor(() => expect(document.body.textContent).toContain('Review latest'));
-  expect(sessionRegistry.sessions.root.draftText).toBe(draft);
+  expect(conversationRegistry.conversations.root.draftText).toBe(draft);
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
   connection.ready = false;
   await tick();
@@ -188,16 +188,16 @@ it('never clears or submits a draft edited during validation, and fails closed o
   await vi.waitFor(() => expect(document.body.textContent).toContain('Could not check'));
   expect(sendButton().disabled).toBe(true);
   expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message' }));
-  expect(sessionRegistry.sessions.root.draftText).toBe(encodeReply([answer, quote], 'Wait for me'));
+  expect(conversationRegistry.conversations.root.draftText).toBe(encodeReply([answer, quote], 'Wait for me'));
 });
 
-it('does not send a pasted quote or offer re-review in another session', async () => {
+it('does not send a pasted quote or offer re-review in another conversation', async () => {
   const send = vi.spyOn(connection, 'send').mockResolvedValue(fresh);
   const field = await render('');
-  await typeInto(field, encodeReply([{ ...quote, diff: { ...quote.diff, sessionId: 'another' } }], 'Keep my notes'));
+  await typeInto(field, encodeReply([{ ...quote, diff: { ...quote.diff, conversationId: 'another' } }], 'Keep my notes'));
   enter(field);
   await tick();
-  expect(document.body.textContent).toContain('other sessions');
+  expect(document.body.textContent).toContain('other conversations');
   expect(document.body.textContent).not.toContain('Review latest');
   expect(sendButton().disabled).toBe(true);
   enter(field);

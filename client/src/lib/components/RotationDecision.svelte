@@ -7,23 +7,24 @@
   import Plus from '@lucide/svelte/icons/plus';
   import X from '@lucide/svelte/icons/x';
   import ActionMenu from '#lib/home/ActionMenu.svelte';
-  import { isSessionOpenCancelledResponse } from '#lib/session-open-response.js';
-  import SessionChangesButton from '#lib/change-history/SessionChangesButton.svelte';
+  import { hasConversationFeature } from '#lib/conversation-harness.js';
+  import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
+  import ConversationChangesButton from '#lib/change-history/ConversationChangesButton.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { newSessionInWorkspace, sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { newConversationInWorkspace, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { compactSession, completionActionId, doneRevision, type Entry, type View } from './rotation-view.js';
+  import { compactConversation, completionActionId, doneRevision, type Entry, type View } from './rotation-view.js';
 
   let { view }: { view: View } = $props();
   const done = $derived(
     view.current &&
       (view.current.agentChat || (view.current.archives.length && !view.current.archives[0].action.abort)) &&
-      !view.current.session.draftText &&
-      !sessionRegistry.viewedSubagentAttachment &&
-      doneRevision(view.current.session)
+      !view.current.conversation.draftText &&
+      !conversationRegistry.viewedSubagentAttachment &&
+      doneRevision(view.current.conversation)
       ? view.current
       : null,
   );
@@ -33,17 +34,17 @@
   let archiveMenu = $state<ActionMenu>();
   const pending = $derived(
     rotation.snapshot.archives.flatMap((archive) => {
-      const id = archive.sessionIds.find((id) => view.entries.has(id));
+      const id = archive.conversationIds.find((id) => view.entries.has(id));
       const affected = id && view.entries.get(id);
       return affected ? [{ archive, affected }] : [];
     }),
   );
 
-  async function startNewSession(id: string) {
+  async function startNewConversation(id: string) {
     rotation.error = null;
-    const response = await newSessionInWorkspace(id);
-    if (response && !response.success && !isSessionOpenCancelledResponse(response)) {
-      rotation.error = response.error ?? 'Could not start a session.';
+    const response = await newConversationInWorkspace(id);
+    if (response && !response.success && !isConversationOpenCancelledResponse(response)) {
+      rotation.error = response.error ?? 'Could not start a conversation.';
     }
   }
 
@@ -58,7 +59,7 @@
     const index = actions.findIndex((action) => action === event.target);
     if (index < 0) return;
     const next = event.key === 'Tab' ? actions[index + 1] : null;
-    const target = next ?? document.getElementById('session-composer');
+    const target = next ?? document.getElementById('conversation-composer');
     if (!target) return;
     event.preventDefault();
     event.stopPropagation();
@@ -67,11 +68,11 @@
 
   async function compactAndContinue(entry: Entry) {
     rotation.error = null;
-    if (!isMobileViewport()) document.getElementById('session-composer')?.focus({ preventScroll: true });
+    if (!isMobileViewport()) document.getElementById('conversation-composer')?.focus({ preventScroll: true });
     try {
-      await compactSession(entry.session);
+      await compactConversation(entry.conversation);
     } catch (error) {
-      rotation.error = error instanceof Error ? error.message : 'Could not compact session.';
+      rotation.error = error instanceof Error ? error.message : 'Could not compact conversation.';
     }
   }
 
@@ -97,11 +98,11 @@
             <div class="min-w-0 wrap-anywhere">
               <strong class="font-semibold">
                 {archive.by} wants to {archive.abort ? 'abort and archive' : 'archive'}
-                {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this session' : `the session “${target}”`}
+                {wholeTask ? `the entire task “${target}”` : affected.id === view.current?.id ? 'this conversation' : `the conversation “${target}”`}
               </strong>
               <p class="text-foreground/80 mt-0.5 text-xs">
                 <span class="tabular-nums">{archive.held ? 'Paused' : `Archiving in ${seconds}s`}</span> ·
-                {wholeTask ? 'This closes all sessions and removes the worktrees. History is kept.' : 'This closes the session for everyone and keeps the history.'}
+                {wholeTask ? 'This closes all conversations and removes the worktrees. History is kept.' : 'This closes the conversation for everyone and keeps the history.'}
               </p>
             </div>
           </div>
@@ -132,7 +133,7 @@
       {/each}
       {#if done}
         {@const hasTaskAction = done.archives.length > 1}
-        <section aria-label="Session completion" onkeydowncapture={navigateCompletion} class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
+        <section aria-label="Conversation completion" onkeydowncapture={navigateCompletion} class="flex items-center gap-1.5 md:flex-wrap md:gap-x-2 md:gap-y-1 md:py-1">
           <p class="text-status-connected mr-auto flex items-center gap-1.5 font-semibold">
             <CircleCheck class="size-4" />
             <span class={hasTaskAction ? 'max-md:@max-[28rem]:sr-only' : '@max-[21rem]:sr-only'}>Marked done</span>
@@ -149,7 +150,7 @@
                 : 'md:@max-[39rem]:order-last md:@max-[39rem]:w-full'}"
             >
               {#each done.archives as choice (JSON.stringify(choice.action))}
-                {#if choice.action.scope === 'session'}
+                {#if choice.action.scope === 'conversation'}
                   {@const swipe = archiveOption && isMobileViewport()}
                   <div
                     class="flex md:min-w-0 md:flex-auto {archiveOption && !swipe ? 'has-focus-visible:ring-ring/50 rounded-lg has-focus-visible:ring-3' : ''}"
@@ -188,8 +189,8 @@
                     {/if}
                   </div>
                 {:else if choice.menuOnly}
-                  <Button variant="outline" class={actionClass} aria-label="Start new session" disabled={!connection.ready} onclick={() => void startNewSession(done.id)}>
-                    <Plus />{isMobileViewport() ? 'New' : 'Start new session'}
+                  <Button variant="outline" class={actionClass} aria-label="Start new conversation" disabled={!connection.ready} onclick={() => void startNewConversation(done.id)}>
+                    <Plus />{isMobileViewport() ? 'New' : 'Start new conversation'}
                   </Button>
                 {:else}
                   <Button variant="outline" class={actionClass} aria-label={choice.label} onclick={() => void rotation.act(choice.action)}>
@@ -202,18 +203,20 @@
                   </Button>
                 {/if}
               {/each}
-              <Button
-                variant="outline"
-                class={actionClass}
-                aria-label="Compact and continue"
-                disabled={!connection.ready || done.session.isNavigatingTree}
-                onclick={() => void compactAndContinue(done)}
-              >
-                {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
-                <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
-              </Button>
+              {#if hasConversationFeature(done.conversation, 'autoCompaction')}
+                <Button
+                  variant="outline"
+                  class={actionClass}
+                  aria-label="Compact and continue"
+                  disabled={!connection.ready || done.conversation.isNavigatingTree}
+                  onclick={() => void compactAndContinue(done)}
+                >
+                  {#if hasTaskAction}<FoldVertical class="hidden max-md:@max-[21rem]:block" />{/if}
+                  <span class={hasTaskAction ? 'max-md:@max-[21rem]:hidden' : ''}>{isMobileViewport() ? 'Compact' : 'Compact and continue'}</span>
+                </Button>
+              {/if}
             </div>
-            <SessionChangesButton labeled />
+            <ConversationChangesButton labeled />
           {/if}
         </section>
       {/if}

@@ -1,9 +1,9 @@
 #!/usr/bin/env node
-// End-to-end smoke for per-user server-side open-session state.
+// End-to-end smoke for per-user server-side open-conversation state.
 //
-// Boots a real pimote server with fabricated sessions and drives both the
+// Boots a real pimote server with fabricated conversations and drives both the
 // wire (user-aware WsProbes) and the real PWA (four agent-browser sessions)
-// through the topic's journeys: one shared open-session set per user across
+// through the topic's journeys: one shared open-conversation set per user across
 // devices, cross-user isolation, user-level detach, the settings User pane
 // (adopt chip, rename to a fresh user, mobile header Save), migration
 // adopt-once and stale-browser reconcile-down, restart survival, boot GC of
@@ -23,7 +23,7 @@ import { makeReporter } from '../lib/report.mjs';
 import { freePort, gitInit, seedSession, startPimote, stopPimote, waitForListening } from '../lib/sandbox.mjs';
 import { seedSessionDir } from '../lib/session-dir.mjs';
 import { WsProbe } from '../lib/ws-probe.mjs';
-import { MANAGER_INPUT, makeBrowserHelpers, revealHomeSession } from '../lib/browser.mjs';
+import { MANAGER_INPUT, makeBrowserHelpers, revealHomeConversation } from '../lib/browser.mjs';
 
 const REAL_AGENT_DIR = join(process.env.HOME ?? '', '.pi', 'agent');
 const { assert, section, log, stats, softFailures } = makeReporter('user-profiles');
@@ -40,9 +40,9 @@ function sleep(ms) {
   });
 }
 
-/** user_sessions_changed events received after `since` (ms epoch). */
+/** user_conversations_changed events received after `since` (ms epoch). */
 function burstsSince(probe, since) {
-  return probe.events.filter((entry) => entry.at > since && entry.event.type === 'user_sessions_changed');
+  return probe.events.filter((entry) => entry.at > since && entry.event.type === 'user_conversations_changed');
 }
 
 async function waitFor(fact, timeoutMs = 10_000, intervalMs = 200) {
@@ -73,18 +73,18 @@ async function snapshotRefs(browser) {
 }
 
 async function openSharedChat(browser, workspace) {
-  const row = await revealHomeSession(browser.browser, workspace, T_SHARED);
+  const row = await revealHomeConversation(browser.browser, workspace, T_SHARED);
   await browser.browser(['click', row]);
-  await browser.browser(['wait', '#session-composer:not(:disabled)']);
+  await browser.browser(['wait', '#conversation-composer:not(:disabled)']);
 }
 
 /** Seed a device identity (and optionally a migration seed) and reload. */
-async function claimUser(browser, baseUrl, userName, seedSessions) {
+async function claimUser(browser, baseUrl, userName, seedConversations) {
   await browser.browser(['open', baseUrl]);
   await browser.wait(1200);
   await browser.evalBrowser(`(() => {
     localStorage.setItem('pimote:user', ${JSON.stringify(userName)});
-    localStorage.setItem('pimote:activeSessions', ${JSON.stringify(JSON.stringify(seedSessions ?? []))});
+    localStorage.setItem('pimote:activeConversations', ${JSON.stringify(JSON.stringify(seedConversations ?? []))});
     return true;
   })()`);
   await browser.browser(['open', baseUrl]);
@@ -111,16 +111,17 @@ function firstRefFor(snapshot, pattern) {
 }
 
 async function main() {
-  console.log('[user-profiles] per-user open-session state smoke');
+  console.log('[user-profiles] per-user open-conversation state smoke');
   const sandboxHome = await mkdtemp(join(tmpdir(), 'user-profiles-smoke-'));
   const configDir = join(sandboxHome, '.config', 'pimote');
   const agentDir = join(sandboxHome, 'agent');
   const workspaceDir = join(sandboxHome, WORKSPACE_NAME);
 
   async function inRotation(browser, title, expected = true) {
-    await revealHomeSession(browser.browser, workspaceDir, title);
+    await revealHomeConversation(browser.browser, workspaceDir, title);
     return waitFor(
-      () => browser.evalBrowser(`(() => {
+      () =>
+        browser.evalBrowser(`(() => {
         const row = Array.from(document.querySelectorAll('button[data-home-result]')).find(button => button.textContent.includes(${JSON.stringify(title)}));
         return !!row && !!row.querySelector('[title="You"], [title^="You, "]') === ${expected};
       })()`),
@@ -139,7 +140,7 @@ async function main() {
       await copyFile(join(REAL_AGENT_DIR, 'models.json'), join(agentDir, 'models.json'));
     }
   } catch {
-    // No host model catalog; sessions fall back to pi's built-in defaults.
+    // No host model catalog; conversations fall back to pi's built-in defaults.
   }
 
   const sessionsRoot = join(agentDir, 'sessions');
@@ -158,7 +159,7 @@ async function main() {
 
   log('sandbox HOME =', sandboxHome);
   log('workspace    =', workspaceDir);
-  log('sessions     =', { sharedId, adoptId, staleId, gcId });
+  log('conversations     =', { sharedId, adoptId, staleId, gcId });
   log('port         =', port);
 
   let child;
@@ -192,85 +193,89 @@ async function main() {
     section('W — wire contract: burst, no-echo broadcast, user-level detach');
     const probeA1 = track(new WsProbe(port, `up-alice-burst-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeA1.open();
-    const aliceBurst = await probeA1.waitForEvent('user_sessions_changed', () => true, 8000);
-    assert(aliceBurst.fresh === true && Array.isArray(aliceBurst.sessions) && aliceBurst.sessions.length === 0, 'fresh user connect burst: fresh=true with an empty set');
-    const defaultBurst = await defaultProbe.waitForEvent('user_sessions_changed', () => true, 8000);
+    const aliceBurst = await probeA1.waitForEvent('user_conversations_changed', () => true, 8000);
+    assert(aliceBurst.fresh === true && Array.isArray(aliceBurst.conversations) && aliceBurst.conversations.length === 0, 'fresh user connect burst: fresh=true with an empty set');
+    const defaultBurst = await defaultProbe.waitForEvent('user_conversations_changed', () => true, 8000);
     assert(defaultBurst.fresh === true, 'unnamed connect rides the untouched default profile (fresh=true)');
 
     const probeA2 = track(new WsProbe(port, `up-alice-open-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeA2.open();
-    await probeA2.waitForEvent('user_sessions_changed', () => true, 8000);
+    await probeA2.waitForEvent('user_conversations_changed', () => true, 8000);
     const beforeOpen = Date.now();
-    const openShared = await probeA2.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
-    assert(openShared.success === true, 'alice opens the shared session');
-    const linked = await probeA1.waitForEvent('user_sessions_changed', (e) => e.sessions.some((s) => s.sessionId === sharedId), 8000);
+    const openShared = await probeA2.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
+    assert(openShared.success === true, 'alice opens the shared conversation');
+    const linked = await probeA1.waitForEvent('user_conversations_changed', (e) => e.conversations.some((s) => s.conversationId === sharedId), 8000);
     assert(linked && linked.fresh === false, `the open links the profile and reaches alice's other connection`);
     assert(burstsSince(probeA2, beforeOpen).length === 0, 'the acting connection receives no echo');
 
     const probeB1 = track(new WsProbe(port, `up-bob-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB1.open();
-    await probeB1.waitForEvent('user_sessions_changed', () => true, 8000);
-    const openSharedBob = await probeB1.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
-    assert(openSharedBob.success === true, 'bob opens the same session');
+    await probeB1.waitForEvent('user_conversations_changed', () => true, 8000);
+    const openSharedBob = await probeB1.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
+    assert(openSharedBob.success === true, 'bob opens the same conversation');
     let users = await summaries(defaultProbe);
-    assert(users.find((u) => u.name === 'alice')?.sessionCount === 1, 'list_users: alice holds 1 session');
-    assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, 'list_users: bob holds 1 session');
+    assert(users.find((u) => u.name === 'alice')?.conversationCount === 1, 'list_users: alice holds 1 conversation');
+    assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, 'list_users: bob holds 1 conversation');
     assert(!users.some((u) => u.name === 'default'), 'connecting alone never creates the default key');
 
     const beforeDetach = Date.now();
-    const detach = await probeA2.send({ type: 'detach_session', sessionId: sharedId });
-    assert(detach.success === true, 'detach_session answers success');
-    const emptied = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 0, 8000);
-    assert(emptied, `detach drops the session from the user's other live connection`);
+    const detach = await probeA2.send({ type: 'detach_conversation', conversationId: sharedId });
+    assert(detach.success === true, 'detach_conversation answers success');
+    const emptied = await probeA1.waitForEvent('user_conversations_changed', (e) => e.fresh === false && e.conversations.length === 0, 8000);
+    assert(emptied, `detach drops the conversation from the user's other live connection`);
     assert(burstsSince(probeB1, beforeDetach).length === 0, `another user's connection receives no detach broadcast`);
     users = await summaries(defaultProbe);
-    assert(users.find((u) => u.name === 'alice')?.sessionCount === 0, `alice's link is gone (empty key kept)`);
-    assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's link to the same session survives the detach`);
-    const bobMeta = await probeB1.send({ type: 'get_session_meta', sessionId: sharedId });
-    assert(bobMeta.success === true, 'bob still holds the live session after alice detached');
+    assert(users.find((u) => u.name === 'alice')?.conversationCount === 0, `alice's link is gone (empty key kept)`);
+    assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, `bob's link to the same conversation survives the detach`);
+    const bobMeta = await probeB1.send({ type: 'get_conversation_meta', conversationId: sharedId });
+    assert(bobMeta.success === true, 'bob still holds the live conversation after alice detached');
 
     // Socket death never mutates the profile (sticky membership).
-    const bobCountBeforeClose = (await summaryFor(defaultProbe, 'bob'))?.sessionCount;
+    const bobCountBeforeClose = (await summaryFor(defaultProbe, 'bob'))?.conversationCount;
     probeB1.close();
     await sleep(400);
-    assert((await summaryFor(defaultProbe, 'bob'))?.sessionCount === bobCountBeforeClose, 'socket death leaves profile entries untouched');
+    assert((await summaryFor(defaultProbe, 'bob'))?.conversationCount === bobCountBeforeClose, 'socket death leaves profile entries untouched');
 
     section('B — two browsers on one user share one set');
     await claimUser(browserA, baseUrl, 'alice');
     await claimUser(browserB, baseUrl, 'alice');
-    const mirrorA = await browserA.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
-    const mirrorB = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
+    const mirrorA = await browserA.evalBrowser(`localStorage.getItem('pimote:activeConversations')`);
+    const mirrorB = await browserB.evalBrowser(`localStorage.getItem('pimote:activeConversations')`);
     assert(mirrorA === null && mirrorB === null, 'both devices clear the local mirror after the first burst');
 
     await openSharedChat(browserA, workspaceDir);
-    assert(await inRotation(browserA, T_SHARED), 'the first device opens the shared session from Home');
-    assert(await inRotation(browserB, T_SHARED), 'the session appears in the second device’s rotation');
-    const midBurst = await probeA1.waitForEvent('user_sessions_changed', (e) => e.fresh === false && e.sessions.length === 1 && e.sessions[0].sessionId === sharedId, 8000);
-    assert(midBurst.sessions[0].sessionId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
+    assert(await inRotation(browserA, T_SHARED), 'the first device opens the shared conversation from Home');
+    assert(await inRotation(browserB, T_SHARED), 'the conversation appears in the second device’s rotation');
+    const midBurst = await probeA1.waitForEvent(
+      'user_conversations_changed',
+      (e) => e.fresh === false && e.conversations.length === 1 && e.conversations[0].conversationId === sharedId,
+      8000,
+    );
+    assert(midBurst.conversations[0].conversationId === sharedId, 'the browser open reached the profile store (probe sees the new set)');
 
     section('D — detach from one device drops it from the others, not from other users');
     await openSharedChat(browserB, workspaceDir);
-    assert(await browserB.evalBrowser(`location.pathname === '/sessions/${sharedId}'`), 'the second device navigates into the shared session');
+    assert(await browserB.evalBrowser(`location.pathname === '/conversations/${sharedId}'`), 'the second device navigates into the shared conversation');
 
     // bob re-attaches so the slot stays live across alice's detach.
     const probeB2 = track(new WsProbe(port, `up-bob-attach-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeB2.open();
-    await probeB2.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeB2.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
+    await probeB2.waitForEvent('user_conversations_changed', () => true, 8000);
+    await probeB2.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
 
     const beforeBrowserDetach = Date.now();
-    await browserB.closeRotationSession();
-    await browserB.browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
-    assert(await inRotation(browserB, T_SHARED, false), 'the closing device drops the session from its own set');
-    await browserA.browser(['wait', '--fn', "!location.pathname.startsWith('/sessions/')"]);
-    assert(await inRotation(browserA, T_SHARED, false), 'the other device exits the detached session and removes it from its rotation');
+    await browserB.closeRotationConversation();
+    await browserB.browser(['wait', '--fn', "!location.pathname.startsWith('/conversations/')"]);
+    assert(await inRotation(browserB, T_SHARED, false), 'the closing device drops the conversation from its own set');
+    await browserA.browser(['wait', '--fn', "!location.pathname.startsWith('/conversations/')"]);
+    assert(await inRotation(browserA, T_SHARED, false), 'the other device exits the detached conversation and removes it from its rotation');
     users = await summaries(defaultProbe);
-    assert(users.find((u) => u.name === 'alice')?.sessionCount === 0, `alice's profile is empty after the browser detach`);
-    assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's profile still holds the session`);
+    assert(users.find((u) => u.name === 'alice')?.conversationCount === 0, `alice's profile is empty after the browser detach`);
+    assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, `bob's profile still holds the conversation`);
     assert(burstsSince(probeB2, beforeBrowserDetach).length === 0, `bob's live connection received nothing during alice's detach`);
 
     section('S — settings User pane: adopt a profile chip (desktop)');
-    if (await browserA.evalBrowser("location.pathname === '/sessions'")) {
+    if (await browserA.evalBrowser("location.pathname === '/conversations'")) {
       await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     }
     await browserA.browser(['wait', MANAGER_INPUT]);
@@ -283,9 +288,9 @@ async function main() {
       const chips = Array.from(document.querySelectorAll('[role="dialog"] button'));
       const a = chips.find((c) => (c.textContent ?? '').trim().startsWith('alice'));
       const b = chips.find((c) => (c.textContent ?? '').trim().startsWith('bob'));
-      return Boolean(a && (a.textContent ?? '').includes('0 sessions') && b && (b.textContent ?? '').includes('1 session'));
+      return Boolean(a && (a.textContent ?? '').includes('0 conversations') && b && (b.textContent ?? '').includes('1 conversation'));
     })()`);
-    assert(countsOk === true, 'chips carry per-profile session counts (alice 0, bob 1)');
+    assert(countsOk === true, 'chips carry per-profile conversation counts (alice 0, bob 1)');
     const currentMarked = await browserA.evalBrowser(`(() => {
       const chips = Array.from(document.querySelectorAll('[role="dialog"] button'));
       const a = chips.find((c) => (c.textContent ?? '').trim().startsWith('alice'));
@@ -336,7 +341,7 @@ async function main() {
     );
     assert(bobChipCurrent === true, 'the chips refresh and mark the adopted profile current');
     await browserA.browser(['press', 'Escape']);
-    assert(await inRotation(browserA, T_SHARED), "the reconnect loads the adopted profile's set (bob's session appears)");
+    assert(await inRotation(browserA, T_SHARED), "the reconnect loads the adopted profile's set (bob's conversation appears)");
     await browserA.browser(['click', '[data-rotation-rail] button[aria-label="Ask Manager"]']);
     await browserA.browser(['wait', MANAGER_INPUT]);
     await openSettings(browserA);
@@ -358,7 +363,7 @@ async function main() {
     assert(carolConnected === true, 'the deliberate switch reconnects as the new user');
     await browserA.browser(['press', 'Escape']);
     const emptyList = await inRotation(browserA, T_SHARED, false);
-    assert(emptyList === true, "the fresh profile starts empty — bob's session did not follow the device");
+    assert(emptyList === true, "the fresh profile starts empty — bob's conversation did not follow the device");
     users = await summaries(defaultProbe);
     assert(!users.some((u) => u.name === 'carol'), 'a switched-to profile with no opens creates no server key');
 
@@ -374,7 +379,7 @@ async function main() {
     assert(mSwitched === true, 'saving from the header persists the user');
     await browserM.browser(['screenshot', join(shotsDir, 'mobile-user-pane.png')], { allowFailure: true }).catch(() => {});
     await browserM.browser(['click', '[role="dialog"] header button:has-text("Close")']);
-    await revealHomeSession(browserM.browser, workspaceDir, T_SHARED);
+    await revealHomeConversation(browserM.browser, workspaceDir, T_SHARED);
     const sharedStatus = await waitFor(() =>
       browserM.evalBrowser(`Array.from(document.querySelectorAll('button[data-home-result]')).some(row =>
       row.textContent.includes('${T_SHARED}') && row.textContent.includes('Open · You'))`),
@@ -382,87 +387,87 @@ async function main() {
     assert(sharedStatus, "the reconnect loads bob's set on the mobile device");
 
     section("M — migration: a fresh profile adopts the device's local set");
-    await claimUser(browserB, baseUrl, 'dave', [{ sessionId: adoptId, workspacePath: workspaceDir }]);
-    assert(await inRotation(browserB, T_ADOPT), 'the pre-existing local session is opened into the fresh profile');
-    assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `list_users: the adopted session landed in dave's profile`);
-    const adoptMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
+    await claimUser(browserB, baseUrl, 'dave', [{ conversationId: adoptId, workspacePath: workspaceDir }]);
+    assert(await inRotation(browserB, T_ADOPT), 'the pre-existing local conversation is opened into the fresh profile');
+    assert((await summaryFor(defaultProbe, 'dave'))?.conversationCount === 1, `list_users: the adopted conversation landed in dave's profile`);
+    const adoptMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeConversations')`);
     assert(adoptMirror === null, 'the local mirror clears after adoption');
 
     section('M — a stale second browser drops extras instead of resurrecting');
-    // dave opens then detaches the stale-extra session server-side, so the
+    // dave opens then detaches the stale-extra conversation server-side, so the
     // profile truth is [adoptId] while the second device still seeds both.
     const probeD1 = track(new WsProbe(port, `up-dave-cycle-${Math.random().toString(36).slice(2, 8)}`, 'dave'));
     await probeD1.open();
-    await probeD1.send({ type: 'open_session', sessionId: staleId, workspacePath: workspaceDir });
-    await probeD1.send({ type: 'detach_session', sessionId: staleId });
-    assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, `dave's profile is [adoptId] before the stale browser connects`);
+    await probeD1.send({ type: 'open_conversation', conversationId: staleId, workspacePath: workspaceDir });
+    await probeD1.send({ type: 'detach_conversation', conversationId: staleId });
+    assert((await summaryFor(defaultProbe, 'dave'))?.conversationCount === 1, `dave's profile is [adoptId] before the stale browser connects`);
 
     await browserB.evalBrowser(`(() => {
-      localStorage.setItem('pimote:activeSessions', JSON.stringify([{ sessionId: ${JSON.stringify(adoptId)}, workspacePath: ${JSON.stringify(workspaceDir)} }, { sessionId: ${JSON.stringify(staleId)}, workspacePath: ${JSON.stringify(workspaceDir)} }]));
+      localStorage.setItem('pimote:activeConversations', JSON.stringify([{ conversationId: ${JSON.stringify(adoptId)}, workspacePath: ${JSON.stringify(workspaceDir)} }, { conversationId: ${JSON.stringify(staleId)}, workspacePath: ${JSON.stringify(workspaceDir)} }]));
       return true;
     })()`);
     await browserB.browser(['open', baseUrl]);
     await browserB.wait(2500);
-    assert(await inRotation(browserB, T_ADOPT), 'the known session returns after reload');
+    assert(await inRotation(browserB, T_ADOPT), 'the known conversation returns after reload');
     assert(await inRotation(browserB, T_STALE, false), 'the stale extra is not restored');
-    assert((await summaryFor(defaultProbe, 'dave'))?.sessionCount === 1, 'the closed session did not resurrect into the profile');
-    const staleMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeSessions')`);
+    assert((await summaryFor(defaultProbe, 'dave'))?.conversationCount === 1, 'the closed conversation did not resurrect into the profile');
+    const staleMirror = await browserB.evalBrowser(`localStorage.getItem('pimote:activeConversations')`);
     assert(staleMirror === null, 'the stale mirror still clears');
 
-    section('N — New… opens alongside the shared session; closing the old one syncs everywhere');
-    // nia views the shared session; her second connection watches the
-    // profile; bob holds the same session live as another user.
+    section('N — New… opens alongside the shared conversation; closing the old one syncs everywhere');
+    // nia views the shared conversation; her second connection watches the
+    // profile; bob holds the same conversation live as another user.
     await claimUser(browserN, baseUrl, 'nia');
     const probeNia = track(new WsProbe(port, `up-nia-burst-${Math.random().toString(36).slice(2, 8)}`, 'nia'));
     await probeNia.open();
-    await probeNia.waitForEvent('user_sessions_changed', () => true, 8000);
+    await probeNia.waitForEvent('user_conversations_changed', () => true, 8000);
     const probeBob3 = track(new WsProbe(port, `up-bob-hold-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBob3.open();
-    await probeBob3.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeBob3.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
+    await probeBob3.waitForEvent('user_conversations_changed', () => true, 8000);
+    await probeBob3.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
 
     await openSharedChat(browserN, workspaceDir);
-    assert(await inRotation(browserN, T_SHARED), 'nia opens the shared session from Home');
+    assert(await inRotation(browserN, T_SHARED), 'nia opens the shared conversation from Home');
 
     const beforeControl = Date.now();
     await browserN.browser(['click', '[data-rotation-rail] button[aria-label="New"]']);
-    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'New session…', '--exact']);
+    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'New conversation…', '--exact']);
     await browserN.browser(['click', `[role="dialog"] [role="option"]:has-text("${WORKSPACE_NAME}")`]);
     let freshPath = null;
     const freshLanded = await waitFor(
       async () => {
         const path = await browserN.evalBrowser(`location.pathname`);
-        freshPath = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes('pending-') && !path.includes(sharedId) ? path : null;
+        freshPath = typeof path === 'string' && path.startsWith('/conversations/') && !path.includes('pending-') && !path.includes(sharedId) ? path : null;
         return Boolean(freshPath);
       },
       15_000,
       300,
     );
-    assert(freshLanded === true, `the control lands nia in a fresh session (got ${JSON.stringify(freshPath ?? 'timeout')})`);
+    assert(freshLanded === true, `the control lands nia in a fresh conversation (got ${JSON.stringify(freshPath ?? 'timeout')})`);
     const freshId =
       String(freshPath ?? '')
         .split('/')
         .pop() ?? '';
-    assert(freshId !== sharedId && freshId.length > 0, 'the fresh session has its own id');
+    assert(freshId !== sharedId && freshId.length > 0, 'the fresh conversation has its own id');
     const blankBody = await browserN.evalBrowser(`!document.body.innerText.includes(${JSON.stringify(T_SHARED + ' answer')})`);
-    assert(blankBody === true, 'the fresh session renders blank (no seed transcript)');
+    assert(blankBody === true, 'the fresh conversation renders blank (no seed transcript)');
     const joined = await probeNia.waitForEvent(
-      'user_sessions_changed',
-      (e) => e.sessions.some((s) => s.sessionId === freshId) && e.sessions.some((s) => s.sessionId === sharedId),
+      'user_conversations_changed',
+      (e) => e.conversations.some((s) => s.conversationId === freshId) && e.conversations.some((s) => s.conversationId === sharedId),
       10_000,
     );
-    assert(Boolean(joined), 'New… adds a session without replacing the shared one');
-    const sharedRow = await revealHomeSession(browserN.browser, workspaceDir, T_SHARED);
+    assert(Boolean(joined), 'New… adds a conversation without replacing the shared one');
+    const sharedRow = await revealHomeConversation(browserN.browser, workspaceDir, T_SHARED);
     await browserN.browser(['focus', sharedRow]);
     await browserN.browser(['press', 'Shift+F10']);
-    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'Close session', '--exact']);
-    const niaMove = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId, 10_000);
-    assert(Boolean(niaMove), "nia's other device keeps only the fresh session");
-    assert(await inRotation(browserN, T_SHARED, false), "the old session dropped from nia's own list");
-    assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the fresh session');
-    const bobCount = (await summaryFor(defaultProbe, 'bob'))?.sessionCount ?? null;
-    assert(bobCount === 1, `bob's link to the old session is untouched (count ${JSON.stringify(bobCount)})`);
-    const bobMeta2 = await probeBob3.send({ type: 'get_session_meta', sessionId: sharedId });
+    await browserN.browser(['find', 'role', 'menuitem', 'click', '--name', 'Close conversation', '--exact']);
+    const niaMove = await probeNia.waitForEvent('user_conversations_changed', (e) => e.conversations.length === 1 && e.conversations[0].conversationId === freshId, 10_000);
+    assert(Boolean(niaMove), "nia's other device keeps only the fresh conversation");
+    assert(await inRotation(browserN, T_SHARED, false), "the old conversation dropped from nia's own list");
+    assert((await summaryFor(defaultProbe, 'nia'))?.conversationCount === 1, 'list_users: nia holds exactly the fresh conversation');
+    const bobCount = (await summaryFor(defaultProbe, 'bob'))?.conversationCount ?? null;
+    assert(bobCount === 1, `bob's link to the old conversation is untouched (count ${JSON.stringify(bobCount)})`);
+    const bobMeta2 = await probeBob3.send({ type: 'get_conversation_meta', conversationId: sharedId });
     assert(bobMeta2.success === true, 'the old conversation stays live for its other holder');
     const bobBroadcasts = burstsSince(probeBob3, beforeControl).map((entry) => entry.event);
     assert(bobBroadcasts.length === 0, `bob received no nia broadcast (got ${JSON.stringify(bobBroadcasts)})`);
@@ -487,7 +492,7 @@ async function main() {
     const composer2Landed = await waitFor(
       async () => {
         const path = await browserN.evalBrowser(`location.pathname`);
-        composer2Path = typeof path === 'string' && path.startsWith('/sessions/') && !path.includes('pending-') && !path.includes(freshId) ? path : null;
+        composer2Path = typeof path === 'string' && path.startsWith('/conversations/') && !path.includes('pending-') && !path.includes(freshId) ? path : null;
         return Boolean(composer2Path);
       },
       15_000,
@@ -497,46 +502,46 @@ async function main() {
       String(composer2Path ?? '')
         .split('/')
         .pop() ?? '';
-    assert(composer2Landed === true, `typing /new starts another fresh session (got ${JSON.stringify(composer2Path ?? 'timeout')})`);
+    assert(composer2Landed === true, `typing /new starts another fresh conversation (got ${JSON.stringify(composer2Path ?? 'timeout')})`);
     const composer2Text = String(await browserN.evalBrowser(`document.querySelector('textarea[aria-label="Message"]')?.value ?? ''`));
     assert(composer2Text === '', 'the composer clears after the interception');
     const noForwardEcho = await browserN.evalBrowser(`!document.body.innerText.includes('/new')`);
     assert(noForwardEcho === true, 'no /new prompt text renders anywhere (nothing was dispatched)');
     const niaEventsSince = probeNia.events.slice(sinceSlash).map((entry) => entry.event);
-    assert(!niaEventsSince.some((e) => e.type === 'message_start' || e.type === 'agent_start'), 'no agent run started on the intercepted session');
-    const niaMove2 = await probeNia.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === freshId2, 10_000);
-    assert(Boolean(niaMove2), `nia's profile follows the composer flow to the second fresh session`);
-    assert((await summaryFor(defaultProbe, 'nia'))?.sessionCount === 1, 'list_users: nia holds exactly the second fresh session');
+    assert(!niaEventsSince.some((e) => e.type === 'message_start' || e.type === 'agent_start'), 'no agent run started on the intercepted conversation');
+    const niaMove2 = await probeNia.waitForEvent('user_conversations_changed', (e) => e.conversations.length === 1 && e.conversations[0].conversationId === freshId2, 10_000);
+    assert(Boolean(niaMove2), `nia's profile follows the composer flow to the second fresh conversation`);
+    assert((await summaryFor(defaultProbe, 'nia'))?.conversationCount === 1, 'list_users: nia holds exactly the second fresh conversation');
 
     section('N — a forwarded /new prompt hits the server guard, not pi');
     const probeFrank = track(new WsProbe(port, `up-frank-${Math.random().toString(36).slice(2, 8)}`, 'frank'));
     await probeFrank.open();
-    await probeFrank.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeFrank.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
+    await probeFrank.waitForEvent('user_conversations_changed', () => true, 8000);
+    await probeFrank.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
     const bobEventsBefore = probeBob3.events.length;
-    const guarded = await probeFrank.send({ type: 'prompt', sessionId: sharedId, message: '/new' });
+    const guarded = await probeFrank.send({ type: 'prompt', conversationId: sharedId, message: '/new' });
     assert(guarded.success === true, 'a forwarded /new prompt answers success');
-    const guardNewId = guarded.data?.sessionId ?? '';
-    assert(guardNewId !== '' && guardNewId !== sharedId, `the response carries the fresh session pointer (got ${JSON.stringify(guardNewId)})`);
-    const guardMove = await probeFrank.waitForEvent('user_sessions_changed', (e) => e.sessions.length === 1 && e.sessions[0].sessionId === guardNewId, 10_000);
+    const guardNewId = guarded.data?.conversationId ?? '';
+    assert(guardNewId !== '' && guardNewId !== sharedId, `the response carries the fresh conversation pointer (got ${JSON.stringify(guardNewId)})`);
+    const guardMove = await probeFrank.waitForEvent('user_conversations_changed', (e) => e.conversations.length === 1 && e.conversations[0].conversationId === guardNewId, 10_000);
     assert(Boolean(guardMove), 'the acting raw client is told its new set (guard sequence converges it live)');
-    assert((await summaryFor(defaultProbe, 'frank'))?.sessionCount === 1, 'list_users: frank holds exactly the guarded fresh session');
+    assert((await summaryFor(defaultProbe, 'frank'))?.conversationCount === 1, 'list_users: frank holds exactly the guarded fresh conversation');
     await new Promise((r) => {
       setTimeout(r, 500);
     });
     const bobNewEvents = probeBob3.events.slice(bobEventsBefore).map((entry) => entry.event);
     assert(
-      !bobNewEvents.some((e) => e.type === 'session_replaced' || e.type === 'agent_start' || e.type === 'message_start'),
-      `pi saw nothing: bob's live old session neither rekeyed nor ran`,
+      !bobNewEvents.some((e) => e.type === 'conversation_replaced' || e.type === 'agent_start' || e.type === 'message_start'),
+      `pi saw nothing: bob's live old conversation neither rekeyed nor ran`,
     );
-    const bobMeta3 = await probeBob3.send({ type: 'get_session_meta', sessionId: sharedId });
+    const bobMeta3 = await probeBob3.send({ type: 'get_conversation_meta', conversationId: sharedId });
     assert(bobMeta3.success === true, 'the old conversation stays live for its other holder after the guard');
 
     section('R — restart survival and boot GC of dead entries');
     const probeGc = track(new WsProbe(port, `up-gc-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeGc.open();
-    const gcOpen = await probeGc.send({ type: 'open_session', sessionId: gcId, workspacePath: workspaceDir });
-    assert(gcOpen.success === true, 'alice links the GC-fodder session');
+    const gcOpen = await probeGc.send({ type: 'open_conversation', conversationId: gcId, workspacePath: workspaceDir });
+    assert(gcOpen.success === true, 'alice links the GC-fodder conversation');
     const gcFiles = await readdir(sessionDir);
     const gcFile = gcFiles.find((f) => f.includes(gcId));
     assert(Boolean(gcFile), 'the GC fixture file exists on disk');
@@ -553,41 +558,41 @@ async function main() {
 
     const probeAlicePost = track(new WsProbe(port, `up-alice-post-${Math.random().toString(36).slice(2, 8)}`, 'alice'));
     await probeAlicePost.open();
-    const postBurst = await probeAlicePost.waitForEvent('user_sessions_changed', () => true, 8000);
-    assert(postBurst.fresh === false && postBurst.sessions.length === 0, 'boot GC pruned the dead entry; the empty key stays and is non-fresh');
+    const postBurst = await probeAlicePost.waitForEvent('user_conversations_changed', () => true, 8000);
+    assert(postBurst.fresh === false && postBurst.conversations.length === 0, 'boot GC pruned the dead entry; the empty key stays and is non-fresh');
     const probeDavePost = track(new WsProbe(port, `up-dave-post-${Math.random().toString(36).slice(2, 8)}`, 'dave'));
     await probeDavePost.open();
-    const daveBurst = await probeDavePost.waitForEvent('user_sessions_changed', () => true, 8000);
-    assert(daveBurst.fresh === false && daveBurst.sessions.some((s) => s.sessionId === adoptId), `dave's profile survives the restart intact`);
+    const daveBurst = await probeDavePost.waitForEvent('user_conversations_changed', () => true, 8000);
+    assert(daveBurst.fresh === false && daveBurst.conversations.some((s) => s.conversationId === adoptId), `dave's profile survives the restart intact`);
     users = await summaries(postRestartDefault);
-    assert(users.find((u) => u.name === 'bob')?.sessionCount === 1, `bob's profile survives the restart`);
+    assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, `bob's profile survives the restart`);
     assert(!users.some((u) => u.name === 'default'), 'the default key still does not exist after restart');
     assert(!users.some((u) => u.name === 'carol'), 'carol still has no key after restart');
 
     section('E — shared rekey relink: every holder follows, watcher or not');
-    // erin holds a profile link to the shared session and disconnects; a
-    // bob connection then rekeys the slot (new_session — pi's /new runtime
+    // erin holds a profile link to the shared conversation and disconnects; a
+    // bob connection then rekeys the slot (new_conversation — pi's /new runtime
     // path). The rekey is shared: holders with no live observer follow to
     // the new id instead of restoring the abandoned transcript.
     const probeBobE = track(new WsProbe(port, `up-bob-rekey-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBobE.open();
-    await probeBobE.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeBobE.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
+    await probeBobE.waitForEvent('user_conversations_changed', () => true, 8000);
+    await probeBobE.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
     const probeErin = track(new WsProbe(port, `up-erin-${Math.random().toString(36).slice(2, 8)}`, 'erin'));
     await probeErin.open();
-    await probeErin.waitForEvent('user_sessions_changed', () => true, 8000);
-    await probeErin.send({ type: 'open_session', sessionId: sharedId, workspacePath: workspaceDir });
-    assert((await summaryFor(postRestartDefault, 'erin'))?.sessionCount === 1, `erin's profile links the shared session`);
+    await probeErin.waitForEvent('user_conversations_changed', () => true, 8000);
+    await probeErin.send({ type: 'open_conversation', conversationId: sharedId, workspacePath: workspaceDir });
+    assert((await summaryFor(postRestartDefault, 'erin'))?.conversationCount === 1, `erin's profile links the shared conversation`);
     probeErin.close();
     await sleep(300);
 
     const beforeRekeyTs = Date.now();
-    const rekey = await probeBobE.send({ type: 'new_session', sessionId: sharedId });
-    assert(rekey.success === true, `bob's live connection rekeys the session (pi /new runtime path)`);
-    // The observing connection applied the swap locally via session_replaced;
+    const rekey = await probeBobE.send({ type: 'new_conversation', conversationId: sharedId });
+    assert(rekey.success === true, `bob's live connection rekeys the conversation (pi /new runtime path)`);
+    // The observing connection applied the swap locally via conversation_replaced;
     // the profile broadcast skips it (no echo).
-    const replaced = await probeBobE.waitForEvent('session_replaced', (e) => e.oldSessionId === sharedId, 8000);
-    assert(Boolean(replaced), `bob's observing connection receives session_replaced`);
+    const replaced = await probeBobE.waitForEvent('conversation_replaced', (e) => e.oldConversationId === sharedId, 8000);
+    assert(Boolean(replaced), `bob's observing connection receives conversation_replaced`);
     assert(burstsSince(probeBobE, beforeRekeyTs).length === 0, `the observing connection receives no profile echo`);
 
     // The observerless holder follows: erin's profile now names the new id.
@@ -595,32 +600,35 @@ async function main() {
     await waitFor(
       async () => {
         const users = await summaries(postRestartDefault);
-        erinHoldsOne = users.find((u) => u.name === 'erin')?.sessionCount === 1;
+        erinHoldsOne = users.find((u) => u.name === 'erin')?.conversationCount === 1;
         return erinHoldsOne;
       },
       8000,
       300,
     );
-    assert(erinHoldsOne === true, `erin's profile follows the rekey (1 session)`);
+    assert(erinHoldsOne === true, `erin's profile follows the rekey (1 conversation)`);
 
     // The rekeyed id: read it off a fresh erin connection's burst.
     const probeErin2 = track(new WsProbe(port, `up-erin-return-${Math.random().toString(36).slice(2, 8)}`, 'erin'));
     await probeErin2.open();
-    const erinBurst = await probeErin2.waitForEvent('user_sessions_changed', () => true, 8000);
-    const followed = erinBurst.fresh === false && erinBurst.sessions.length === 1 && erinBurst.sessions[0].sessionId !== sharedId;
+    const erinBurst = await probeErin2.waitForEvent('user_conversations_changed', () => true, 8000);
+    const followed = erinBurst.fresh === false && erinBurst.conversations.length === 1 && erinBurst.conversations[0].conversationId !== sharedId;
     if (!followed) {
       log('erin burst after rekey:', JSON.stringify(erinBurst));
     }
-    assert(followed === true, `the observerless holder's burst names the rekeyed session, not the stale one`);
-    const newId = erinBurst.sessions[0].sessionId;
-    const reopen = await probeErin2.send({ type: 'open_session', sessionId: newId, workspacePath: erinBurst.sessions[0].workspacePath });
-    assert(reopen.success === true, `erin's device opens the rekeyed session she was moved to`);
+    assert(followed === true, `the observerless holder's burst names the rekeyed conversation, not the stale one`);
+    const newId = erinBurst.conversations[0].conversationId;
+    const reopen = await probeErin2.send({ type: 'open_conversation', conversationId: newId, workspacePath: erinBurst.conversations[0].workspacePath });
+    assert(reopen.success === true, `erin's device opens the rekeyed conversation she was moved to`);
 
     // bob's profile likewise names the new id.
     const probeBob4 = track(new WsProbe(port, `up-bob-after-${Math.random().toString(36).slice(2, 8)}`, 'bob'));
     await probeBob4.open();
-    const bobBurst = await probeBob4.waitForEvent('user_sessions_changed', () => true, 8000);
-    assert(bobBurst.fresh === false && bobBurst.sessions.length === 1 && bobBurst.sessions[0].sessionId === newId, `bob's profile names the rekeyed session too`);
+    const bobBurst = await probeBob4.waitForEvent('user_conversations_changed', () => true, 8000);
+    assert(
+      bobBurst.fresh === false && bobBurst.conversations.length === 1 && bobBurst.conversations[0].conversationId === newId,
+      `bob's profile names the rekeyed conversation too`,
+    );
 
     await browserA.browser(['screenshot', join(shotsDir, 'user-profiles.png')], { allowFailure: true }).catch(() => {});
     console.log(`[user-profiles] screenshot: ${join(shotsDir, 'user-profiles.png')}`);

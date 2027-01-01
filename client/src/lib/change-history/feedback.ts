@@ -21,15 +21,15 @@ export function reviewQuoteUrl(chip: ReplyChip): string {
   if (!chip.diff) {
     throw new Error('Not a diff quote');
   }
-  const { sessionId, historyId, repoId } = chip.diff;
-  return `${reviewHref(sessionId, historyId, [repoId])}&quote=${encodeURIComponent(chip.source)}`;
+  const { conversationId, historyId, repoId } = chip.diff;
+  return `${reviewHref(conversationId, historyId, [repoId])}&quote=${encodeURIComponent(chip.source)}`;
 }
 
 export function findQuote(draft: string, state: ReviewState, source: string | null) {
   if (!source) {
     return;
   }
-  return decodeReply(draft).chips.find((chip) => chip.source === source && chip.diff?.sessionId === state.sessionId && chip.diff.historyId === state.historyId);
+  return decodeReply(draft).chips.find((chip) => chip.source === source && chip.diff?.conversationId === state.conversationId && chip.diff.historyId === state.historyId);
 }
 
 function excerpt(lines: ReadonlyArray<PatchLine>): string {
@@ -45,7 +45,7 @@ function excerpt(lines: ReadonlyArray<PatchLine>): string {
 }
 
 function quoteTarget(state: ReviewState): Omit<DiffQuote, 'patch'> | undefined {
-  const { sessionId, historyId, history, from, to, comparison, revision, selectedFile } = state;
+  const { conversationId, historyId, history, from, to, comparison, revision, selectedFile } = state;
   const end = history?.points.at(-1);
   if (!end || end.id !== to || !revision || revision.through !== to || end.anchor.kind !== 'available' || end.anchor.branch !== 'current') {
     return;
@@ -63,7 +63,7 @@ function quoteTarget(state: ReviewState): Omit<DiffQuote, 'patch'> | undefined {
   if (!file || file.content !== 'text' || !checkout || end.availability[repoId] !== 'available') {
     return;
   }
-  return { sessionId, historyId, repoId, fileKey, from, to, revision, repoLabel: checkout.label, path: file.path, oldPath: file.oldPath };
+  return { conversationId, historyId, repoId, fileKey, from, to, revision, repoLabel: checkout.label, path: file.path, oldPath: file.oldPath };
 }
 
 interface ReplyTarget {
@@ -88,7 +88,7 @@ export function reviewFeedback(state: ReviewState, draft: PatchDraft, replacing:
     add(lines, comment) {
       const message = reply.read();
       if (message === undefined) {
-        return 'The session is no longer open.';
+        return 'The conversation is no longer open.';
       }
       if (!target || draft.selection?.key !== selectionKey || !lines.length) {
         return 'Select lines in the latest diff.';

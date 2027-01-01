@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { WorkspaceInfo, LauncherSessionHit, SearchLauncherResponseData } from '@pimote/shared';
+import type { WorkspaceInfo, LauncherConversationHit, SearchLauncherResponseData } from '@pimote/shared';
 import { createLauncherSearch } from './search-client.js';
 import type { LauncherCommand, LauncherSearchTransport } from './contracts.js';
 
@@ -13,14 +13,14 @@ function workspace(path: string, name: string): WorkspaceInfo {
     archived: false,
     tags: [],
     missing: false,
-    activeSessionCount: 0,
+    activeConversationCount: 0,
     externalProcessCount: 0,
   };
 }
 
-function sessionHit(sessionId: string, name: string, workspacePath = '/w/pimote'): LauncherSessionHit {
+function conversationHit(conversationId: string, name: string, workspacePath = '/w/pimote'): LauncherConversationHit {
   return {
-    sessionId,
+    conversationId,
     workspacePath,
     workspaceName: 'pimote',
     name,
@@ -57,7 +57,7 @@ describe('createLauncherSearch contract', () => {
   it('loads immediately on open and updates local commands synchronously on setQuery', async () => {
     const search = vi.fn<LauncherSearchTransport['search']>(async () => ({
       workspaces: [workspace('/w/pimote', 'pimote')],
-      sessions: [sessionHit('s1', 'keyboard work')],
+      conversations: [conversationHit('s1', 'keyboard work')],
     }));
     const controller = createLauncherSearch({
       transport: { search },
@@ -73,7 +73,7 @@ describe('createLauncherSearch contract', () => {
     await vi.runAllTimersAsync();
     expect(controller.snapshot.loading).toBe(false);
     expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/pimote']);
-    expect(controller.snapshot.sessions.map((s) => s.sessionId)).toEqual(['s1']);
+    expect(controller.snapshot.conversations.map((s) => s.conversationId)).toEqual(['s1']);
 
     // Local commands filter synchronously before the debounce fires.
     controller.setQuery('conf');
@@ -86,10 +86,10 @@ describe('createLauncherSearch contract', () => {
     controller.dispose();
   });
 
-  it('issues zero server calls in commands mode and clears workspace/session results immediately', async () => {
+  it('issues zero server calls in commands mode and clears workspace/conversation results immediately', async () => {
     const search = vi.fn<LauncherSearchTransport['search']>(async () => ({
       workspaces: [workspace('/w/pimote', 'pimote')],
-      sessions: [sessionHit('s1', 'keyboard work')],
+      conversations: [conversationHit('s1', 'keyboard work')],
     }));
     const controller = createLauncherSearch({
       transport: { search },
@@ -104,7 +104,7 @@ describe('createLauncherSearch contract', () => {
     controller.setQuery('> set');
     expect(controller.snapshot.query.category).toBe('commands');
     expect(controller.snapshot.workspaces).toEqual([]);
-    expect(controller.snapshot.sessions).toEqual([]);
+    expect(controller.snapshot.conversations).toEqual([]);
     expect(controller.snapshot.commands.map((c) => c.id)).toEqual(['settings']);
     expect(controller.snapshot.loading).toBe(false);
     expect(controller.snapshot.error).toBeNull();
@@ -114,13 +114,13 @@ describe('createLauncherSearch contract', () => {
     controller.dispose();
   });
 
-  it('clears excluded categories immediately when narrowing to workspaces or sessions', async () => {
+  it('clears excluded categories immediately when narrowing to workspaces or conversations', async () => {
     const pending = deferred<SearchLauncherResponseData>();
     const search = vi
       .fn<LauncherSearchTransport['search']>()
       .mockResolvedValueOnce({
         workspaces: [workspace('/w/pimote', 'pimote')],
-        sessions: [sessionHit('s1', 'keyboard work')],
+        conversations: [conversationHit('s1', 'keyboard work')],
       })
       .mockReturnValueOnce(pending.promise)
       .mockReturnValueOnce(deferred<SearchLauncherResponseData>().promise);
@@ -135,20 +135,20 @@ describe('createLauncherSearch contract', () => {
     await vi.runAllTimersAsync();
 
     controller.setQuery('# pi');
-    expect(controller.snapshot.sessions).toEqual([]);
+    expect(controller.snapshot.conversations).toEqual([]);
     expect(controller.snapshot.commands).toEqual([]);
 
     await vi.advanceTimersByTimeAsync(100);
     expect(search).toHaveBeenLastCalledWith({ query: 'pi', scope: 'workspaces', limit: 10 });
 
-    pending.resolve({ workspaces: [workspace('/w/pimote', 'pimote')], sessions: [] });
+    pending.resolve({ workspaces: [workspace('/w/pimote', 'pimote')], conversations: [] });
     await Promise.resolve();
 
     controller.setQuery('@ key');
     expect(controller.snapshot.workspaces).toEqual([]);
     expect(controller.snapshot.commands).toEqual([]);
     await vi.advanceTimersByTimeAsync(100);
-    expect(search).toHaveBeenLastCalledWith({ query: 'key', scope: 'sessions', limit: 10 });
+    expect(search).toHaveBeenLastCalledWith({ query: 'key', scope: 'conversations', limit: 10 });
     controller.dispose();
   });
 
@@ -169,12 +169,12 @@ describe('createLauncherSearch contract', () => {
     controller.setQuery('beta');
     await vi.advanceTimersByTimeAsync(50);
 
-    second.resolve({ workspaces: [workspace('/w/beta', 'beta')], sessions: [] });
+    second.resolve({ workspaces: [workspace('/w/beta', 'beta')], conversations: [] });
     await Promise.resolve();
     expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/beta']);
 
     // Stale first response arrives later and must be ignored.
-    first.resolve({ workspaces: [workspace('/w/alpha', 'alpha')], sessions: [] });
+    first.resolve({ workspaces: [workspace('/w/alpha', 'alpha')], conversations: [] });
     await Promise.resolve();
     expect(controller.snapshot.workspaces.map((f) => f.path)).toEqual(['/w/beta']);
 
@@ -196,7 +196,7 @@ describe('createLauncherSearch contract', () => {
     const search = vi
       .fn<LauncherSearchTransport['search']>()
       .mockRejectedValueOnce(new Error('socket offline'))
-      .mockResolvedValueOnce({ workspaces: [workspace('/w/pimote', 'pimote')], sessions: [] });
+      .mockResolvedValueOnce({ workspaces: [workspace('/w/pimote', 'pimote')], conversations: [] });
 
     const controller = createLauncherSearch({
       transport: { search },

@@ -65,11 +65,18 @@ function call() {
     },
     async start(snapshot?: string | Promise<string>, connected?: SpeechmuxClient) {
       const queueSnapshot = snapshot === undefined ? undefined : Promise.resolve(snapshot);
-      bus.emit('pimote:voice:activate', { type: 'pimote:voice:activate', sessionId: 'manager', speechmuxWsUrl: 'ws://test', username: 'Pat', queueSnapshot, socket: connected });
+      bus.emit('pimote:voice:activate', {
+        type: 'pimote:voice:activate',
+        conversationId: 'manager',
+        speechmuxWsUrl: 'ws://test',
+        username: 'Pat',
+        queueSnapshot,
+        socket: connected,
+      });
       await setImmediate();
     },
     stop: () => bus.emit('pimote:voice:cancel-pending', undefined),
-    leave: () => bus.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', sessionId: 'manager' }),
+    leave: () => bus.emit('pimote:voice:deactivate', { type: 'pimote:voice:deactivate', conversationId: 'manager' }),
   };
 }
 

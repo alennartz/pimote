@@ -7,11 +7,11 @@
 // no longer spawns it as a sidecar.
 
 import type { PimoteConfig } from './config.js';
-import type { PimoteSessionManager } from './session-manager.js';
+import type { PimoteConversationManager } from './conversation-manager.js';
 import type { WsHandler } from './ws-handler.js';
 import { createDefaultSpeechmuxClientFactory } from './voice/speechmux-client.js';
 import { VoiceOrchestrator } from './voice-orchestrator.js';
-import type { VoiceOrchestratorOptions, VoiceSessionBusResolver } from './voice-orchestrator.js';
+import type { VoiceOrchestratorOptions, VoiceConversationBusResolver } from './voice-orchestrator.js';
 
 /** Narrow registry surface the voice orchestrator needs at boot time.
  *  Avoids constructing a Proxy over the real Map. */
@@ -46,18 +46,18 @@ export function buildVoiceOrchestrator(args: {
   config: PimoteConfig;
   configSupplier?: () => PimoteConfig;
   alwaysCreate?: boolean;
-  sessionManager: PimoteSessionManager;
+  conversationManager: PimoteConversationManager;
   clientRegistry: VoiceClientRegistry;
   monitorQueue: NonNullable<VoiceOrchestratorOptions['monitorQueue']>;
 }): VoiceOrchestratorBootResult | null {
-  const { config, configSupplier, alwaysCreate, sessionManager } = args;
+  const { config, configSupplier, alwaysCreate, conversationManager } = args;
 
   if (!alwaysCreate && !isVoiceConfigured(config)) {
     return null;
   }
 
-  const busResolver: VoiceSessionBusResolver = {
-    getEventBus: (sessionId) => sessionManager.getAgent(sessionId)?.voiceBus ?? sessionManager.getSlot(sessionId)?.eventBusRef.current ?? null,
+  const busResolver: VoiceConversationBusResolver = {
+    getEventBus: (conversationId) => conversationManager.getAgent(conversationId)?.voiceBus ?? conversationManager.getSlot(conversationId)?.eventBusRef.current ?? null,
   };
 
   const orchestrator: VoiceOrchestrator = new VoiceOrchestrator({

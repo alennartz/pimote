@@ -26,7 +26,7 @@ A hybrid (derived + random suffix) would have given uniqueness without conflict-
 
 ## Consequences
 
-- The collision-resolution path is a real code path with tests, not a fallback that never fires — agents will reuse slugs across sessions and across reboots. The `-2`, `-3`, … shape is fine for now; if pressure rises (e.g. tens of collisions per slug), revisit.
+- The collision-resolution path is a real code path with tests, not a fallback that never fires — agents will reuse slugs across conversations and across reboots. The `-2`, `-3`, … shape is fine for now; if pressure rises (e.g. tens of collisions per slug), revisit.
 - The agent is responsible for picking reasonable slugs. The tool description nudges toward short descriptive names, but there's no enforcement beyond shape validation. A consistently-bad-naming agent will produce ugly URLs; that's an agent-prompt problem, not a server problem.
-- Slugs are globally unique across sessions within a process. Cross-session collisions get suffixed too. The plan's persistence layer stores the resolved slug, so replay-after-restart preserves the assignment.
-- If we later want stable slugs across reboots without collision-suffixing (e.g. a session reloads and wants its old slug back), the current ordering (GC → replay → fresh registrations) already handles it: orphan files are deleted before live sessions register, so live sessions reclaim their old slugs without contention.
+- Slugs are globally unique across conversations within a process. Cross-conversation collisions get suffixed too. The plan's persistence layer stores the resolved slug, so replay-after-restart preserves the assignment.
+- If we later want stable slugs across reboots without collision-suffixing (e.g. a conversation reloads and wants its old slug back), the current ordering (GC → replay → fresh registrations) already handles it: orphan files are deleted before live conversations register, so live conversations reclaim their old slugs without contention.

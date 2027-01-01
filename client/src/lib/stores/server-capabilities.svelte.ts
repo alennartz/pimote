@@ -4,7 +4,7 @@
 // server.ts connection open). Unadvertised features are treated as
 // disabled, so UI affordances stay hidden until the server confirms them.
 
-import type { ServerCapabilitiesEvent } from '@pimote/shared';
+import type { ServerCapabilitiesEvent, ConversationHarnessDescriptor } from '@pimote/shared';
 import { connection } from './connection.svelte.js';
 
 export class ServerCapabilitiesStore {
@@ -23,6 +23,25 @@ export class ServerCapabilitiesStore {
   /** Durable global Apps gateway is enabled on the server. False until advertised. */
   get apps(): boolean {
     return this.advertised?.apps ?? false;
+  }
+
+  get harnesses(): ReadonlyArray<ConversationHarnessDescriptor> {
+    return this.advertised?.harnesses ?? [];
+  }
+
+  get hasFeatureCatalog(): boolean {
+    return this.harnesses.some((harness) => harness.features !== undefined);
+  }
+
+  get defaultHarness(): ConversationHarnessDescriptor | undefined {
+    return this.harnesses.find((harness) => harness.default);
+  }
+
+  harnessById(id: string | undefined): ConversationHarnessDescriptor | undefined {
+    if (!id) {
+      return undefined;
+    }
+    return this.harnesses.find((harness) => harness.id === id);
   }
 
   handleEvent(event: ServerCapabilitiesEvent): void {

@@ -4,9 +4,9 @@ import { getAppName } from './branding.js';
 /** The download-only subset of the VAPID JSON payload consumed by the service worker. */
 export interface DownloadPushPayload {
   reason: 'download';
-  sessionId: string;
+  conversationId: string;
   workspacePath: string;
-  sessionName?: string;
+  conversationName?: string;
   workspaceName?: string;
   download: {
     downloadId: string;
@@ -34,14 +34,14 @@ export function planDownloadPushDelivery(args: { payload: DownloadPushPayload; a
   }
 
   const { payload } = args;
-  const title = payload.sessionName || payload.workspaceName || getAppName();
+  const title = payload.conversationName || payload.workspaceName || getAppName();
 
   return {
     kind: 'system',
     title,
     body: `File ready to download: ${payload.download.filename}`,
     data: {
-      sessionId: payload.sessionId,
+      conversationId: payload.conversationId,
       workspacePath: payload.workspacePath,
       openDownloads: true,
     },

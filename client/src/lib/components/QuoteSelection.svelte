@@ -48,15 +48,15 @@
   function quote() {
     if (!selection) return;
     const { block, range, excerpt } = selection;
-    const { passageSession: sessionId, passageMessage: message, passageBlock: key } = block.dataset;
-    if (!sessionId || !message || !key || !container.contains(block) || !block.contains(range.commonAncestorContainer)) return;
+    const { passageConversation: conversationId, passageMessage: message, passageBlock: key } = block.dataset;
+    if (!conversationId || !message || !key || !container.contains(block) || !block.contains(range.commonAncestorContainer)) return;
     const before = document.createRange();
     before.selectNodeContents(block);
     before.setEnd(range.startContainer, range.startOffset);
     const start = before.toString().length;
     const end = start + range.toString().length;
     if (start === end) return;
-    draft = { chip: passageChip({ sessionId, message, block: key, start, end, excerpt }), range: range.cloneRange() };
+    draft = { chip: passageChip({ conversationId, message, block: key, start, end, excerpt }), range: range.cloneRange() };
     comment = '';
     error = '';
     selection = undefined;

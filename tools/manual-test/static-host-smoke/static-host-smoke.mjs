@@ -8,8 +8,8 @@
 //   2. Real executeRegisterTool / executeRemoveTool with a captured
 //      emitPanelCards fake.
 //   3. Live http.Server running the shipped serveStaticHostRoute.
-//   4. Session evict + rehydrate simulated by calling
-//      unregisterAllForSession and then replaying the on-disk store file
+//   4. Conversation evict + rehydrate simulated by calling
+//      unregisterAllForConversation and then replaying the on-disk store file
 //      the same way the extension's session_start handler does.
 //   5. gcStaticHostStore against a populated store directory.
 //
@@ -56,8 +56,8 @@ async function main() {
 
   // live HTTP server using the shipped handler
   const emitted = [];
-  const sessionA = 'sess-A';
-  const sessionB = 'sess-B';
+  const conversationA = 'conversation-A';
+  const conversationB = 'conversation-B';
 
   const server = http.createServer((req, res) => {
     void (async () => {
@@ -90,8 +90,8 @@ async function main() {
     const depsA = {
       registry,
       store,
-      sessionId: sessionA,
-      emitPanelCards: () => emitted.push({ sessionId: sessionA, cards: registry.listForSession(sessionA) }),
+      conversationId: conversationA,
+      emitPanelCards: () => emitted.push({ conversationId: conversationA, cards: registry.listForConversation(conversationA) }),
       emitNavigate: () => {},
     };
     const reg = await executeRegisterTool({ slug: 'demo', folder: bundleDir, title: 'Demo bundle', tag: 'preview', color: 'accent' }, depsA);
@@ -101,7 +101,7 @@ async function main() {
     assert(emitted[0].cards.length === 1 && emitted[0].cards[0].slug === 'demo', 'panel snapshot contains the new card');
 
     // persistence
-    const fileA = await store.read(sessionA);
+    const fileA = await store.read(conversationA);
     assert(fileA && fileA.version === 1 && fileA.entries.length === 1, 'persistence file written with version=1');
     assert(fileA.entries[0].slug === 'demo' && fileA.entries[0].folderPath === bundleDir, 'persisted entry shape ok');
     assert(
@@ -158,14 +158,14 @@ async function main() {
 
     section('collision resolution');
     {
-      const sessionC = 'sess-C';
+      const conversationC = 'conversation-C';
       const collisionBundleDir = join(root, 'bundle-collision');
       await mkdir(collisionBundleDir, { recursive: true });
       await writeFile(join(collisionBundleDir, 'index.html'), '<!doctype html><h1>collision</h1>\n');
       const depsC = {
         registry,
         store,
-        sessionId: sessionC,
+        conversationId: conversationC,
         emitPanelCards: () => {},
         emitNavigate: () => {},
       };
@@ -174,14 +174,14 @@ async function main() {
       assert(dup.url === '/s/demo-2/', 'collision URL reflects suffixed slug');
       const r = await fetch(`${base}/s/demo-2/`);
       assert(r.status === 200, 'collision-suffixed slug serves');
-      // clean up session C so it doesn't pollute later assertions
-      registry.unregisterAllForSession(sessionC);
-      await store.remove(sessionC);
+      // clean up conversation C so it doesn't pollute later assertions
+      registry.unregisterAllForConversation(conversationC);
+      await store.remove(conversationC);
     }
 
     section('validation failures do not mutate state');
     {
-      const before = registry.listForSession(sessionA).map((r) => r.slug);
+      const before = registry.listForConversation(conversationA).map((r) => r.slug);
       const emitsBefore = emitted.length;
       let threw = false;
       try {
@@ -192,7 +192,7 @@ async function main() {
       assert(threw, 'invalid slug throws');
       assert(
         registry
-          .listForSession(sessionA)
+          .listForConversation(conversationA)
           .map((r) => r.slug)
           .join(',') === before.join(','),
         'invalid slug does not register',
@@ -220,32 +220,32 @@ async function main() {
       assert(threw, 'folder without index.html throws');
     }
 
-    section('session evict drops registrations');
-    registry.unregisterAllForSession(sessionA);
+    section('conversation evict drops registrations');
+    registry.unregisterAllForConversation(conversationA);
     {
       const r = await fetch(`${base}/s/demo/`);
       assert(r.status === 404, 'after evict, /s/demo/ returns 404');
     }
     // Persistence file is NOT removed on evict.
-    const fileAAfterEvict = await store.read(sessionA);
+    const fileAAfterEvict = await store.read(conversationA);
     assert(fileAAfterEvict && fileAAfterEvict.entries.length === 1, 'persistence file survives evict');
 
-    section('session rehydrate replays from disk');
+    section('conversation rehydrate replays from disk');
     emitted.length = 0;
     const replayCards = [];
     {
       // Reproduce the extension's session_start handler shape:
-      const file = await store.read(sessionA);
+      const file = await store.read(conversationA);
       for (const entry of file?.entries ?? []) {
         registry.register({
           slug: entry.slug,
           folderPath: entry.folderPath,
-          sessionId: sessionA,
+          conversationId: conversationA,
           cardMetadata: entry.cardMetadata,
         });
       }
       // Mirror what the extension's emitPanelCards builds for the panel event.
-      const cards = registry.listForSession(sessionA).map((r) => ({
+      const cards = registry.listForConversation(conversationA).map((r) => ({
         id: r.slug,
         header: { title: r.cardMetadata.title, tag: r.cardMetadata.tag },
         color: r.cardMetadata.color,
@@ -261,16 +261,16 @@ async function main() {
     }
 
     section('boot-time GC');
-    // sessionA file already exists. Add an orphan and an unrelated non-json file.
-    await store.write('orphan-session', { version: 1, entries: [] });
-    await writeFile(join(storeDir, 'not-a-session.txt'), 'leave-me-alone\n');
-    await gcStaticHostStore({ storeDir, validSessionIds: new Set([sessionA]) });
+    // conversationA file already exists. Add an orphan and an unrelated non-json file.
+    await store.write('orphan-conversation', { version: 1, entries: [] });
+    await writeFile(join(storeDir, 'not-a-conversation.txt'), 'leave-me-alone\n');
+    await gcStaticHostStore({ storeDir, validConversationIds: new Set([conversationA]) });
     {
-      const orphan = await store.read('orphan-session');
-      assert(orphan === undefined, 'GC removed orphan session file');
-      const live = await store.read(sessionA);
-      assert(live && live.entries.length === 1, 'GC preserved live session file');
-      const unrelated = await readFile(join(storeDir, 'not-a-session.txt'), 'utf8');
+      const orphan = await store.read('orphan-conversation');
+      assert(orphan === undefined, 'GC removed orphan conversation file');
+      const live = await store.read(conversationA);
+      assert(live && live.entries.length === 1, 'GC preserved live conversation file');
+      const unrelated = await readFile(join(storeDir, 'not-a-conversation.txt'), 'utf8');
       assert(unrelated === 'leave-me-alone\n', 'GC left non-json file alone');
     }
     // GC tolerates missing dir
@@ -278,7 +278,7 @@ async function main() {
       const ghostDir = join(root, 'ghost');
       let threw = false;
       try {
-        await gcStaticHostStore({ storeDir: ghostDir, validSessionIds: new Set() });
+        await gcStaticHostStore({ storeDir: ghostDir, validConversationIds: new Set() });
       } catch {
         threw = true;
       }
@@ -295,27 +295,27 @@ async function main() {
       const r = await fetch(`${base}/s/demo/`);
       assert(r.status === 404, 'after remove, /s/demo/ returns 404');
     }
-    const fileAfterRemove = await store.read(sessionA);
+    const fileAfterRemove = await store.read(conversationA);
     assert(fileAfterRemove && fileAfterRemove.entries.length === 0, 'persistence file rewritten with empty entries');
 
     // Unknown slug
     const rm2 = await executeRemoveTool({ slug: 'never-existed' }, depsA);
     assert(rm2.removed === false, 'remove unknown slug -> removed=false');
 
-    // Cross-session removal is a no-op
+    // Cross-conversation removal is a no-op
     {
-      // Re-register under sessionA, then attempt remove under sessionB.
+      // Re-register under conversationA, then attempt remove under conversationB.
       await executeRegisterTool({ slug: 'demo', folder: bundleDir, title: 'Demo bundle' }, depsA);
       const depsB = {
         registry,
         store,
-        sessionId: sessionB,
+        conversationId: conversationB,
         emitPanelCards: () => {},
         emitNavigate: () => {},
       };
       const rm3 = await executeRemoveTool({ slug: 'demo' }, depsB);
-      assert(rm3.removed === false, 'remove from wrong session -> removed=false');
-      assert(registry.has('demo'), 'cross-session remove did not unregister');
+      assert(rm3.removed === false, 'remove from wrong conversation -> removed=false');
+      assert(registry.has('demo'), 'cross-conversation remove did not unregister');
     }
   } finally {
     await new Promise((resolve) => {

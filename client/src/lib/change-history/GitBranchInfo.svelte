@@ -8,17 +8,17 @@
   import { previewReviewPath } from './route.js';
 
   interface Props {
-    sessionId: string;
-    childSessionId?: string;
+    conversationId: string;
+    childConversationId?: string;
     label: string;
     desktop?: boolean;
     workspace?: string;
     changes?: { badge: string; summary: string };
   }
-  let { sessionId, childSessionId, label, desktop = false, workspace, changes }: Props = $props();
+  let { conversationId, childConversationId, label, desktop = false, workspace, changes }: Props = $props();
   let open = $state(false);
   const history = watchBranchPreview(
-    () => ({ sessionId, childSessionId, ...(desktop && { details: true }) }),
+    () => ({ conversationId, childConversationId, ...(desktop && { details: true }) }),
     () => open,
   );
   const preview = $derived(history.preview);
@@ -51,20 +51,22 @@
     align="end"
   >
     {#if desktop && preview}
-      <BranchPreview {preview} {label} {workspace} {sessionId} />
+      <BranchPreview {preview} {label} {workspace} {conversationId} />
     {:else}
       <div class:p-4={desktop}>
         <h2 class="text-sm font-semibold">Git branch info</h2>
         <p class="text-muted-foreground mt-1 text-xs">{label}</p>
-        <h3 class="mt-3 text-xs font-semibold">Session change stats</h3>
+        <h3 class="mt-3 text-xs font-semibold">Conversation change stats</h3>
         {#if connection.status !== 'connected'}
-          <p class="text-muted-foreground mt-1 text-xs">Connect to view session changes.</p>
+          <p class="text-muted-foreground mt-1 text-xs">Connect to view conversation changes.</p>
         {:else if message}
           <p class="text-muted-foreground mt-1 text-xs">{message}</p>
         {:else if preview === undefined}
-          <p class="text-muted-foreground mt-1 text-xs">Loading session changes…</p>
+          <p class="text-muted-foreground mt-1 text-xs">Loading conversation changes…</p>
         {:else if preview === null}
-          <p class="text-muted-foreground mt-1 text-xs">{childSessionId ? 'No recorded history is available for this checkout.' : 'No session changes have been recorded yet.'}</p>
+          <p class="text-muted-foreground mt-1 text-xs">
+            {childConversationId ? 'No recorded history is available for this checkout.' : 'No conversation changes have been recorded yet.'}
+          </p>
         {:else}
           <div class="mt-2 grid gap-2">
             {#each preview.repositories as repo (repo)}
@@ -82,8 +84,8 @@
               </div>
             {/each}
           </div>
-          <a class="text-primary mt-3 inline-block text-sm font-medium underline" href={resolve(previewReviewPath(sessionId, preview))} data-sveltekit-preload-data="off">
-            View session changes →
+          <a class="text-primary mt-3 inline-block text-sm font-medium underline" href={resolve(previewReviewPath(conversationId, preview))} data-sveltekit-preload-data="off">
+            View conversation changes →
           </a>
         {/if}
       </div>

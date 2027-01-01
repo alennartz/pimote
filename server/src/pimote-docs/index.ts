@@ -16,23 +16,23 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
   },
   {
     path: 'packages/sdk/docs/themes.md',
-    purpose: 'Extension theme-file registration and the versioned paired palette format.',
+    purpose: 'Register extension themes and define paired palettes.',
   },
   {
     path: 'packages/sdk/docs/panels.md',
-    purpose: 'Card data for the session panel: handle lifetime, colors, links, validation, and repaint on client claim.',
+    purpose: 'Conversation panel cards: handle lifetime, colors, links, validation and repaint on claim.',
   },
   {
     path: 'packages/sdk/docs/activity.md',
-    purpose: 'The reap-guard veto: when Pimote closes an idle session and how a responder holds it open.',
+    purpose: 'Idle conversation cleanup and the reap-guard veto.',
   },
   {
     path: 'packages/sdk/docs/workspaces.md',
-    purpose: 'Workspace source contract: entry shapes, which facts Pimote owns, open hooks, and promised hubs.',
+    purpose: 'Workspace sources: entries, Pimote-owned facts, open hooks and promised hubs.',
   },
   {
     path: 'packages/sdk/docs/subagents.md',
-    purpose: 'The interactive subagent provider: registration, operations, placement, leases, and replay.',
+    purpose: 'Interactive subagent providers: registration, operations, placement, leases and replay.',
   },
   {
     path: 'docs/shipped/workspaces.md',
@@ -51,8 +51,16 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Agents, Team membership, mentions, workspace affinity and guest context.',
   },
   {
-    path: 'docs/shipped/sessions.md',
-    purpose: 'Session lifecycle, queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
+    path: 'docs/shipped/conversations.md',
+    purpose: 'Conversation lifecycle, work queue, changes, shared browser and chat, recaps, subagent boards, push alerts and interrupted runs.',
+  },
+  {
+    path: 'docs/shipped/antigravity.md',
+    purpose: 'Antigravity harness: setup, controls and limits.',
+  },
+  {
+    path: 'docs/shipped/claude.md',
+    purpose: 'Claude Agent harness: setup, controls and limits.',
   },
   {
     path: 'docs/shipped/recipes.md',
@@ -75,6 +83,10 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Design HTML reports and mockups.',
   },
   {
+    path: 'docs/shipped/migrations.md',
+    purpose: 'Ask Manager to preview and run installation migrations before starting a new release.',
+  },
+  {
     path: 'docs/shipped/hosting.md',
     purpose: 'Hosting, reverse proxies, PWA installation, Android verification and sign-in.',
   },
@@ -90,7 +102,7 @@ export function pimoteDocsSection(root: string = PACKAGE_ROOT): string {
   return ['Pimote documentation ships with this installation. Read the file that matches your task before you act on it:', ...entries].join('\n');
 }
 
-const outputGuidance = `You are communicating through Pimote, a rich interactive Markdown interface, not a terminal.
+export const outputGuidance = `You are communicating through Pimote, a rich interactive Markdown interface, not a terminal.
 
 Your replies can contain:
 - Mermaid diagrams and flowcharts
@@ -103,6 +115,11 @@ Prefer native visualizations over ASCII art. Use interactive elements when they 
 
 Before composing a reply that would benefit from any of these features, read ${join(PACKAGE_ROOT, 'docs/shipped/markdown.md')} for syntax and examples.`;
 
+/**
+ * The pi `ExtensionFactory` that injects the documentation section into every
+ * conversation. Same pattern as my-pi's `my-pi-docs`: a `before_agent_start` hook
+ * sets one named section, and the path resolves from the running install.
+ */
 export function createPimoteDocsExtension(): ExtensionFactory {
   return (pi: ExtensionAPI) => {
     pi.on('before_agent_start', (event) => {

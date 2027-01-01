@@ -120,21 +120,21 @@ export function isValidWorkspaceName(name: string): boolean {
 }
 
 /**
- * Enrich workspaces in place with live session counts: a session counts toward
+ * Enrich workspaces in place with live conversation counts: a conversation counts toward
  * the workspace whose path it runs in (exact match). Derived state the registry
  * itself cannot know — every path that serves `WorkspaceInfo`s (list_workspaces,
- * the workspaces_changed broadcast, the manager tool, session events) runs its
+ * the workspaces_changed broadcast, the manager tool, conversation events) runs its
  * list through this so no consumer ever sees zeroed counts.
  */
-export function enrichActiveSessionCounts(workspaces: Array<WorkspaceInfo>, activeSessions: ReadonlyArray<{ workspacePath: string | null }>): void {
+export function enrichActiveConversationCounts(workspaces: Array<WorkspaceInfo>, activeConversations: ReadonlyArray<{ workspacePath: string | null }>): void {
   const counts = new Map<string, number>();
-  for (const session of activeSessions) {
-    if (session.workspacePath !== null) {
-      counts.set(session.workspacePath, (counts.get(session.workspacePath) ?? 0) + 1);
+  for (const conversation of activeConversations) {
+    if (conversation.workspacePath !== null) {
+      counts.set(conversation.workspacePath, (counts.get(conversation.workspacePath) ?? 0) + 1);
     }
   }
   for (const workspace of workspaces) {
-    workspace.activeSessionCount = counts.get(workspace.path) ?? 0;
+    workspace.activeConversationCount = counts.get(workspace.path) ?? 0;
   }
 }
 
@@ -662,7 +662,8 @@ async function probeHubShapes(
       }
     }
     const marker = entries.some((entry) => entry.name === HUB_MARKER_FILE) ? await readHubMarker(path) : undefined;
-    const representation: HubMemberRepresentation = marker === 'worktree' || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
+    const representation: HubMemberRepresentation =
+      marker?.representation === 'worktree' || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
     if (members.length > 0 || marker || retainEmptyPaths.has(path)) {
       members.sort((a, b) => a.name.localeCompare(b.name));
       return [path, { members, representation }];
@@ -829,7 +830,7 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
       archived: false,
       tags: [],
       missing: false,
-      activeSessionCount: 0,
+      activeConversationCount: 0,
       externalProcessCount: 0,
     };
     if (scan?.entry.agent) {
@@ -867,7 +868,7 @@ function mergedWorkspaces(input: WorkspaceViewInputs): Array<WorkspaceInfo> {
     if (userTags) {
       workspace.userTags = userTags;
     }
-    workspace.activeSessionCount = 0;
+    workspace.activeConversationCount = 0;
     workspace.externalProcessCount = 0;
     rows.push(workspace);
   }
@@ -1257,14 +1258,14 @@ export class WorkspaceRegistry implements WorkspaceRegistryPort {
       });
 
       // The activity guard runs before any other removal guard: it closes
-      // idle, observerless session slots first — disband retires sessions the
-      // way archiving does — then rejects on the sessions or external pi
+      // idle, observerless conversation slots first — disband retires conversations the
+      // way archiving does — then rejects on the conversations or external pi
       // processes that remain. The guard must see the hub and every checkout,
       // and fail closed.
       if (this.activity) {
-        const busy = await this.activity.closeIdleSessionsAt([hubPath, ...worktrees.map((worktree) => worktree.worktreePath)]);
+        const busy = await this.activity.closeIdleConversationsAt([hubPath, ...worktrees.map((worktree) => worktree.worktreePath)]);
         if (busy.length > 0) {
-          throw new Error(`Hub is in use by an active session or pi process: ${busy.join(', ')}`);
+          throw new Error(`Hub is in use by an active conversation or pi process: ${busy.join(', ')}`);
         }
       }
 

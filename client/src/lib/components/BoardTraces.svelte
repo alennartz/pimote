@@ -12,7 +12,7 @@
   onMount(() => {
     const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)');
     return connection.onEvent((event) => {
-      if (event.type !== 'subagent_board_post' || event.sessionId !== board.sessionId || event.post.boardId !== board.boardId) return;
+      if (event.type !== 'subagent_board_post' || event.conversationId !== board.conversationId || event.post.boardId !== board.boardId) return;
       const { post } = event;
       if (post.kind !== 'post' || !post.mentions.length || post.author === 'user' || document.hidden || reduced?.matches) return;
 

@@ -23,12 +23,12 @@ internal data class PhoneTarget(val serverId: String, val url: Uri)
 
 @MainThread
 internal class TrustedBrowserVisibility {
-    private val sessions = mutableMapOf<String, Pair<String, String>>()
+    private val conversations = mutableMapOf<String, Pair<String, String>>()
 
-    fun viewing(server: String, session: String) = sessions.containsValue(server to session)
+    fun viewing(server: String, conversation: String) = conversations.containsValue(server to conversation)
 
-    fun update(channel: String, server: String, session: String?) {
-        if (session == null) sessions.remove(channel) else sessions[channel] = server to session
+    fun update(channel: String, server: String, conversation: String?) {
+        if (conversation == null) conversations.remove(channel) else conversations[channel] = server to conversation
     }
 }
 

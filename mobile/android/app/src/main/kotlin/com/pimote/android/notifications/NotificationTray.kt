@@ -26,7 +26,7 @@ import okio.ByteString.Companion.encodeUtf8
 import org.json.JSONArray
 import org.json.JSONObject
 
-private const val CHANNEL = "session-alerts"
+private const val CHANNEL = "conversation-alerts"
 private const val CARD_ID = 1
 private const val MEMBERS = "com.pimote.android.alerts.MEMBERS"
 private const val SERVER = "com.pimote.android.alerts.SERVER"
@@ -38,7 +38,7 @@ private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPD
 @MainThread
 class NotificationTray(
     context: Context,
-    private val trustedBrowserVisible: (serverId: String, sessionId: String) -> Boolean = { _, _ -> false },
+    private val trustedBrowserVisible: (serverId: String, conversationId: String) -> Boolean = { _, _ -> false },
 ) {
     private val app = context.applicationContext
     private val manager = checkNotNull(app.getSystemService(NotificationManager::class.java))
@@ -60,7 +60,7 @@ class NotificationTray(
             val members = extras.getString(MEMBERS) ?: continue
             val label = extras.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString().orEmpty()
             val data = JSONArray(members)
-            val alerts = List(data.length()) { SessionAlert.restore(data.getJSONObject(it)) }
+            val alerts = List(data.length()) { ConversationAlert.restore(data.getJSONObject(it)) }
             displayed[tag] = AlertCard(server, label, alerts)
         }
         for ((server, cards) in displayed.values.groupBy { it.serverId }) {
@@ -130,11 +130,11 @@ class NotificationTray(
         history.edit().putString(server, next.encode()).apply()
 
         val remaining = visible.filter { next.keepVisible(it.key) }
-        val incoming = if (payload != null && key != null && !trustedBrowserVisible(server, key.session)) {
-            SessionAlert.fromPush(payload, key, System.currentTimeMillis())
+        val incoming = if (payload != null && key != null && !trustedBrowserVisible(server, key.conversation)) {
+            ConversationAlert.fromPush(payload, key, System.currentTimeMillis())
         } else null
         val replacing = key?.idle == true && (key in current.replacements ||
-            visible.any { it.key.idle && it.key.session == key.session })
+            visible.any { it.key.idle && it.key.conversation == key.conversation })
         render(server, config.label, remaining + listOfNotNull(incoming), incoming?.token?.takeUnless { replacing })
     }
 
@@ -145,7 +145,7 @@ class NotificationTray(
     }
 
     // MainActivity is exported. Treat its intent as an opaque, single-use reference to a
-    // displayed item, never as a source of server, session or download destinations.
+    // displayed item, never as a source of server, conversation or download destinations.
     internal fun consume(intent: Intent, servers: List<Settings.Config>): PhoneTarget? {
         val (card, selected) = when (intent.action) {
             OPEN -> lookup(intent)
@@ -162,7 +162,7 @@ class NotificationTray(
         val server = servers.singleOrNull { it.id == card.serverId && it.notifications } ?: return null
         val url = Uri.parse(server.pimoteOrigin).buildUpon().path("/")
             .appendQueryParameter("notificationUser", server.user)
-            .appendQueryParameter("sessionId", selected.key.session)
+            .appendQueryParameter("conversationId", selected.key.conversation)
             .appendQueryParameter("workspacePath", selected.path)
         if (selected.key.reason == "download") url.appendQueryParameter("openDownloads", "true")
         remove(card, setOf(selected.token))
@@ -177,7 +177,7 @@ class NotificationTray(
         return watchIntent(config, selected.key)
     }
 
-    private fun lookup(intent: Intent): Pair<AlertCard, SessionAlert>? {
+    private fun lookup(intent: Intent): Pair<AlertCard, ConversationAlert>? {
         val destination = intent.data ?: return null
         refresh()
         for (card in displayed.values) {
@@ -200,7 +200,7 @@ class NotificationTray(
 
     private fun entries(server: String) = displayed.values.filter { it.serverId == server }.flatMap { it.members }
 
-    private fun render(server: String, label: String, entries: List<SessionAlert>, alert: String? = null) {
+    private fun render(server: String, label: String, entries: List<ConversationAlert>, alert: String? = null) {
         val next = AlertCard.group(server, label, entries).associateBy { it.tag }
         val removed = displayed.filter { (tag, card) -> card.serverId == server && tag !in next }
         for (tag in removed.keys) {
@@ -215,10 +215,8 @@ class NotificationTray(
         if (Build.VERSION.SDK_INT >= 33 &&
             app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
-        when (manager.getNotificationChannel(CHANNEL)?.importance) {
-            NotificationManager.IMPORTANCE_NONE -> return
-            null -> manager.createNotificationChannel(NotificationChannel(CHANNEL, "Session alerts", NotificationManager.IMPORTANCE_DEFAULT))
-        }
+        manager.createNotificationChannel(NotificationChannel(CHANNEL, "Conversation alerts", NotificationManager.IMPORTANCE_DEFAULT))
+        if (manager.getNotificationChannel(CHANNEL)?.importance == NotificationManager.IMPORTANCE_NONE) return
         for ((tag, card) in changed) {
             val silent = card.summary || card.latest.token != alert
             manager.notify(tag, CARD_ID, notification(card, silent))
@@ -261,12 +259,12 @@ class NotificationTray(
     }
 }
 
-private val SessionAlert.destination: Uri get() = Uri.fromParts("pimote-alert", token, null)
+private val ConversationAlert.destination: Uri get() = Uri.fromParts("pimote-alert", token, null)
 
 private val AlertCard.tag: String get() {
     val key = when {
         summary -> "workspace:${latest.path}"
-        latest.key.idle -> "idle:${latest.key.session}"
+        latest.key.idle -> "idle:${latest.key.conversation}"
         else -> "item:${latest.key.id}"
     }
     return "$serverId:$key".encodeUtf8().sha256().hex()

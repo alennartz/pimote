@@ -4,9 +4,9 @@ import kotlinx.coroutines.flow.StateFlow
 
 data class Summary(val waiting: Int, val done: Int, val next: String?)
 
-data class Decision(val sessionId: String, val revision: String, val requestId: String? = null, val connectionId: String? = null)
+data class Decision(val conversationId: String, val revision: String, val requestId: String? = null, val connectionId: String? = null)
 
-data class SessionDetails(
+data class ConversationDetails(
     val primary: String? = null,
     val gitBranch: String? = null,
     val gitScope: String? = null,
@@ -28,8 +28,8 @@ data class Item(
     val canPark: Boolean = true,
     val deferred: Boolean = false,
     val previous: String? = null,
-    val details: SessionDetails = SessionDetails(),
-    val alert: SessionAlert? = null,
+    val details: ConversationDetails = ConversationDetails(),
+    val alert: ConversationAlert? = null,
     val completionId: Long? = null,
     val latestReply: Boolean = false,
 ) {

@@ -8,7 +8,7 @@
   import SkipForward from '@lucide/svelte/icons/skip-forward';
   import { observeCountdown } from '#lib/countdown.svelte.js';
   import { getExtensionUiQueue, INLINE_METHODS, type AnswerEdit, type AnswerDraft as AnswerEditor } from '#lib/stores/extension-ui-queue.svelte.js';
-  import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+  import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { Button } from '#lib/components/ui/button/index.js';
   import CountdownHoldBadge from './CountdownHoldBadge.svelte';
@@ -46,13 +46,13 @@
   let guardedRequestKey: string | null = null;
 
   // Filter to only show dialogs for the viewed conversation surface — a root
-  // session's pending question stays hidden while a subagent view is open.
+  // conversation's pending question stays hidden while a subagent view is open.
   let current = $derived.by(() => {
-    const surfaceId = sessionRegistry.viewedSurfaceSessionId;
-    return uiQueue.all.find((r) => INLINE_METHODS.has(r.method) && r.sessionId === surfaceId) ?? null;
+    const surfaceId = conversationRegistry.viewedSurfaceConversationId;
+    return uiQueue.all.find((r) => INLINE_METHODS.has(r.method) && r.conversationId === surfaceId) ?? null;
   });
 
-  const currentKey = $derived(current ? `${current.sessionId}\u0000${current.requestId}` : null);
+  const currentKey = $derived(current ? `${current.conversationId}\u0000${current.requestId}` : null);
   const editor = $derived(current ? uiQueue.getAnswerDraft(current) : null);
   const questionVote = $derived(current?.question?.ownVote);
   const countdown = observeCountdown(() => current?.question?.countdown);
@@ -91,29 +91,35 @@
     });
   });
 
-  let displayedRequest: { sessionId: string; requestId: string } | null = null;
-  let answeredRequest: { sessionId: string; requestId: string } | null = null;
+  let displayedRequest: { conversationId: string; requestId: string } | null = null;
+  let answeredRequest: { conversationId: string; requestId: string } | null = null;
 
   $effect.pre(() => {
     const next = current;
     const previous = displayedRequest;
-    if (previous && (next?.sessionId !== previous.sessionId || next?.requestId !== previous.requestId)) {
+    if (previous && (next?.conversationId !== previous.conversationId || next?.requestId !== previous.requestId)) {
       editorOpener = undefined;
-      const answeredHere = answeredRequest?.sessionId === previous.sessionId && answeredRequest.requestId === previous.requestId;
+      const answeredHere = answeredRequest?.conversationId === previous.conversationId && answeredRequest.requestId === previous.requestId;
       if (answeredHere) answeredRequest = null;
-      if (!next && sessionRegistry.viewedSessionId === previous.sessionId && !untrack(isMobileViewport) && (answeredHere || panelEl?.contains(document.activeElement))) {
-        void restoreComposerFocus(previous.sessionId, document.activeElement);
+      if (
+        !next &&
+        conversationRegistry.viewedConversationId === previous.conversationId &&
+        !untrack(isMobileViewport) &&
+        (answeredHere || panelEl?.contains(document.activeElement))
+      ) {
+        void restoreComposerFocus(previous.conversationId, document.activeElement);
       }
     }
-    displayedRequest = next ? { sessionId: next.sessionId, requestId: next.requestId } : null;
+    displayedRequest = next ? { conversationId: next.conversationId, requestId: next.requestId } : null;
   });
 
-  async function restoreComposerFocus(sessionId: string, previousFocus: Element | null): Promise<void> {
+  async function restoreComposerFocus(conversationId: string, previousFocus: Element | null): Promise<void> {
     await tick();
-    if (sessionRegistry.viewedSessionId !== sessionId || uiQueue.all.some((request) => request.sessionId === sessionId) || untrack(isMobileViewport)) return;
+    if (conversationRegistry.viewedConversationId !== conversationId || uiQueue.all.some((request) => request.conversationId === conversationId) || untrack(isMobileViewport))
+      return;
     if (document.activeElement !== previousFocus && document.activeElement !== document.body) return;
     if (document.querySelector('[role="dialog"][aria-modal="true"], [role="alertdialog"][aria-modal="true"], dialog[open]')) return;
-    const composer = document.getElementById('session-composer');
+    const composer = document.getElementById('conversation-composer');
     if (composer instanceof HTMLTextAreaElement && !composer.disabled) composer.focus();
   }
 
@@ -124,8 +130,8 @@
 
   function sendResponse(data: { value?: string; confirmed?: boolean; cancelled?: boolean }) {
     if (!current) return;
-    answeredRequest = { sessionId: current.sessionId, requestId: current.requestId };
-    uiQueue.sendResponse(current.requestId, current.sessionId, data);
+    answeredRequest = { conversationId: current.conversationId, requestId: current.requestId };
+    uiQueue.sendResponse(current.requestId, current.conversationId, data);
   }
 
   // A pointer activation inside the window is a stray tap. Key and assistive
@@ -151,7 +157,7 @@
     if (!request?.question || state.pending) return;
     state.pending = true;
     state.error = undefined;
-    const accepted = await uiQueue.sendResponse(request.requestId, request.sessionId, action);
+    const accepted = await uiQueue.sendResponse(request.requestId, request.conversationId, action);
     state.pending = false;
     if (currentKey !== key || questionAction !== state) {
       if (accepted && draft && uiQueue.getAnswerDraft(request) === draft) uiQueue.setAnswerDraft(request, null);
@@ -647,6 +653,10 @@
   }
 
   .panel-description {
+    max-height: 30dvh;
+    overflow-y: auto;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
     font-size: 0.8rem;
     color: var(--muted-foreground);
     margin-bottom: 8px;

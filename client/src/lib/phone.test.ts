@@ -34,7 +34,7 @@ const state = {
   call: {
     phase: 'idle',
     id: null,
-    sessionId: null,
+    conversationId: null,
     startedAt: null,
     micMuted: false,
     queue: false,
@@ -59,18 +59,18 @@ it('requires native calling from Android launch through a reload even before the
   expect(new Phone().requiresNativeCall).toBe(true);
 });
 
-it('sends only pending IDs and the viewed session for the matching phone profile', async () => {
+it('sends only pending IDs and the viewed conversation for the matching phone profile', async () => {
   const phone = new Phone();
   const tab = transfer(phone);
   tab.post({ type: 'hello' });
   tab.post({ ...state, settings: { ...state.settings, notifications: true } });
   await vi.waitFor(() => expect(phone.connected).toBe(true));
-  const pending = [{ notificationId: 12, sessionId: 'other', reason: 'interaction' as const, itemId: 'private' }];
+  const pending = [{ notificationId: 12, conversationId: 'other', reason: 'interaction' as const, itemId: 'private' }];
   phone.syncNotifications({ type: 'notification_state', user: 'default', version: 15, pending }, 'reading');
   phone.syncNotifications({ type: 'notification_state', user: 'another', version: 18, pending }, 'other');
   await vi.waitFor(() => expect(tab.received).toHaveLength(3));
-  expect(JSON.parse(tab.received[1])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', version: 15, ids: [12], viewedSessionId: 'reading' } });
-  expect(JSON.parse(tab.received[2])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', viewedSessionId: null } });
+  expect(JSON.parse(tab.received[1])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', version: 15, ids: [12], viewedConversationId: 'reading' } });
+  expect(JSON.parse(tab.received[2])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', viewedConversationId: null } });
   expect(assign).not.toHaveBeenCalled();
 });
 
@@ -87,13 +87,13 @@ it('negotiates the phone channel before exposing controls and keeps call details
   expect(phone.requiresNativeCall).toBe(true);
   tab.post(state);
   await vi.waitFor(() => expect(phone.connected).toBe(true));
-  expect(phone.open('call.start', { sessionId: 'private-session' })).toBe(true);
+  expect(phone.open('call.start', { conversationId: 'private-conversation' })).toBe(true);
   await vi.waitFor(() => expect(tab.received).toHaveLength(2));
   const start: unknown = JSON.parse(tab.received[1]);
   if (!start || typeof start !== 'object' || !('request' in start) || typeof start.request !== 'string') {
     throw new Error('Missing request ID');
   }
-  expect(start).toMatchObject({ action: 'call.start', data: { sessionId: 'private-session' } });
+  expect(start).toMatchObject({ action: 'call.start', data: { conversationId: 'private-conversation' } });
   expect(assign).toHaveBeenCalledWith(`intent://bridge/${start.request}#Intent;scheme=pimote-android-debug;package=com.pimote.android.debug;end`);
   tab.post({ type: 'ack', request: start.request });
   tab.post({ ...state, settings: { ...state.settings, user: 'another' } });

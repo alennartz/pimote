@@ -2,9 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { bootstrapFileDownloads } from './bootstrap.js';
 import type { FileDownloadBootstrapDependencies } from './bootstrap.js';
 import type { DownloadManager, DownloadStoreDocument } from './manager.js';
-import type { SessionJsonStore } from '../session-json-store.js';
+import type { ConversationJsonStore } from '../conversation-json-store.js';
 
-function makeStore(): SessionJsonStore<DownloadStoreDocument> {
+function makeStore(): ConversationJsonStore<DownloadStoreDocument> {
   return {
     read: vi.fn(),
     write: vi.fn(),
@@ -42,23 +42,23 @@ function makeDependencies(): FileDownloadBootstrapDependencies & {
 }
 
 describe('bootstrapFileDownloads', () => {
-  it('sweeps a successful session allow-list, then shares one manager between the extension and HTTP route resources', async () => {
+  it('sweeps a successful conversation allow-list, then shares one manager between the extension and HTTP route resources', async () => {
     const dependencies = makeDependencies();
-    const validSessionIds = new Set(['session-a']);
+    const validConversationIds = new Set(['conversation-a']);
 
-    const resources = await bootstrapFileDownloads({ storeDir: '/state/downloads', validSessionIds }, dependencies);
+    const resources = await bootstrapFileDownloads({ storeDir: '/state/downloads', validConversationIds }, dependencies);
 
-    expect(dependencies.gc).toHaveBeenCalledWith({ storeDir: '/state/downloads', validSessionIds });
+    expect(dependencies.gc).toHaveBeenCalledWith({ storeDir: '/state/downloads', validConversationIds });
     expect(dependencies.createStore).toHaveBeenCalledWith('/state/downloads');
     expect(dependencies.createManager).toHaveBeenCalledWith({ store: expect.any(Object) });
     expect(dependencies.createExtension).toHaveBeenCalledWith({ manager: resources.manager });
     expect(resources.extensionFactory).toBe(dependencies.createExtension.mock.results[0]?.value);
   });
 
-  it('skips GC when session enumeration failed instead of treating all registrations as orphaned', async () => {
+  it('skips GC when conversation enumeration failed instead of treating all registrations as orphaned', async () => {
     const dependencies = makeDependencies();
 
-    await bootstrapFileDownloads({ storeDir: '/state/downloads', validSessionIds: null }, dependencies);
+    await bootstrapFileDownloads({ storeDir: '/state/downloads', validConversationIds: null }, dependencies);
 
     expect(dependencies.gc).not.toHaveBeenCalled();
     expect(dependencies.createStore).toHaveBeenCalledWith('/state/downloads');

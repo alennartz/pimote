@@ -31,7 +31,7 @@ interface SetupOptions {
   logoutData?: { ok: boolean };
   /** Provider list returned by login_list AFTER a logout (defaults to `providers`). */
   providersAfterLogout?: Array<LoginProviderInfo>;
-  viewedSessionId?: string | null;
+  viewedConversationId?: string | null;
 }
 
 function setupStore(opts: SetupOptions = {}) {
@@ -55,7 +55,7 @@ function setupStore(opts: SetupOptions = {}) {
   });
   const seams: LoginStoreSeams = {
     sendCommand,
-    getViewedSessionId: () => (opts.viewedSessionId === undefined ? 's-1' : opts.viewedSessionId),
+    getViewedConversationId: () => (opts.viewedConversationId === undefined ? 's-1' : opts.viewedConversationId),
   };
   const store = new LoginStore(seams);
   return { store, seams, sendCommand, sent };
@@ -105,11 +105,11 @@ describe('LoginStore.logout', () => {
     expect(store.state.providers.find((p) => p.id === 'openai')?.loggedIn).toBe(false);
   });
 
-  it('re-pulls the viewed session models after a successful logout', async () => {
-    const { store, sent } = setupStore({ viewedSessionId: 's-1' });
+  it('re-pulls the viewed conversation models after a successful logout', async () => {
+    const { store, sent } = setupStore({ viewedConversationId: 's-1' });
     await store.open();
     await store.logout('openai');
-    expect(sent.find((c) => c.type === 'get_available_models')).toMatchObject({ type: 'get_available_models', sessionId: 's-1' });
+    expect(sent.find((c) => c.type === 'get_available_models')).toMatchObject({ type: 'get_available_models', conversationId: 's-1' });
   });
 
   it('returns false and does not re-pull when logout fails', async () => {
@@ -121,8 +121,8 @@ describe('LoginStore.logout', () => {
     expect(sent.some((c) => c.type === 'get_available_models')).toBe(false);
   });
 
-  it('does not re-pull models when no session is viewed', async () => {
-    const { store, sent } = setupStore({ viewedSessionId: null });
+  it('does not re-pull models when no conversation is viewed', async () => {
+    const { store, sent } = setupStore({ viewedConversationId: null });
     await store.open();
     await store.logout('openai');
     expect(sent.some((c) => c.type === 'get_available_models')).toBe(false);
@@ -273,17 +273,17 @@ describe('LoginStore terminal step', () => {
     expect(store.state.succeeded).toBe(true);
   });
 
-  it('re-pulls get_available_models for the viewed session after a successful login', async () => {
-    const { store, sent } = setupStore({ viewedSessionId: 's-42' });
+  it('re-pulls get_available_models for the viewed conversation after a successful login', async () => {
+    const { store, sent } = setupStore({ viewedConversationId: 's-42' });
     await store.open();
     await store.begin('anthropic');
     store.handleStep({ kind: 'done', success: true, providerName: 'Claude' });
     const refresh = sent.find((c) => c.type === 'get_available_models');
-    expect(refresh).toMatchObject({ type: 'get_available_models', sessionId: 's-42' });
+    expect(refresh).toMatchObject({ type: 'get_available_models', conversationId: 's-42' });
   });
 
-  it('does not re-pull models when there is no viewed session', async () => {
-    const { store, sent } = setupStore({ viewedSessionId: null });
+  it('does not re-pull models when there is no viewed conversation', async () => {
+    const { store, sent } = setupStore({ viewedConversationId: null });
     await store.open();
     await store.begin('anthropic');
     store.handleStep({ kind: 'done', success: true, providerName: 'Claude' });
@@ -301,7 +301,7 @@ describe('LoginStore terminal step', () => {
   });
 
   it('does not re-pull models when the login failed', async () => {
-    const { store, sent } = setupStore({ viewedSessionId: 's-42' });
+    const { store, sent } = setupStore({ viewedConversationId: 's-42' });
     await store.open();
     await store.begin('anthropic');
     store.handleStep({ kind: 'done', success: false, providerName: 'Claude', error: 'nope' });

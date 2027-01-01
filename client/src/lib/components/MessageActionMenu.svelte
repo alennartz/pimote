@@ -12,7 +12,7 @@
 
   export interface MessageActionMenuProps {
     entryId: string;
-    sessionId: string;
+    conversationId: string;
     abandonedBranchCount: number;
     open?: boolean;
     compactionOpen?: boolean;
@@ -33,7 +33,7 @@
 
   let {
     entryId,
-    sessionId,
+    conversationId,
     abandonedBranchCount,
     open = true,
     compactionOpen = $bindable(false),
@@ -55,7 +55,7 @@
   let compactionPrompt = $state('');
 
   let navigationAllowed = $derived(!manager && !readOnly);
-  let busyHint = $derived(historyBusy ? ' (wait for the session to finish)' : '');
+  let busyHint = $derived(historyBusy ? ' (wait for the conversation to finish)' : '');
 
   function redo(opts?: { compactionPrompt?: string }) {
     if (onRedo) {
@@ -86,7 +86,7 @@
   }
 
   function openBranches() {
-    if (store) void store.openFocused(sessionId, entryId);
+    if (store) void store.openFocused(conversationId, entryId);
     onClose?.();
   }
 
@@ -98,7 +98,7 @@
 
 {#if open}
   <div class="message-action-menu tool-menu" role="menu">
-    {#if navigationAllowed}
+    {#if navigationAllowed && (store || onRedo)}
       <button type="button" role="menuitem" class="action-item" title={`Redo from here${busyHint}`} aria-label="Redo from here" disabled={historyBusy} onclick={() => redo()}>
         <RotateCcw size={14} aria-hidden="true" />
       </button>
@@ -119,32 +119,32 @@
           </svg>
         </span>
       </button>
-      {#if onFork}
-        <button
-          type="button"
-          role="menuitem"
-          class="action-item"
-          title={forkBusy ? 'Fork from this message (wait for the operation to finish)' : 'Fork from this message'}
-          aria-label="Fork from this message"
-          disabled={forkBusy}
-          onclick={forkFromHere}
-        >
-          <GitFork size={14} aria-hidden="true" />
-        </button>
-      {/if}
-      {#if abandonedBranchCount > 0}
-        <button
-          type="button"
-          role="menuitem"
-          class="action-item branch-action"
-          title="View existing branches"
-          aria-label={`View existing branches (${abandonedBranchCount})`}
-          onclick={openBranches}
-        >
-          <GitBranch size={14} aria-hidden="true" />
-          <span class="branch-count" aria-hidden="true">{abandonedBranchCount}</span>
-        </button>
-      {/if}
+    {/if}
+    {#if navigationAllowed && onFork}
+      <button
+        type="button"
+        role="menuitem"
+        class="action-item"
+        title={forkBusy ? 'Fork from this message (wait for the operation to finish)' : 'Fork from this message'}
+        aria-label="Fork from this message"
+        disabled={forkBusy}
+        onclick={forkFromHere}
+      >
+        <GitFork size={14} aria-hidden="true" />
+      </button>
+    {/if}
+    {#if navigationAllowed && store && abandonedBranchCount > 0}
+      <button
+        type="button"
+        role="menuitem"
+        class="action-item branch-action"
+        title="View existing branches"
+        aria-label={`View existing branches (${abandonedBranchCount})`}
+        onclick={openBranches}
+      >
+        <GitBranch size={14} aria-hidden="true" />
+        <span class="branch-count" aria-hidden="true">{abandonedBranchCount}</span>
+      </button>
     {/if}
     {#if ttsText !== undefined && messageKey}
       <TtsButton {messageKey} textContent={ttsText} />

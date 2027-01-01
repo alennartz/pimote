@@ -18,11 +18,11 @@ import androidx.car.app.testing.TestCarContext
 import androidx.lifecycle.Lifecycle
 import com.pimote.android.call.CallState
 import com.pimote.android.net.WsState
-import com.pimote.android.session.CallDirectory
-import com.pimote.android.session.WorkspaceMeta
+import com.pimote.android.conversation.CallDirectory
+import com.pimote.android.conversation.WorkspaceMeta
 import com.pimote.android.protocol.RotationRow
 import com.pimote.android.protocol.RotationSnapshot
-import com.pimote.android.session.SessionMeta
+import com.pimote.android.conversation.ConversationMeta
 import kotlinx.serialization.json.JsonObject
 import com.pimote.android.telephony.PhoneAccountRules
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -43,8 +43,8 @@ class CarLaunchTest {
         rotation = RotationSnapshot(listOf(RotationRow("id", "/repos/mobile", "waiting"))),
         directory = CallDirectory(
             workspaces = listOf(WorkspaceMeta("/repos/mobile", "mobile")),
-            openSessions = listOf(SessionMeta("id", "/repos/mobile", "mobile", "Wake word", false)),
-            selectedSessionId = "id", profileLoaded = true, voiceSupported = true, workspacesLoaded = true,
+            openConversations = listOf(ConversationMeta("id", "/repos/mobile", "mobile", "Wake word", false)),
+            selectedConversationId = "id", profileLoaded = true, voiceSupported = true, workspacesLoaded = true,
         ),
     )
     private val calls = object : CarCalls {
@@ -123,7 +123,7 @@ class CarLaunchTest {
     }
 
     @Test
-    fun `cold launch accepts a spoken new session only on submission and ignores a stale row after disconnect`() {
+    fun `cold launch accepts a spoken new conversation only on submission and ignores a stale row after disconnect`() {
         val screen = launch()
         assertTrue(screen.onGetTemplate().isLoading)
         calls.status.value = ready
@@ -142,17 +142,19 @@ class CarLaunchTest {
     }
 
     @Test
-    fun `home follows rotation and a stale tap cannot call a session that left the queue`() {
+    fun `home follows rotation and a stale tap cannot call a conversation that left the queue`() {
         val path = "/repos/mobile"
-        val session = ready.directory.openSessions.single()
+        val conversation = ready.directory.openConversations.single()
         calls.status.value = ready.copy(
-            directory = ready.directory.copy(openSessions = listOf(session,
-                session.copy(sessionId = "next", name = "Audio route"),
-                session.copy(sessionId = "later", name = "Later"),
-                session.copy(sessionId = "busy", name = "Busy"))),
+            directory = ready.directory.copy(openConversations = listOf(conversation,
+                conversation.copy(conversationId = "next", name = "Audio route"),
+                conversation.copy(conversationId = "text", name = "Text only", features = emptyList()),
+                conversation.copy(conversationId = "later", name = "Later"),
+                conversation.copy(conversationId = "busy", name = "Busy"))),
             rotation = RotationSnapshot(listOf(
                 RotationRow("busy", path, "working"),
                 RotationRow("later", path, "waiting", JsonObject(emptyMap())),
+                RotationRow("text", path, "waiting"),
                 RotationRow("next", path, "waiting"),
                 RotationRow("id", path, "done"),
             )),
@@ -167,19 +169,19 @@ class CarLaunchTest {
         calls.status.value = ready
         val next = screen.onGetTemplate().destination("Wake word")
         next.onClickDelegate!!.sendClick(callback)
-        assertEquals(listOf("pimote:session:id"), calls.placed)
+        assertEquals(listOf("pimote:conversation:id"), calls.placed)
     }
 
     @Test
-    fun `a busy session needs confirmation and a projected call replaces destinations with controls`() {
+    fun `a busy conversation needs confirmation and a projected call replaces destinations with controls`() {
         calls.status.value = ready.copy(directory = ready.directory.copy(
-            openSessions = ready.directory.openSessions.map { it.copy(liveStatus = "working") },
+            openConversations = ready.directory.openConversations.map { it.copy(liveStatus = "working") },
         ))
         val screen = launch()
         screen.onSearchSubmitted("resume")
         assertTrue(calls.placed.isEmpty())
         screen.onSearchSubmitted("interrupt")
-        assertEquals(listOf("pimote:session:id"), calls.placed)
+        assertEquals(listOf("pimote:conversation:id"), calls.placed)
         calls.status.value = ready.copy(call = CallState.Active("id"))
         val voice = screen.onGetTemplate()
         (voice.itemList!!.items.last() as Row).onClickDelegate!!.sendClick(callback)
@@ -199,7 +201,7 @@ class CarLaunchTest {
         oldRow.onClickDelegate!!.sendClick(callback)
         assertTrue(calls.placed.isEmpty())
         screen.onGetTemplate().searchCallbackDelegate.sendSearchSubmitted("resume", callback)
-        assertEquals(listOf("pimote:session:id"), calls.placed)
+        assertEquals(listOf("pimote:conversation:id"), calls.placed)
     }
 
     @Test

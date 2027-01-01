@@ -1,6 +1,6 @@
 # Subagents cross-repository smoke
 
-`run.mjs` runs the real my-pi subagents extension inside a real Pimote server. A scripted model drives every session. The smoke checks that subagent cards built from live events equal the cards in a fresh `full_resync`. It is not part of CI.
+`run.mjs` runs the real my-pi subagents extension inside a real Pimote server. A scripted model drives every conversation. The smoke checks that subagent cards built from live events equal the cards in a fresh `full_resync`. It is not part of CI.
 
 ## Run
 
@@ -26,11 +26,11 @@ The script prints one `PASS` or `FAIL` line per journey, with the card kinds it 
 
 Environment variables:
 
-| Variable           | Effect                                               |
-| ------------------ | ---------------------------------------------------- |
-| `MY_PI_PATH`       | Required. Root of the my-pi checkout.                |
-| `KEEP_SANDBOX=1`   | Keep the temporary HOME, sessions, and `pimote.log`. |
-| `SMOKE_TIMEOUT_MS` | Timeout for each wait. Default `30000`.              |
+| Variable           | Effect                                                    |
+| ------------------ | --------------------------------------------------------- |
+| `MY_PI_PATH`       | Required. Root of the my-pi checkout.                     |
+| `KEEP_SANDBOX=1`   | Keep the temporary HOME, conversations, and `pimote.log`. |
+| `SMOKE_TIMEOUT_MS` | Timeout for each wait. Default `30000`.                   |
 
 ## Setup
 
@@ -48,5 +48,5 @@ Environment variables:
 | J2 `wait` after settlement            | The root spawns two children. Both settle before the root calls `wait` with both IDs.                                          | The await card is `complete` with both outputs. No completion notices arrive, because the wait consumed them.                                                                                                               |
 | J3 completion batch                   | The root spawns three children and ends its turn after all three settle.                                                       | One `subagents` row carries three completion cards.                                                                                                                                                                         |
 | J4 reconnect during progress          | The root awaits two children. The live client disconnects. One child settles. The client reconnects with its last cursor.      | After the reconnect, the await card is `active`, with one child `idle` and one `running`. The reconnected client and a client that stayed connected both equal a fresh snapshot, before and after the second child settles. |
-| J5 reopen saved sessions              | The server restarts. A new client reopens every earlier root session from disk and opens the `j1w` view again.                 | The cards equal the settled cards of J1–J4. J1’s board keeps its ID and full history.                                                                                                                                       |
+| J5 reopen saved conversations         | The server restarts. A new client reopens every earlier root conversation from disk and opens the `j1w` view again.            | The cards equal the settled cards of J1–J4. J1’s board keeps its ID and full history.                                                                                                                                       |
 | J6 explicit hold                      | A client holds the child and disconnects with its view open. A second client opens the view and releases the hold.             | The await stays active with the settled child held after disconnect. Release ends the await with the child's output even though a view remains open. No duplicate completion notice arrives.                                |

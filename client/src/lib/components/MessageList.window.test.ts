@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
-import { sessionRegistry } from '#lib/stores/session-registry.svelte.js';
+import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { encodeReply, passageChip } from '#lib/rich/interactive/replies.js';
 
@@ -80,15 +80,15 @@ function mountList(): void {
   });
 }
 
-function seedSession(id: string, count: number, text: (index: number) => string = (index) => `message ${index}`): void {
-  sessionRegistry.addSession(id, `/work/${id}`, id);
-  const session = sessionRegistry.sessions[id];
-  session.messages = Array.from({ length: count }, (_, index) => ({
+function seedConversation(id: string, count: number, text: (index: number) => string = (index) => `message ${index}`): void {
+  conversationRegistry.addConversation(id, `/work/${id}`, id);
+  const conversation = conversationRegistry.conversations[id];
+  conversation.messages = Array.from({ length: count }, (_, index) => ({
     role: 'assistant' as const,
     entryId: `${id}-entry-${index}`,
     content: [{ type: 'text' as const, text: text(index) }],
   }));
-  session.messageKeys = session.messages.map((_, index) => `m${index}`);
+  conversation.messageKeys = conversation.messages.map((_, index) => `m${index}`);
 }
 
 function rowKeys(): Array<string> {
@@ -135,18 +135,18 @@ afterEach(async () => {
     await unmount(component);
   }
   component = undefined;
-  sessionRegistry.sessions = {};
-  sessionRegistry.viewedSessionId = null;
+  conversationRegistry.conversations = {};
+  conversationRegistry.viewedConversationId = null;
   document.body.replaceChildren();
   vi.unstubAllGlobals();
 });
 
 describe('MessageList rendered window', () => {
   async function pinPreviousPrompt() {
-    seedSession('s1', 200);
-    const session = sessionRegistry.sessions.s1;
-    session.messages[0] = { role: 'user', entryId: 'u0', content: [{ type: 'text', text: 'old prompt' }] };
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.messages[0] = { role: 'user', entryId: 'u0', content: [{ type: 'text', text: 'old prompt' }] };
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     await settle();
@@ -158,8 +158,11 @@ describe('MessageList rendered window', () => {
     return target.querySelector<HTMLElement>('.sticky-preview')!;
   }
 
-  it('jumps to an unmounted user message from its pinned excerpt', async () => {
+  it('jumps from the pinned excerpt even without message navigation actions', async () => {
     const pin = await pinPreviousPrompt();
+    conversationRegistry.conversations.s1.features = ['forkConversation'];
+    flushSync();
+    expect(pin.querySelector('button[aria-label="Message actions"]')).toBeNull();
     const jump = pin.querySelector<HTMLButtonElement>('button[aria-label="Jump to previous message"]')!;
     expect(jump.textContent).toContain('old prompt');
 
@@ -190,8 +193,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('mounts the tail of a long transcript, not every row', () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
 
@@ -204,8 +207,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('mounts older rows when the reader reaches the top, without moving what they read', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const mountedBefore = rowKeys();
@@ -224,8 +227,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('glides only the requested wheel distance when an older page mounts between wheel notches', () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const height = container.scrollHeight;
@@ -255,8 +258,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('leaves a nested scroll region in control until it reaches its edge and cancels the glide on jump to latest', () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     scrollTo(INSIDE_BUFFER_PX);
@@ -277,8 +280,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('keeps the range fixed across native scroll frames, then pages at the final position', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const height = container.scrollHeight;
@@ -299,8 +302,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('keeps the scroll range fixed during a scrollbar drag and prepares older rows on release', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const height = container.scrollHeight;
@@ -317,8 +320,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('keeps rows prepared ahead of the reader, out of the scroll frame', async () => {
-    seedSession('s1', 400);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 400);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     paint();
@@ -339,8 +342,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('holds the mounted rows when the agent appends while the reader is above them', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const tailStartKey = rowKeys()[0];
@@ -348,26 +351,26 @@ describe('MessageList rendered window', () => {
     const firstAfterExtending = rowKeys()[0];
     expect(firstAfterExtending).not.toBe(tailStartKey);
 
-    const session = sessionRegistry.sessions.s1;
-    session.messages = [...session.messages, { role: 'assistant', entryId: 's1-entry-new', content: [{ type: 'text', text: 'appended' }] }];
-    session.messageKeys = [...(session.messageKeys ?? []), 'm-new'];
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.messages = [...conversation.messages, { role: 'assistant', entryId: 's1-entry-new', content: [{ type: 'text', text: 'appended' }] }];
+    conversation.messageKeys = [...(conversation.messageKeys ?? []), 'm-new'];
     flushSync();
 
     expect(rowKeys()[0]).toBe(firstAfterExtending);
     expect(rowKeys().at(-1)).toBe('m-new');
   });
 
-  it('renders the tail of the next session after a switch', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+  it('renders the tail of the next conversation after a switch', async () => {
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const tailRows = rowKeys().length;
     await readerScrollsToWindowTop();
     expect(rowKeys().length).toBeGreaterThan(tailRows);
 
-    seedSession('s2', 150);
-    sessionRegistry.switchTo('s2');
+    seedConversation('s2', 150);
+    conversationRegistry.switchTo('s2');
     flushSync();
 
     const keys = rowKeys();
@@ -377,8 +380,8 @@ describe('MessageList rendered window', () => {
   });
 
   it('resets the mounted window back to the tail when returning to the bottom', async () => {
-    seedSession('s1', 200);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     const initialCount = rowKeys().length;
@@ -398,8 +401,8 @@ describe('MessageList rendered window', () => {
 describe('MessageList find across the window', () => {
   it('mounts an older row before jumping to its match', async () => {
     Element.prototype.scrollIntoView = vi.fn();
-    seedSession('s1', 200, (index) => (index === 5 ? 'needle in an old row' : `message ${index}`));
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 200, (index) => (index === 5 ? 'needle in an old row' : `message ${index}`));
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     expect(rowKeys()).not.toContain('m5');
@@ -422,20 +425,20 @@ describe('MessageList find across the window', () => {
 
 describe('durable conversation history', () => {
   function openTail(team: boolean, text = 'Live message') {
-    seedSession('durable', 1, () => text);
-    sessionRegistry.switchTo('durable');
-    const session = sessionRegistry.viewed!;
-    session.durable = true;
+    seedConversation('durable', 1, () => text);
+    conversationRegistry.switchTo('durable');
+    const conversation = conversationRegistry.viewed!;
+    conversation.durable = true;
     if (team) {
-      session.team = true;
+      conversation.team = true;
     }
-    session.hasOlder = true;
-    session.messages[0].entryId = 'tail';
+    conversation.hasOlder = true;
+    conversation.messages[0].entryId = 'tail';
     mountList();
     flushSync();
     Element.prototype.scrollIntoView = vi.fn();
     vi.mocked(connection.send).mockClear();
-    return session;
+    return conversation;
   }
 
   function find(text: string) {
@@ -453,7 +456,7 @@ describe('durable conversation history', () => {
   }
 
   it('searches beyond the Agent tail, hydrates previews and leaves the live conversation intact', async () => {
-    const session = openTail(false);
+    const conversation = openTail(false);
     const send = vi.mocked(connection.send);
     send
       .mockResolvedValueOnce(page('middle', 'Intervening message'))
@@ -466,10 +469,10 @@ describe('durable conversation history', () => {
     expect(send).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'get_transcript_window', query: expect.objectContaining({ anchor: { kind: 'before', entryId: 'middle' } }) }),
     );
-    expect(session.messages).toHaveLength(1);
+    expect(conversation.messages).toHaveLength(1);
     expect(container.textContent).not.toContain('Intervening message');
-    session.messages = [...session.messages, { role: 'user', entryId: 'new', content: [{ type: 'text', text: 'New arrival' }] }];
-    session.messageKeys = [...session.messageKeys, 'new'];
+    conversation.messages = [...conversation.messages, { role: 'user', entryId: 'new', content: [{ type: 'text', text: 'New arrival' }] }];
+    conversation.messageKeys = [...conversation.messageKeys, 'new'];
     flushSync();
     expect(container.textContent).not.toContain('New arrival');
     expect(send).toHaveBeenCalledTimes(3);
@@ -518,17 +521,17 @@ describe('durable conversation history', () => {
 
   it('opens a saved Team reply directly around the quoted post and highlights the passage', async () => {
     Range.prototype.getBoundingClientRect ??= () => new DOMRect();
-    const session = openTail(true);
-    const passage = passageChip({ sessionId: session.sessionId, message: 'entry:original', block: 'text:0', start: 4, end: 11, excerpt: 'passage' });
-    session.messages[0] = { role: 'user', entryId: 'tail', content: [{ type: 'text', text: encodeReply([passage], 'Reply') }] };
+    const conversation = openTail(true);
+    const passage = passageChip({ conversationId: conversation.conversationId, message: 'entry:original', block: 'text:0', start: 4, end: 11, excerpt: 'passage' });
+    conversation.messages[0] = { role: 'user', entryId: 'tail', content: [{ type: 'text', text: encodeReply([passage], 'Reply') }] };
     flushSync();
     vi.mocked(connection.send).mockResolvedValueOnce(page('original', 'The **passage** I quoted'));
     target.querySelector<HTMLButtonElement>('button[aria-label="passage"]')!.click();
     await vi.waitFor(() => expect(window.getSelection()?.toString()).toBe('passage'));
     expect(connection.send).toHaveBeenCalledExactlyOnceWith(
-      expect.objectContaining({ type: 'get_transcript_window', sessionId: 'durable', query: expect.objectContaining({ anchor: { kind: 'around', entryId: 'original' } }) }),
+      expect.objectContaining({ type: 'get_transcript_window', conversationId: 'durable', query: expect.objectContaining({ anchor: { kind: 'around', entryId: 'original' } }) }),
     );
-    expect(session.messages[0].entryId).toBe('tail');
+    expect(conversation.messages[0].entryId).toBe('tail');
   });
 });
 
@@ -539,11 +542,11 @@ describe('MessageList transcript bottom shortcut contract', () => {
   }
 
   it.each([8, 200])('walks adjacent prompts without taking composer focus in a %i-row transcript', async (count) => {
-    seedSession('s1', count);
+    seedConversation('s1', count);
     for (const index of [5, 6]) {
-      sessionRegistry.sessions.s1.messages[index] = { role: 'user', entryId: 'u' + index, content: [{ type: 'text', text: 'Prompt ' + index }] };
+      conversationRegistry.conversations.s1.messages[index] = { role: 'user', entryId: 'u' + index, content: [{ type: 'text', text: 'Prompt ' + index }] };
     }
-    sessionRegistry.switchTo('s1');
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     await settle();
@@ -563,8 +566,8 @@ describe('MessageList transcript bottom shortcut contract', () => {
   });
 
   it('Mod+End scrolls a detached transcript to the bottom even when a textarea is focused', async () => {
-    seedSession('s1', 40);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 40);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     paint();
@@ -586,8 +589,8 @@ describe('MessageList transcript bottom shortcut contract', () => {
   });
 
   it('plain End is native everywhere: no transcript scroll inside or outside a textarea', async () => {
-    seedSession('s1', 40);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 40);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     paint();
@@ -614,8 +617,8 @@ describe('MessageList transcript bottom shortcut contract', () => {
   });
 
   it('ignores Mod+F and Mod+End while focus is inside an open dialog', async () => {
-    seedSession('s1', 40);
-    sessionRegistry.switchTo('s1');
+    seedConversation('s1', 40);
+    conversationRegistry.switchTo('s1');
     mountList();
     flushSync();
     paint();

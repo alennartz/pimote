@@ -1,15 +1,15 @@
 // ConnectionStore — Svelte 5 runes-based WebSocket connection manager
 import { isPimoteServerMessageEnvelope } from '@pimote/shared';
 import type {
-  OpenSessionCommand,
-  OpenSessionResponseData,
+  OpenConversationCommand,
+  OpenConversationResponseData,
   PimoteCommand,
   PimoteResponse,
   PimoteEvent,
   PimoteServerMessage,
   RestoreMode,
   RemoteManager,
-  UserSessionsChangedEvent,
+  UserConversationsChangedEvent,
   NotificationStateEvent,
   UserOpenViewRef,
   SubagentViewEvent,
@@ -22,20 +22,20 @@ import type {
   PimoteAgentMessage,
   PimoteCodemodeExecution,
   StreamingMessage,
-  SessionChatSnapshot,
+  ConversationChatSnapshot,
 } from '@pimote/shared';
 import { SvelteMap } from 'svelte/reactivity';
 import { JSONParser } from '@streamparser/json';
 import { version } from '$app/env';
-import { clearActiveSessions, getActiveSessions, getClientId, getUser, setClientId } from './persistence.js';
-import type { UserSessionFacts } from './user-session-facts.js';
+import { clearActiveConversations, getActiveConversations, getClientId, getUser, setClientId } from './persistence.js';
+import type { UserConversationFacts } from './user-conversation-facts.js';
 import { updateStore } from './update.svelte.js';
 import { isCodemodeExecutionArray } from './codemode-calls.js';
-import { isCommandInfoArray, isWorkspaceInfo, isObject, isSessionMeta, isSessionChatSnapshot } from '../wire-guards.js';
+import { isCommandInfoArray, isWorkspaceInfo, isObject, isConversationMeta, isConversationChatSnapshot } from '../wire-guards.js';
 
 type EventListener = (event: PimoteEvent) => void;
 
-type RestoredSessionData = Omit<OpenSessionResponseData, 'initialSnapshot'>;
+type RestoredConversationData = Omit<OpenConversationResponseData, 'initialSnapshot'>;
 
 function isRestoreMode(value: unknown): value is RestoreMode {
   return value === 'incremental_replay' || value === 'full_resync_no_cursor' || value === 'full_resync_cursor_stale' || value === 'disk_full_resync';
@@ -55,14 +55,14 @@ function isStreamingMessage(value: unknown): value is StreamingMessage {
   return isObject(value) && 'role' in value && typeof value.role === 'string' && 'content' in value && Array.isArray(value.content);
 }
 
-function isRestoredSessionData(data: unknown): data is RestoredSessionData {
+function isRestoredConversationData(data: unknown): data is RestoredConversationData {
   return (
     isObject(data) &&
-    'sessionId' in data &&
-    typeof data.sessionId === 'string' &&
+    'conversationId' in data &&
+    typeof data.conversationId === 'string' &&
     (!('workspacePath' in data) || data.workspacePath === undefined || typeof data.workspacePath === 'string') &&
     (!('restoreMode' in data) || data.restoreMode === undefined || isRestoreMode(data.restoreMode)) &&
-    (!('meta' in data) || data.meta === undefined || isSessionMeta(data.meta)) &&
+    (!('meta' in data) || data.meta === undefined || isConversationMeta(data.meta)) &&
     (!('commands' in data) || data.commands === undefined || isCommandInfoArray(data.commands)) &&
     (!('workspace' in data) || data.workspace === undefined || isWorkspaceInfo(data.workspace))
   );
@@ -115,9 +115,9 @@ interface RootReplayPosition {
   replayId?: string;
 }
 
-function rootReplaySessionId(event: PimoteEvent): string | undefined {
+function rootReplayConversationId(event: PimoteEvent): string | undefined {
   if (
-    event.type === 'session_restore' ||
+    event.type === 'conversation_restore' ||
     event.type === 'subagent_view_snapshot' ||
     event.type === 'subagent_view_generation' ||
     event.type === 'subagent_view_event' ||
@@ -126,9 +126,9 @@ function rootReplaySessionId(event: PimoteEvent): string | undefined {
     return undefined;
   }
   if (event.type === 'buffered_events' || event.type === 'connection_restored') {
-    return event.sessionId;
+    return event.conversationId;
   }
-  return 'sessionId' in event && typeof event.sessionId === 'string' && 'cursor' in event && typeof event.cursor === 'number' ? event.sessionId : undefined;
+  return 'conversationId' in event && typeof event.conversationId === 'string' && 'cursor' in event && typeof event.cursor === 'number' ? event.conversationId : undefined;
 }
 
 interface PendingFullResync {
@@ -142,7 +142,7 @@ interface PendingFullResync {
   messageJson: PendingJsonStream;
   streamingMessage: StreamingMessage | null;
   codemodeExecutions?: Array<PimoteCodemodeExecution>;
-  chat?: SessionChatSnapshot;
+  chat?: ConversationChatSnapshot;
   jsonFields: Map<FullResyncDataField, PendingJsonField>;
 }
 
@@ -160,18 +160,16 @@ export function isConnectionLossError(error: unknown): boolean {
   return message.includes('websocket') && /closed|closing|not connected|not open|connecting|replaced/.test(message);
 }
 
-/** `open_session` rejections that are definitive: the session is neither live
+/** `open_conversation` rejections that are definitive: the conversation is neither live
  *  on the server nor persisted on disk, so no retry can succeed. The client
- *  must drop such sessions instead of restoring them forever. (The legacy
- *  `session_expired` string is accepted so a rolled-back server still gets
- *  the orphan cleanup.) */
-export function isSessionNotFoundError(error: string | undefined): boolean {
-  return error === 'session_not_found' || error === 'session_expired';
+ *  must drop such conversations instead of restoring them forever. */
+export function isConversationNotFoundError(error: string | undefined): boolean {
+  return error === 'conversation_not_found';
 }
 
-/** Notification-driven session adoption may also request its local download inbox. */
-export interface PendingSessionAdopt {
-  sessionId: string;
+/** Notification-driven conversation adoption may also request its local download inbox. */
+export interface PendingConversationAdopt {
+  conversationId: string;
   workspacePath: string;
   openDownloads?: boolean;
 }
@@ -180,7 +178,7 @@ export interface PendingSessionAdopt {
  *  server-side profile. */
 export interface ReconcilePlan {
   /** Open via the existing restore path. */
-  toOpen: Array<{ sessionId: string; workspacePath: string }>;
+  toOpen: Array<{ conversationId: string; workspacePath: string }>;
   /** Remove locally, never open. */
   toDrop: Array<string>;
 }
@@ -189,33 +187,33 @@ export interface ReconcilePlan {
  *  `fresh` marks a user with no server profile yet (never linked): the local
  *  set is then the one-time migration seed and gets adopted wholesale
  *  instead of dropped — a stale second browser with a `fresh: false` set
- *  reconciles down to server truth instead of resurrecting closed sessions. */
-export function reconcileUserSessions(
-  current: Array<{ sessionId: string; workspacePath: string }>,
-  server: Array<{ sessionId: string; workspacePath: string }>,
+ *  reconciles down to server truth instead of resurrecting closed conversations. */
+export function reconcileUserConversations(
+  current: Array<{ conversationId: string; workspacePath: string }>,
+  server: Array<{ conversationId: string; workspacePath: string }>,
   fresh: boolean,
 ): ReconcilePlan {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
-  const currentIds = new Set(current.map((s) => s.sessionId));
+  const currentIds = new Set(current.map((s) => s.conversationId));
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
-  const serverIds = new Set(server.map((s) => s.sessionId));
-  const toOpen = server.filter((s) => !currentIds.has(s.sessionId));
+  const serverIds = new Set(server.map((s) => s.conversationId));
+  const toOpen = server.filter((s) => !currentIds.has(s.conversationId));
   const toDrop: Array<string> = [];
   if (fresh) {
     toOpen.push(...current);
   } else {
     for (const s of current) {
-      if (!serverIds.has(s.sessionId)) {
-        toDrop.push(s.sessionId);
+      if (!serverIds.has(s.conversationId)) {
+        toDrop.push(s.conversationId);
       }
     }
   }
   return { toOpen, toDrop };
 }
 
-/** One-time migration gate: after the first user_sessions_changed of the page
- *  clears the local mirror, nothing reads or writes pimote:activeSessions
- *  again — the server's per-user profile is the only open-session set. */
+/** One-time migration gate: after the first user_conversations_changed of the page
+ *  clears the local mirror, nothing reads or writes pimote:activeConversations
+ *  again — the server's per-user profile is the only open-conversation set. */
 let localMirrorCleared = false;
 
 let nextId = 1;
@@ -267,7 +265,7 @@ export class ConnectionStore {
     return clientId;
   }
   status: 'disconnected' | 'connecting' | 'connected' | 'reconnecting' = $state('disconnected');
-  /** True only after WebSocket is open AND all session reconnects have completed. */
+  /** True only after WebSocket is open AND all conversation reconnects have completed. */
   ready: boolean = $state(false);
   freshProfile = $state(false);
   notificationState = $state.raw<NotificationStateEvent | null>(null);
@@ -286,7 +284,7 @@ export class ConnectionStore {
   serverId = $state<string>();
 
   /** Older bookmarks and notifications used bare local Pi IDs. */
-  publicSessionId(id: string): string {
+  publicConversationId(id: string): string {
     return !this.serverId || !id || id.includes('~') || id.startsWith('pending-') ? id : `${this.serverId}~${id}`;
   }
 
@@ -294,29 +292,29 @@ export class ConnectionStore {
   phase: 'idle' | 'backoff' | 'connecting' | 'syncing' | 'ready' = $state('idle');
   /** Seconds until next reconnect attempt (ticks down during backoff). */
   reconnectCountdown: number = $state(0);
-  /** Progress of per-session restore/open commands during syncing phase. */
+  /** Progress of per-conversation restore/open commands during syncing phase. */
   syncProgress: { done: number; total: number } | null = $state(null);
   /** Human-readable restore detail for reconnect sync. */
   syncDetail: string | null = $state(null);
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- non-reactive internal bookkeeping; no template reads it
-  private sessionCursors: Map<string, RootReplayPosition> = new Map();
+  private conversationCursors: Map<string, RootReplayPosition> = new Map();
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- identities awaiting replay confirmation
   private pendingReplayIds = new Map<string, string>();
-  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- sessions without a usable replay position
-  private sessionsNeedingSnapshot = new Set<string>();
-  subscribedSessions: Map<string, string> = $state(new SvelteMap());
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- conversations without a usable replay position
+  private conversationsNeedingSnapshot = new Set<string>();
+  subscribedConversations: Map<string, string> = $state(new SvelteMap());
 
-  /** Last root replay cursor observed for a session. */
-  getRootCursor(sessionId: string): number | undefined {
-    return this.sessionCursors.get(sessionId)?.cursor;
+  /** Last root replay cursor observed for a conversation. */
+  getRootCursor(conversationId: string): number | undefined {
+    return this.conversationCursors.get(conversationId)?.cursor;
   }
 
-  /** Record a validated initial snapshot after the subscribed session applies it. */
-  recordAppliedInitialSnapshot(sessionId: string, snapshot: FullResyncEvent): void {
-    if (snapshot.sessionId !== sessionId || !this.subscribedSessions.has(sessionId)) {
+  /** Record a validated initial snapshot after the subscribed conversation applies it. */
+  recordAppliedInitialSnapshot(conversationId: string, snapshot: FullResyncEvent): void {
+    if (snapshot.conversationId !== conversationId || !this.subscribedConversations.has(conversationId)) {
       return;
     }
-    this.invalidateRootReplay(sessionId);
+    this.invalidateRootReplay(conversationId);
     this.acceptRootSnapshot(snapshot);
   }
 
@@ -333,45 +331,45 @@ export class ConnectionStore {
   private countdownInterval: ReturnType<typeof setInterval> | null = null;
   private reconnectDelay = 1000;
   private intentionalClose = false;
-  /** Set once the first user_sessions_changed of this socket has driven the
+  /** Set once the first user_conversations_changed of this socket has driven the
    *  restore dispatch; reset per connect(). Later events mid-connection
    *  apply their plan without the syncing/ready bookkeeping. */
   private restoreDispatched = false;
 
-  /** Called after all session restore/open commands complete. Set by session-registry to restore viewed session. */
+  /** Called after all conversation restore/open commands complete. Set by conversation-registry to restore viewed conversation. */
   onReconnected: (() => void) | null = null;
 
-  /** Called when a per-session restore/open command succeeds. Set by
-   *  session-registry to rebind the session's workspace row — restores emit no
-   *  session_opened event, so the open_session response is the only wire
+  /** Called when a per-conversation restore/open command succeeds. Set by
+   *  conversation-registry to rebind the conversation's workspace row — restores emit no
+   *  conversation_opened event, so the open_conversation response is the only wire
    *  moment carrying the workspace facts (nature, shortcutCount). */
-  onSessionRestored: ((sessionId: string, data: RestoredSessionData) => void) | null = null;
+  onConversationRestored: ((conversationId: string, data: RestoredConversationData) => void) | null = null;
 
-  /** Called when restoring/opening a session is rejected with session_not_found
-   *  (the session is gone server-side: never persisted and pruned). The
-   *  registry drops the orphan session in response. */
-  onSessionNotFound: ((sessionId: string) => void) | null = null;
+  /** Called when restoring/opening a conversation is rejected with conversation_not_found
+   *  (the conversation is gone server-side: never persisted and pruned). The
+   *  registry drops the orphan conversation in response. */
+  onConversationNotFound: ((conversationId: string) => void) | null = null;
 
-  /** Called when an archived session rejects a restore or is archived live. */
-  onSessionArchived: ((sessionId: string) => void) | null = null;
+  /** Called when an archived conversation rejects a restore or is archived live. */
+  onConversationArchived: ((conversationId: string) => void) | null = null;
 
   /** Called when a reconnect restore fails without a definitive server reason. */
-  onSessionRestoreFailed: ((sessionId: string) => void) | null = null;
+  onConversationRestoreFailed: ((conversationId: string) => void) | null = null;
 
-  /** Called when a user_sessions_changed reconcile drops a session this
+  /** Called when a user_conversations_changed reconcile drops a conversation this
    *  connection held but the user's profile does not. */
-  onSessionDropped: ((sessionId: string) => void) | null = null;
+  onConversationDropped: ((conversationId: string) => void) | null = null;
 
   /** Called after connection restore when a notification-driven adopt should begin. */
-  onPendingAdopt: ((sessionId: string, workspacePath: string, options: { openDownloads?: boolean }) => void) | null = null;
+  onPendingAdopt: ((conversationId: string, workspacePath: string, options: { openDownloads?: boolean }) => void) | null = null;
 
-  /** Called for every `user_sessions_changed`, after its reconcile plan ran,
+  /** Called for every `user_conversations_changed`, after its reconcile plan ran,
    *  with the user's chip order and selection (D4). */
-  onUserSessionFacts: ((facts: UserSessionFacts) => void) | null = null;
+  onUserConversationFacts: ((facts: UserConversationFacts) => void) | null = null;
   /** The user's open child views, in server-profile order. */
   onUserViews: ((views: Array<UserOpenViewRef>) => void) | null = null;
-  /** Profile event after reconciliation, for per-user stores that do not own session events. */
-  onUserSessionsChanged: ((event: UserSessionsChangedEvent) => void) | null = null;
+  /** Profile event after reconciliation, for per-user stores that do not own conversation events. */
+  onUserConversationsChanged: ((event: UserConversationsChangedEvent) => void) | null = null;
 
   /** Disconnect listeners — a set, not a slot, so the next consumer can't
    *  silently assign over an existing listener. Fires on close and on socket
@@ -414,8 +412,8 @@ export class ConnectionStore {
     return delivered;
   }
 
-  /** Session to adopt after next successful connection (set from notification URL param or click). */
-  pendingAdopt: PendingSessionAdopt | null = null;
+  /** Conversation to adopt after next successful connection (set from notification URL param or click). */
+  pendingAdopt: PendingConversationAdopt | null = null;
 
   connect(): void {
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
@@ -455,7 +453,7 @@ export class ConnectionStore {
     const user = getUser();
     const userParam = user !== null ? `&user=${encodeURIComponent(user)}` : '';
     this.notificationState = null;
-    this.ws = new WebSocket(`${protocol}//${location.host}/ws?clientId=${clientId}&version=${encodeURIComponent(version)}&sessionInvites=1${userParam}`);
+    this.ws = new WebSocket(`${protocol}//${location.host}/ws?clientId=${clientId}&version=${encodeURIComponent(version)}&conversationInvites=1${userParam}`);
     // Identity of THIS socket. Handlers and the async restore continuation
     // capture it and no-op once `this.ws` points elsewhere (replaced) or is
     // null (dropped into backoff).
@@ -467,10 +465,10 @@ export class ConnectionStore {
       }
       this.status = 'connected';
       this.reconnectDelay = 1000;
-      // Restore dispatch waits for the connect burst's user_sessions_changed:
-      // the server's per-user profile owns the open-session set, so the
+      // Restore dispatch waits for the connect burst's user_conversations_changed:
+      // the server's per-user profile owns the open-conversation set, so the
       // reconcile must shape the subscription set before any restore goes
-      // out. See the user_sessions_changed branch in onmessage.
+      // out. See the user_conversations_changed branch in onmessage.
     };
 
     this.ws.onmessage = (ev) => {
@@ -557,10 +555,10 @@ export class ConnectionStore {
       return;
     }
     if (event.type === 'subagent_view_generation' && typeof event.viewGeneration === 'string' && event.viewGeneration.length > 0) {
-      this.subagentViewGenerations.set(JSON.stringify([event.sessionId, event.path, event.incarnation]), event.viewGeneration);
+      this.subagentViewGenerations.set(JSON.stringify([event.conversationId, event.path, event.incarnation]), event.viewGeneration);
     }
     if (event.type === 'subagent_view_event') {
-      const generation = this.subagentViewGenerations.get(JSON.stringify([event.sessionId, event.path, event.incarnation]));
+      const generation = this.subagentViewGenerations.get(JSON.stringify([event.conversationId, event.path, event.incarnation]));
       if (generation !== undefined && event.viewGeneration !== generation) {
         return;
       }
@@ -571,15 +569,15 @@ export class ConnectionStore {
       return;
     }
     if (event.type === 'full_resync') {
-      this.invalidateRootReplay(event.sessionId);
+      this.invalidateRootReplay(event.conversationId);
       const delivered = this.emitEvent(event);
       if (delivered && this.ws === ws) {
         this.acceptRootSnapshot(event);
       }
       return;
     }
-    if (event.type === 'session_restore' && event.status === 'started' && event.mode !== 'incremental_replay') {
-      this.invalidateRootReplay(event.sessionId);
+    if (event.type === 'conversation_restore' && event.status === 'started' && event.mode !== 'incremental_replay') {
+      this.invalidateRootReplay(event.conversationId);
     }
     if (event.type === 'server_capabilities') {
       this.serverId = event.serverId;
@@ -588,20 +586,20 @@ export class ConnectionStore {
       this.notificationState = event;
       return;
     }
-    if (event.type === 'user_sessions_changed') {
-      this.handleUserSessionsChanged(event, ws);
+    if (event.type === 'user_conversations_changed') {
+      this.handleUserConversationsChanged(event, ws);
       return;
     }
     if (event.type === 'rotation_restore') {
-      const path = this.subscribedSessions.get(event.sourceId);
+      const path = this.subscribedConversations.get(event.sourceId);
       if (path !== undefined && this.ws === ws) {
-        void this.restoreSession(event.sourceId, path, ws);
+        void this.restoreConversation(event.sourceId, path, ws);
       }
       return;
     }
-    if (event.type === 'session_archived' && event.archived) {
-      this.removeSubscribedSession(event.sessionId);
-      this.onSessionArchived?.(event.sessionId);
+    if (event.type === 'conversation_archived' && event.archived) {
+      this.removeSubscribedConversation(event.conversationId);
+      this.onConversationArchived?.(event.conversationId);
       this.emitEvent(event);
       return;
     }
@@ -609,9 +607,9 @@ export class ConnectionStore {
     if (delivered && this.ws === ws) {
       this.recordRootCursor(event);
     } else {
-      const sessionId = rootReplaySessionId(event);
-      if (sessionId !== undefined) {
-        this.invalidateRootReplay(sessionId);
+      const conversationId = rootReplayConversationId(event);
+      if (conversationId !== undefined) {
+        this.invalidateRootReplay(conversationId);
       }
     }
   }
@@ -638,63 +636,63 @@ export class ConnectionStore {
     }
   }
 
-  private setRootCursor(sessionId: string, cursor: number | undefined, replayId?: string): void {
-    const currentCursor = cursor ?? this.sessionCursors.get(sessionId)?.cursor;
+  private setRootCursor(conversationId: string, cursor: number | undefined, replayId?: string): void {
+    const currentCursor = cursor ?? this.conversationCursors.get(conversationId)?.cursor;
     if (currentCursor !== undefined) {
-      this.sessionCursors.set(
-        sessionId,
+      this.conversationCursors.set(
+        conversationId,
         replayId !== undefined && Number.isSafeInteger(currentCursor) && currentCursor >= 0 ? { cursor: currentCursor, replayId } : { cursor: currentCursor },
       );
     }
   }
 
-  private invalidateRootReplay(sessionId: string): void {
-    this.pendingReplayIds.delete(sessionId);
-    this.sessionCursors.delete(sessionId);
-    this.sessionsNeedingSnapshot.add(sessionId);
+  private invalidateRootReplay(conversationId: string): void {
+    this.pendingReplayIds.delete(conversationId);
+    this.conversationCursors.delete(conversationId);
+    this.conversationsNeedingSnapshot.add(conversationId);
   }
 
   private acceptRootSnapshot(snapshot: FullResyncEvent, transcriptObserved = true): void {
-    this.sessionsNeedingSnapshot.delete(snapshot.sessionId);
-    this.sessionCursors.set(snapshot.sessionId, {});
+    this.conversationsNeedingSnapshot.delete(snapshot.conversationId);
+    this.conversationCursors.set(snapshot.conversationId, {});
     const replayId =
       transcriptObserved && typeof snapshot.cursor === 'number' && typeof snapshot.replayId === 'string' && snapshot.replayId.length > 0 ? snapshot.replayId : undefined;
-    this.setRootCursor(snapshot.sessionId, snapshot.cursor, replayId);
+    this.setRootCursor(snapshot.conversationId, snapshot.cursor, replayId);
   }
 
   private recordRootCursor(event: PimoteEvent): void {
-    const sessionId = rootReplaySessionId(event);
-    if (sessionId === undefined || this.sessionsNeedingSnapshot.has(sessionId)) {
+    const conversationId = rootReplayConversationId(event);
+    if (conversationId === undefined || this.conversationsNeedingSnapshot.has(conversationId)) {
       return;
     }
     if (event.type === 'connection_restored') {
-      const current = this.sessionCursors.get(event.sessionId);
+      const current = this.conversationCursors.get(event.conversationId);
       const replayId = typeof event.replayId === 'string' && event.replayId.length > 0 ? event.replayId : undefined;
-      const confirmed = replayId !== undefined && (replayId === current?.replayId || replayId === this.pendingReplayIds.get(event.sessionId)) ? replayId : undefined;
-      this.pendingReplayIds.delete(event.sessionId);
+      const confirmed = replayId !== undefined && (replayId === current?.replayId || replayId === this.pendingReplayIds.get(event.conversationId)) ? replayId : undefined;
+      this.pendingReplayIds.delete(event.conversationId);
       if (current) {
-        this.setRootCursor(event.sessionId, event.cursor, confirmed);
+        this.setRootCursor(event.conversationId, event.cursor, confirmed);
       }
       return;
     }
     if (event.type === 'buffered_events') {
-      const current = this.sessionCursors.get(event.sessionId);
+      const current = this.conversationCursors.get(event.conversationId);
       const highest = event.events.reduce<number | undefined>(
         (cursor, item) => ('cursor' in item && typeof item.cursor === 'number' ? Math.max(cursor ?? item.cursor, item.cursor) : cursor),
         current?.cursor,
       );
       if (highest !== undefined) {
-        this.setRootCursor(event.sessionId, highest, this.pendingReplayIds.has(event.sessionId) ? undefined : current?.replayId);
+        this.setRootCursor(event.conversationId, highest, this.pendingReplayIds.has(event.conversationId) ? undefined : current?.replayId);
       }
-    } else if ('cursor' in event && typeof event.cursor === 'number' && 'sessionId' in event) {
-      const replayId = this.pendingReplayIds.has(event.sessionId) ? undefined : this.sessionCursors.get(event.sessionId)?.replayId;
-      this.setRootCursor(event.sessionId, event.cursor, replayId);
+    } else if ('cursor' in event && typeof event.cursor === 'number' && 'conversationId' in event) {
+      const replayId = this.pendingReplayIds.has(event.conversationId) ? undefined : this.conversationCursors.get(event.conversationId)?.replayId;
+      this.setRootCursor(event.conversationId, event.cursor, replayId);
     }
   }
 
   private beginFullResync(start: FullResyncStartEvent, view?: SubagentViewEvent): void {
     if (!view) {
-      this.invalidateRootReplay(start.sessionId);
+      this.invalidateRootReplay(start.conversationId);
     }
     if (!Number.isSafeInteger(start.totalMessages) || start.totalMessages < 0) {
       return;
@@ -723,24 +721,24 @@ export class ConnectionStore {
       ]),
     };
     const pending: PendingFullResync = view ? { start, view, ...pendingTail } : { start, ...pendingTail };
-    this.pendingFullResync.set(start.sessionId, pending);
+    this.pendingFullResync.set(start.conversationId, pending);
     if (this.fullResyncComplete(pending)) {
       this.finishFullResync(pending);
     }
   }
 
   private appendFullResyncChunk(chunk: FullResyncChunkEvent): void {
-    const pending = this.pendingFullResync.get(chunk.sessionId);
+    const pending = this.pendingFullResync.get(chunk.conversationId);
     if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
       return;
     }
     if (pending.messageMode === 'json' || chunk.offset !== pending.messages.length || !Array.isArray(chunk.messages)) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     pending.messageMode = 'array';
     if (pending.messages.length + chunk.messages.length > pending.start.totalMessages) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     pending.messages.push(...chunk.messages);
@@ -751,12 +749,12 @@ export class ConnectionStore {
   }
 
   private appendFullResyncJsonChunk(chunk: FullResyncJsonChunkEvent): void {
-    const pending = this.pendingFullResync.get(chunk.sessionId);
+    const pending = this.pendingFullResync.get(chunk.conversationId);
     if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
       return;
     }
     if (pending.messageMode === 'array') {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     if (pending.messageMode === null) {
@@ -771,12 +769,12 @@ export class ConnectionStore {
       return true;
     });
     if (!valid || pending.messages.length > pending.start.totalMessages) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     if (chunk.final) {
       if (pending.messages.length !== pending.start.totalMessages) {
-        this.pendingFullResync.delete(chunk.sessionId);
+        this.pendingFullResync.delete(chunk.conversationId);
         return;
       }
       pending.messageStreamComplete = true;
@@ -787,13 +785,13 @@ export class ConnectionStore {
   }
 
   private appendFullResyncDataChunk(chunk: FullResyncDataChunkEvent): void {
-    const pending = this.pendingFullResync.get(chunk.sessionId);
+    const pending = this.pendingFullResync.get(chunk.conversationId);
     if (!pending || pending.start.snapshotId !== chunk.snapshotId) {
       return;
     }
     const field = pending.jsonFields.get(chunk.field);
     if (!field || field.complete) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     const paths = chunk.field === 'runningToolCallIds' ? ['$.*'] : ['$'];
@@ -815,7 +813,7 @@ export class ConnectionStore {
           }
           break;
         case 'chat':
-          if (!isSessionChatSnapshot(value)) {
+          if (!isConversationChatSnapshot(value)) {
             return false;
           }
           pending.chat = value;
@@ -824,7 +822,7 @@ export class ConnectionStore {
       return true;
     });
     if (!valid) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     if (chunk.final) {
@@ -833,7 +831,7 @@ export class ConnectionStore {
         (chunk.field === 'codemodeExecutions' && !pending.codemodeExecutions) ||
         (chunk.field === 'chat' && !pending.chat)
       ) {
-        this.pendingFullResync.delete(chunk.sessionId);
+        this.pendingFullResync.delete(chunk.conversationId);
         return;
       }
       field.complete = true;
@@ -844,12 +842,12 @@ export class ConnectionStore {
   }
 
   private appendFullResyncBranchChunk(chunk: FullResyncBranchChunkEvent): void {
-    const pending = this.pendingFullResync.get(chunk.sessionId);
+    const pending = this.pendingFullResync.get(chunk.conversationId);
     if (!pending || pending.start.snapshotId !== chunk.snapshotId || pending.start.totalBranchEntryIds === undefined) {
       return;
     }
     if (chunk.offset !== pending.branchEntryIds.length || !Array.isArray(chunk.ids) || pending.branchEntryIds.length + chunk.ids.length > pending.start.totalBranchEntryIds) {
-      this.pendingFullResync.delete(chunk.sessionId);
+      this.pendingFullResync.delete(chunk.conversationId);
       return;
     }
     pending.branchEntryIds.push(...chunk.ids);
@@ -869,12 +867,12 @@ export class ConnectionStore {
 
   private finishFullResync(pending: PendingFullResync): void {
     const { start, messages } = pending;
-    if (this.pendingFullResync.get(start.sessionId) === pending) {
-      this.pendingFullResync.delete(start.sessionId);
+    if (this.pendingFullResync.get(start.conversationId) === pending) {
+      this.pendingFullResync.delete(start.conversationId);
     }
-    const eventHead: Pick<FullResyncEvent, 'type' | 'sessionId' | 'cursor' | 'replayId' | 'reason' | 'pendingSteeringMessages'> = {
+    const eventHead: Pick<FullResyncEvent, 'type' | 'conversationId' | 'cursor' | 'replayId' | 'reason' | 'pendingSteeringMessages'> = {
       type: 'full_resync',
-      sessionId: start.sessionId,
+      conversationId: start.conversationId,
     };
     if (start.cursor !== undefined) {
       eventHead.cursor = start.cursor;
@@ -919,8 +917,8 @@ export class ConnectionStore {
       ? {
           ...payload,
           type: 'subagent_view_snapshot',
-          sessionId: view.sessionId,
-          childSessionId: view.childSessionId,
+          conversationId: view.conversationId,
+          childConversationId: view.childConversationId,
           path: view.path,
           incarnation: view.incarnation,
           viewCursor: view.viewCursor,
@@ -935,85 +933,85 @@ export class ConnectionStore {
     }
   }
 
-  private handleUserSessionsChanged(event: UserSessionsChangedEvent, ws: WebSocket): void {
+  private handleUserConversationsChanged(event: UserConversationsChangedEvent, ws: WebSocket): void {
     if (this.ws !== ws) {
       return;
     }
     if (!localMirrorCleared) {
       localMirrorCleared = true;
       if (event.fresh) {
-        for (const { sessionId, workspacePath } of getActiveSessions()) {
-          this.addSubscribedSession(this.publicSessionId(sessionId), workspacePath);
+        for (const { conversationId, workspacePath } of getActiveConversations()) {
+          this.addSubscribedConversation(this.publicConversationId(conversationId), workspacePath);
         }
       }
-      clearActiveSessions();
+      clearActiveConversations();
     }
-    const current = [...this.subscribedSessions].map(([sessionId, workspacePath]) => ({ sessionId, workspacePath }));
+    const current = [...this.subscribedConversations].map(([conversationId, workspacePath]) => ({ conversationId, workspacePath }));
     this.freshProfile = event.fresh;
-    this.applyReconcilePlan(reconcileUserSessions(current, event.sessions, event.fresh), ws);
-    // Facts apply after the plan so every adopted session has a registry entry
+    this.applyReconcilePlan(reconcileUserConversations(current, event.conversations, event.fresh), ws);
+    // Facts apply after the plan so every adopted conversation has a registry entry
     // to navigate to. A server that predates the reorder carries none.
-    this.onUserSessionFacts?.({
+    this.onUserConversationFacts?.({
       order: Array.isArray(event.order) ? event.order : [],
-      selectedSessionId: event.selectedSessionId ?? null,
+      selectedConversationId: event.selectedConversationId ?? null,
       ...(event.automatic && { automatic: true }),
       orderVersion: typeof event.orderVersion === 'number' ? event.orderVersion : 0,
     });
     this.onUserViews?.(Array.isArray(event.views) ? event.views : []);
     // Deliver the reconciled profile after restore planning. Per-user stores
-    // use this seam without adding a lifecycle event to session consumers.
-    this.onUserSessionsChanged?.(event);
+    // use this seam without adding a lifecycle event to conversation consumers.
+    this.onUserConversationsChanged?.(event);
   }
 
-  /** Registry entry creation for sessions adopted from the user's profile.
-   *  The server replays session state (full_resync) BEFORE the open_session
-   *  response, and the registry drops events for sessions it does not track
+  /** Registry entry creation for conversations adopted from the user's profile.
+   *  The server replays conversation state (full_resync) BEFORE the open_conversation
+   *  response, and the registry drops events for conversations it does not track
    *  — so the entry must exist when the replay arrives or it is discarded
-   *  and the session renders empty forever. In-page opens materialize the
-   *  entry through openExistingSession before the send; the reconcile paths
+   *  and the conversation renders empty forever. In-page opens materialize the
+   *  entry through openExistingConversation before the send; the reconcile paths
    *  (connect burst and mid-connection adoption) need this callback. */
-  onReconcileAdopt: ((sessionId: string, workspacePath: string) => void) | null = null;
+  onReconcileAdopt: ((conversationId: string, workspacePath: string) => void) | null = null;
 
   private applyReconcilePlan(plan: ReconcilePlan, ws: WebSocket): void {
-    for (const sessionId of plan.toDrop) {
-      this.removeSubscribedSession(sessionId);
-      this.onSessionDropped?.(sessionId);
+    for (const conversationId of plan.toDrop) {
+      this.removeSubscribedConversation(conversationId);
+      this.onConversationDropped?.(conversationId);
     }
     if (!this.restoreDispatched) {
-      for (const { sessionId, workspacePath } of plan.toOpen) {
-        if (!this.subscribedSessions.has(sessionId)) {
-          this.addSubscribedSession(sessionId, workspacePath);
+      for (const { conversationId, workspacePath } of plan.toOpen) {
+        if (!this.subscribedConversations.has(conversationId)) {
+          this.addSubscribedConversation(conversationId, workspacePath);
         }
-        this.onReconcileAdopt?.(sessionId, workspacePath);
+        this.onReconcileAdopt?.(conversationId, workspacePath);
       }
       this.restoreDispatched = true;
       this.dispatchRestores(ws);
       return;
     }
-    for (const { sessionId, workspacePath } of plan.toOpen) {
-      this.addSubscribedSession(sessionId, workspacePath);
-      this.onReconcileAdopt?.(sessionId, workspacePath);
-      void this.restoreSession(sessionId, workspacePath, ws);
+    for (const { conversationId, workspacePath } of plan.toOpen) {
+      this.addSubscribedConversation(conversationId, workspacePath);
+      this.onReconcileAdopt?.(conversationId, workspacePath);
+      void this.restoreConversation(conversationId, workspacePath, ws);
     }
   }
 
-  /** Re-attach every subscribed session. Runs once per socket, after the
-   *  first user_sessions_changed has reconciled the set. With an in-page
+  /** Re-attach every subscribed conversation. Runs once per socket, after the
+   *  first user_conversations_changed has reconciled the set. With an in-page
    *  cursor a restore asks for incremental replay; otherwise the server
    *  falls back to a full resync (live in-memory or disk-backed). */
   private dispatchRestores(ws: WebSocket): void {
-    const sessionCount = this.subscribedSessions.size;
-    if (sessionCount > 0) {
+    const conversationCount = this.subscribedConversations.size;
+    if (conversationCount > 0) {
       this.phase = 'syncing';
-      this.syncProgress = { done: 0, total: sessionCount };
-      this.syncDetail = 'Restoring sessions';
+      this.syncProgress = { done: 0, total: conversationCount };
+      this.syncDetail = 'Restoring conversations';
     }
     const restorePromises: Array<Promise<void>> = [];
-    for (const [sessionId, workspacePath] of Array.from(this.subscribedSessions)) {
-      restorePromises.push(this.restoreSession(sessionId, workspacePath, ws));
+    for (const [conversationId, workspacePath] of Array.from(this.subscribedConversations)) {
+      restorePromises.push(this.restoreConversation(conversationId, workspacePath, ws));
     }
 
-    // After all restores, restore correct viewed session on the server.
+    // After all restores, restore correct viewed conversation on the server.
     // Import is circular so we use the onReconnected callback instead.
     Promise.all(restorePromises)
       .then(() => {
@@ -1030,9 +1028,9 @@ export class ConnectionStore {
         this.onReconnected?.();
 
         if (this.pendingAdopt) {
-          const { sessionId: sid, workspacePath, openDownloads } = this.pendingAdopt;
+          const { conversationId, workspacePath, openDownloads } = this.pendingAdopt;
           this.pendingAdopt = null;
-          this.onPendingAdopt?.(sid, workspacePath, { openDownloads });
+          this.onPendingAdopt?.(conversationId, workspacePath, { openDownloads });
         }
       })
       .catch((error: unknown) => {
@@ -1040,16 +1038,16 @@ export class ConnectionStore {
       });
   }
 
-  /** Open one session with the reconnect-restore error handling. */
-  private restoreSession(sessionId: string, workspacePath: string, ws: WebSocket): Promise<void> {
-    const position = this.sessionCursors.get(sessionId);
-    const command: OpenSessionCommand = { type: 'open_session', workspacePath, sessionId };
-    this.pendingReplayIds.delete(sessionId);
+  /** Open one conversation with the reconnect-restore error handling. */
+  private restoreConversation(conversationId: string, workspacePath: string, ws: WebSocket): Promise<void> {
+    const position = this.conversationCursors.get(conversationId);
+    const command: OpenConversationCommand = { type: 'open_conversation', workspacePath, conversationId };
+    this.pendingReplayIds.delete(conversationId);
     if (position?.cursor !== undefined) {
       command.lastCursor = position.cursor;
       if (position.replayId !== undefined) {
         command.lastReplayId = position.replayId;
-        this.pendingReplayIds.set(sessionId, position.replayId);
+        this.pendingReplayIds.set(conversationId, position.replayId);
       }
     }
     return this.send(command)
@@ -1060,51 +1058,51 @@ export class ConnectionStore {
           return;
         }
         if (!response.success) {
-          if (response.error === 'session_archived') {
+          if (response.error === 'conversation_archived') {
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session archived';
+              this.syncDetail = 'Conversation archived';
             }
-            this.removeSubscribedSession(sessionId);
-            this.onSessionArchived?.(sessionId);
-          } else if (isSessionNotFoundError(response.error)) {
-            // Definitive rejection: the session is gone server-side (for
+            this.removeSubscribedConversation(conversationId);
+            this.onConversationArchived?.(conversationId);
+          } else if (isConversationNotFoundError(response.error)) {
+            // Definitive rejection: the conversation is gone server-side (for
             // example never persisted before an idle reap). Tell the user,
             // drop the subscription, and let the registry delete the orphan.
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session not found';
+              this.syncDetail = 'Conversation not found';
             }
-            this.removeSubscribedSession(sessionId);
-            this.onSessionNotFound?.(sessionId);
+            this.removeSubscribedConversation(conversationId);
+            this.onConversationNotFound?.(conversationId);
           } else {
             // A restore can fail after the server attached this socket, or
             // before attachment during resync. No detach is sent: cleanup
             // rests on the server's same-id takeover eviction (DR-067), and
-            // detach_session would unlink the user everywhere.
+            // detach_conversation would unlink the user everywhere.
             const error = response.error ?? 'unknown error';
-            console.warn(`[ConnectionStore] Failed to restore session ${sessionId}: ${error}`);
+            console.warn(`[ConnectionStore] Failed to restore conversation ${conversationId}: ${error}`);
             if (this.phase === 'syncing') {
-              this.syncDetail = 'Session restore failed';
+              this.syncDetail = 'Conversation restore failed';
             }
-            this.removeSubscribedSession(sessionId, { notify: false });
-            this.onSessionRestoreFailed?.(sessionId);
+            this.removeSubscribedConversation(conversationId, { notify: false });
+            this.onConversationRestoreFailed?.(conversationId);
             this.emitEvent({
               type: 'extension_ui_request',
-              sessionId,
-              requestId: `session-restore-failed-${sessionId}-${Date.now()}`,
+              conversationId,
+              requestId: `conversation-restore-failed-${conversationId}-${Date.now()}`,
               method: 'notify',
-              message: 'Session restore failed',
+              message: 'Conversation restore failed',
               notifyType: 'error',
             });
           }
           return;
         }
 
-        const data = isRestoredSessionData(response.data) ? response.data : undefined;
+        const data = isRestoredConversationData(response.data) ? response.data : undefined;
         if (this.phase === 'syncing') {
           this.syncDetail = this.labelForRestoreMode(data?.restoreMode, this.syncProgress?.total ?? 1);
         }
         if (data) {
-          this.onSessionRestored?.(sessionId, data);
+          this.onConversationRestored?.(conversationId, data);
         }
       })
       .catch(() => {
@@ -1148,27 +1146,27 @@ export class ConnectionStore {
     this.connect();
   }
 
-  // Per-session restore completion is distinct from the wire
-  // `session_restore: completed` event: pending extension UI replay follows
-  // that event and arrives before the open_session response.
+  // Per-conversation restore completion is distinct from the wire
+  // `conversation_restore: completed` event: pending extension UI replay follows
+  // that event and arrives before the open_conversation response.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listener set, not UI state
-  private sessionRestoreCompleteListeners = new Set<(sessionId: string) => void>();
-  // Session removal can happen locally when a restore is rejected or the user
-  // profile drops a subscription, without a session_closed wire event.
+  private conversationRestoreCompleteListeners = new Set<(conversationId: string) => void>();
+  // Conversation removal can happen locally when a restore is rejected or the user
+  // profile drops a subscription, without a conversation_closed wire event.
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- listener set, not UI state
-  private sessionUnavailableListeners = new Set<(sessionId: string) => void>();
+  private conversationUnavailableListeners = new Set<(conversationId: string) => void>();
   private lifecycleListenersInstalled = false;
 
-  /** Subscribe to the per-session open_session response barrier. */
-  onSessionRestoreComplete(cb: (sessionId: string) => void): () => void {
-    this.sessionRestoreCompleteListeners.add(cb);
-    return () => this.sessionRestoreCompleteListeners.delete(cb);
+  /** Subscribe to the per-conversation open_conversation response barrier. */
+  onConversationRestoreComplete(cb: (conversationId: string) => void): () => void {
+    this.conversationRestoreCompleteListeners.add(cb);
+    return () => this.conversationRestoreCompleteListeners.delete(cb);
   }
 
-  /** Subscribe to local removal of a session from this connection. */
-  onSessionUnavailable(cb: (sessionId: string) => void): () => void {
-    this.sessionUnavailableListeners.add(cb);
-    return () => this.sessionUnavailableListeners.delete(cb);
+  /** Subscribe to local removal of a conversation from this connection. */
+  onConversationUnavailable(cb: (conversationId: string) => void): () => void {
+    this.conversationUnavailableListeners.add(cb);
+    return () => this.conversationUnavailableListeners.delete(cb);
   }
 
   private installLifecycleListeners(): void {
@@ -1190,17 +1188,17 @@ export class ConnectionStore {
     window.addEventListener('pageshow', trigger);
   }
 
-  addSubscribedSession(id: string, workspacePath: string): void {
-    this.subscribedSessions.set(id, workspacePath);
+  addSubscribedConversation(id: string, workspacePath: string): void {
+    this.subscribedConversations.set(id, workspacePath);
   }
 
-  removeSubscribedSession(id: string, options?: { notify?: boolean }): void {
-    const wasSubscribed = this.subscribedSessions.delete(id);
-    this.sessionCursors.delete(id);
+  removeSubscribedConversation(id: string, options?: { notify?: boolean }): void {
+    const wasSubscribed = this.subscribedConversations.delete(id);
+    this.conversationCursors.delete(id);
     this.pendingReplayIds.delete(id);
-    this.sessionsNeedingSnapshot.delete(id);
+    this.conversationsNeedingSnapshot.delete(id);
     if (wasSubscribed && options?.notify !== false) {
-      for (const listener of Array.from(this.sessionUnavailableListeners)) {
+      for (const listener of Array.from(this.conversationUnavailableListeners)) {
         listener(id);
       }
     }
@@ -1209,18 +1207,18 @@ export class ConnectionStore {
   /** Empty the seed the connect-burst reconcile consumes. A deliberate user
    *  switch starts the chosen profile's list on this device: a fresh profile
    *  then stays empty and a known profile's set replaces the view. Local-only
-   *  — each dropped entry notifies the registry through `onSessionDropped`
+   *  — each dropped entry notifies the registry through `onConversationDropped`
    *  and nothing goes over the wire, so the old profile keeps its entries. */
-  clearSubscribedSessions(): void {
+  clearSubscribedConversations(): void {
     this.pendingAdopt = null;
-    for (const sessionId of Array.from(this.subscribedSessions.keys())) {
-      this.removeSubscribedSession(sessionId);
-      this.onSessionDropped?.(sessionId);
+    for (const conversationId of Array.from(this.subscribedConversations.keys())) {
+      this.removeSubscribedConversation(conversationId);
+      this.onConversationDropped?.(conversationId);
     }
   }
 
   /** Local work intent, before the server can acknowledge or dispatch it. */
-  onSubmission?: (sessionId: string, outcome: Promise<PimoteResponse>) => void;
+  onSubmission?: (conversationId: string, outcome: Promise<PimoteResponse>) => void;
 
   send(command: PimoteCommand): Promise<PimoteResponse> {
     const id = command.id ?? `cmd-${nextId++}`;
@@ -1234,12 +1232,12 @@ export class ConnectionStore {
       this.pending.set(id, { resolve, reject });
       this.ws.send(JSON.stringify(withId));
     }).then((response) => {
-      // Every successful existing-session open has completed the server's
+      // Every successful existing-conversation open has completed the server's
       // replayRootUi phase. This is the client-side prune barrier, including
       // explicit opens that bypass the reconnect restore helper.
-      if (command.type === 'open_session' && command.sessionId && response.success) {
-        for (const listener of Array.from(this.sessionRestoreCompleteListeners)) {
-          listener(command.sessionId);
+      if (command.type === 'open_conversation' && command.conversationId && response.success) {
+        for (const listener of Array.from(this.conversationRestoreCompleteListeners)) {
+          listener(command.conversationId);
         }
       }
       return response;
@@ -1250,25 +1248,26 @@ export class ConnectionStore {
         command.type === 'steer' ||
         command.type === 'follow_up' ||
         command.type === 'compact' ||
+        command.type === 'handoff' ||
         (command.type === 'extension_ui_response' &&
           !command.cancelled &&
           !command.questionControl &&
           (command.value !== undefined || command.confirmed !== undefined || command.vote !== undefined))) &&
-      command.sessionId
+      command.conversationId
     ) {
-      const pending = this.notificationState?.pending.find((item) => item.reason === 'idle' && item.sessionId === command.sessionId);
+      const pending = this.notificationState?.pending.find((item) => item.reason === 'idle' && item.conversationId === command.conversationId);
       if (pending) {
-        const { sessionId, notificationId } = pending;
+        const { conversationId, notificationId } = pending;
         void outcome
           .then((response) => {
             if (response.success) {
-              return this.send({ type: 'acknowledge_notification', sessionId, notificationId });
+              return this.send({ type: 'acknowledge_notification', conversationId, notificationId });
             }
             return undefined;
           })
           .catch(() => {});
       }
-      this.onSubmission?.(command.sessionId, outcome);
+      this.onSubmission?.(command.conversationId, outcome);
     }
     return outcome;
   }
@@ -1316,7 +1315,7 @@ export class ConnectionStore {
         this.reconnectDelay = Math.min(Math.round(this.reconnectDelay * 2 * (0.5 + Math.random())), 30_000);
 
         // Before reconnecting, check if the auth session is still valid.
-        // When a reverse proxy (e.g. Cloudflare Access) expires the session,
+        // When a reverse proxy (e.g. Cloudflare Access) expires the conversation,
         // WebSocket upgrades fail silently (code 1006) with no way to distinguish
         // from a network error. A fetch to our own origin will surface the redirect.
         try {
@@ -1352,15 +1351,15 @@ export class ConnectionStore {
     return 'Disconnected';
   }
 
-  private labelForRestoreMode(mode: RestoreMode | undefined, sessionCount: number): string {
-    if (sessionCount > 1) {
+  private labelForRestoreMode(mode: RestoreMode | undefined, conversationCount: number): string {
+    if (conversationCount > 1) {
       switch (mode) {
         case 'incremental_replay':
-          return 'Replaying sessions from offset';
+          return 'Replaying conversations from offset';
         case 'full_resync_cursor_stale':
           return 'Full resync (offset too old)';
         case 'disk_full_resync':
-          return 'Reopening sessions from disk';
+          return 'Reopening conversations from disk';
         case 'full_resync_no_cursor':
         default:
           return 'Full resync';
