@@ -62,7 +62,7 @@ import type {
   TranscriptQuery,
 } from '@pimote/shared';
 
-import { attachmentPreview, isPimoteCommandEnvelope, isPimoteTokenTotals, isTeamConversationId, summarizeAssistantRowUsage } from '@pimote/shared';
+import { isPimoteCommandEnvelope, isPimoteTokenTotals, isTeamConversationId, summarizeAssistantRowUsage } from '@pimote/shared';
 import { connection, isConversationNotFoundError } from './connection.svelte.js';
 import { finishCodemodeCalls, isCodemodeCall, isCodemodeExecutionArray, upsertCodemodeCall } from './codemode-calls.js';
 import { DraftFiles } from '../draft-files.svelte.js';
@@ -81,7 +81,7 @@ import type { UserConversationFacts } from './user-conversation-facts.js';
 import { handleDownloadNotificationIntent } from '../download-notification-intent.js';
 import type { DownloadNotificationIntent } from '../download-notification-intent.js';
 import { clearConversationDraft, getConversationDraft, setConversationDraft } from './persistence.js';
-import { joinDrafts } from '../rich/interactive/replies.js';
+import { joinDrafts, replyPreview } from '../rich/interactive/replies.js';
 import { isMobileViewport } from '../mobile-viewport.svelte.js';
 import { isStaticReportUrl } from '../static-report-navigation.js';
 import { localActivity } from '../local-activity.svelte.js';
@@ -1675,7 +1675,7 @@ export class ConversationRegistry {
       }
       const textContent = message.content.find((c: PimoteMessageContent) => c.type === 'text');
       if (textContent?.text) {
-        return attachmentPreview(textContent.text);
+        return replyPreview(textContent.text);
       }
     }
     return undefined;
@@ -2499,7 +2499,7 @@ export class ConversationRegistry {
         if (message.role === 'user' && conversation.firstMessage === undefined) {
           const textContent = message.content.find((c: PimoteMessageContent) => c.type === 'text');
           if (textContent && textContent.text) {
-            conversation.firstMessage = attachmentPreview(textContent.text);
+            conversation.firstMessage = replyPreview(textContent.text);
           }
         }
         // toolResult messages carry the canonical completion data — update toolExecutions

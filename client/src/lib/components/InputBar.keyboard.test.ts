@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { encodeReply, withAttachments } from '@pimote/shared';
 import type { PimoteResponse } from '@pimote/shared';
 import { archivedSnapshot } from '../../test/workspace-fixtures.js';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
@@ -1116,6 +1117,34 @@ describe('composer on conversation navigation', () => {
     keydown(composer(target), 'a');
     await settle();
     expect(target.textContent).not.toContain('Include dates');
+  });
+
+  it('shows quoted feedback and attachments without their transport markup on automatic arrival', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    const quote = {
+      ref: 'passage:1',
+      source: 'passage:1',
+      title: 'CSV format',
+      body: 'Include dates & totals',
+      passage: { conversationId: 's2', message: 'entry:1', block: '0', start: 0, end: 10, excerpt: 'CSV format' },
+    };
+    const file = { name: 'sample.csv', bytes: 12, path: '/tmp/pimote/attachments/sample.csv' };
+    const message = userMessage(61_000, withAttachments(encodeReply([quote], ''), [file]));
+    const destination = conversationRegistry.conversations.s2;
+    destination.messages = [{ ...message, content: [...message.content, { type: 'image', image: { url: '/i/example', mimeType: 'image/png' } }] }];
+    destination.firstMessage = conversationRegistry.firstUserMessage(destination.messages);
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    conversationRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    const reminder = target.querySelector('[role="status"]')!;
+    expect(reminder.textContent).toContain(quote.title);
+    expect(reminder.textContent).toContain(quote.body);
+    expect(reminder.textContent).toContain(file.name);
+    expect(reminder.textContent).not.toMatch(/<passage|Attached files|\/tmp\//);
+    expect(reminder.querySelector('img')?.getAttribute('src')).toBe('/i/example');
   });
 
   it('only shows a reminder when the latest interaction is over a minute old at arrival', async () => {

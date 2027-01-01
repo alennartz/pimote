@@ -1,4 +1,4 @@
-import { attachmentPreview, decodeReply, encodeReply, splitAttachments, withAttachments } from '@pimote/shared';
+import { decodeReply, encodeReply, splitAttachments, withAttachments } from '@pimote/shared';
 import type { PassageQuote, ReplyChip } from '@pimote/shared';
 
 export { MAX_QUOTE_LENGTH, decodeReply, encodeReply, type DiffQuote, type PassageSource, type PassageQuote, type ReplyChip } from '@pimote/shared';
@@ -12,9 +12,13 @@ export function passageChip(passage: PassageQuote): ReplyChip {
   return { source, ref: source, title, body: '', passage };
 }
 
+export function replyParts(message: string) {
+  const { text, files } = splitAttachments(message);
+  return { ...decodeReply(text), files };
+}
+
 export function joinDrafts(drafts: ReadonlyArray<string>) {
-  const messages = drafts.map(splitAttachments);
-  const parts = messages.map(({ text }) => decodeReply(text));
+  const parts = drafts.map(replyParts);
   const chips = parts.flatMap((part) => part.chips);
   // A recalled message and the current draft can both contain the same quote.
   // Each copy must have its own review link.
@@ -32,11 +36,11 @@ export function joinDrafts(drafts: ReadonlyArray<string>) {
   const text = parts.flatMap((part) => (part.text ? [part.text] : [])).join('\n');
   return withAttachments(
     encodeReply(chips, text),
-    messages.flatMap(({ files }) => files),
+    parts.flatMap(({ files }) => files),
   );
 }
 
 export function replyPreview(message: string) {
-  const { chips, text } = decodeReply(attachmentPreview(message));
-  return [...chips.map((chip) => `[${chip.title}]`), text].filter(Boolean).join(' ');
+  const { chips, text, files } = replyParts(message);
+  return [...chips.map((chip) => `[${chip.title}]`), text, ...files.map((file) => `[${file.name}]`)].filter(Boolean).join(' ');
 }

@@ -1,7 +1,16 @@
 <script lang="ts">
+  import FileDiff from '@lucide/svelte/icons/file-diff';
   import Lock from '@lucide/svelte/icons/lock';
+  import MessageSquare from '@lucide/svelte/icons/message-square';
+  import Paperclip from '@lucide/svelte/icons/paperclip';
+  import Quote from '@lucide/svelte/icons/quote';
   import X from '@lucide/svelte/icons/x';
+  import type { PimoteAgentMessage } from '@pimote/shared';
+  import { splitFeedback } from '#lib/browser/feedback.js';
+  import { projectReferences } from '#lib/conversation-reference.js';
   import { getConversationDisplayName } from '#lib/conversation-summary.js';
+  import { imageToDataUrl } from '#lib/image-content.js';
+  import { replyParts } from '#lib/rich/interactive/replies.js';
   import { getExtensionUiQueue } from '#lib/stores/extension-ui-queue.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { conversationRegistry, type PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
@@ -17,10 +26,12 @@
   let seconds = $state(0);
 
   const interaction = $derived(conversation && visit !== undefined && dismissed !== visit ? lastInteraction(conversation) : undefined);
-  const reminderMs = $derived(readingTimeMs(interaction?.text ?? ''));
+  const reminderMs = $derived(readingTimeMs(interaction));
 
-  function readingTimeMs(text: string) {
-    const words = text.match(/\S+/g)?.length ?? 0;
+  function readingTimeMs(preview: ReturnType<typeof lastInteraction>) {
+    const { text, chips, files, images } = preview ?? { text: '', chips: [], files: [], images: [] };
+    const prose = [text, ...chips.flatMap((chip) => [chip.title, chip.body]), ...files.map((file) => file.name)].join(' ');
+    const words = (prose.match(/\S+/g)?.length ?? 0) + images.length;
     const wordsPerMinute = 200;
     return Math.min(7500, Math.max(5, words) * (60_000 / wordsPerMinute));
   }
@@ -48,6 +59,33 @@
     return () => clearInterval(timer);
   });
 
+  function messagePreview(message: PimoteAgentMessage) {
+    const raw = message.content.flatMap((block) => (block.type === 'text' && block.text ? [block.text] : [])).join('\n');
+    const { text, chips, files } = replyParts(raw);
+    const images = message.content.filter((block) => block.type === 'image');
+    const feedback = images.length ? splitFeedback(text) : undefined;
+    const replies = chips.slice(0, 2).map((chip) => ({
+      icon: chip.passage ? Quote : chip.diff ? FileDiff : MessageSquare,
+      title: chip.passage?.edited || chip.title,
+      body: chip.body,
+    }));
+    const thumbnails = images.slice(0, 3);
+    const attachments = files.slice(0, 2);
+    return {
+      createdAtMs: message.createdAtMs,
+      text: projectReferences(feedback?.message ?? text).text,
+      chips: replies,
+      extraChips: chips.length - replies.length,
+      files: attachments,
+      images: thumbnails,
+      extraAttachments: files.length + images.length - attachments.length - thumbnails.length,
+    };
+  }
+
+  function answerPreview(createdAtMs: number | undefined, answer: string, note?: string) {
+    return { createdAtMs, text: [answer, note].filter(Boolean).join(' — '), chips: [], files: [], images: [], extraChips: 0, extraAttachments: 0 };
+  }
+
   function lastInteraction(current: PerConversationState) {
     const username = userIdentity.connectionName;
     for (let i = current.messages.length - 1; i >= 0; i--) {
@@ -55,17 +93,17 @@
       if (message.display === false) continue;
       const { createdAtMs } = message;
       if (message.role === 'user' && (!message.username || message.username === username)) {
-        return { createdAtMs, text: message.content.find((block) => block.type === 'text')?.text || 'Sent an attachment' };
+        return messagePreview(message);
       }
       if (message.role !== 'toolResult') continue;
       for (const block of message.content) {
         if (block.type !== 'tool_result') continue;
         const outcome = questionFromToolData(block.data)?.outcome;
-        if (outcome?.kind === 'solo') return { createdAtMs, text: [outcome.answer, outcome.note].filter(Boolean).join(' — ') };
+        if (outcome?.kind === 'solo') return answerPreview(createdAtMs, outcome.answer, outcome.note);
         if (outcome?.kind === 'shared') {
           for (const choice of outcome.choices) {
             const vote = choice.votes.find((item) => item.username === username);
-            if (vote) return { createdAtMs, text: [choice.answer, vote.note].filter(Boolean).join(' — ') };
+            if (vote) return answerPreview(createdAtMs, choice.answer, vote.note);
           }
         }
       }
@@ -120,7 +158,31 @@
             </p>
             <p class="mt-1 truncate pr-8 text-xl font-semibold">{getConversationDisplayName(conversation) ?? 'Untitled conversation'}</p>
             <p class="text-muted-foreground mt-4 text-xs font-medium">Your last interaction</p>
-            <p class="mt-1 line-clamp-3 text-sm break-words">{interaction.text}</p>
+            {#each interaction.chips as chip, index (index)}
+              <div class="mt-2 border-l-2 border-(--link)/50 pl-2">
+                <div class="flex items-center gap-1.5 text-xs font-medium text-(--link)">
+                  <chip.icon size={14} class="shrink-0" />
+                  <span class="truncate">{chip.title}</span>
+                  {#if interaction.extraChips && index === interaction.chips.length - 1}<span class="ml-auto shrink-0">+{interaction.extraChips}</span>{/if}
+                </div>
+                {#if chip.body}<p class="mt-0.5 line-clamp-2 text-sm break-words">{chip.body}</p>{/if}
+              </div>
+            {/each}
+            {#if interaction.text}<p class="mt-1 line-clamp-3 text-sm break-words">{interaction.text}</p>{/if}
+            {#if interaction.images.length || interaction.files.length}
+              <div class="mt-2 flex flex-wrap items-center gap-1.5 text-xs">
+                {#each interaction.images as block, index (index)}
+                  <img class="border-border size-10 rounded-md border object-cover" src={imageToDataUrl(block.image)} alt="Attachment {index + 1}" />
+                {/each}
+                {#each interaction.files as file, index (index)}
+                  <span class="bg-secondary flex max-w-full items-center gap-1 rounded-md px-2 py-1.5">
+                    <Paperclip size={13} class="text-muted-foreground shrink-0" />
+                    <span class="truncate">{file.name}</span>
+                  </span>
+                {/each}
+                {#if interaction.extraAttachments}<span class="text-muted-foreground shrink-0">+{interaction.extraAttachments}</span>{/if}
+              </div>
+            {/if}
           </div>
         </div>
       {/if}
