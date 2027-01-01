@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live · Visiting Agents</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+    <script defer src="icons.js"></script>
+    <script defer src="preview.js"></script>
+  </head>
+  <body>
+    <nav aria-label="Preview">
+      <div class="switch">
+        <button data-mode="desktop">Desktop</button>
+        <button data-mode="mobile">Mobile</button>
+      </div>
+      <div class="switch">
+        <button data-layout="roaming">Roaming</button>
+        <button data-layout="everywhere">Everywhere</button>
+      </div>
+      <div class="controls">
+        <button id="play"></button>
+        <button id="next" title="Next interaction" aria-label="Next interaction">
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"><path d="M5 5v14l11-7ZM19 4v16" /></svg>
+        </button>
+        <button id="zoom"></button>
+      </div>
+    </nav>
+    <div id="stage">
+      <div id="frame">
+        <div id="screen">
+          <aside aria-hidden="true"></aside>
+          <section>
+            <header>
+              <strong>You’re caught up</strong><small>4 conversations · 2 active subagents</small>
+              <div id="identities"></div>
+            </header>
+            <main><div id="grid"></div></main>
+          </section>
+        </div>
+      </div>
+    </div>
+    <dialog aria-label="Agent profile"></dialog>
+    <input type="file" accept=".svg,image/svg+xml" hidden />
+  </body>
+</html>
