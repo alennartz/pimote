@@ -48,6 +48,11 @@ jobs:
       - run: npm ci
       - run: make build-shared
       - run: npm run check
+      - name: Prepare adapter dependencies and ACP declarations for typed lint
+        run: |
+          npm ci --prefix adapters
+          npm ci --prefix adapters/claude --ignore-scripts
+          npm run build --prefix adapters --workspace @pimote/acp
       - run: npm run lint
 
   dependencies:
