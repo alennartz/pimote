@@ -3,7 +3,8 @@ import type { NotificationStateEvent, PendingNotification } from '../../shared/d
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { UserProfiles, resolveUserName } from './user-profiles.js';
+import { resolveUserName } from '../../shared/dist/index.js';
+import { UserProfiles } from './user-profiles.js';
 import { agentConversationId } from './agents/id.js';
 import type { ConversationRef, ViewRef } from './user-profiles.js';
 
@@ -797,14 +798,14 @@ describe('UserProfiles — open child views', () => {
 });
 
 describe('resolveUserName', () => {
-  it('falls back to default when the name is absent', () => {
-    expect(resolveUserName(null)).toBe('default');
-    expect(resolveUserName(undefined)).toBe('default');
+  it('falls back to "user" when the name is absent', () => {
+    expect(resolveUserName(null)).toBe('user');
+    expect(resolveUserName(undefined)).toBe('user');
   });
 
-  it('falls back to default when the name is blank', () => {
-    expect(resolveUserName('')).toBe('default');
-    expect(resolveUserName('   ')).toBe('default');
+  it('falls back to "user" when the name is blank', () => {
+    expect(resolveUserName('')).toBe('user');
+    expect(resolveUserName('   ')).toBe('user');
   });
 
   it('trims surrounding whitespace', () => {

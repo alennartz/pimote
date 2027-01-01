@@ -7029,7 +7029,7 @@ describe('call_bind — dormant conversation reopen', () => {
     await handler.handleMessage(JSON.stringify({ id: 'ready', type: 'call_connected', conversationId, bindId: 'bind' }));
     expect(findResponse(sent, 'ready')).toMatchObject({ success: true });
     const snapshot = bus.emit.mock.calls.find(([type]) => type === 'pimote:voice:activate')?.[1].queueSnapshot;
-    await expect(snapshot).resolves.toBe('default queue');
+    await expect(snapshot).resolves.toBe('user queue');
     await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', conversationId }));
     expect(cancel).toHaveBeenCalledOnce();
     expect(orchestrator.isCallActive(conversationId)).toBe(true);
@@ -7143,7 +7143,7 @@ describe('call_bind — dormant conversation reopen', () => {
     const { handler, bus } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
     await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'bind', car }));
     await handler.handleMessage(JSON.stringify({ type: 'call_connected', id: 'ready', conversationId: 'session-1', bindId: 'bind' }));
-    const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
+    const activation = { type: 'pimote:voice:activate', username: 'user', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });
 

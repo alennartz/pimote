@@ -1276,13 +1276,13 @@ describe('connect burst', () => {
     });
   }
 
-  it("delivers the connecting user's set with fresh true exactly when they have no profile; an omitted user param binds default", async () => {
+  it('uses "user" for unnamed connections and keeps an explicit "default" profile separate', async () => {
     const store = new UserProfiles(storePath());
     await store.load();
-    const aliceSet: ConversationRef = { conversationId: 'conversation-1', workspacePath: '/home/user/project' };
+    const legacySet: ConversationRef = { conversationId: 'conversation-1', workspacePath: '/home/user/project' };
     const defaultSet: ConversationRef = { conversationId: 'conversation-2', workspacePath: '/home/user/other' };
-    await store.link('alice', aliceSet);
-    await store.link('default', defaultSet);
+    await store.link('default', legacySet);
+    await store.link('user', defaultSet);
 
     server = await createServer(
       { roots: [], managerRoot: '/tmp/manager-root', idleTimeout: 60_000, bufferSize: 10, port: 0 },
@@ -1304,11 +1304,11 @@ describe('connect burst', () => {
     const port = (server.httpServer.address() as AddressInfo).port;
 
     // Existing profile: the burst carries the set with fresh false.
-    const alice = await connect(port, 'alice-a', 'alice');
-    expect(userConversationsEvents(alice.events)).toEqual([
-      { type: 'user_conversations_changed', conversations: [{ ...aliceSet, conversationId: expect.stringMatching(/^[a-f0-9-]{36}~conversation-1$/) }], fresh: false },
+    const legacy = await connect(port, 'legacy-a', 'default');
+    expect(userConversationsEvents(legacy.events)).toEqual([
+      { type: 'user_conversations_changed', conversations: [{ ...legacySet, conversationId: expect.stringMatching(/^[a-f0-9-]{36}~conversation-1$/) }], fresh: false },
     ]);
-    alice.ws.close();
+    legacy.ws.close();
 
     // No profile yet: the burst carries an empty set with fresh true.
     const bob = await connect(port, 'bob-a', 'bob');

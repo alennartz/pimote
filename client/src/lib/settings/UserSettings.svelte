@@ -1,6 +1,7 @@
 <script lang="ts">
   import { durationLabel, parseMinutes } from '#lib/components/parking-duration.js';
   import {
+    DEFAULT_USER_NAME,
     defaultAdvanceDelay,
     defaultCostBands,
     defaultParkMinutes,
@@ -76,7 +77,7 @@
   let trimmedName = $derived(userName.trim());
   const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
   let userDirty = $derived(switchingProfile || preferencesDirty);
-  let currentUser = $derived(persistedUser === '' ? 'default' : persistedUser);
+  let currentUser = $derived(userIdentity.connectionName);
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
 
   export function status() {
@@ -192,7 +193,7 @@
           User name
           <Input
             aria-label="User name"
-            placeholder="default"
+            placeholder={DEFAULT_USER_NAME}
             autocomplete="off"
             spellcheck="false"
             bind:value={userName}

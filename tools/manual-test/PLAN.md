@@ -235,7 +235,7 @@ Exercise extension reload diagnostics with valid, broken, user-package, project-
 ## 14. One user, many devices: the shared open-conversation set
 
 **What:** Every connection presents a user (`pimote:user` device setting,
-`default` when unset) and rides one server-side open-conversation profile.
+`user` when unset) and rides one server-side open-conversation profile.
 Opening a conversation on one device makes it appear on the user's other
 devices (`user_conversations_changed`, no echo to the acting connection);
 closing (detach) on one device drops it from the others — including a

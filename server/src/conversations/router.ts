@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { conversationMentions, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
+import { conversationMentions, DEFAULT_USER_NAME, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, LiveAgentEvent, LiveGuest, SaveTeamInput, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
@@ -119,7 +119,7 @@ export class Conversations {
     await this.ensureHost(id);
     await manager.withConversationOperation(id, async () => {
       signal?.throwIfAborted();
-      const directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
+      const directory = await this.list(this.options.holders(id)[0] ?? DEFAULT_USER_NAME, id);
       const guest = directory.members.find((member) => member.kind === 'agent' && member.id === agentId);
       const host = this.externalConversations?.getLive(id) ?? manager.messageRecipient(id);
       if (!host || !guest || this.directory.guestGeneration(id, agentId) !== generation) {
@@ -286,7 +286,7 @@ export class Conversations {
   }
 
   async codingDirectory(id: string) {
-    const user = this.options.holders(id)[0] ?? 'default';
+    const user = this.options.holders(id)[0] ?? DEFAULT_USER_NAME;
     try {
       return await this.list(user, id);
     } catch (error) {
@@ -302,7 +302,7 @@ export class Conversations {
   }
 
   async agentAwareness(id: string) {
-    const user = this.options.holders(id)[0] ?? 'default';
+    const user = this.options.holders(id)[0] ?? DEFAULT_USER_NAME;
     const directory = await this.directory.list(user, this.path(id), id, id);
     const teams = directory.teams;
     const users = this.options.holders(id);
@@ -333,7 +333,7 @@ export class Conversations {
     this.routing.set(id, (this.routing.get(id) ?? 0) + 1);
     void this.options.manager
       .withConversationOperation(id, async () => {
-        const directory = await this.list(users[0] ?? 'default', id);
+        const directory = await this.list(users[0] ?? DEFAULT_USER_NAME, id);
         const author = directory.members.find((m) => m.kind !== 'human' && m.id === id);
         if (!author) {
           return;
@@ -583,7 +583,7 @@ export class Conversations {
       }
       directory = { members: team.members, agents: [], teams: [team], humans: [], affinity: [] };
     } else {
-      directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
+      directory = await this.list(this.options.holders(id)[0] ?? DEFAULT_USER_NAME, id);
     }
     const member = directory.members.find((candidate) => candidate.id === recipient.id && candidate.kind === recipient.kind);
     if (!member) {

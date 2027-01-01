@@ -4,6 +4,8 @@
 // All setters silently swallow errors (quota exceeded, private browsing, etc.).
 // Getters return null / empty values on missing or corrupted data.
 
+import { resolveUserName } from '@pimote/shared';
+
 const KEY_CLIENT_ID = 'pimote:clientId';
 const KEY_CONVERSATION_DRAFTS = 'pimote:conversationDrafts';
 const KEY_ACTIVE_CONVERSATIONS = 'pimote:activeConversations';
@@ -47,8 +49,7 @@ function emptyDraftMap(): ConversationDraftMap {
 }
 
 function conversationDraftKey(conversationId: string): string {
-  const user = getUser();
-  return `${user?.trim() || 'default'}\u0000${conversationId}`;
+  return `${resolveUserName(getUser())}\u0000${conversationId}`;
 }
 
 function readConversationDrafts(): Record<string, ConversationDraft> {
@@ -140,7 +141,7 @@ export function clearConversationDraft(conversationId: string): void {
 // Team board read positions (per tab)
 
 function boardKey(conversationId: string, boardId: string): string {
-  return 'pimote:boardRead:' + JSON.stringify([getUser()?.trim() || 'default', conversationId, boardId]);
+  return 'pimote:boardRead:' + JSON.stringify([resolveUserName(getUser()), conversationId, boardId]);
 }
 
 export function getBoardReadPosition(conversationId: string, boardId: string): number {

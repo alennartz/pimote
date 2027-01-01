@@ -1085,7 +1085,7 @@ describe('4. Handoff (handoff)', () => {
     await source.agent.waitForIdle();
     const profiles = new UserProfiles(join(stateDir, 'profiles.json'));
     await profiles.load();
-    await profiles.link('default', { workspacePath: workspaceA, conversationId: id });
+    await profiles.link('user', { workspacePath: workspaceA, conversationId: id });
     const tasks = await TaskWorkspaces.load(join(stateDir, 'tasks'), {
       discover: async () => [],
       closeIdle: async () => [],
@@ -1153,22 +1153,22 @@ describe('4. Handoff (handoff)', () => {
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'agent-home', success: false });
       phone.send(JSON.stringify({ ...command, id: 'first' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'first', success: true });
-      expect(rotation.workRows('default')).toMatchObject([{ conversationId: id, phase: 'working' }]);
+      expect(rotation.workRows('user')).toMatchObject([{ conversationId: id, phase: 'working' }]);
       phone.send(JSON.stringify({ ...command, id: 'duplicate' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'duplicate', success: false });
       phone.terminate();
       await once(phone, 'close');
 
       brief.resolve('Fix the flaky CI step by isolating the test database.');
-      await expect.poll(() => errors[0] ?? !profiles.hasOpenConversation('default', id)).toBe(true);
+      await expect.poll(() => errors[0] ?? !profiles.hasOpenConversation('user', id)).toBe(true);
       expect(metadataStore.isArchived(source.sessionFile!)).toBe(true);
-      const rows = rotation.workRows('default');
+      const rows = rotation.workRows('user');
       expect(rows).toMatchObject([{ phase: 'working', workspacePath: workspaceA }]);
       const target = conversationManager.getConversation(rows[0].conversationId)!.session;
       expect(target.model?.id).toBe('beta');
       expect(target.messages.filter((m) => m.role === 'user').map((m) => contentText(m.content))).toEqual([await brief.promise]);
       reply.resolve('Fixed.');
-      await expect.poll(() => rotation.workRows('default')).toMatchObject([{ conversationId: target.sessionId, phase: 'waiting' }]);
+      await expect.poll(() => rotation.workRows('user')).toMatchObject([{ conversationId: target.sessionId, phase: 'waiting' }]);
 
       const reconnect = new WebSocket(phone.url);
       const conversations = Promise.withResolvers<Array<{ conversationId: string }>>();

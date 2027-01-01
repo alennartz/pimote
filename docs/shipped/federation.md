@@ -106,7 +106,7 @@ For example, a laptop Manager can reply to a VPS Manager while the VPS shares no
 
 ## Users and conversations
 
-The origin maps the **first server the user connected to** and the original username to a local profile. Intermediate servers do not rename the user. For the chain above, put Home’s ID in Laptop’s `users` map even though Laptop connects only to VPS. Use `{"default":"default"}` for the default profile on both machines. Unmapped names get separate stable identities derived from the requesting server’s ID and username. A mapping is not an access policy.
+The origin maps the **first server the user connected to** and the original username to a local profile. Intermediate servers do not rename the user. For the chain above, put Home’s ID in Laptop’s `users` map even though Laptop connects only to VPS. Use `{"user":"user"}` for the default profile on both machines. Unmapped names get separate stable identities derived from the requesting server’s ID and username. A mapping is not an access policy.
 
 Manager follows your combined work queue from the server you’re connected to, using the same user mappings and Manager visibility as the web app. Peers must support queue sharing but don’t need Speechmux. Manager can switch focus without navigating your browser, read recent messages, answer a pending question or start work in a queued project on its own server. Sending an agent message requires messaging permission along the queue route.
 

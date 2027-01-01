@@ -156,7 +156,7 @@ async function choose(label: string, value: string) {
 
 describe('Android settings', () => {
   const device: PhoneSettings = {
-    user: 'default',
+    user: 'user',
     current: true,
     access: 'network',
     siteCalls: false,

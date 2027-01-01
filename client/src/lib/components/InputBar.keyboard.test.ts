@@ -684,7 +684,7 @@ describe('conversation mentions', () => {
     expect(address.textContent).toContain('@ren');
     expect(address.textContent).not.toContain('@iris');
     conversation.messages = [
-      { role: 'user', username: 'default', content: [{ type: 'text', text: field.value }], teamRecipients: [ren] },
+      { role: 'user', username: 'user', content: [{ type: 'text', text: field.value }], teamRecipients: [ren] },
       { role: 'user', username: ren.id, content: [{ type: 'text', text: '@iris Thoughts?' }], teamRecipients: [iris] },
     ];
     await enter(target, 'Anything else?');

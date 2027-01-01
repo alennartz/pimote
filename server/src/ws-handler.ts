@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { firstPrompt } from './conversation-history.js';
 import { listWorkspaceConversations } from './conversation-catalog.js';
-import { AGENT_CONVERSATION_FEATURES, isPimoteCommandEnvelope, isTaskResult, isTeamConversationId, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
+import { AGENT_CONVERSATION_FEATURES, DEFAULT_USER_NAME, isPimoteCommandEnvelope, isTaskResult, isTeamConversationId, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -745,7 +745,7 @@ export class WsHandler {
     private readonly globalSettings?: WsServerDependencies,
     private readonly userProfiles?: UserProfiles,
     /** Honor-system connection identity resolved from the `?user=` query param at socket open. */
-    private readonly user: string = 'default',
+    private readonly user: string = DEFAULT_USER_NAME,
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
     private readonly acceptsConversationInvites = false,

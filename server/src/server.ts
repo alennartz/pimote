@@ -47,7 +47,7 @@ import type {
 import type { AppService } from './apps/index.js';
 import { createAppIconProxy } from './apps/icon-proxy.js';
 import type { UpdateChecker } from './update-check.js';
-import { resolveUserName } from './user-profiles.js';
+import { resolveUserName } from '../../shared/dist/index.js';
 import { handleImageHttpRoute } from './image-http.js';
 import { handleAttachmentHttpRoute } from './server-attachments.js';
 import { svgScriptPolicy } from './svg-script-policy.js';

@@ -431,9 +431,6 @@ function normalizeSelection(conversations: ReadonlyArray<ConversationRef>, selec
   return conversations.some((conversation) => conversation.conversationId === selected) ? selected : null;
 }
 
-/** Longest client-presented user name honored before capping. */
-const MAX_USER_NAME_LENGTH = 64;
-
 /**
  * The per-user open-conversation profile store. Owns profile truth, persistence,
  * and boot GC. Knows nothing about sockets or observers; callers translate
@@ -1249,13 +1246,4 @@ export class UserProfiles {
       throw error;
     }
   }
-}
-
-/** Normalize a client-presented user name: trim, cap length, blank or absent → `default`. */
-export function resolveUserName(raw: string | null | undefined): string {
-  const trimmed = raw?.trim() ?? '';
-  if (trimmed === '') {
-    return 'default';
-  }
-  return trimmed.slice(0, MAX_USER_NAME_LENGTH);
 }

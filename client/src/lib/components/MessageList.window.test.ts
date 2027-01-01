@@ -486,7 +486,7 @@ describe('durable conversation history', () => {
     team.messages = [
       {
         role: 'user',
-        username: 'default',
+        username: 'user',
         entryId: 'first',
         content: [{ type: 'text', text: '@iris @sam Review this' }],
         teamRecipients: [
@@ -494,7 +494,7 @@ describe('durable conversation history', () => {
           { kind: 'human', id: 'sam' },
         ],
       },
-      { role: 'user', username: 'default', entryId: 'tail', content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: ['iris', 'sam'] },
+      { role: 'user', username: 'user', entryId: 'tail', content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: ['iris', 'sam'] },
     ];
     team.messageKeys = ['first', 'tail'];
     flushSync();

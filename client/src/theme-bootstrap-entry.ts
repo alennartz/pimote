@@ -1,10 +1,10 @@
+import { readUser } from './lib/theme-bridge.js';
 import { bootstrapCachedTheme } from './lib/theme-bootstrap.js';
 
 if (typeof window !== 'undefined' && typeof document !== 'undefined') {
   try {
     const storage = window.localStorage;
-    const user = storage.getItem('pimote:user')?.trim() || 'default';
-    bootstrapCachedTheme(user, storage, {
+    bootstrapCachedTheme(readUser(storage), storage, {
       root: document.documentElement,
       themeColorMeta: document.querySelector<HTMLMetaElement>('meta[name="theme-color"]'),
     });

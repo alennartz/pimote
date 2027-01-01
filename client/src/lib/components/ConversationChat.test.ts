@@ -825,7 +825,7 @@ it('clears the old conversation on switch and the current conversation on compos
 
 it.each([
   { name: 'Ada', username: 'Ada' },
-  { name: null, username: 'default' },
+  { name: null, username: 'user' },
 ])('never shows the current user typing ($username)', async ({ name, username }) => {
   userIdentity.name = name;
   chat({ participants: [username, 'Sam'], typingUsers: [username] });
