@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Live overview · Pimote</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+    <script defer src="icons.js"></script>
+    <script defer src="preview.js"></script>
+  </head>
+  <body>
+    <nav aria-label="Preview">
+      <div class="switch" aria-label="Layout">
+        <button data-mode="desktop" aria-label="Desktop">Desktop</button>
+        <button data-mode="mobile" aria-label="Mobile">Mobile</button>
+      </div>
+      <div class="switch" aria-label="Group activity">
+        <button data-group="agent">By Agent</button>
+        <button data-group="chat">By conversation</button>
+      </div>
+      <button id="zoom"></button>
+    </nav>
+    <div id="stage">
+      <div id="frame"><div id="screen"></div></div>
+    </div>
+  </body>
+</html>
