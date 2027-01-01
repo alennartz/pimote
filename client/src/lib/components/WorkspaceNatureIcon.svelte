@@ -11,7 +11,8 @@
 </script>
 
 <script lang="ts">
-  let { kind, class: className = '', strokeWidth = 2 }: { kind: WorkspaceIconKind; class?: string; strokeWidth?: number } = $props();
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  let { kind, workspacePath, class: className = '', strokeWidth = 2 }: { kind: WorkspaceIconKind; workspacePath?: string; class?: string; strokeWidth?: number } = $props();
 </script>
 
 {#if kind === 'repository'}
@@ -48,6 +49,8 @@
     <path d="M8.5 12h3.5v-6h3.5" />
     <path d="M12 12v6h3.5" />
   </svg>
+{:else if workspacePath}
+  <AgentIcon {workspacePath} class={className} />
 {:else}
   <svg
     class={className}

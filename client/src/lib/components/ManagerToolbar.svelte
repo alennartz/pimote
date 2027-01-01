@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import Settings from '@lucide/svelte/icons/settings';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import { getAppName } from '#lib/branding.js';
@@ -26,7 +27,13 @@
     disabled={!connection.ready || !connection.managerRoot || managerDraft.busy}
     onclick={() => void managerDraft.open()}
   >
-    <Sparkles class="size-4" />Ask Manager
+    {#if connection.managerRoot}
+      <AgentIcon workspacePath={connection.managerRoot}>
+        {#snippet fallback()}<Sparkles class="size-4" />{/snippet}
+      </AgentIcon>
+    {:else}
+      <Sparkles class="size-4" />
+    {/if}Ask Manager
   </button>
   <ManagerApps />
   <NewMenu />

@@ -76,7 +76,7 @@
             onclick={() => onToggle(candidate.path)}
           >
             <input type="checkbox" checked={selectedPaths.includes(candidate.path)} class="pointer-events-none" tabindex={-1} />
-            <WorkspaceNatureIcon kind={workspaceIconKind(candidate)} class="text-muted-foreground size-4 shrink-0" />
+            <WorkspaceNatureIcon workspacePath={candidate.path} kind={workspaceIconKind(candidate)} class="text-muted-foreground size-4 shrink-0" />
             <div class="min-w-0 flex-1">
               <div class="truncate text-sm font-medium">{displayName(candidate)}</div>
               <div class="text-muted-foreground truncate text-xs">{candidate.path}</div>

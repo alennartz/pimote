@@ -166,7 +166,7 @@
               {/if}
             </div>
             {#if member.agent}
-              <span class="agent"><WorkspaceNatureIcon kind="agent" class="size-3.5 shrink-0" />Shared Agent</span>
+              <span class="agent"><WorkspaceNatureIcon workspacePath={member.source} kind="agent" class="size-3.5 shrink-0" />Shared Agent</span>
             {:else}
               <TaskPicker
                 checkout

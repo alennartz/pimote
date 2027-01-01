@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { untrack } from 'svelte';
   import type { ConversationMember, TeamInfo } from '@pimote/shared';
   import { Button } from '#lib/components/ui/button/index.js';
@@ -89,6 +90,7 @@
                 checked={self(member) || selected.includes(key(member))}
                 onchange={(event) => (selected = event.currentTarget.checked ? [...selected, key(member)] : selected.filter((k) => k !== key(member)))}
               />
+              {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
               <span class="min-w-0 flex-1 truncate">{member.name}</span>
               <span class="text-muted-foreground max-w-1/2 truncate text-xs">@{member.handle} · {self(member) ? 'You' : member.kind === 'human' ? 'Human' : 'Agent'}</span>
             </label>

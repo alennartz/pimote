@@ -92,7 +92,11 @@
         <div class="flex flex-col p-1">
           {#each members as member (member.path)}
             <div class="hover:bg-accent flex items-center gap-2 rounded-md px-3 py-2 transition-colors">
-              <WorkspaceNatureIcon kind={workspaceIconKind({ nature: member.nature, shortcutCount: 0 })} class="text-muted-foreground size-4 shrink-0" />
+              <WorkspaceNatureIcon
+                workspacePath={member.path}
+                kind={workspaceIconKind({ nature: member.nature, shortcutCount: 0 })}
+                class="text-muted-foreground size-4 shrink-0"
+              />
               <div class="min-w-0 flex-1">
                 <div class="truncate text-sm font-medium">{member.name}</div>
                 <div class="text-muted-foreground truncate text-xs">{memberDetail(member)}</div>

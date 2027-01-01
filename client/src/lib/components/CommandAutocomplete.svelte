@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import type { MentionChoice, LauncherConversationHit, AutocompleteResponseItem, PimoteConversationSurfaceCommand } from '@pimote/shared';
   import type { ComposerCommandItem } from '#lib/composer-policy.js';
   import { getAbortSignal } from 'svelte';
@@ -214,7 +215,11 @@
 
 {#snippet mentionRow({ member, scope }: MentionChoice)}
   {@const Icon = member.kind === 'human' ? User : Bot}
-  <Icon class="text-primary size-4 shrink-0" aria-hidden="true" />
+  {#if member.kind === 'agent'}
+    <AgentIcon id={member.id} class="text-primary size-4 shrink-0" />
+  {:else}
+    <Icon class="text-primary size-4 shrink-0" aria-hidden="true" />
+  {/if}
   <span class="min-w-0 flex-1 truncate">
     <span class="font-medium">{member.name}</span>
     <span class="text-muted-foreground ml-1 text-xs">@{member.handle}</span>

@@ -38,6 +38,8 @@ function isDirectory(value: unknown): value is ConversationDirectory {
   return (
     !!value &&
     typeof value === 'object' &&
+    (!('agentIcons' in value) ||
+      (!!value.agentIcons && typeof value.agentIcons === 'object' && Object.values(value.agentIcons).every((revision) => typeof revision === 'string'))) &&
     'agents' in value &&
     Array.isArray(value.agents) &&
     value.agents.every(isMember) &&
@@ -56,6 +58,9 @@ function isDirectory(value: unknown): value is ConversationDirectory {
 }
 class ConversationDirectoryStore {
   agents = $state.raw<Array<ConversationMember>>([]);
+  agentIcons = $state.raw<Record<string, string>>({});
+  // eslint-disable-next-line svelte/prefer-svelte-reactivity -- icons are invalidated by directory revisions, not cache writes
+  private icons = new Map<string, Promise<string | undefined>>();
   humans = $state.raw<Array<ConversationMember>>([]);
   teams = $state.raw<Array<TeamInfo>>([]);
   members = $state.raw<Array<ConversationMember>>([]);
@@ -87,6 +92,13 @@ class ConversationDirectoryStore {
       }
       const data = response.data;
       this.agents = data.agents;
+      this.agentIcons = data.agentIcons ?? {};
+      const revisions = new Set(Object.values(this.agentIcons));
+      for (const revision of this.icons.keys()) {
+        if (!revisions.has(revision)) {
+          this.icons.delete(revision);
+        }
+      }
       this.humans = data.humans;
       this.teams = data.teams;
       this.members = data.members;
@@ -120,6 +132,38 @@ class ConversationDirectoryStore {
     }
     await this.load();
     return result.data;
+  }
+
+  agentIcon(agentId: string) {
+    const revision = this.agentIcons[agentId];
+    if (!revision) {
+      return;
+    }
+    let request = this.icons.get(revision);
+    if (!request) {
+      request = connection
+        .send({ type: 'get_agent_icon', agentId, revision })
+        .then((result) => {
+          if (!result.success || typeof result.data !== 'string') {
+            return undefined;
+          }
+          return `data:image/svg+xml;base64,${result.data}`;
+        })
+        .catch(() => {
+          this.icons.delete(revision);
+          return undefined;
+        });
+      this.icons.set(revision, request);
+    }
+    return request;
+  }
+
+  async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {
+    const result = await connection.send({ type: 'save_agent_icon', agentId, svg });
+    if (!result.success) {
+      throw new Error(result.error ?? 'Could not save Agent icon');
+    }
+    await this.load();
   }
 
   async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {

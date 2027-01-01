@@ -70,7 +70,7 @@
       (directory?.members.length ?? 0) > 2,
   );
   const defaultAgent = $derived.by(() => {
-    if (!directory || conversation?.team || !showUsernames) return;
+    if (!directory || conversation?.team || (!showUsernames && !conversation?.durable)) return;
     const localId = conversation?.conversationId.split('~').at(-1);
     return directory.members.find((member) => member.kind === 'coding' || (member.kind === 'agent' && member.id === localId));
   });

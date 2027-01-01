@@ -466,7 +466,14 @@
   <div class="message assistant-message">
     {#if agentLabel && !hideSpeaker}
       <div class="mb-1.5 flex min-w-0">
-        <AgentChip leading="bot" appearance="avatar" path={[]} name={agentLabel.name} title="@{agentLabel.handle}" />
+        <AgentChip
+          leading="bot"
+          agentId={agentLabel.kind === 'agent' ? agentLabel.id : undefined}
+          appearance="avatar"
+          path={[]}
+          name={agentLabel.name}
+          title="@{agentLabel.handle}"
+        />
       </div>
     {/if}
     {#if abortedIsEmpty}

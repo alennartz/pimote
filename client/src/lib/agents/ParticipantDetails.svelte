@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { ChevronRight, UserMinus, Users } from '@lucide/svelte';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
@@ -44,7 +45,7 @@
 
 {#if destination}
   <button type="button" class="hover:bg-accent flex min-h-11 w-full items-center gap-2 rounded-md text-left font-medium md:min-h-9" onclick={() => manage(destination.id)}>
-    <Users class="text-muted-foreground size-4 shrink-0" />
+    {#if 'members' in destination}<Users class="text-muted-foreground size-4 shrink-0" />{:else}<AgentIcon id={destination.id} />{/if}
     <span class="min-w-0 flex-1 truncate">Manage {destination.name}</span>
     <ChevronRight class="text-muted-foreground size-4 shrink-0" />
   </button>
@@ -66,6 +67,7 @@
             class="enabled:hover:bg-accent flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:min-h-11 md:enabled:min-h-8"
             onclick={() => manage(member.id)}
           >
+            {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
             <span class="truncate">{member.name}</span>
             <span class="text-muted-foreground ml-auto truncate">@{member.handle}</span>
             {#if agent}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}

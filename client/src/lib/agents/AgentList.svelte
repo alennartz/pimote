@@ -1,5 +1,6 @@
 <script lang="ts">
-  import { Ellipsis, Plus, Sparkles, UserRound, Users } from '@lucide/svelte';
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import { Ellipsis, Plus, Users } from '@lucide/svelte';
   import WorkspaceSearch from '#lib/components/WorkspaceSearch.svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
@@ -61,7 +62,6 @@
           {#each group.entries as entry (entry.id)}
             {@const id = connection.publicConversationId(entry.id)}
             {@const current = conversationRegistry.viewedConversationId === id}
-            {@const Icon = 'members' in entry ? Users : entry.workspacePath === connection.managerRoot ? Sparkles : UserRound}
             <div class="flex items-center rounded-lg {current ? 'bg-accent text-accent-foreground' : 'hover:bg-accent/60'}">
               <button
                 type="button"
@@ -71,7 +71,11 @@
                 disabled={opening}
                 onclick={() => void open(entry)}
               >
-                <Icon class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
+                {#if 'members' in entry}
+                  <Users class="text-muted-foreground size-4 shrink-0 max-md:size-5" />
+                {:else}
+                  <AgentIcon id={entry.id} class="text-muted-foreground size-5 shrink-0 max-md:size-6" />
+                {/if}
                 <span class="min-w-0">
                   <span class="flex items-center gap-2">
                     <span class="truncate font-medium max-md:text-[15px]">{entry.name}</span>

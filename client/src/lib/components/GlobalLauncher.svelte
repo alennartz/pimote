@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AgentIcon from '#lib/agents/AgentIcon.svelte';
   import { onDestroy, onMount, tick, untrack } from 'svelte';
   import { createHotkey, formatForDisplay, type RegisterableHotkey } from '@tanstack/svelte-hotkeys';
   import Archive from '@lucide/svelte/icons/archive';
@@ -387,8 +388,9 @@
                 {/if}
               {:else if hit.kind === 'directory'}
                 {#if 'members' in hit.entry}<Users class="text-muted-foreground" />
-                {:else if hit.entry.workspacePath === connection.managerRoot}<Sparkles class="text-muted-foreground" />
-                {:else}<WorkspaceNatureIcon kind="agent" class="text-muted-foreground" />{/if}
+                {:else}<AgentIcon id={hit.entry.id} class="text-muted-foreground size-4 shrink-0" />{/if}
+              {:else if hit.kind === 'command' && hit.command.id === 'ask-manager' && connection.managerRoot}
+                <AgentIcon workspacePath={connection.managerRoot} class="text-muted-foreground size-4 shrink-0" />
               {:else if hit.kind === 'manager'}<Sparkles class="text-muted-foreground" />
               {:else if hit.kind === 'primary'}<WorkspaceNatureIcon kind={workspaceIconKind(hit.workspace)} class="text-muted-foreground" />
               {:else if hit.kind === 'task'}<Layers class="text-muted-foreground" />
