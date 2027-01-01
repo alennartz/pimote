@@ -539,6 +539,12 @@ it('shows queued and running Team work only to open members and clears it after 
   expect(directory.posts(team.id).at(-1)?.message).toBe('Looks good.');
   fake.setResponses([fauxAssistantMessage('The contrast is better.')]);
   await say(team.id, 'Why?');
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'message_end',
+      message: expect.objectContaining({ content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: [designer.handle] }),
+    }),
+  );
   await vi.waitFor(() => expect(directory.posts(team.id).at(-1)).toMatchObject({ author: { id: designer.id }, message: 'The contrast is better.' }));
 }, 15_000);
 

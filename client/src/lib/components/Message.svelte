@@ -461,6 +461,11 @@
           {/each}
         </div>
       {/if}
+      {#if 'implicitTeamHandles' in message && message.implicitTeamHandles?.length}
+        <div class="team-recipients text-muted-foreground mt-1 w-fit max-w-full px-1 text-[11px] leading-4 wrap-anywhere select-none">
+          To {message.implicitTeamHandles.map((handle) => '@' + handle).join(' ')}
+        </div>
+      {/if}
     </div>
   </div>
 {:else if message.role === 'assistant' || agentSpeaker}
@@ -937,6 +942,7 @@
   }
 
   .own .message-icon.user-icon:not(button),
+  .own .team-recipients,
   .own .user-body {
     margin-inline-start: auto;
   }

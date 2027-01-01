@@ -481,6 +481,27 @@ describe('durable conversation history', () => {
     expect(container.textContent).toContain('New arrival');
   });
 
+  it('shows the original recipients below a Team follow-up without repeating explicit mentions', () => {
+    const team = openTail(true);
+    team.messages = [
+      {
+        role: 'user',
+        username: 'default',
+        entryId: 'first',
+        content: [{ type: 'text', text: '@iris @sam Review this' }],
+        teamRecipients: [
+          { kind: 'agent', id: 'iris' },
+          { kind: 'human', id: 'sam' },
+        ],
+      },
+      { role: 'user', username: 'default', entryId: 'tail', content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: ['iris', 'sam'] },
+    ];
+    team.messageKeys = ['first', 'tail'];
+    flushSync();
+    expect(container.textContent).toContain('To @iris @sam');
+    expect(container.textContent?.match(/@iris/g)).toHaveLength(2);
+  });
+
   it('shows only activity on this Team and clears it when delivery settles', async ({ onTestFinished }) => {
     const { rotation } = await import('#lib/stores/rotation.svelte.js');
     const previous = rotation.snapshot;

@@ -403,6 +403,8 @@ export interface ConversationMessageDetails {
 export interface PimoteAgentMessage {
   author?: ConversationMember;
   teamRecipients?: Array<Pick<ConversationMember, 'kind' | 'id'>>;
+  /** Handles at the time a Team follow-up was posted, independent of later roster edits. */
+  implicitTeamHandles?: Array<string>;
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;
   role: string;
