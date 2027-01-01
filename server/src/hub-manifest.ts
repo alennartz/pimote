@@ -66,8 +66,10 @@ function manifestText(primary: string, members: Array<Member>): string {
   return `${JSON.stringify(document, null, 2)}\n`;
 }
 
+type HubMarker = { representation: 'symlink'; members: Array<Member> } | { representation: 'worktree' };
+
 /** The listing follows the live shape. A valid marker retains even an empty hub. */
-export async function readHubMarker(path: string): Promise<'symlink' | 'worktree' | undefined> {
+export async function readHubMarker(path: string): Promise<HubMarker | undefined> {
   try {
     const file = join(path, HUB_MARKER_FILE);
     if (!(await lstat(file)).isFile()) {
@@ -75,17 +77,16 @@ export async function readHubMarker(path: string): Promise<'symlink' | 'worktree
     }
     const parsed: unknown = JSON.parse(await readFile(file, 'utf8'));
     if (JSON.stringify(parsed) === WORKTREE_MARKER) {
-      return 'worktree';
+      return { representation: 'worktree' };
     }
-    parseManifest(path, parsed);
-    return 'symlink';
+    return { representation: 'symlink', members: parseManifest(path, parsed) };
   } catch {
     return undefined;
   }
 }
 
 export async function hasWorktreeMarker(path: string): Promise<boolean> {
-  return (await readHubMarker(path)) === 'worktree';
+  return (await readHubMarker(path))?.representation === 'worktree';
 }
 
 /** Literal root-anchored pattern for both links and directories. */
