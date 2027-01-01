@@ -28,6 +28,7 @@ h2 {
 }
 button,
 input,
+textarea,
 select {
   color: inherit;
   font: inherit;
@@ -391,4 +392,117 @@ main.mobile {
 }
 .mobile footer span {
   font-size: 11.5px;
+}
+.navName,
+h1 {
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+}
+.identity {
+  display: grid;
+  grid-template-columns: minmax(120px, 30%) minmax(0, 1fr);
+  padding: 14px 0;
+  gap: 12px;
+}
+.identity label,
+.editor summary,
+.team {
+  font-size: 13px;
+  font-weight: 540;
+}
+.identity input,
+textarea {
+  display: block;
+  width: 100%;
+  background: var(--base);
+  border: 1px solid var(--border);
+  padding: 9px 10px;
+  margin-top: 6px;
+  font-weight: 400;
+}
+textarea,
+code,
+pre {
+  font:
+    13px/1.55 ui-monospace,
+    monospace;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  resize: vertical;
+}
+.editor {
+  padding: 13px 0;
+}
+.identity + .editor,
+.editor + .editor,
+.team + .team {
+  border-top: 1px solid var(--border);
+}
+.editor summary {
+  cursor: pointer;
+}
+.editor summary span {
+  float: right;
+  color: var(--muted);
+  font-weight: 400;
+}
+.paths {
+  padding-block: 13px;
+}
+.paths textarea {
+  margin: 0;
+}
+.teamList,
+.extras {
+  padding-bottom: 13px;
+}
+.teamList small,
+.paths small,
+.editor small {
+  margin-top: 8px;
+}
+.team {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  cursor: pointer;
+  min-height: 42px;
+}
+.team input {
+  accent-color: var(--active);
+  width: 16px;
+  height: 16px;
+  flex: none;
+}
+.team code {
+  margin-left: auto;
+  text-align: right;
+  color: var(--muted);
+  font-size: 12px;
+}
+.team:has(:checked) code {
+  color: var(--active);
+}
+.mobile .identity {
+  grid-template-columns: 1fr;
+}
+.mobile .identity input,
+.mobile textarea {
+  font-size: 16px;
+}
+.mobile .team {
+  min-height: 46px;
+}
+.mobile .team code {
+  max-width: 50%;
+}
+.mobile .editor {
+  padding: 15px 0;
+}
+.mobile .identity label {
+  min-width: 0;
+}
+.mobile .control .number input {
+  min-width: 0;
 }

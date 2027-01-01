@@ -1,26 +1,63 @@
 const $ = (selector) => document.querySelector(selector);
 const all = 'All Agents';
 const colors = ['var(--active)', '#e7b16d', '#94bfff', '#c5a3fa', '#6acaa9'];
+const teams = {
+  Product: ['**/pimote'],
+  Design: ['**/design-*', '**/ui-kit'],
+  Engineering: ['**/pimote-*'],
+};
 const saved = {
-  [all]: { 'subagents.concurrent': '4', 'dream.idle': 20 },
-  Manager: { 'subagents.concurrent': '8' },
-  Architect: { model: 'GPT-6 Luna · Max', 'context.verbatimExchanges': 3 },
-  Designer: { model: 'GPT-6 Luna · Medium', 'dream.enabled': false, 'subagents.concurrent': '2' },
-  'Product manager': {},
+  [all]: {},
+  Manager: {
+    name: 'Manager',
+    description: 'Manages this Pimote installation.',
+    soul: 'Help manage workspaces and coordinate work across conversations.',
+    workspaces: '',
+    teams: [],
+  },
+  Architect: {
+    name: 'Architect',
+    description: 'Reviews architecture and technical decisions.',
+    soul: 'Review proposed changes against the existing architecture.',
+    workspaces: '**/api-*',
+    teams: ['Engineering'],
+    model: 'GPT-6 Luna · Max',
+    'context.verbatimExchanges': 3,
+  },
+  Designer: {
+    name: 'Designer',
+    description: 'Designs interfaces and reviews usability.',
+    soul: 'Design for desktop and mobile. Show a working mockup before changing the interface.',
+    workspaces: '~/repos/pimote\n**/web-*',
+    teams: ['Design'],
+    model: 'GPT-6 Luna · Medium',
+    'dream.enabled': false,
+  },
+  'Product manager': {
+    name: 'Product manager',
+    description: 'Maintains the backlog and organizes feedback.',
+    soul: 'Turn feedback into clear, actionable backlog items.',
+    workspaces: '',
+    teams: ['Product'],
+  },
 };
 const scopes = Object.keys(saved);
 const drafts = structuredClone(saved);
 const models = ['GPT-6 Luna · Low', 'GPT-6 Luna · Medium', 'GPT-6 Luna · High', 'GPT-6 Luna · Max', 'GPT-6.3 Astra · Medium', 'GPT-6.3 Astra · High'];
-const on = true;
 const sections = {
+  Subagents: [
+    ['subagents.enabled', 'Allow subagents', 'The Agent can delegate work from its direct chat.', true],
+    ['subagents.maxDepth', 'Maximum depth', '1 lets the Agent start subagents. 2 lets those subagents start their own.', 2, '', 1],
+    ['subagents.concurrent', 'Maximum width', 'How many subagents can work at once, across all levels combined.', 12, '', 1],
+  ],
   Models: [
-    ['model', 'Chat', 'Default model and effort. A saved choice in the direct chat takes precedence there.', models[2], models],
-    ['memoryModel', 'Memory ingestion', 'Turns captured exchanges into long-term memories.', models[2], models],
-    ['dreamModel', 'Dream', 'Consolidates memories while the Agent is idle.', 'Use ingestion model', ['Use ingestion model', ...models]],
+    ['model', 'Chat', 'A model you choose in the direct chat overrides this one for that chat only.', models[2], models],
+    ['memoryModel', 'Memory model', 'Decides what to remember from conversations.', models[2], models],
+    ['dreamModel', 'Dream', 'Reviews saved memories and combines related information.', 'Use memory model', ['Use memory model', ...models]],
     [
       'decision',
       'Classifier',
-      'Groups exchanges and ranks memories and commitments.',
+      'Spots changes of topic and picks relevant memories and reminders.',
       'typesafe/jev-latest',
       ['typesafe/jev-latest', 'cloudflare-workers-ai/typesafe/jev', 'openai/gpt-6-luna'],
     ],
@@ -28,61 +65,33 @@ const sections = {
   'Working context': [
     [
       'context.limit',
-      'Context budget',
-      'First price tier uses the model window if there’s no price increase.',
+      'Input token budget',
+      'Choose “First price tier” to aim for the most context before the token price goes up.',
       'First price tier',
       ['First price tier', '32k tokens', '64k tokens', '128k tokens', '256k tokens'],
     ],
-    ['context.strict', 'Enforce budget', 'Drop older exchanges if compacting them isn’t enough. The transcript stays intact.', false],
-    ['context.verbatimExchanges', 'Full exchanges', 'Keep the newest replies and their requests intact during normal compaction.', 1, 'exchanges', 1],
-    ['context.compactedExchanges', 'Earlier exchanges', 'Keep compacted history, favoring open commitments.', 8, 'exchanges', 0],
+    ['context.strict', 'Stay within budget', 'Leave older messages out of the next request if needed. You can still read them in the chat.', false],
+    ['context.verbatimExchanges', 'Keep in full', 'How many recent question-and-answer pairs to keep word for word.', 1, 'pairs', 1],
+    ['context.compactedExchanges', 'Keep as summaries', 'How many older pairs to include as summaries.', 8, 'pairs', 0],
   ],
   Memory: [
-    ['brain.enabled', 'Long-term memory', 'Capture and recall across conversations. Turning this off keeps transcripts and commitments.', on],
-    ['capture.idleFlushMs', 'Capture after inactivity', 'Make the latest discussion searchable after this delay. A topic change can trigger it sooner.', 10, 'min', 0],
-    ['dream.enabled', 'Dream while idle', 'Run background consolidation using the Dream model.', on],
-    ['dream.idle', 'Start dreaming after', 'Wait after the last memory activity before starting a cycle.', 10, 'min', 1],
+    ['brain.enabled', 'Long-term memory', 'Remember information across chats. Turning this off keeps chat history and commitments.', true],
+    ['capture.idleFlushMs', 'Save after a pause', 'Save the discussion when the topic changes or the chat has been quiet this long.', 10, 'min', 0],
+    ['dream.enabled', 'Dream while idle', 'Use quiet periods to organize saved memories.', true],
+    ['dream.idle', 'Wait before dreaming', 'Time since the last memory update.', 10, 'min', 1],
   ],
-  Recall: [
-    ['recall.timeoutMs', 'Retrieval deadline', 'Recall runs alongside the reply. A late hint may only help on a later turn.', 4, 'sec', 1],
-    ['recall.maxDepth', 'Follow memory links', 'Zero searches without following links.', 2, 'hops', 0],
-    ['recall.maxHints', 'Hints per source', 'Automatic uses adaptive memory hints and up to four commitment hints.', 'Automatic', ['Automatic', '1', '2', '4', '8', '12']],
-  ],
-  Delegation: [
+  'Involuntary recall': [
+    ['recall.timeoutMs', 'Search time limit', 'How long to look for relevant memories and commitments in the background.', 4, 'sec', 1],
+    ['recall.maxDepth', 'Memory links to follow', 'Each step finds memories linked to the previous results. Set to 0 for direct matches only.', 2, 'steps', 0],
     [
-      'subagents.maxDepth',
-      'Delegation depth',
-      'Applies to new assignments from direct chat. Guests can’t delegate.',
-      'Direct children',
-      ['Off', 'Direct children', 'Two levels', 'Three levels', 'Unlimited'],
-    ],
-    [
-      'subagents.concurrent',
-      'Concurrent subagents',
-      'Shared across all depths for each Agent. Lowering this won’t cancel work in progress.',
-      'Unlimited',
-      ['1', '2', '3', '4', '6', '8', '12', '16', 'Unlimited'],
+      'recall.maxHints',
+      'Maximum reminders',
+      'For example, 2 allows up to two memories and two open commitments per message.',
+      'Automatic',
+      ['Automatic', '1', '2', '4', '8', '12'],
     ],
   ],
-  Tools: [
-    [
-      'web',
-      'Web tools',
-      'Search needs a Brave key on the server. This controls the built-in tools, not shell access.',
-      'Fetch and search',
-      ['Off', 'Fetch only', 'Fetch and search'],
-    ],
-    ['codemode.enabled', 'Code Mode', 'Run scripts that combine tools in a sandbox.', on],
-    ['codemode.models', 'Model calls in scripts', 'Allow scripts to make additional model requests.', on],
-    ['codemode.timeoutMs', 'Script time limit', 'Includes time waiting for tools.', 'No limit', ['15 sec', '30 sec', '60 sec', '5 min', 'No limit']],
-    [
-      'codemode.maxOutputTokens',
-      'Script output',
-      'An explicit limit also caps the script’s own output setting.',
-      'Default (10k tokens)',
-      ['Default (10k tokens)', '2k tokens', '5k tokens', '10k tokens', '20k tokens'],
-    ],
-  ],
+  Tools: [['web', 'Web tools', 'Search uses Brave. Reading a page by URL doesn’t need a search key.', 'Read and search', ['Off', 'Read pages only', 'Read and search']]],
 };
 const keys = Object.values(sections)
   .flat()
@@ -93,11 +102,13 @@ let filtered = false;
 const query = $('input[type=search]');
 const active = () => drafts[scope];
 const local = () => scope !== all;
-const dirty = (name) => keys.some((key) => drafts[name][key] !== saved[name][key]);
-const count = (name) => Object.keys(drafts[name]).length;
+const dirty = (name) => JSON.stringify(drafts[name]) !== JSON.stringify(saved[name]);
+const count = (name) => keys.filter((key) => Object.hasOwn(drafts[name], key)).length;
+const escapeHtml = (value) => value.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const displayName = (name) => saved[name].name || name;
 const base = (key, fallback) => (local() ? (saved[all][key] ?? fallback) : fallback);
 const value = (key, fallback) => active()[key] ?? base(key, fallback);
-const format = (v, unit) => (typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeof v === 'number' ? `${v} ${unit}` : v);
+const format = (v, unit) => (typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeof v === 'number' ? `${v} ${unit}`.trim() : v);
 const reset = '<svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6"/></svg>';
 const people = '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2 20a7 7 0 0 1 14 0m0-15a3.5 3.5 0 0 1 0 7m2 2q4 1 4 6"/></svg>';
 
@@ -110,7 +121,7 @@ function row([key, title, hint, fallback, choices, min]) {
   if (typeof v === 'boolean') {
     control = `<button id="${id}" role="switch" class="toggle" aria-checked="${v}" aria-label="${title}"></button>`;
   } else if (typeof v === 'number') {
-    control = `<div class="number"><input id="${id}" type="number" min="${min}" required value="${v}" />${choices}</div>`;
+    control = `<div class="number"><input id="${id}" type="number" inputmode="numeric" min="${min}" required value="${v}" />${choices}</div>`;
   } else {
     control = `<select id="${id}">${choices.map((item) => `<option ${item === v ? 'selected' : ''}>${item}</option>`).join('')}</select>`;
   }
@@ -124,20 +135,81 @@ function row([key, title, hint, fallback, choices, min]) {
   </div>`;
 }
 
+function profile(match) {
+  const agent = active();
+  let html = '';
+  if (match(`Profile name description instructions SOUL.md ${agent.name} ${agent.description}`)) {
+    html += `<section><h2>Profile</h2><div class="group">
+      <div class="identity">
+        <label>Name<input data-edit="name" type="text" required pattern=".*\\S.*" ${scope === 'Manager' ? 'readonly' : ''} value="${escapeHtml(agent.name)}"></label>
+        <label>Description<input data-edit="description" type="text" value="${escapeHtml(agent.description)}"></label>
+      </div>
+      <details class="editor"><summary>Instructions <span>SOUL.md</span></summary>
+        <textarea data-edit="soul" aria-label="SOUL.md" rows="6">${escapeHtml(agent.soul)}</textarea>
+      </details>
+    </div></section>`;
+  }
+  if (match(`Workspace affinity paths globs patterns workspaces ${agent.workspaces}`)) {
+    html += `<section><h2><label for="workspaces">Workspace affinity</label></h2><div class="group paths">
+      <textarea id="workspaces" data-edit="workspaces" aria-label="Workspace affinity" rows="2" placeholder="~/repos/pimote&#10;**/web-*" spellcheck="false">${escapeHtml(agent.workspaces)}</textarea>
+      <small>Suggest this Agent for matching workspaces. Enter one path or pattern per line.</small>
+    </div></section>`;
+  }
+  if (match(`Teams membership workspace affinity ${Object.keys(teams).join(' ')}`)) {
+    html += `<section><h2>Teams</h2><div class="group teamList">
+      ${Object.entries(teams)
+        .map(
+          ([name, patterns]) => `<label class="team">
+        <input type="checkbox" data-team="${name}" ${agent.teams.includes(name) ? 'checked' : ''} />
+        <span>${name}</span><code>${patterns.join(', ')}</code>
+      </label>`,
+        )
+        .join('')}
+      <small>Joining a Team adds the Agent to its board and suggests it in the workspaces listed here.</small>
+    </div></section>`;
+  }
+  return html;
+}
+
+const extraFields = [
+  ['skills', 'Skill paths', '.agents/skills is included automatically.'],
+  ['extensions', 'Extension paths', 'Use one JavaScript or TypeScript file per line.'],
+  ['mcpServers', 'MCP servers', 'Use a different name for each server.'],
+];
+function extras(match) {
+  const fields = extraFields.filter(([key, title]) => match(`Skills and extensions ${key} ${title} trusted extras`));
+  if (!fields.length) {
+    return '';
+  }
+  const rows = fields.map(([key, title, hint]) => {
+    const globalValue = local() && saved[all][key];
+    return `<details class="editor" ${query.value ? 'open' : ''}><summary>${title}</summary>
+      ${globalValue ? `<small>All Agents</small><pre>${escapeHtml(globalValue)}</pre>` : ''}
+      <textarea aria-label="${title}" rows="3" spellcheck="false" data-edit="${key}" placeholder="${key === 'mcpServers' ? '{}' : local() ? 'Add paths for this Agent' : 'Add paths for all Agents'}">${escapeHtml(active()[key] ?? '')}</textarea>
+      <small>${hint}</small>
+    </details>`;
+  });
+  return `<section><h2>Skills and extensions</h2><div class="group extras">${rows.join('')}
+    <small>${local() ? 'These additions need server approval. They don’t replace the shared settings.' : 'Use absolute paths or start with ~/. Only add trusted tools.'}</small>
+  </div></section>`;
+}
+
 function render() {
   $('nav').innerHTML = scopes
     .map(
       (name, i) => `<button data-index="${i}" class="${dirty(name) ? 'dirty' : ''}" aria-pressed="${name === scope}">
-    <span class="avatar" style="--color:${colors[i]}">${i ? name[0] : people}</span>${name}${i && count(name) ? `<small title="Overrides">${count(name)}</small>` : ''}</button>`,
+    <span class="avatar" style="--color:${colors[i]}">${i ? escapeHtml(displayName(name)[0]) : people}</span><span class="navName">${escapeHtml(displayName(name))}</span>${i && count(name) ? `<small title="Overrides">${count(name)}</small>` : ''}</button>`,
     )
     .join('');
-  $('#scope').innerHTML = scopes.map((name) => `<option value="${name}" ${name === scope ? 'selected' : ''}>${name}${dirty(name) ? ' •' : ''}</option>`).join('');
-  $('h1').textContent = scope;
+  $('#scope').innerHTML = scopes
+    .map((name) => `<option value="${name}" ${name === scope ? 'selected' : ''}>${escapeHtml(displayName(name))}${dirty(name) ? ' •' : ''}</option>`)
+    .join('');
+  $('h1').textContent = displayName(scope);
   $('#filter').textContent = `${local() ? 'Overrides' : 'Customized'} · ${count(scope)}`;
   $('#filter').setAttribute('aria-pressed', filtered);
   const term = query.value.toLowerCase().trim();
   const match = (text) => text.toLowerCase().includes(term);
-  let html = '';
+  let html = local() && !filtered ? profile(match) : '';
   for (const [section, fields] of Object.entries(sections)) {
     const items = fields.filter(([key, title, hint]) => {
       if (filtered && !Object.hasOwn(active(), key)) {
@@ -155,18 +227,27 @@ function render() {
       if (key === 'dream.idle' && !value('dream.enabled', true)) {
         return false;
       }
-      return !key.startsWith('codemode.') || key === 'codemode.enabled' || value('codemode.enabled', true);
+      return !key.startsWith('subagents.') || key === 'subagents.enabled' || value('subagents.enabled', true);
     });
     if (items.length) {
       html += `<section><h2>${section}</h2><div class="group">${items.map(row).join('')}</div></section>`;
     }
   }
-  if (!local() && !filtered && match('Server only embedding providers credentials Brave trust MCP extensions')) {
-    html += `<section><h2>Server only</h2><div class="group"><div class="row"><div>Embeddings<small>Changing the model can require re-indexing every Agent.</small></div><div>Granite · 384 dimensions</div></div><div class="row"><div>Brave Search<small>BRAVE_API_KEY</small></div><div>Connected</div></div></div></section>`;
+  if (!filtered) {
+    html += extras(match);
+  }
+  if (!local() && !filtered && match('Server only embedding providers credentials Brave')) {
+    html += `<section><h2>Server only</h2><div class="group"><div class="row"><div>Embeddings<small>Switching models may require rebuilding the search index for every Agent.</small></div><div>Granite · 384 dimensions</div></div><div class="row"><div>Brave Search<small>BRAVE_API_KEY</small></div><div>Connected</div></div></div></section>`;
   }
   $('#fields').innerHTML = html || `<div class="note">${term ? 'No matching settings.' : local() ? 'All settings inherited.' : 'Using defaults.'}</div>`;
-  $('#save').disabled = $('#revert').disabled = !dirty(scope);
-  $('footer span').textContent = dirty(scope) ? `Unsaved changes · ${scope}` : local() ? 'Inherits from All Agents' : 'Defaults for every Agent';
+  updateStatus();
+}
+function updateStatus() {
+  const pending = dirty(scope);
+  $('#save').disabled = !pending;
+  $('#revert').disabled = !pending;
+  $('nav [aria-pressed=true]').classList.toggle('dirty', pending);
+  $('footer span').textContent = pending ? 'Unsaved changes' : local() ? 'Defaults from All Agents' : 'Defaults for every Agent';
 }
 
 function selectScope(next) {
@@ -205,15 +286,34 @@ $('#fields').onclick = (event) => {
   }
   render();
 };
-$('#fields').onchange = (event) => {
-  const input = event.target;
-  const key = input.closest('.row').dataset.key;
-  if (!input.reportValidity()) {
-    input.focus();
+$('#fields').oninput = ({ target }) => {
+  const key = target.dataset.edit;
+  if (key) {
+    if (!target.value && extraFields.some(([id]) => id === key)) {
+      delete active()[key];
+    } else {
+      active()[key] = target.value;
+    }
+  } else if (target.type === 'number' && target.validity.valid) {
+    active()[target.closest('.row').dataset.key] = target.valueAsNumber;
+  } else {
     return;
   }
-  active()[key] = input.type === 'number' ? input.valueAsNumber : input.value;
-  render();
+  updateStatus();
+};
+$('#fields').onchange = ({ target }) => {
+  const team = target.dataset.team;
+  if (team) {
+    active().teams = Object.keys(teams).filter((name) => (name === team ? target.checked : active().teams.includes(name)));
+    updateStatus();
+  } else if (target.tagName === 'SELECT' || target.type === 'number') {
+    if (!target.reportValidity()) {
+      target.focus();
+      return;
+    }
+    active()[target.closest('.row').dataset.key] = target.type === 'number' ? target.valueAsNumber : target.value;
+    render();
+  }
 };
 $('#revert').onclick = () => {
   drafts[scope] = structuredClone(saved[scope]);
@@ -223,9 +323,38 @@ $('#save').onclick = () => {
   if ($('#fields input:invalid')) {
     return $('#fields input:invalid').reportValidity();
   }
+  if (local()) {
+    if (!active().name.trim()) {
+      query.value = '';
+      filtered = false;
+      render();
+      $('[data-edit=name]').reportValidity();
+      return;
+    }
+    active().name = active().name.trim();
+    active().workspaces = [
+      ...new Set(
+        active()
+          .workspaces.split('\n')
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    ].join('\n');
+  }
+  if (active().mcpServers) {
+    try {
+      const config = JSON.parse(active().mcpServers);
+      if (!config || typeof config !== 'object' || Array.isArray(config)) {
+        throw new Error();
+      }
+    } catch {
+      $('footer span').textContent = 'Enter MCP servers as a JSON object.';
+      return;
+    }
+  }
   saved[scope] = structuredClone(active());
   render();
-  $('footer span').textContent = 'Saved · Applies on next load';
+  $('footer span').textContent = 'Saved';
 };
 function size() {
   const available = innerWidth - 16;
