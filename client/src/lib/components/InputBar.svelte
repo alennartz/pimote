@@ -12,7 +12,7 @@
   import { recapDialog } from '#lib/stores/recap-dialog.svelte.js';
   import { loginStore } from '#lib/stores/login-store.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
-  import { compactSession, doneRevision } from './rotation-view.js';
+  import { compactSession, completionActionId, doneRevision } from './rotation-view.js';
   import SessionReferences from './SessionReferences.svelte';
   import { conversations } from '#lib/stores/conversations.svelte.js';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
@@ -490,8 +490,8 @@
       )
         return;
       if (document.activeElement !== document.body && document.activeElement !== focused) return;
-      const archive = !sessionId.startsWith('pending-') ? document.getElementById(`archive-session-${sessionId}`) : null;
-      (archive ?? textareaEl)?.focus({ preventScroll: true });
+      const action = !sessionId.startsWith('pending-') ? document.getElementById(completionActionId(sessionId)) : null;
+      (action ?? textareaEl)?.focus({ preventScroll: true });
     });
   }
 
@@ -622,7 +622,7 @@
     const submittedOpenReply = origin.draftOpenReply;
     const focusSnapshot = captureTextareaFocus();
     const send = (command: PimoteSessionSurfaceCommand) => sessionRegistry.sendSurfaceCommand(sessionId, command);
-    const followUp = !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
+    const followUp = origin.durable ? !origin.team && !directed : !originatingChild && !text.startsWith('/') && !isBangCommand && requestedDelivery !== 'nextTurn';
     const completion = followUp ? doneRevision(origin) : undefined;
     const submit = (images: string[], clientMessageId?: string) =>
       send({

@@ -461,6 +461,30 @@ describe('conversation mentions', () => {
     );
   });
 
+  it('keeps a completed request visible after messaging only a human, but clears it for the next Agent request', async ({ onTestFinished }) => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const previous = rotation.snapshot;
+    onTestFinished(() => {
+      rotation.snapshot = previous;
+    });
+    rotation.snapshot = { ...previous, rows: [{ sessionId: 's1', workspacePath: '/workspace/s1', durable: true, phase: 'done', since: 1, revision: 'first' }] };
+    sessionRegistry.sessions.s1.durable = true;
+    conversations.members = [{ ...iris, id: 's1' }, ren];
+    vi.spyOn(connection, 'send').mockResolvedValue({ id: 'r', success: true, data: { outcome: 'handled' } });
+    const target = await render();
+    const field = await enter(target, '@ren Please review.');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe('Type to continue…');
+
+    await enter(target, '/etc/hosts needs a check');
+    keydown(field, 'Enter');
+    await settle();
+    expect(field.value).toBe('');
+    expect(field.placeholder).toBe('Message the agent…');
+  });
+
   it('ignores other Agents in a direct chat but supports humans and the resident', async () => {
     const session = sessionRegistry.sessions.s1;
     session.durable = true;

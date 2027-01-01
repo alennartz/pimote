@@ -135,12 +135,11 @@
       {@const task = swipe?.action.scope === 'task'}
       {#if !desktop}
         {@const closeAction = { label: 'Close', icon: X, onAction: () => close(entry.id) }}
-        {@const agent = (entry.session.durable || entry.row?.durable) && !entry.session.team}
         {#key JSON.stringify(swipe?.action)}
           <SwipeableCard
             contextMenu={false}
             actionLeft={closeAction}
-            actionRight={agent
+            actionRight={entry.agentChat
               ? closeAction
               : swipe && {
                   label: task ? 'Archive task' : swipe.action.abort ? swipe.label : 'Archive',

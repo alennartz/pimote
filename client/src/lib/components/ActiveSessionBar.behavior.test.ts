@@ -601,6 +601,19 @@ describe('session rotation', () => {
     expect(rotation.act).not.toHaveBeenCalled();
   });
 
+  it.each([true, false])('offers only Close chat for a completed Agent request (mobile: %s)', async (isMobile) => {
+    mobile.mockReturnValue(isMobile);
+    add('Ada', 'done', 2, { durable: true });
+    sessionRegistry.switchTo('Ada');
+    await render();
+    const completion = document.querySelector('[aria-label="Session completion"]')!;
+    expect(completion.textContent).toContain('Marked done');
+    expect([...completion.querySelectorAll('button, a')]).toEqual([button('Close chat')]);
+    await click('Close chat');
+    expect(rotation.close).toHaveBeenCalledExactlyOnceWith('Ada');
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   it('offers abort and archive for a session waiting on a tool dialog', async () => {
     add('Question', 'waiting', 2);
     sessionRegistry.sessions.Question.isStreaming = true;
@@ -798,6 +811,40 @@ describe('session rotation', () => {
     expect(document.activeElement).toBe(composer);
   });
 
+  it('focuses Close chat on desktop and lets the user continue the Agent conversation without losing focus', async () => {
+    mobile.mockReturnValue(false);
+    add('Reading', 'waiting', 1);
+    add('Ada', 'done', 2, { durable: true });
+    sessionRegistry.sessions.Ada.durable = true;
+    sessionRegistry.switchTo('Reading');
+    await render();
+    await render((await import('./InputBar.svelte')).default);
+    sessionRegistry.switchTo('Ada', { automatic: true });
+    await tick();
+    await tick();
+    const close = button('Close chat');
+    expect(document.activeElement).toBe(close);
+    expect(press(' ')).toBe(false);
+    expect(press('Enter')).toBe(true);
+    const composer = document.querySelector<HTMLTextAreaElement>('#session-composer')!;
+    expect(composer.placeholder).toBe('Type to continue…');
+    for (const key of ['Tab', 'ArrowDown']) {
+      close.focus();
+      press(key);
+      expect(document.activeElement).toBe(composer);
+    }
+    composer.value = 'One more thing';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(document.querySelector('[aria-label="Session completion"]')).toBeNull();
+    composer.value = '';
+    composer.dispatchEvent(new Event('input', { bubbles: true }));
+    await tick();
+    expect(button('Close chat')).toBeTruthy();
+    expect(document.activeElement).toBe(composer);
+    expect(rotation.close).not.toHaveBeenCalled();
+  });
+
   it('blocks native Space activation but leaves Enter active on the Done Archive session button', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 4);
@@ -897,12 +944,16 @@ describe('session rotation', () => {
     expect(composer.placeholder).toBe('Type to continue…');
   });
 
-  it('hides Done actions during a follow-up until the session is marked done again', async ({ onTestFinished }) => {
+  it.for([
+    { durable: undefined, action: 'Archive session' },
+    { durable: true as const, action: 'Close chat' },
+  ])('hides $action during a follow-up until the session is marked done again', async ({ durable, action }, { onTestFinished }) => {
     connection.ready = true;
     onTestFinished(() => {
       connection.ready = false;
     });
-    add('Finished', 'done', 4);
+    add('Finished', 'done', 4, { durable });
+    sessionRegistry.sessions.Finished.durable = durable;
     sessionRegistry.switchTo('Finished');
     await render();
     await render((await import('./InputBar.svelte')).default);
@@ -916,14 +967,14 @@ describe('session rotation', () => {
     expect(connection.send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: 'One last edit' }));
     expect(composer.value).toBe('');
     expect(document.body.textContent).not.toContain('Marked done');
-    expect(document.body.textContent).not.toContain('Archive session');
+    expect(document.body.textContent).not.toContain(action);
     add('Other', 'waiting', 1);
     sessionRegistry.switchTo('Other');
     await tick();
     rotation.snapshot.rows[0].revision = 'new-completion';
     sessionRegistry.switchTo('Finished');
     await tick();
-    expect(button('Archive session')).toBeTruthy();
+    expect(button(action)).toBeTruthy();
   });
 
   it('restores Done actions when a rejected follow-up is cleared', async ({ onTestFinished }) => {
