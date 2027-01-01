@@ -45,12 +45,18 @@ async function collaboration() {
   vi.spyOn(ModelRuntime, 'create').mockResolvedValue(runtime);
   const profiles = new UserProfiles(join(root, 'profiles.json'));
   const facts = new RotationFacts(join(root, 'rotation.json'), (id) => rotation.changed(id));
+  const advances: Array<{ user: string; sourceId: string; reason: string; phase?: string }> = [];
   const rotation = new Rotation({
     profiles,
     facts,
     tasks: () => [],
     participants: () => [],
-    emit: vi.fn(),
+    emit(user, event) {
+      if (event.type === 'rotation_advance') {
+        const phase = rotation.workRows(user).find((row) => row.sessionId === event.sourceId)?.phase;
+        advances.push({ user, sourceId: event.sourceId, reason: event.reason, phase });
+      }
+    },
     cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
   });
   const directory = new ConversationDirectoryStore({
@@ -131,7 +137,7 @@ async function collaboration() {
     return result.data;
   };
   const say = (sessionId: string, message: string) => send({ type: 'submit_chat_message', sessionId, message, delivery: 'steer', clientMessageId: randomUUID() });
-  return { directory, rotation, conversations, createRouter, manager, project, fake, send, say, errors };
+  return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors };
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
@@ -226,6 +232,33 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   await vi.waitFor(() => expect(directory.relays()).toEqual([]), { timeout: 7000 });
   expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.');
   expect(errors).not.toHaveBeenCalled();
+}, 15_000);
+
+it('advances the sender’s queue for direct Agent requests and queued messages, but not human-only posts', async () => {
+  const { directory, advances, fake, say, send } = await collaboration();
+  const { agents } = await directory.list('alice');
+  const sessionId = agents[0].id;
+  await send({ type: 'open_session', sessionId });
+  await say(sessionId, '@bob take a look.');
+  expect(advances).toEqual([]);
+
+  const response = Promise.withResolvers<void>();
+  fake.setResponses([
+    async () => {
+      await response.promise;
+      return fauxAssistantMessage('Ready.');
+    },
+    fauxAssistantMessage('Updated.'),
+  ]);
+  try {
+    await say(sessionId, 'Review the layout.');
+    const receipt = { user: 'alice', sourceId: sessionId, reason: 'dispatch', phase: 'working' };
+    expect(advances).toEqual([receipt]);
+    await say(sessionId, 'Include mobile.');
+    expect(advances).toEqual([receipt, receipt]);
+  } finally {
+    response.resolve();
+  }
 }, 15_000);
 
 it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {

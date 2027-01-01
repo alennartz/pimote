@@ -495,7 +495,7 @@ export interface WsServerDependencies {
   conversations?: Conversations;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'unpark'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch' | 'unpark'>>;
   onSessionDeleted?: (id: string) => void;
   refreshRotation?: (id: string, path: string) => void;
   taskWorkspaces?: Pick<TaskWorkspaces, 'request' | 'paths' | 'getByPath' | 'beginOpen' | 'verify'> & Partial<Pick<TaskWorkspaces, 'decorate'>>;
@@ -2605,6 +2605,11 @@ export class WsHandler {
       await route?.accepted();
       if (submitting) {
         this.unparkAfterSubmission(sessionId);
+        if (!route?.passive) {
+          void this.globalSettings?.rotation?.dispatch?.(sessionId, [this.user]).catch((error: unknown) => {
+            console.warn('[WsHandler] Could not advance after Agent submission', error);
+          });
+        }
       }
       this.sendResponse(id, true, data);
       return;
