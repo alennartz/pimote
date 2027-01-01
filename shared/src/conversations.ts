@@ -45,7 +45,11 @@ export interface TeamPost {
   mentions: Array<ConversationMember>;
 }
 
+export const MAX_AGENT_ICON_BYTES = 64 * 1024;
+
 export interface ConversationDirectory {
+  /** Content revisions only; icons are fetched once, never copied into members or messages. */
+  agentIcons?: Record<string, string>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;
   teams: Array<TeamInfo>;

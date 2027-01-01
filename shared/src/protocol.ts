@@ -1980,6 +1980,8 @@ export type PimoteCommand =
   | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
   | (CommandBase & { type: 'remove_guest'; conversationId: string; agentId: string })
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
+  | (CommandBase & { type: 'get_agent_icon'; agentId: string; revision: string })
+  | (CommandBase & { type: 'save_agent_icon'; agentId: string; svg: string | null })
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })
   | (CommandBase & { type: 'get_entry_content'; conversationId: string; entryIds: Array<string>; leafId?: string })

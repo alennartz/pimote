@@ -88,6 +88,8 @@ const commandTypeList = [
   'conversation_directory',
   'remove_guest',
   'save_team',
+  'get_agent_icon',
+  'save_agent_icon',
   'save_agent_affinity',
   'list_apps',
   'register_app',
@@ -262,6 +264,8 @@ interface PimoteEnvelopeFields {
   type?: unknown;
   conversationId?: unknown;
   agentId?: unknown;
+  revision?: unknown;
+  svg?: unknown;
   queue?: unknown;
   force?: unknown;
   bindId?: unknown;
@@ -338,6 +342,8 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     isCommandType(value.type) &&
     (value.type !== 'list_instruction_variants' || (typeof value.workspacePath === 'string' && value.workspacePath !== '')) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
+    (value.type !== 'get_agent_icon' || (isNonemptyId(value.agentId) && isNonemptyId(value.revision))) &&
+    (value.type !== 'save_agent_icon' || (isNonemptyId(value.agentId) && (typeof value.svg === 'string' || value.svg === null))) &&
     (value.type !== 'remove_guest' || (isNonemptyId(value.conversationId) && isNonemptyId(value.agentId))) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&

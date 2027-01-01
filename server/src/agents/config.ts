@@ -43,6 +43,7 @@ const localSchema = T.Object(
     ...settings,
     name: T.Optional(nonblank),
     description: T.Optional(T.String()),
+    iconSvg: T.Optional(T.String()),
     workspaces: T.Optional(workspaceGlobs),
   },
   { additionalProperties: false },
@@ -106,12 +107,12 @@ export function workspacePatterns(input: unknown): Array<string> {
   return [...new Set(input.map((pattern) => pattern.trim()))];
 }
 
-export async function writeAgentWorkspaces(folder: string, workspaces: Array<string>): Promise<void> {
+export async function updateAgentConfig(folder: string, patch: Pick<Static<typeof localSchema>, 'workspaces' | 'iconSvg'>): Promise<void> {
   const settings = join(folder, '.pimote');
   if (!(await lstat(folder)).isDirectory()) {
     throw new Error('Expected an Agent directory.');
   }
-  const config = { ...(await readAgentConfig(folder)), workspaces: workspacePatterns(workspaces) };
+  const config = { ...(await readAgentConfig(folder)), ...patch };
   await mkdir(settings, { recursive: true });
   const temporary = join(settings, `.agent-${randomUUID()}.tmp`);
   try {

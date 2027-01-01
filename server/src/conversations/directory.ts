@@ -3,7 +3,8 @@ import { homedir } from 'node:os';
 import { basename, matchesGlob } from 'node:path';
 import { isTeamConversationId } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
-import { readAgentConfig, workspacePatterns, writeAgentWorkspaces } from '../agents/config.js';
+import { readAgentConfig, updateAgentConfig, workspacePatterns } from '../agents/config.js';
+import { iconRevision, validateAgentIcon } from '../agents/icon.js';
 import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
@@ -58,6 +59,7 @@ type PostListener = (teamId: string, post: TeamPost) => void;
 
 export class ConversationDirectoryStore extends ConversationRecords {
   private readonly listeners = new Set<PostListener>();
+  private settingsWrite = Promise.resolve();
 
   constructor(private readonly options: DirectoryOptions) {
     super(options.stateDir);
@@ -89,11 +91,17 @@ export class ConversationDirectoryStore extends ConversationRecords {
     });
     const users = [...new Set([...this.options.users(), user])].filter(Boolean).sort();
     const humans: Array<ConversationMember> = users.map((name) => ({ kind: 'human', id: name, name, handle: handle(name) }));
-    return { agents, humans };
+    const agentIcons: Record<string, string> = {};
+    for (const [index, local] of settings.entries()) {
+      if (local?.iconSvg !== undefined) {
+        agentIcons[agents[index].id] = iconRevision(local.iconSvg);
+      }
+    }
+    return { agents, humans, agentIcons };
   }
 
   async list(user: string, workspacePath?: string, conversationId?: string, actingAgentId?: string): Promise<ConversationDirectory> {
-    const { agents, humans } = await this.people(user);
+    const { agents, humans, agentIcons } = await this.people(user);
     const teams = this.teams().filter((team) => team.members.some((member) => member.kind === (actingAgentId ? 'agent' : 'human') && member.id === (actingAgentId ?? user)));
     const members: Array<ConversationMember> = [];
     const affinity = new Set<string>();
@@ -131,15 +139,42 @@ export class ConversationDirectoryStore extends ConversationRecords {
         }
       }
     }
-    return { agents, humans, teams, members, affinity: [...affinity] };
+    return { agents, humans, teams, members, affinity: [...affinity], agentIcons };
   }
 
-  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+  private async agentFolder(agentId: string) {
     const agent = (await this.folders()).find((row) => agentConversationId(row.path) === agentId);
     if (!agent) {
       throw new Error('Agent not found.');
     }
-    await writeAgentWorkspaces(agent.path, workspaces);
+    return agent.path;
+  }
+
+  private updateSettings(agentId: string, patch: Parameters<typeof updateAgentConfig>[1]) {
+    // Affinity and icon edits read-modify-write the same portable settings file.
+    const write = this.settingsWrite.then(async () => updateAgentConfig(await this.agentFolder(agentId), patch));
+    this.settingsWrite = write.catch(() => {});
+    return write;
+  }
+
+  async saveAgentAffinity(agentId: string, workspaces: Array<string>): Promise<void> {
+    await this.updateSettings(agentId, { workspaces: workspacePatterns(workspaces) });
+  }
+
+  async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {
+    if (svg !== null) {
+      validateAgentIcon(svg);
+    }
+    await this.updateSettings(agentId, { iconSvg: svg ?? undefined });
+  }
+
+  async agentIcon(agentId: string, revision: string): Promise<string> {
+    const { iconSvg } = await readAgentConfig(await this.agentFolder(agentId));
+    if (!iconSvg || iconRevision(iconSvg) !== revision) {
+      throw new Error('Agent icon unavailable.');
+    }
+    validateAgentIcon(iconSvg);
+    return Buffer.from(iconSvg).toString('base64');
   }
 
   isGuest(host: string, agentId: string): boolean {

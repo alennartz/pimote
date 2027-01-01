@@ -947,6 +947,8 @@ export class WsHandler {
       switch (command.type) {
         case 'conversation_directory':
         case 'save_team':
+        case 'get_agent_icon':
+        case 'save_agent_icon':
         case 'save_agent_affinity': {
           const conversations = this.conversations;
           if (!conversations) {
@@ -957,6 +959,8 @@ export class WsHandler {
               throw new Error('Invalid conversation');
             }
             this.sendResponse(id, true, await conversations.list(this.user, command.conversationId));
+          } else if (command.type === 'get_agent_icon') {
+            this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));
           } else if (command.type === 'save_team') {
             const prior = command.teamId ? conversations.teamFor(command.teamId, this.user) : undefined;
             const team = await conversations.directory.saveTeam(this.user, command);
@@ -968,7 +972,11 @@ export class WsHandler {
             conversations.changed();
             this.sendResponse(id, true, team);
           } else {
-            await conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            if (command.type === 'save_agent_icon') {
+              await conversations.directory.saveAgentIcon(command.agentId, command.svg);
+            } else {
+              await conversations.directory.saveAgentAffinity(command.agentId, command.workspaces);
+            }
             conversations.changed();
             this.sendResponse(id, true);
           }

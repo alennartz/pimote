@@ -2,7 +2,7 @@ import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promis
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it } from 'vitest';
-import { conversationMentions, isTeamConversationId } from '../../../shared/dist/index.js';
+import { conversationMentions, isTeamConversationId, MAX_AGENT_ICON_BYTES } from '../../../shared/dist/index.js';
 import { readAgentConfig } from '../agents/config.js';
 import { agentConversationId } from '../agents/id.js';
 import { ConversationDirectoryStore } from './directory.js';
@@ -161,6 +161,45 @@ it('matches Team and Agent globs against the task primary without inviting anyon
   expect((await store.list('Ada', '/elsewhere')).affinity).toEqual([]);
   await store.saveAgentAffinity(iris.id, []);
   expect((await store.list('Bob', primary)).affinity).toEqual([]);
+});
+
+it('persists an Agent icon alongside simultaneous affinity edits, without embedding images in rosters or posts', async () => {
+  const id = agentConversationId(agent);
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>🌸</text></svg>';
+  await Promise.all([store.saveAgentIcon(id, svg), store.saveAgentAffinity(id, ['**/docs'])]);
+  restart();
+  const directory = await store.list('Ada');
+  const iris = directory.agents.find((member) => member.id === id)!;
+  const team = await store.saveTeam('Ada', { name: 'Docs', members: [iris], workspaces: [] });
+  const post = await store.post(team.id, iris, 'Hello', []);
+  expect(JSON.stringify({ directory, team, post })).not.toContain('🌸');
+  const revision = directory.agentIcons![id];
+  expect(Buffer.from(await store.agentIcon(id, revision), 'base64').toString()).toBe(svg);
+  await store.saveAgentIcon(id, null);
+  restart();
+  expect((await store.list('Ada')).agentIcons?.[id]).toBeUndefined();
+  await expect(store.agentIcon(id, revision)).rejects.toThrow(/unavailable/);
+  expect(await readAgentConfig(agent)).toEqual({ model: 'local/iris', name: 'Iris', description: 'Research', workspaces: ['**/docs'] });
+});
+
+it('rejects invalid or oversized SVGs on import and refuses active content in hand-edited icon settings', async () => {
+  const id = agentConversationId(agent);
+  const wrap = (content: string) => `<svg xmlns="http://www.w3.org/2000/svg">${content}</svg>`;
+  const active = wrap('<script>alert(1)</script>');
+  for (const bad of [
+    'not an image',
+    '<svg/>',
+    wrap('<path>'),
+    active,
+    wrap('<g onload="go()"/>'),
+    wrap('<image href="https://example.com"/>'),
+    wrap('é'.repeat(MAX_AGENT_ICON_BYTES / 2)),
+  ]) {
+    await expect(store.saveAgentIcon(id, bad)).rejects.toThrow(/SVG/);
+  }
+  await expect(store.saveAgentIcon(agent, wrap(''))).rejects.toThrow(/Agent not found/);
+  await writeFile(join(agent, '.pimote', 'agent.json'), JSON.stringify({ iconSvg: active }));
+  await expect(store.agentIcon(id, (await store.list('Ada')).agentIcons![id])).rejects.toThrow(/SVG/);
 });
 
 it('will not overwrite invalid settings or follow a linked settings directory when changing Agent affinity', async () => {
