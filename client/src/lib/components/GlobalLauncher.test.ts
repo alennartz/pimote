@@ -255,9 +255,8 @@ describe('GlobalLauncher contract', () => {
     document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }));
     await settle();
     document.querySelector<HTMLElement>('[role="listbox"] [role="option"]')!.click();
-    await settle();
+    await vi.waitFor(() => expect(findLauncherInput()).toBeNull());
     expect(actions.startConversationInWorkspace).toHaveBeenCalledWith('/w/pimote');
-    expect(findLauncherInput()).toBeNull();
   });
 
   it('shows each conversation result with its harness label', async () => {
