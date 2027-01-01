@@ -4,7 +4,7 @@ import { configure, defineDoc } from '@earendil-works/pi-durable';
 import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi } from '@earendil-works/pi-durable';
 import { isTeamConversationId } from '../../../shared/dist/index.js';
 
-const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId }> }>({
+const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId; generation?: number }> }>({
   kind: 'pimote.guestThreads',
   version: 1,
   scope: 'session',
@@ -48,7 +48,7 @@ export async function configureThreads(
   residentOnly: Array<Extension>,
   guestOnly: Array<Extension>,
   direct?: Pick<AgentChange, 'model' | 'thinkingLevel'>,
-  isMember?: (host: string) => boolean,
+  membership?: (host: string) => number | undefined,
 ) {
   const { archiveConversation, configurePresence } = await import('p-agents');
   const resident = { ...without(configuration, guestOnly), ...direct };
@@ -56,27 +56,32 @@ export async function configureThreads(
   await harness.commit(async (tx) => {
     await configure(tx, root.id, resident);
     await configurePresence(tx, root.id, { name: 'Direct chat' });
-    for (const { id, host } of (await tx.doc(guests)).threads) {
+    for (const { id, host, generation = 0 } of (await tx.doc(guests)).threads) {
       await configure(tx, id, without(configuration, residentOnly, host));
       // The roster can change while this Agent is unloaded. Revoke before recovering any work.
-      if (isMember && !isMember(host)) {
+      if (membership && membership(host) !== generation) {
         await archiveConversation(tx, id);
       }
     }
   }, ctx);
 }
 
-export async function guestThread(harness: Harness, configuration: AgentChange, residentOnly: Array<Extension>, host: string) {
+export async function guestThread(harness: Harness, configuration: AgentChange, residentOnly: Array<Extension>, host: string, generation = 0) {
+  const { archiveConversation } = await import('p-agents');
   // Session commits serialize concurrent first mentions and persist both sides of the binding together.
   const id = await harness.commit(async (tx) => {
     const { threads } = await tx.doc(guests);
     const known = threads.find((thread) => thread.host === host);
     if (known) {
+      if ((known.generation ?? 0) !== generation) {
+        await archiveConversation(tx, known.id);
+        known.generation = generation;
+      }
       return known.id;
     }
     const created = await tx.createConversation({ ownership: { kind: 'ownerless' } });
     await configure(tx, created.id, without(configuration, residentOnly, host));
-    threads.push({ host, id: created.id });
+    threads.push({ host, id: created.id, generation });
     return created.id;
   }, ctx);
   const thread = await harness.conversation(id, ctx);

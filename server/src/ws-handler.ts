@@ -1519,9 +1519,13 @@ export class WsHandler {
               }
               return deleted;
             };
-            return this.conversationOrchestrator
-              ? this.conversationOrchestrator.deleteHistory(deleteConversationId, deleteWorkspacePath, deleteActive, (file) => this.conversationMetadataStore.delete(file))
-              : deleteActive();
+            const deleted = this.conversationOrchestrator
+              ? await this.conversationOrchestrator.deleteHistory(deleteConversationId, deleteWorkspacePath, deleteActive, (file) => this.conversationMetadataStore.delete(file))
+              : await deleteActive();
+            if (deleted) {
+              await this.globalSettings?.conversations?.archiveGuests(deleteConversationId);
+            }
+            return deleted;
           };
           const deleted = this.conversationOrchestrator
             ? await this.conversationOrchestrator.withTransition(deleteConversationId, remove)

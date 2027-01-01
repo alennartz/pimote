@@ -189,6 +189,47 @@ it('keeps a Team guest present from roster entry until removal and restores its 
   }
 });
 
+it('does not replay a suspended guest tool after removal and reinvitation while offline', async () => {
+  await service.close();
+  const directory = new ConversationDirectoryStore({ stateDir: root, managerRoot: folder, users: () => ['Sam'], workspaces: async () => [], primary: (path) => path });
+  const started = Promise.withResolvers<void>();
+  let calls = 0;
+  const lookup = defineTool({
+    name: 'lookup',
+    description: 'Check the project.',
+    parameters: obj({}),
+    replay: 'safe',
+    async execute(_args, _api, context) {
+      if (++calls === 1) {
+        started.resolve();
+        await new Promise<void>((resolve) => {
+          context.abortSignal?.addEventListener('abort', () => resolve(), { once: true });
+        });
+        context.abortSignal?.throwIfAborted();
+      }
+      return { output: [] };
+    },
+  });
+  service = new AgentService({ config: () => ({}), directory, guestExtensions: () => [defineExtension({ name: 'checks', tools: [lookup] })] });
+  try {
+    const chat = await service.open(folder);
+    await directory.invite('project', [chat.id]);
+    fake.setResponses([reply(fauxToolCall('lookup', {}), { stopReason: 'toolUse' })]);
+    const pending = chat.participate('project', 'Old request', 'old').catch(() => undefined);
+    await started.promise;
+    await service.unload(folder);
+    await pending;
+    directory.removeGuest('project', chat.id);
+    await directory.invite('project', [chat.id]);
+    fake.setResponses([reply('Fresh answer')]);
+    const reopened = await service.open(folder);
+    expect(await reopened.participate('project', 'New request', 'new')).toBe('Fresh answer');
+    expect(calls).toBe(1);
+  } finally {
+    directory.close();
+  }
+});
+
 it('keeps one independent guest thread per host and restores it without enabling resident tools', async () => {
   await service.close();
   service = new AgentService({

@@ -62,6 +62,10 @@ export class ConversationRecords {
       CREATE TABLE IF NOT EXISTS invitations (
         conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY (conversation_id, agent_id)
       ) STRICT;
+      CREATE TABLE IF NOT EXISTS guest_generations (
+        conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL, generation INTEGER NOT NULL,
+        PRIMARY KEY (conversation_id, agent_id)
+      ) STRICT;
       CREATE TABLE IF NOT EXISTS relays (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
       CREATE TABLE IF NOT EXISTS deliveries (
         conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL, cursor TEXT NOT NULL,
@@ -83,8 +87,13 @@ export class ConversationRecords {
     return this.db.prepare('SELECT data FROM teams ORDER BY rowid').all().map(readTeam);
   }
 
-  protected putTeam(value: TeamInfo): void {
-    this.db.prepare('INSERT INTO teams VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(value.id, JSON.stringify(value));
+  protected putTeam(value: TeamInfo, removed: Iterable<string>): void {
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO teams VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data').run(value.id, JSON.stringify(value));
+      for (const agentId of removed) {
+        this.revoke(value.id, agentId);
+      }
+    });
   }
 
   protected append(teamId: string, value: Omit<TeamPost, 'sequence'>): TeamPost {
@@ -160,13 +169,27 @@ export class ConversationRecords {
     this.db.prepare('INSERT OR IGNORE INTO invitations SELECT ?, value FROM json_each(?)').run(conversationId, JSON.stringify(ids));
   }
 
+  guestGeneration(conversationId: string, agentId: string): number {
+    const row = this.db.prepare('SELECT generation FROM guest_generations WHERE conversation_id = ? AND agent_id = ?').get(conversationId, agentId);
+    return Number(row?.generation ?? 0);
+  }
+
   removeGuest(conversationId: string, agentId: string) {
-    // Cancelling relay IDs with the invitation prevents replay even after a new invitation.
+    this.transaction(() => this.revoke(conversationId, agentId));
+  }
+
+  private revoke(conversationId: string, agentId: string) {
+    // An unloaded Agent can miss both removal and reinvitation. Its old runs must still be cancelled.
+    this.db.prepare('INSERT INTO guest_generations VALUES (?, ?, 1) ON CONFLICT DO UPDATE SET generation = generation + 1').run(conversationId, agentId);
+    this.db.prepare('DELETE FROM invitations WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
+    this.db.prepare('DELETE FROM deliveries WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
+    this.db.prepare("DELETE FROM relays WHERE json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.recipient.id') = ?").run(conversationId, agentId);
+  }
+
+  private transaction(change: () => void) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
-      this.db.prepare('DELETE FROM invitations WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
-      this.db.prepare('DELETE FROM deliveries WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
-      this.db.prepare("DELETE FROM relays WHERE json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.recipient.id') = ?").run(conversationId, agentId);
+      change();
       this.db.exec('COMMIT');
     } catch (error) {
       this.db.exec('ROLLBACK');

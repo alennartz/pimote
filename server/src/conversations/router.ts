@@ -63,6 +63,7 @@ export class Conversations {
   private readonly pending = new Map<string, Map<string, Promise<void>>>();
   private readonly routing = new Map<string, number>();
   private stopping = false;
+  private restoreHost?: (id: string) => Promise<boolean>;
   private readonly observing = new WeakSet<AgentChat>();
   private readonly remaining = new Map<string, number>();
 
@@ -84,7 +85,12 @@ export class Conversations {
       this.directory.removeGuest(id, agentId);
     }
     this.changed();
-    await Promise.all(guests.map((agentId) => this.options.manager.archiveGuest(id, agentId)));
+    // Host archival has already committed. A closing guest will reconcile on its next open.
+    await Promise.all(
+      guests.map((agentId) =>
+        this.options.manager.archiveGuest(id, agentId).catch((error: unknown) => console.warn(`[Agents] Could not archive guest ${agentId} in ${id}`, error)),
+      ),
+    );
   }
 
   async removeGuest(id: string, agentId: string, signal?: AbortSignal) {
@@ -92,12 +98,18 @@ export class Conversations {
       throw new Error('Only guests in coding conversations can leave.');
     }
     const { manager } = this.options;
+    if (!this.directory.isGuest(id, agentId)) {
+      throw new Error('This guest is no longer in the conversation.');
+    }
+    const generation = this.directory.guestGeneration(id, agentId);
+    // Inner dialogue can wake a guest after the coding runtime has idled out.
+    await this.ensureHost(id);
     await manager.withConversationOperation(id, async () => {
       signal?.throwIfAborted();
       const directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
       const guest = directory.members.find((member) => member.kind === 'agent' && member.id === agentId);
       const host = this.externalConversations?.getLive(id) ?? manager.messageRecipient(id);
-      if (!host || !guest) {
+      if (!host || !guest || this.directory.guestGeneration(id, agentId) !== generation) {
         throw new Error('This guest is no longer in the conversation.');
       }
       signal?.throwIfAborted();
@@ -119,13 +131,14 @@ export class Conversations {
   // The durable runtime may finish a submission without a connected browser or even
   // a live server. Reattach with its original request ID instead of running it again.
   recover(restore: (id: string) => Promise<boolean>) {
+    this.restoreHost = restore;
     for (const job of this.directory.relays()) {
       // Discard stale jobs before reopening a host, including legacy direct-chat invitations.
       if (!this.directory.isGuest(job.conversationId, job.recipient.id)) {
         this.directory.finishRelay(job.id);
         continue;
       }
-      this.schedule(job, restore);
+      this.schedule(job);
     }
   }
 
@@ -197,14 +210,15 @@ export class Conversations {
     }
     const users = this.options.holders(id);
     this.routing.set(id, (this.routing.get(id) ?? 0) + 1);
-    void this.list(users[0] ?? 'default', id)
-      .then(async (directory) => {
+    void this.options.manager
+      .withConversationOperation(id, async () => {
+        const directory = await this.list(users[0] ?? 'default', id);
         const author = directory.members.find((m) => m.kind !== 'human' && m.id === id);
         if (!author) {
           return;
         }
         const mentions = this.targets(directory, author, message);
-        await this.deliverAddress(id, directory, author, mentions, { author: author.handle, message, id: entryId });
+        await this.deliver(id, directory, author, mentions, { author: author.handle, message, id: entryId });
       })
       .catch((error: unknown) => this.report(users, error))
       .finally(() => {
@@ -226,6 +240,17 @@ export class Conversations {
     return recipients.filter((m) => m.id !== author.id || m.kind !== author.kind);
   }
 
+  // Membership can change between accepting a post, writing it and dispatching its mentions.
+  private captureGuests(id: string, mentions: Array<Member>) {
+    const generations = new Map<string, number>();
+    for (const member of mentions) {
+      if (member.kind === 'agent') {
+        generations.set(member.id, this.directory.guestGeneration(id, member.id));
+      }
+    }
+    return (member: Member) => member.kind !== 'agent' || generations.get(member.id) === this.directory.guestGeneration(id, member.id);
+  }
+
   /** Resolve before dispatch, but never invite, notify or spend credits until native admission succeeds. */
   async address(id: string, user: string, text: string, clientMessageId?: string) {
     if (!text.includes('@') && !isAgentConversationId(id)) {
@@ -242,6 +267,7 @@ export class Conversations {
       this.remaining.delete(id);
       return;
     }
+    const current = this.captureGuests(id, mentions);
     const passive = mentions.length > 0 && !mentions.some((m) => m.kind !== 'human' && m.id === id);
     const requestId = clientMessageId && isAgentConversationId(id) ? clientMessageId : randomUUID();
     return {
@@ -251,7 +277,7 @@ export class Conversations {
       requestId,
       accepted: async () => {
         this.remaining.delete(id);
-        await this.deliverAddress(id, directory, author, mentions, { author: author.handle, message: text, id: requestId });
+        await this.deliverAddress(id, directory, author, mentions, { author: author.handle, message: text, id: requestId }, current);
       },
     };
   }
@@ -276,13 +302,14 @@ export class Conversations {
 
   private async appendTeam(team: TeamInfo, author: Member, message: string, entryId?: string) {
     const mentions = conversationMentions(message, team.members).filter((m) => !isMember([author], m));
+    const current = this.captureGuests(team.id, mentions);
     const post = await this.directory.post(team.id, author, message, mentions, entryId);
     if (author.kind === 'human') {
       this.remaining.delete(team.id);
       await this.options.rotation.messageSent(author.id, team.id);
     }
     const directory = { members: team.members, agents: [], humans: [], teams: [team], affinity: [] };
-    await this.deliver(team.id, directory, author, mentions, { id: post.id, author: author.handle, message });
+    await this.deliver(team.id, directory, author, mentions, { id: post.id, author: author.handle, message }, current);
     return post;
   }
 
@@ -293,13 +320,13 @@ export class Conversations {
     return this.externalConversations?.getLive(id)?.workspacePath ?? this.options.manager.getConversation(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
   }
 
-  private deliverAddress(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
-    const send = () => this.deliver(id, directory, author, mentions, source);
+  private deliverAddress(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn, current: (member: Member) => boolean) {
+    const send = () => this.deliver(id, directory, author, mentions.filter(current), source);
     // Serialize new invitations with removals. Guest replies already hold the host lock.
     return mentions.some((m) => m.kind === 'agent' && m.id !== id) ? this.options.manager.withConversationOperation(id, send) : send();
   }
 
-  private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
+  private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn, current?: (member: Member) => boolean) {
     if (!mentions.length) {
       return;
     }
@@ -329,7 +356,7 @@ export class Conversations {
       if (author.kind !== 'human' && !this.allowWake(id)) {
         continue;
       }
-      if (member.kind !== 'agent' || !this.directory.isGuest(id, member.id)) {
+      if (member.kind !== 'agent' || !this.directory.isGuest(id, member.id) || (current && !current(member))) {
         continue;
       }
       const job: GuestRelay = { id: randomUUID(), conversationId: id, recipient: { ...member, kind: 'agent' }, source, sender: author.kind === 'human' ? author.id : undefined };
@@ -338,7 +365,18 @@ export class Conversations {
     }
   }
 
-  private schedule(job: GuestRelay, restore?: (id: string) => Promise<boolean>) {
+  private async ensureHost(id: string) {
+    if (this.path(id)) {
+      return;
+    }
+    if (this.externalConversations?.has(id)) {
+      await this.externalConversations.reopen(id);
+    } else if (!(await this.restoreHost?.(id))) {
+      throw new Error('Original conversation unavailable');
+    }
+  }
+
+  private schedule(job: GuestRelay) {
     const { conversationId: id, recipient } = job;
     const turns = this.pending.get(id) ?? new Map<string, Promise<void>>();
     this.pending.set(id, turns);
@@ -347,13 +385,7 @@ export class Conversations {
         if (this.stopping || !this.directory.hasRelay(job.id)) {
           return;
         }
-        if (restore && !this.path(id)) {
-          if (this.externalConversations?.has(id)) {
-            await this.externalConversations.reopen(id);
-          } else if (!(await restore(id))) {
-            throw new Error('Original conversation unavailable');
-          }
-        }
+        await this.ensureHost(id);
         await this.wake(job);
       })
       .catch((error: unknown) => {

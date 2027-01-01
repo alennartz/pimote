@@ -194,15 +194,15 @@ export class ConversationDirectoryStore extends ConversationRecords {
       members,
       workspaces: workspacePatterns(input.workspaces),
     };
-    this.putTeam(team);
     const previous = agentIds(existing?.members ?? []);
     const current = agentIds(members);
+    this.putTeam(
+      team,
+      [...previous].filter((id) => !current.has(id)),
+    );
     const changes: Array<Promise<void>> = [];
     for (const agentId of new Set([...previous, ...current])) {
       const joined = current.has(agentId);
-      if (!joined) {
-        this.removeGuest(id, agentId);
-      }
       if (!joined || !previous.has(agentId) || existing?.name !== team.name) {
         changes.push(this.syncMember(team, agentId, joined));
       }

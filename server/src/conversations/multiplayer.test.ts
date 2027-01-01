@@ -221,6 +221,48 @@ it('lets a coding guest leave without a reply, then rejoin when mentioned again'
   expect(errors).not.toHaveBeenCalled();
 }, 20_000);
 
+it('reopens an idle coding host to record a guest departure without starting a turn', async () => {
+  const { conversations, directory, manager, project, fake, send, say } = await collaboration();
+  const id = await manager.openConversation(project);
+  await send({ type: 'open_conversation', conversationId: id });
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  fake.setResponses([fauxAssistantMessage('Here.')]);
+  await say(id, '@designer hello');
+  await vi.waitFor(() => expect(conversations.busy(id)).toBe(false));
+  const file = manager.getConversation(id)!.session.sessionFile!;
+  await manager.closeConversation(id);
+  conversations.recover(async (host) => (await manager.openConversation(project, file)) === host);
+  await conversations.removeGuest(id, designer.id);
+  expect(manager.getConversation(id)?.conversationSurface?.recentConversation().at(-1)?.message).toBe('Designer left the chat.');
+  expect(directory.members(id)).toEqual([]);
+  expect(fake.state.callCount).toBe(1);
+}, 20_000);
+
+it('does not let a delayed invitation cross a removal and revokes guests when deleting the host', async () => {
+  const { conversations, directory, manager, project, fake, send, say } = await collaboration();
+  const conversationId = await manager.openConversation(project);
+  await send({ type: 'open_conversation', conversationId });
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  fake.setResponses([fauxAssistantMessage('Here.'), fauxAssistantMessage('Back.')]);
+  await say(conversationId, '@designer hello');
+  await vi.waitFor(() => expect(conversations.busy(conversationId)).toBe(false));
+  const stale = await conversations.address(conversationId, 'alice', '@designer old task');
+  await send({ type: 'remove_guest', conversationId, agentId: designer.id });
+  expect(directory.members(conversationId)).toEqual([]);
+  await say(conversationId, '@designer new task');
+  await vi.waitFor(() => expect(conversations.busy(conversationId)).toBe(false));
+  expect(directory.members(conversationId)).toEqual([designer.id]);
+  await stale!.accepted();
+  expect(directory.relays()).toEqual([]);
+  await send({ type: 'delete_conversation', conversationId, workspacePath: project });
+  expect(directory.members(conversationId)).toEqual([]);
+  expect(fake.state.callCount).toBe(2);
+}, 20_000);
+
 it('revokes running and queued mentions when a user removes a guest, even if immediately reinvited', async () => {
   const { conversations, directory, manager, project, fake, errors, send, say } = await collaboration();
   const conversationId = await manager.openConversation(project);
@@ -365,6 +407,22 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   expect((await rotation.snapshot('alice')).rows).toMatchObject([{ conversationId: team.id, phase: 'active' }]);
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
+
+it('does not wake a rejoined Team member for a mention from its prior membership', async () => {
+  const { directory, rotation, conversations, fake } = await collaboration();
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [designer], workspaces: [] });
+  vi.spyOn(rotation, 'messageSent').mockImplementationOnce(async () => {
+    const removed = await directory.saveTeam('alice', { ...team, teamId: team.id, members: [] });
+    await directory.saveTeam('alice', { ...removed, teamId: team.id, members: [designer] });
+  });
+  await conversations.postTeam(team.id, 'alice', '@designer review');
+  expect(directory.isGuest(team.id, designer.id)).toBe(true);
+  expect(directory.relays()).toEqual([]);
+  expect(fake.state.callCount).toBe(0);
+});
 
 it('reattaches a completed durable guest turn after the relay stops without running it again', async () => {
   const { directory, fake, say, send, conversations, createRouter, errors } = await collaboration();

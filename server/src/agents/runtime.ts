@@ -29,7 +29,7 @@ export type AgentServiceOptions = ConstructorParameters<typeof AgentResources>[0
   directExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   managerExtensions?: (folder: string, conversationId: string) => Array<Extension>;
   guestExtensions?: (folder: string) => Array<Extension>;
-  directory?: Pick<ConversationDirectoryStore, 'teams' | 'isGuest'>;
+  directory?: Pick<ConversationDirectoryStore, 'teams' | 'isGuest' | 'guestGeneration'>;
 };
 
 async function privateDirectory(folder: string) {
@@ -80,7 +80,7 @@ export class AgentChat {
     private readonly residentOnly: Array<Extension>,
     readonly voice: AgentVoice,
     readonly runSettings: AgentRunSettings,
-    private readonly isMember: (host: string) => boolean,
+    private readonly guestGeneration: (host: string) => number | undefined,
   ) {
     this.id = agentConversationId(folder);
   }
@@ -146,15 +146,16 @@ export class AgentChat {
 
   joinGuest(host: string, presence: ConversationPresence, stillCurrent: () => boolean = () => true) {
     return this.updateMembership(async () => {
-      if (!this.isMember(host) || !stillCurrent()) {
+      const generation = this.guestGeneration(host);
+      if (generation === undefined || !stillCurrent()) {
         return undefined;
       }
-      const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, host);
+      const thread = await guestThread(this.runtime.harness, this.runtime.configuration, this.residentOnly, host, generation);
       await this.runtime.setPresence(thread, presence);
       if (await this.runtime.isArchived(thread)) {
         await this.runtime.restore(thread);
       }
-      return thread;
+      return this.guestGeneration(host) === generation ? thread : undefined;
     });
   }
 
@@ -171,7 +172,7 @@ export class AgentChat {
     this.participating++;
     try {
       const thread = await this.joinGuest(conversationId, presence, stillCurrent);
-      if (!thread || !this.isMember(conversationId) || !stillCurrent()) {
+      if (!thread || !stillCurrent()) {
         return '';
       }
       return await this.runtime.send(thread, humanMessage(text, requestId));
@@ -314,7 +315,12 @@ export class AgentService {
     resources.defer(extras.close);
     const conversationId = agentConversationId(folder);
     const guests = this.options.directory;
-    const isMember = (host: string) => guests?.isGuest(host, conversationId) ?? true;
+    const guestGeneration = (host: string) => {
+      if (!guests) {
+        return 0;
+      }
+      return guests.isGuest(host, conversationId) ? guests.guestGeneration(host, conversationId) : undefined;
+    };
     const managers = this.options.managerExtensions?.(folder, conversationId) ?? [];
     const prompt = voicePrompt();
     const direct = [prompt.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
@@ -347,7 +353,7 @@ export class AgentService {
       beforeResume: async (harness, configuration, delegation) => {
         runSettings = await AgentRunSettings.load(harness, models, configuration);
         const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
-        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection, isMember);
+        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection, guestGeneration);
       },
     });
     resources.defer(() => runtime.close());
@@ -368,9 +374,9 @@ export class AgentService {
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
     const voice = agentVoice(folder, runtime, thread, stream, prompt, runSettings, this.options.voiceAuthor);
-    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings, isMember);
+    const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings, guestGeneration);
     for (const team of guests?.teams() ?? []) {
-      if (isMember(team.id)) {
+      if (team.members.some((m) => m.kind === 'agent' && m.id === conversationId)) {
         await chat.joinGuest(team.id, { name: `Team: ${team.name}` });
       }
     }
@@ -384,7 +390,10 @@ export class AgentService {
     // Include runtimes still loading. Unloaded runtimes reconcile the roster before resuming.
     for (const [folder, pending] of this.agents) {
       if (agentConversationId(folder) === agentId) {
-        await (await pending).chat.archiveGuest(host);
+        const { chat } = await pending;
+        if (this.agents.get(folder) === pending) {
+          await chat.archiveGuest(host);
+        }
         return;
       }
     }
