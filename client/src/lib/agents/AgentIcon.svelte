@@ -4,8 +4,6 @@
   import UserRound from '@lucide/svelte/icons/user-round';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import designer from './designer.svg';
-  import architect from './architect.svg';
 
   let {
     id,
@@ -22,16 +20,13 @@
     ),
   );
   const custom = $derived(agent && conversationDirectory.agentIcon(agent.id));
-  const bundled = $derived(agent?.handle === 'designer' ? designer : agent?.handle === 'architect' ? architect : undefined);
   let failed = $state<string>();
 </script>
 
 {#snippet icon(src?: string)}
   {#if src && src !== failed}
     <img class="object-contain {className}" alt="" {src} draggable="false" onerror={() => (failed = src)} />
-  {:else if bundled}
-    <img class="object-contain {className}" alt="" src={bundled} draggable="false" />
-  {:else if agent?.handle === 'manager' || (workspacePath && connection.managerLabel(workspacePath))}
+  {:else if connection.managerLabel(workspacePath ?? agent?.workspacePath)}
     <Sparkles class={className} aria-hidden="true" />
   {:else if fallback}
     {@render fallback()}
