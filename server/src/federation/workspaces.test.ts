@@ -2,6 +2,7 @@ import { expect, it } from 'vitest';
 import type { ListWorkspacesResponseData, PimoteCommand, TaskWorkspace, WorkspaceInfo, WorkspacesChangedEvent } from '../../../shared/dist/index.js';
 import { WorkspaceListing } from '../workspace-listing.js';
 import { isCatalogRead, catalogReader, readCatalog } from './catalog.js';
+import { projectData } from './frames.js';
 import { qualifyId, qualifyPath } from './identity.js';
 import type { Request } from './wire.js';
 import { Workspaces } from './workspaces.js';
@@ -219,6 +220,33 @@ it('refuses cross-server hubs and tasks, and sends same-server mutations with na
   expect(await service.command({ ...hub, memberPaths: [path('/work/a')] })).toMatchObject({ data: { workspacePath: path('/work/hub') } });
   expect(await service.command({ type: 'task_workspace', request: { ...archive, ids: [id('t')] } })).toMatchObject({ data: { skipped: [{ id: id('t') }] } });
   expect(calls).toMatchObject([{ root: '/work', memberPaths: ['/work/a'] }, { request: { primary: '/work/a', ids: ['t'] } }]);
+});
+
+it('searches archived task children before cutting a global page and preserves restore and preview addresses', async () => {
+  const localId = 'd54c1015-22cc-4d66-aa90-6067b5218a6a';
+  const primary = row('app', { archived: true });
+  const source = (archivedAt: number, archivedBy: string) =>
+    listing([primary], {
+      tasks: [task(primary.path, { state: 'archived', archivedAt, archivedBy })],
+      conversations: [['/tasks/t', 'Needle', 1]],
+    });
+  const { service } = browser(source(20, 'bob'), source(10, 'alice'));
+  const archives = async (scope: 'mine' | 'all', offset = 0) => {
+    const response = await service.command({ type: 'task_workspace', request: { op: 'archives', query: 'needle', scope, offset, limit: 1 } });
+    expect(response).toMatchObject({ success: true });
+    return projectData({ localId }, 'task_workspace', response?.data);
+  };
+  const remote = {
+    kind: 'task',
+    primary: path(primary.path),
+    task: { id: id('t'), primary: path(primary.path), path: path('/tasks/t'), checkouts: [{ source: path(primary.path) }] },
+    conversations: [{ id: id('s'), cwd: path('/tasks/t') }],
+  };
+  expect(await archives('all')).toMatchObject({
+    archives: { total: 2, rows: [{ task: { id: 't', primary: primary.path }, conversations: [{ id: `${localId}~s`, cwd: '/tasks/t' }] }] },
+  });
+  expect(await archives('all', 1)).toMatchObject({ archives: { total: 2, rows: [remote] } });
+  expect(await archives('mine')).toMatchObject({ archives: { total: 1, rows: [remote] } });
 });
 
 it('merges task counts and primary choices independently of task pagination and selection', async () => {

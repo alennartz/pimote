@@ -65,10 +65,10 @@
     class="flex min-h-12 w-full flex-col justify-center gap-0.5 rounded-lg px-2.5 py-1.5 text-left text-sm select-none [-webkit-touch-callout:none] {desktop
       ? desktopRow
       : `hover:bg-accent active:bg-accent ${current ? 'bg-secondary' : 'bg-popover'}`}"
-    aria-label={entry.name}
+    aria-label={entry.archived ? `Archived: ${entry.name}` : entry.name}
     aria-current={current ? 'true' : undefined}
     aria-keyshortcuts={desktop ? 'ArrowRight Shift+F10' : 'Shift+F10'}
-    title={`${desktop ? `${status.title} · ` : ''}${entry.name} · ${entry.subtitle}`}
+    title={`${entry.archived ? 'Archived · ' : desktop ? `${status.title} · ` : ''}${entry.name} · ${entry.subtitle}`}
     onclick={() => select(entry.id)}
     onauxclick={(event) => {
       if (event.button === 1) void close(entry.id);
@@ -76,7 +76,9 @@
     {@attach rotationGesture('row', (anchor) => menu(entry, anchor))}
   >
     <span class="flex w-full items-center gap-2">
-      {#if desktop}
+      {#if entry.archived}
+        <Archive class="text-muted-foreground mt-0.5 size-4 shrink-0 self-start" />
+      {:else if desktop}
         <span class="mt-0.5 size-4 shrink-0 self-start">
           {#if entry.conversation.team}
             <Users class="size-4 {status.color}" />
@@ -139,7 +141,7 @@
           <SwipeableCard
             contextMenu={false}
             actionLeft={closeAction}
-            actionRight={entry.agentChat
+            actionRight={entry.archived || entry.agentChat
               ? closeAction
               : swipe && {
                   label: task ? 'Archive task' : swipe.action.abort ? swipe.label : 'Archive',
@@ -154,7 +156,7 @@
       {:else}
         <div class="group relative">
           {@render face(entry, group)}
-          {#if group === 'draft'}
+          {#if group === 'draft' || entry.archived}
             <button type="button" class={desktopAction} aria-label={`Close conversation: ${entry.name}`} title="Close conversation" onclick={() => void close(entry.id)}>
               <X class="size-4" />
             </button>

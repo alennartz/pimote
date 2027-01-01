@@ -53,6 +53,16 @@ async function fixture(peerUsers: Array<string> = []) {
 const archive = { op: 'archive', scope: 'conversation', conversationId: 'a', revision: 'a1' } as const;
 
 describe('conversation rotation', () => {
+  it('keeps archived reading in navigation but out of actionable work even with stale Done facts', async () => {
+    const { profiles, rotation } = await fixture();
+    const ref = { conversationId: 'a', workspacePath: '/repo', archived: true } as const;
+    await profiles.unlinkAll('a', 'archive');
+    await profiles.link('Alice', ref);
+    expect((await rotation.snapshot('Alice')).rows).toContainEqual(expect.objectContaining({ ...ref, phase: 'active' }));
+    expect(rotation.workRows('Alice').some((row) => row.conversationId === 'a')).toBe(false);
+    await expect(rotation.action('Alice', archive)).rejects.toThrow();
+  });
+
   it('allows personal rotation controls but never archives or replaces a durable conversation', async () => {
     const { rotation, profiles, commit } = await fixture();
     const conversationId = agentConversationId('/agent');

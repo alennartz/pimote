@@ -32,7 +32,7 @@ function register(tasks: TaskWorkspaces) {
   return (name: string, args: unknown, signal?: AbortSignal) => tools.get(name)!.execute('call', args, signal);
 }
 
-it('isolates a hub member, records and clears landed revisions, and restores only the task that passed archive guards', async ({ onTestFinished }) => {
+it('isolates a hub member, archives directly, and restores only the task that passed archive guards', async ({ onTestFinished }) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'manager-tasks-')));
   onTestFinished(() => rm(root, { recursive: true, force: true }));
   const api = await repo(join(root, 'api'), { file: 'initial' });
@@ -59,17 +59,8 @@ it('isolates a hub member, records and clears landed revisions, and restores onl
   expect(await call('pimote_isolate_task_checkout', { taskId, name: 'api', branch: 'main' })).toMatchObject({ structuredContent: { task: { state: 'active' } } });
   expect(await realpath(member)).toBe(member);
 
-  const commit = git(api, 'rev-parse', 'HEAD');
-  const landed = [{ name: 'api', commit }];
-  expect(await call('pimote_mark_task_ready', { taskId, landed: [...landed, ...landed] })).toMatchObject({ isError: true });
-  expect(await call('pimote_mark_task_ready', { taskId, landed })).toMatchObject({
-    structuredContent: { task: { state: 'ready', checkouts: expect.arrayContaining([expect.objectContaining({ name: 'api', landedCommit: commit })]) } },
-  });
-  const reopened = await call('pimote_reopen_task', { taskId });
-  expect(reopened.structuredContent).toMatchObject({ task: { state: 'active' } });
-  expect(reopened.structuredContent).not.toMatchObject({ task: { checkouts: expect.arrayContaining([expect.objectContaining({ landedCommit: commit })]) } });
-  await call('pimote_mark_task_ready', { taskId });
-  await call('pimote_mark_task_ready', { taskId: dirty.id });
+  const landed = [{ name: 'api', commit: git(api, 'rev-parse', 'HEAD') }];
+  expect(await call('pimote_archive_tasks', { primary, taskIds: [taskId], landed: [...landed, ...landed] })).toMatchObject({ isError: true });
   await writeFile(join(dirty.path, 'unsaved'), 'preserve');
   expect(await call('pimote_archive_tasks', { primary, taskIds: [dirty.id, taskId, taskId] })).toMatchObject({
     isError: true,

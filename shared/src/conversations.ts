@@ -5,6 +5,8 @@ import { decodeReply } from './replies.js';
 export type ConversationId = string;
 
 export interface ConversationRef {
+  /** A saved transcript, never an attachment to a runtime. */
+  archived?: true;
   conversationId: ConversationId;
   workspacePath: string;
 }

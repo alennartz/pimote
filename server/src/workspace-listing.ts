@@ -13,6 +13,8 @@
  * metadata and orderings, never scan results.
  */
 import type {
+  ArchiveIndex,
+  ArchiveIndexRequest,
   ConversationInfo,
   TaskIndexRequest,
   TaskIndex,
@@ -31,6 +33,8 @@ import { agentConversationId } from './agents/id.js';
 import type { ConversationSummary, ConversationSummaryIndex } from './conversation-summaries.js';
 import { launcherActivityWeight, launcherRanking, launcherResponse, launcherConversationWeight, launcherTaskRank } from './workspace-launcher.js';
 import type { RankedLauncher } from './workspace-launcher.js';
+import { rankArchives } from './archive-index.js';
+import type { ConversationMetadataEntry } from './conversation-metadata.js';
 import { rankTaskIndex } from './task-index.js';
 import type { TaskConversationSummary } from './task-index.js';
 import { compareMatches, compareOrder, launcherLimits, nameRank, normalizeWindow, pathRank, conversationRank, taskRank, workspacePage, workspaceRank } from './workspace-search.js';
@@ -68,10 +72,13 @@ export interface WorkspaceListingDeps {
    *  Gates the search conversation tier only — archived conversations keep counting
    *  toward `lastActivity`, so ordering never changes under the gate. */
   archivedLookup(paths: Array<string>): Map<string, boolean>;
+  archiveMetadata?: (path: string) => ConversationMetadataEntry | undefined;
+  contributed?: (user: string, conversationId: string) => boolean;
+  startedTask?: (user: string, taskId: string) => boolean;
   /** Live in-memory conversations, folded into lastActivity at pin/query time and
    *  used for conversation-count enrichment on delta rows. */
   listLiveConversations(): ReadonlyArray<LiveConversationRef>;
-  listExternalConversations?(): ReadonlyArray<ConversationInfo>;
+  listExternalConversations?(): ReadonlyArray<ConversationInfo & ArchiveStamp>;
 }
 
 /** A pinned order; referenced by window queries. */
@@ -122,7 +129,8 @@ export type { LauncherConversationHit };
 export type CatalogPage =
   | ({ type: 'list_workspaces' } & Omit<WorkspaceQueryResult, 'rows'> & { rows: Array<Ranked<WorkspaceInfo>> })
   | ({ type: 'search_launcher' } & RankedLauncher)
-  | ({ type: 'task_workspace' } & ReturnType<typeof rankTaskIndex>);
+  | ({ type: 'task_workspace' } & ReturnType<typeof rankTaskIndex>)
+  | ({ type: 'archives' } & ReturnType<typeof rankArchives>);
 
 type WorkspaceFilter = (path: string) => boolean;
 
@@ -168,6 +176,7 @@ export interface WorkspaceListingService {
   query(req: WorkspaceQueryRequest): Promise<WorkspaceQueryResult>;
 
   taskIndex(req: TaskIndexRequest): Promise<TaskIndex>;
+  archiveIndex(req: ArchiveIndexRequest, viewer: string, visible?: WorkspaceFilter): Promise<ArchiveIndex>;
 
   /** Search cached workspaces and conversation summaries for the global launcher
    *  without touching connection pins, order tokens, or epochs. */
@@ -186,7 +195,12 @@ export interface WorkspaceListingService {
   invalidateConversationMetadata(workspacePaths?: Array<string>): void;
 }
 
+type ArchiveStamp = Pick<ConversationMetadataEntry, 'archivedAt' | 'archivedBy'> & Pick<ConversationSummary, 'contributors'>;
+
 interface ConversationSearchEntry {
+  readonly contributors?: ReadonlyArray<string>;
+  readonly archivedAt?: number;
+  readonly archivedBy?: string;
   readonly summary: TaskConversationSummary;
   readonly nameLower: string;
   readonly firstMessageLower: string;
@@ -240,13 +254,23 @@ class ConversationProjection implements ConversationMetadata {
     this.unarchivedConversations = cached ? [...cached.unarchivedConversations] : [];
   }
 
-  add(summary: TaskConversationSummary, archived: boolean): void {
+  add(summary: TaskConversationSummary, archived: boolean, stamp?: ArchiveStamp): void {
     const modified = summary.modified.getTime();
     this.lastActivity = Math.max(this.lastActivity, modified);
     this.launcherActivity.weight += launcherConversationWeight(modified, archived, this.launcherActivity.measuredAt);
     const nameLower = (summary.name ?? '').toLowerCase();
     const firstMessageLower = summary.firstMessage.toLowerCase();
-    const entry = { summary, nameLower, firstMessageLower, text: `${nameLower}\n${firstMessageLower}`, archived };
+    const archivedAt = stamp?.archivedAt ? Date.parse(stamp.archivedAt) : undefined;
+    const entry = {
+      summary,
+      nameLower,
+      firstMessageLower,
+      text: `${nameLower}\n${firstMessageLower}`,
+      archived,
+      archivedAt: Number.isFinite(archivedAt) ? archivedAt : undefined,
+      archivedBy: stamp?.archivedBy,
+      contributors: stamp?.contributors,
+    };
     this.conversations.push(entry);
     if (!archived) {
       this.unarchivedConversations.push(entry);
@@ -258,19 +282,24 @@ function projectMetadata(
   summaries: ReadonlyMap<string, Array<ConversationSummary>>,
   archived: ReadonlyMap<string, boolean>,
   measuredAt: number,
+  archiveMetadata: WorkspaceListingDeps['archiveMetadata'],
 ): ReadonlyMap<string, ConversationMetadata> {
   const projected = new Map<string, ConversationMetadata>();
   for (const [path, conversations] of summaries) {
     const group = new ConversationProjection(measuredAt);
     for (const summary of conversations) {
-      group.add(summary, archived.get(summary.path) === true);
+      const isArchived = archived.get(summary.path) === true;
+      group.add(summary, isArchived, { contributors: summary.contributors, ...(isArchived && archiveMetadata?.(summary.path)) });
     }
     projected.set(path, group);
   }
   return projected;
 }
 
-function mergeExternalMetadata(base: ReadonlyMap<string, ConversationMetadata>, external: ReadonlyArray<ConversationInfo>): ReadonlyMap<string, ConversationMetadata> {
+function mergeExternalMetadata(
+  base: ReadonlyMap<string, ConversationMetadata>,
+  external: ReadonlyArray<ConversationInfo & ArchiveStamp>,
+): ReadonlyMap<string, ConversationMetadata> {
   if (external.length === 0) {
     return base;
   }
@@ -290,6 +319,7 @@ function mergeExternalMetadata(base: ReadonlyMap<string, ConversationMetadata>, 
     group.add(
       { id, name, messageCount, harnessId, harnessLabel, features, firstMessage: conversation.firstMessage ?? '', modified: new Date(Date.parse(conversation.modified) || 0) },
       conversation.archived === true,
+      conversation,
     );
   }
   return new Map([...base, ...groups]);
@@ -419,6 +449,8 @@ export class WorkspaceListing implements WorkspaceListingService {
         return { type, ...(await this.rankedQuery({ ...read, connectionId }, normalizeWindow(read, Number.MAX_SAFE_INTEGER), visible)) };
       case 'search_launcher':
         return { type, ...(await this.rankedLauncher({ ...read, viewer }, visible)) };
+      case 'archives':
+        return { type, ...(await this.rankedArchives(read.request, normalizeWindow(read.request, Number.MAX_SAFE_INTEGER), viewer, visible)) };
       case 'task_workspace':
         return { type, ...(await this.rankedTasks(read.request, normalizeWindow(read.request, Number.MAX_SAFE_INTEGER))) };
     }
@@ -601,6 +633,20 @@ export class WorkspaceListing implements WorkspaceListingService {
     }
   }
 
+  async archiveIndex(req: ArchiveIndexRequest, viewer: string, visible?: WorkspaceFilter): Promise<ArchiveIndex> {
+    const result = await this.rankedArchives(req, normalizeWindow(req), viewer, visible);
+    return { total: result.total, rows: result.rows.map(({ row }) => row) };
+  }
+
+  private async rankedArchives(req: ArchiveIndexRequest, window: { offset: number; limit: number }, viewer: string, visible?: WorkspaceFilter) {
+    const rows = await this.deps.listRows();
+    // A refresh already in flight may predate an archive or unarchive invalidation.
+    await this.refreshPending;
+    this.scheduleRefresh(rows);
+    await this.refreshPending;
+    return rankArchives(req, window, viewer, rows, this.deps.listTasks?.() ?? [], this.conversationMetadata(), this.deps, visible);
+  }
+
   async taskIndex(req: TaskIndexRequest): Promise<TaskIndex> {
     const result = await this.rankedTasks(req, normalizeWindow(req));
     return { ...result, rows: result.rows.map(({ row }) => row) };
@@ -683,7 +729,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         archivedTasks = rankLauncherMatches(retired, scoreTask, limit, order).map(({ key, row: { id, name, primary } }) => ({ key, row: { id, name, primary } }));
       }
       const active = eligibleTasks.filter((task) => task.state !== 'archived');
-      tasks = rankLauncherMatches(active, scoreTask, workspaceLimit, order).map(({ key, row: { id, name, path, primary, state } }) => ({
+      tasks = rankLauncherMatches(active, scoreTask, workspaceLimit, order).map(({ key, row: { id, name, path, primary } }) => ({
         key,
         row: {
           id,
@@ -691,7 +737,6 @@ export class WorkspaceListing implements WorkspaceListingService {
           path,
           primary,
           ...counts(path),
-          ...(state === 'ready' && { ready: true }),
         },
       }));
       workspaces = rankLauncherMatches(eligibleRows, (row) => workspaceRank(row, query), workspaceLimit, order).map(({ row, key }) => {
@@ -809,7 +854,7 @@ export class WorkspaceListing implements WorkspaceListingService {
       const summaries = await this.deps.conversationSummaries.listMany(paths);
       const sessionPaths = [...summaries.values()].flatMap((list) => list.map((conversation) => conversation.path));
       const archived = this.deps.archivedLookup(sessionPaths);
-      const projected = projectMetadata(summaries, archived, Date.now());
+      const projected = projectMetadata(summaries, archived, Date.now(), this.deps.archiveMetadata);
       if (full) {
         this.metadata = projected;
       } else {

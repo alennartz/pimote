@@ -82,8 +82,6 @@ const MANAGER_DIRECT_TOOL_NAMES = [
   'pimote_search_tasks',
   'pimote_task_transcript',
   'pimote_isolate_task_checkout',
-  'pimote_mark_task_ready',
-  'pimote_reopen_task',
   'pimote_archive_tasks',
   'pimote_restore_task',
   'pimote_inspect_completion',

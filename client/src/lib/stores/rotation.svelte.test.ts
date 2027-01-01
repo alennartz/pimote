@@ -112,6 +112,66 @@ describe('personal conversation rotation', () => {
     expect(conversationRegistry.conversations.d).toBeDefined();
   });
 
+  it('reports viewing and leaving an archive, leaving expiration to the shared profile', async () => {
+    vi.useFakeTimers();
+    conversationRegistry.conversations.a.archived = true;
+    snapshot.rows = [{ ...row('a', 'active'), archived: true }];
+    await rotation.refresh();
+    const expire = { type: 'expire_draft', conversationId: 'a' };
+    rotation.checkUnusedDrafts();
+    expect(send).toHaveBeenCalledWith({ type: 'archive_view_state', conversationId: 'a', protected: true });
+    vi.advanceTimersByTime(5 * 60_000);
+    rotation.checkUnusedDrafts();
+    rotation.select('b');
+    rotation.checkUnusedDrafts();
+    expect(send).toHaveBeenCalledWith({ type: 'archive_view_state', conversationId: 'a', protected: false });
+    vi.advanceTimersByTime(6 * 60_000);
+    rotation.checkUnusedDrafts();
+    expect(send).not.toHaveBeenCalledWith(expire);
+    expect(conversationRegistry.conversations.a).toBeDefined();
+  });
+
+  it('protects private archived drafts on other devices without sending their contents', async () => {
+    vi.useFakeTimers();
+    const { b, c, d } = conversationRegistry.conversations;
+    snapshot.rows = [b, c, d].map((entry) => {
+      entry.archived = true;
+      return { ...row(entry.conversationId, 'active'), archived: true };
+    });
+    b.draftText = 'unsent';
+    c.chatDraftImages = ['image'];
+    d.draftFiles.add([new File(['file'], 'unsent.txt')]);
+    await rotation.refresh();
+    rotation.checkUnusedDrafts();
+    vi.advanceTimersByTime(6 * 60_000);
+    rotation.checkUnusedDrafts();
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'expire_draft' }));
+    for (const conversationId of ['b', 'c', 'd']) {
+      expect(send).toHaveBeenCalledWith({ type: 'archive_view_state', conversationId, protected: true, draft: true });
+    }
+    b.draftText = '';
+    rotation.checkUnusedDrafts();
+    expect(send).toHaveBeenCalledWith({ type: 'archive_view_state', conversationId: 'b', protected: false });
+    rotation.releaseArchiveDrafts();
+    for (const conversationId of ['c', 'd']) {
+      expect(send).toHaveBeenCalledWith({ type: 'archive_view_state', conversationId, protected: false });
+    }
+  });
+
+  it('skips an archived view even while its stale queue row is still ready', async () => {
+    conversationRegistry.conversations.b.archived = true;
+    snapshot.rows = [row('b', 'done'), row('c', 'draft'), row('a', 'working')];
+    await rotation.refresh();
+    dispatchHere();
+    await settle();
+    expect(conversationRegistry.viewedConversationId).toBe('c');
+    rotation.select('b');
+    expect(conversationRegistry.viewedConversationId).toBe('b');
+    rotation.close('b');
+    await settle();
+    expect(send).toHaveBeenCalledWith({ type: 'detach_conversation', conversationId: 'b' });
+  });
+
   it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
     snapshot.rows = [{ ...row('a', 'working'), locked: true }];
     await rotation.refresh();

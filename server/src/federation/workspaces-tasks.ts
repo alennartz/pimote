@@ -1,12 +1,26 @@
 import { isTaskResult } from '../../../shared/dist/index.js';
-import type { TaskIndexRequest, TaskIndexRow, TaskRequest, TaskResult, TaskConversation, TaskWorkspace, TaskWorkspaceCommand } from '../../../shared/dist/index.js';
+import type {
+  ArchiveIndexRequest,
+  ArchiveRow,
+  TaskIndexRequest,
+  TaskIndexRow,
+  TaskRequest,
+  TaskResult,
+  TaskConversation,
+  TaskWorkspace,
+  TaskWorkspaceCommand,
+} from '../../../shared/dist/index.js';
 import { normalizeWindow } from '../workspace-search.js';
 import { aggregate, merge } from './catalog.js';
 import type { ReadCatalog } from './catalog.js';
-import { originOf, qualifyId, qualifyPath, unqualify } from './identity.js';
+import type { Projection } from './identity.js';
+import { originOf, qualifyId, qualifyPath, remoteOrigin, unqualify } from './identity.js';
 import type { Origin, Reply, Request } from './wire.js';
 
 function taskRow<T extends TaskWorkspace>(origin: Origin, task: T): T {
+  if (!origin) {
+    return task;
+  }
   return {
     ...task,
     id: qualifyId(origin, task.id),
@@ -17,7 +31,7 @@ function taskRow<T extends TaskWorkspace>(origin: Origin, task: T): T {
   };
 }
 
-function conversationRow(origin: Origin, row: TaskConversation): TaskConversation {
+function conversationRow<T extends TaskConversation>(origin: Projection, row: T): T {
   return { ...row, id: qualifyId(origin, row.id), ...(row.cwd && { cwd: qualifyPath(origin, row.cwd) }) };
 }
 
@@ -60,11 +74,10 @@ function index(read: ReadCatalog, origins: Array<Origin>, params: TaskIndexReque
     (parts) => {
       const primaries = parts.flatMap(({ origin, data }) => data.primaries.map((row) => ({ ...row, path: qualifyPath(origin, row.path) })));
       primaries.sort((a, b) => a.name.localeCompare(b.name) || a.path.localeCompare(b.path));
-      const counts = { active: 0, ready: 0, archived: 0 };
+      const counts = { active: 0, archived: 0 };
       const included = parts.filter(({ origin }) => selected(origin));
       for (const { data } of included) {
         counts.active += data.counts.active;
-        counts.ready += data.counts.ready;
         counts.archived += data.counts.archived;
       }
       const rows = merge(included, (data) => data.rows, window, indexRow);
@@ -74,15 +87,53 @@ function index(read: ReadCatalog, origins: Array<Origin>, params: TaskIndexReque
   );
 }
 
+export function archiveRow(origin: Projection, row: ArchiveRow): ArchiveRow {
+  const primary = qualifyPath(origin, row.primary);
+  if (row.kind === 'task') {
+    return {
+      ...row,
+      primary,
+      task: taskRow(remoteOrigin(origin), row.task),
+      conversations: row.conversations.map((conversation) => conversationRow(origin, conversation)),
+    };
+  }
+  return {
+    ...row,
+    primary,
+    ...(row.task && { task: taskRow(remoteOrigin(origin), row.task) }),
+    conversation: conversationRow(origin, row.conversation),
+  };
+}
+
+function archives(read: ReadCatalog, origins: Array<Origin>, params: ArchiveIndexRequest) {
+  const window = normalizeWindow(params);
+  // Break ties on native timestamps and IDs by origin, not connection order.
+  return aggregate(
+    [...origins].sort(),
+    (origin) => {
+      const query = params.query && unqualify(origin, params.query.trim());
+      return read(origin, { type: 'archives', request: { ...params, query, offset: 0, limit: window.offset + window.limit } });
+    },
+    (parts) => {
+      const rows = merge(parts, (data) => data.rows, window, archiveRow);
+      const total = parts.reduce((sum, { data }) => sum + data.total, 0);
+      return { archives: { rows, total } } satisfies TaskResult;
+    },
+  );
+}
+
 export function tasks(request: Request, origins: Array<Origin>, command: TaskWorkspaceCommand, read: ReadCatalog): Promise<Reply> | undefined {
   const params = command.request;
   if (params.op === 'index') {
     return index(read, origins, params);
   }
+  if (params.op === 'archives') {
+    return archives(read, origins, params);
+  }
   return routeTask(request, params, command.id);
 }
 
-export function routeTask(request: Request, params: Exclude<TaskRequest, { op: 'index' }>, id?: string): Promise<Reply> | undefined {
+export function routeTask(request: Request, params: Exclude<TaskRequest, { op: 'index' | 'archives' }>, id?: string): Promise<Reply> | undefined {
   const origin = originOf('primary' in params ? params.primary : params.id);
   const native = { ...params };
   const refs = [

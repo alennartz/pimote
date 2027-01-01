@@ -1,6 +1,7 @@
 // ConnectionStore — Svelte 5 runes-based WebSocket connection manager
 import { isPimoteServerMessageEnvelope } from '@pimote/shared';
 import type {
+  ConversationRef,
   OpenConversationCommand,
   OpenConversationResponseData,
   PimoteCommand,
@@ -35,7 +36,7 @@ import { isCommandInfoArray, isWorkspaceInfo, isObject, isConversationMeta, isCo
 
 type EventListener = (event: PimoteEvent) => void;
 
-type RestoredConversationData = Omit<OpenConversationResponseData, 'initialSnapshot'>;
+type RestoredConversationData = Omit<OpenConversationResponseData, 'initialSnapshot' | 'archivedTask' | 'archived'>;
 
 function isRestoreMode(value: unknown): value is RestoreMode {
   return value === 'incremental_replay' || value === 'full_resync_no_cursor' || value === 'full_resync_cursor_stale' || value === 'disk_full_resync';
@@ -178,7 +179,7 @@ export interface PendingConversationAdopt {
  *  server-side profile. */
 export interface ReconcilePlan {
   /** Open via the existing restore path. */
-  toOpen: Array<{ conversationId: string; workspacePath: string }>;
+  toOpen: Array<ConversationRef>;
   /** Remove locally, never open. */
   toDrop: Array<string>;
 }
@@ -188,16 +189,12 @@ export interface ReconcilePlan {
  *  set is then the one-time migration seed and gets adopted wholesale
  *  instead of dropped — a stale second browser with a `fresh: false` set
  *  reconciles down to server truth instead of resurrecting closed conversations. */
-export function reconcileUserConversations(
-  current: Array<{ conversationId: string; workspacePath: string }>,
-  server: Array<{ conversationId: string; workspacePath: string }>,
-  fresh: boolean,
-): ReconcilePlan {
+export function reconcileUserConversations(current: Array<ConversationRef>, server: Array<ConversationRef>, fresh: boolean): ReconcilePlan {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
-  const currentIds = new Set(current.map((s) => s.conversationId));
+  const modes = new Map(current.map((s) => [s.conversationId, s.archived]));
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- pure-function locals, never read reactively
   const serverIds = new Set(server.map((s) => s.conversationId));
-  const toOpen = server.filter((s) => !currentIds.has(s.conversationId));
+  const toOpen = server.filter((s) => !modes.has(s.conversationId) || modes.get(s.conversationId) !== s.archived);
   const toDrop: Array<string> = [];
   if (fresh) {
     toOpen.push(...current);
@@ -303,6 +300,8 @@ export class ConnectionStore {
   // eslint-disable-next-line svelte/prefer-svelte-reactivity -- conversations without a usable replay position
   private conversationsNeedingSnapshot = new Set<string>();
   subscribedConversations: Map<string, string> = $state(new SvelteMap());
+  private archivedSubscriptions = new Set<string>();
+  private resumingArchives = new Set<string>();
 
   /** Last root replay cursor observed for a conversation. */
   getRootCursor(conversationId: string): number | undefined {
@@ -946,7 +945,11 @@ export class ConnectionStore {
       }
       clearActiveConversations();
     }
-    const current = [...this.subscribedConversations].map(([conversationId, workspacePath]) => ({ conversationId, workspacePath }));
+    const current: Array<ConversationRef> = [...this.subscribedConversations].map(([conversationId, workspacePath]) => ({
+      conversationId,
+      workspacePath,
+      archived: this.archivedSubscriptions.has(conversationId) || undefined,
+    }));
     this.freshProfile = event.fresh;
     this.applyReconcilePlan(reconcileUserConversations(current, event.conversations, event.fresh), ws);
     // Facts apply after the plan so every adopted conversation has a registry entry
@@ -970,28 +973,23 @@ export class ConnectionStore {
    *  and the conversation renders empty forever. In-page opens materialize the
    *  entry through openExistingConversation before the send; the reconcile paths
    *  (connect burst and mid-connection adoption) need this callback. */
-  onReconcileAdopt: ((conversationId: string, workspacePath: string) => void) | null = null;
+  onReconcileAdopt: ((conversationId: string, workspacePath: string, archived?: true) => void) | null = null;
 
   private applyReconcilePlan(plan: ReconcilePlan, ws: WebSocket): void {
     for (const conversationId of plan.toDrop) {
       this.removeSubscribedConversation(conversationId);
       this.onConversationDropped?.(conversationId);
     }
-    if (!this.restoreDispatched) {
-      for (const { conversationId, workspacePath } of plan.toOpen) {
-        if (!this.subscribedConversations.has(conversationId)) {
-          this.addSubscribedConversation(conversationId, workspacePath);
-        }
-        this.onReconcileAdopt?.(conversationId, workspacePath);
+    for (const { conversationId, workspacePath, archived } of plan.toOpen) {
+      this.addSubscribedConversation(conversationId, workspacePath, archived);
+      this.onReconcileAdopt?.(conversationId, workspacePath, archived);
+      if (this.restoreDispatched && !this.resumingArchives.has(conversationId)) {
+        void this.restoreConversation(conversationId, workspacePath, ws);
       }
+    }
+    if (!this.restoreDispatched) {
       this.restoreDispatched = true;
       this.dispatchRestores(ws);
-      return;
-    }
-    for (const { conversationId, workspacePath } of plan.toOpen) {
-      this.addSubscribedConversation(conversationId, workspacePath);
-      this.onReconcileAdopt?.(conversationId, workspacePath);
-      void this.restoreConversation(conversationId, workspacePath, ws);
     }
   }
 
@@ -1043,7 +1041,10 @@ export class ConnectionStore {
     const position = this.conversationCursors.get(conversationId);
     const command: OpenConversationCommand = { type: 'open_conversation', workspacePath, conversationId };
     this.pendingReplayIds.delete(conversationId);
-    if (position?.cursor !== undefined) {
+    if (this.archivedSubscriptions.has(conversationId)) {
+      command.archived = true;
+      command.restoreArchive = true;
+    } else if (position?.cursor !== undefined) {
       command.lastCursor = position.cursor;
       if (position.replayId !== undefined) {
         command.lastReplayId = position.replayId;
@@ -1055,6 +1056,9 @@ export class ConnectionStore {
         // A response can already be queued when this socket drops. Never
         // let that stale continuation mutate the current connection state.
         if (this.ws !== ws) {
+          return;
+        }
+        if (!this.subscribedConversations.has(conversationId) || !!command.archived !== this.archivedSubscriptions.has(conversationId)) {
           return;
         }
         if (!response.success) {
@@ -1188,12 +1192,34 @@ export class ConnectionStore {
     window.addEventListener('pageshow', trigger);
   }
 
-  addSubscribedConversation(id: string, workspacePath: string): void {
+  addSubscribedConversation(id: string, workspacePath: string, archived?: boolean): void {
     this.subscribedConversations.set(id, workspacePath);
+    if (archived) {
+      this.archivedSubscriptions.add(id);
+      this.conversationCursors.delete(id);
+    } else {
+      this.archivedSubscriptions.delete(id);
+    }
+  }
+
+  async unarchiveForSend(conversationId: string, workspacePath: string): Promise<void> {
+    // The profile promotion can arrive before the acknowledgement. This sender
+    // owns the subsequent open; other connections follow the profile change.
+    this.resumingArchives.add(conversationId);
+    try {
+      const response = await this.send({ type: 'archive_conversation', workspacePath, conversationIds: [conversationId], archived: false });
+      if (!response.success || (isObject(response.data) && 'count' in response.data && response.data.count === 0)) {
+        throw new Error(response.error || 'Could not unarchive the conversation.');
+      }
+      this.archivedSubscriptions.delete(conversationId);
+    } finally {
+      this.resumingArchives.delete(conversationId);
+    }
   }
 
   removeSubscribedConversation(id: string, options?: { notify?: boolean }): void {
     const wasSubscribed = this.subscribedConversations.delete(id);
+    this.archivedSubscriptions.delete(id);
     this.conversationCursors.delete(id);
     this.pendingReplayIds.delete(id);
     this.conversationsNeedingSnapshot.delete(id);

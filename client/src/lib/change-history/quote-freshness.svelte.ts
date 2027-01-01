@@ -13,7 +13,7 @@ function isResult(data: unknown, count: number): data is CheckChangeQuotesRespon
   return isObject(data) && 'stale' in data && Array.isArray(data.stale) && data.stale.every((index) => Number.isInteger(index) && index >= 0 && index < count);
 }
 
-export function watchQuoteFreshness(conversation: () => string | undefined, chips: () => ReadonlyArray<ReplyChip>) {
+export function watchQuoteFreshness(conversation: () => string | undefined, chips: () => ReadonlyArray<ReplyChip>, archived: () => boolean) {
   const quotes = $derived(chips().flatMap((chip) => (chip.diff ? [chip.diff] : [])));
   const target = $derived.by(() => {
     if (!quotes.length) {
@@ -26,12 +26,16 @@ export function watchQuoteFreshness(conversation: () => string | undefined, chip
     if (!conversationId || quotes.some((quote) => quote.conversationId !== conversationId)) {
       return 'wrongConversation';
     }
+    if (archived()) {
+      return 'deferred';
+    }
     return { conversationId, quotes: quotes.map(reference) };
   });
   // Only a change to the quoted snapshots, not typing in a comment, needs another read.
   const key = $derived(typeof target === 'string' ? undefined : JSON.stringify(target));
   let result = $state.raw<CheckChangeQuotesResponseData | 'checking' | 'failed'>('checking');
   let version = 0;
+  let initialCheck: Promise<boolean> | undefined;
 
   async function check(): Promise<boolean> {
     const current = target;
@@ -71,8 +75,9 @@ export function watchQuoteFreshness(conversation: () => string | undefined, chip
         void check();
       }
     });
-    void untrack(check);
+    initialCheck = untrack(check);
     return () => {
+      initialCheck = undefined;
       version++;
       result = 'checking';
       unsubscribe();
@@ -92,6 +97,9 @@ export function watchQuoteFreshness(conversation: () => string | undefined, chip
   return {
     get state() {
       return state;
+    },
+    get initialCheck() {
+      return initialCheck;
     },
     get stale() {
       return stale;

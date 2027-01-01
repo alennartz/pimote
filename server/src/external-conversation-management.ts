@@ -6,7 +6,7 @@ import type { ManagedConversationSummary, ConversationArchiveOutcome, Conversati
 interface ManagerConversationEvents {
   beginOpen?(workspacePath: string): (() => void) | undefined;
   prepare(this: void, workspacePath: string): Promise<void>;
-  opened(slot: ExternalSlot, username?: string): Promise<void>;
+  opened(slot: ExternalSlot, username?: string, reason?: 'start'): Promise<void>;
   archived(conversationId: string, workspacePath: string, archived: boolean): Promise<void>;
 }
 
@@ -57,7 +57,8 @@ export function createExternalConversationManagement(conversations: ExternalConv
 
     promptFollowUp: (id: string, text: string) => withWorkspaceAccess(id, () => conversations.withOpenConversation(id, events.prepare, (slot) => slot.prompt({ text }))),
 
-    archiveForRotation: (id: string, workspacePath: string, abort: true | undefined, admit: () => void) => conversations.archiveForRotation(id, workspacePath, abort, admit),
+    archiveForRotation: (id: string, workspacePath: string, abort: true | undefined, admit: () => void, actor?: string) =>
+      conversations.archiveForRotation(id, workspacePath, abort, admit, actor),
     rollbackArchiveForRotation: (id: string, workspacePath: string) => conversations.archive(id, workspacePath, false),
     notifyArchived: (id: string, workspacePath: string) => events.archived(id, workspacePath, true),
 
@@ -103,7 +104,7 @@ export function createExternalConversationManagement(conversations: ExternalConv
     async openConversation(workspacePath: string, firstMessage: string | undefined, harnessId: string, username?: string, options?: ExternalCreateOptions): Promise<string> {
       await events.prepare(workspacePath);
       const slot = await conversations.create(workspacePath, harnessId, options);
-      await events.opened(slot, username);
+      await events.opened(slot, username, 'start');
       const text = firstMessage?.trim();
       if (text) {
         void slot.prompt({ text }).catch((error: unknown) => console.warn('[ExternalConversations] Manager first prompt failed:', error));

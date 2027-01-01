@@ -2,6 +2,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
 import type { PimoteResponse } from '@pimote/shared';
+import { archivedSnapshot } from '../../test/workspace-fixtures.js';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
 import type { openNewConversation as OpenNewConversation } from '#lib/stores/conversation-registry.svelte.js';
 import type { conversationRegistry as ConversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
@@ -118,6 +119,102 @@ afterEach(async () => {
 });
 
 afterAll(() => vi.unstubAllGlobals());
+
+describe('archived reading', () => {
+  async function read(task = false, fail?: string) {
+    const { openExistingConversation } = await import('#lib/stores/conversation-registry.svelte.js');
+    const conversationId = 'archived';
+    const ref = { conversationId, workspacePath: '/repos/cache' };
+    const messages = [userMessage(1000, 'Old question')];
+    const snapshot = archivedSnapshot(conversationId, messages);
+    const preview = {
+      ...ref,
+      archived: true,
+      archivedTask: task ? { id: 'cache', primary: '/repos/app', name: 'Cache cleanup' } : undefined,
+    };
+    connection.ready = true;
+    connection.status = 'connected';
+    let first = true;
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_conversation' && first) {
+        first = false;
+        conversationRegistry.handleEvent(snapshot);
+        return { id: 'preview', success: true, data: preview };
+      }
+      if (command.type === fail) {
+        return { id: 'failed', success: false, error: 'No access' };
+      }
+      if (command.type === 'task_workspace') {
+        const task = { ...preview.archivedTask, state: 'archived', path: ref.workspacePath, createdAt: 10, checkouts: [] };
+        const data =
+          command.request.op === 'list' ? { tasks: [{ ...task, conversations: [] }] } : command.request.op === 'restore' ? { task: { ...task, state: 'active' } } : { choices: [] };
+        return { id: 'task', success: true, data };
+      }
+      if (command.type === 'open_conversation') {
+        conversationRegistry.handleEvent({
+          type: 'full_resync',
+          conversationId,
+          state: { ...snapshot.state, features: ['sharedChat', 'promptWhileRunning'] },
+          messages,
+        });
+      }
+      return { id: 'ack', success: true, data: command.type === 'open_conversation' ? ref : { outcome: 'started' } };
+    });
+    await openExistingConversation(conversationId, ref.workspacePath, { archived: true });
+    const target = await render();
+    const field = await enter(target, 'One more thing');
+    const flow = () =>
+      send.mock.calls
+        .map(([command]) => (command.type === 'task_workspace' ? command.request.op : command.type))
+        .filter((type) => ['archive_conversation', 'open_conversation', 'restore', 'prompt', 'submit_chat_message'].includes(type));
+    expect(flow()).toEqual(['open_conversation']);
+    return { field, target, flow, send, messages };
+  }
+
+  afterEach(() => {
+    connection.removeSubscribedConversation('archived');
+    connection.status = 'disconnected';
+  });
+
+  it('reads the snapshot immediately and unarchives and opens only on Send', async () => {
+    const { field, flow, messages, send } = await read();
+    expect(conversationRegistry.viewed?.messages).toEqual(messages);
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(flow()).toEqual(['open_conversation', 'archive_conversation', 'open_conversation', 'submit_chat_message']));
+    expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', conversationId: 'archived', message: 'One more thing' }));
+  });
+
+  it.each(['archive_conversation', 'open_conversation', 'submit_chat_message'])('keeps the draft when %s fails', async (fail) => {
+    const { field, flow, target } = await read(false, fail);
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(target.textContent).toContain('No access'));
+    expect(flow().at(-1)).toBe(fail);
+    expect(field.value).toBe('One more thing');
+    expect(conversationRegistry.viewed?.draftText).toBe(field.value);
+  });
+
+  it('restores a task only after confirmation and sends exactly once', async () => {
+    const { field, flow } = await read(true);
+    keydown(field, 'Enter');
+    const restore = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Restore task');
+    await vi.waitFor(() => expect(restore()).toBeDefined());
+    expect(flow()).toEqual(['open_conversation']);
+    restore()!.click();
+    await vi.waitFor(() => expect(flow()).toEqual(['open_conversation', 'restore', 'archive_conversation', 'open_conversation', 'submit_chat_message']));
+  });
+
+  it('asks before restoring a task and keeps the draft on cancellation', async () => {
+    const { field, flow } = await read(true);
+    keydown(field, 'Enter');
+    await vi.waitFor(() => expect(document.body.querySelector('[role="dialog"]')?.textContent).toContain('Cache cleanup'));
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Cancel'));
+    const cancel = [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Cancel');
+    cancel!.click();
+    await settle();
+    expect(flow()).toEqual(['open_conversation']);
+    expect(field.value).toBe('One more thing');
+  });
+});
 
 describe('composer files', () => {
   function paste(input: HTMLTextAreaElement, text: string) {

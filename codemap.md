@@ -122,7 +122,7 @@ Manages persistent Agents, Team boards, coding conversations and their Pi or ext
 
 `ConversationStore` (`conversation-store.ts`) persists multi-harness conversation trees across backend sessions, while `ConversationOrchestrator` (`conversation-orchestrator.ts`) coordinates harness switches, unified `/compact`, and `/handoff` distillation (`conversation-distill.ts`). `HarnessModelCatalog` (`harness-model-catalog.ts`) aggregates live Pi and cached external harness models. `conversation-catalog.ts` combines saved conversations and live drafts for Manager, tasks and WebSocket listings. `conversation-features.ts` describes the harness catalog. `external-conversations.ts` manages external runtimes and persisted display history, while `external-conversation-surface.ts` translates validated commands. Both paths share conversation synchronization, archive admission, workspace activity and search projections. External chat uses `external-chat-kickoff.ts`, `external-staged-context.ts` and `follow-up-queue.ts`.
 
-**Responsibilities:** runtime lifecycle and observers (`conversation-manager.ts`, `conversation-slot.ts`), root and child commands (`conversation-surface.ts`), message delivery and background resume for local and federated roots (`conversation-message.ts`), replay, full resync and opt-in transcript windows (`conversation-resync.ts`, `transcript-*.ts`), shared chat kickoff and queued message ownership, participant and affinity lookup, mention routing and per-user attention, Team membership and board history, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent my-pi subagent board subscriptions (`subagent-host.ts`), host extension contributions to independently loaded child runtimes (`conversation-manager.ts`, SDK subagent provider), presentation patches, conversation records and archive, Git capture and review (`conversation-change-history/`)
+**Responsibilities:** runtime lifecycle and observers (`conversation-manager.ts`, `conversation-slot.ts`), root and child commands (`conversation-surface.ts`), message delivery and background resume for local and federated roots (`conversation-message.ts`), replay, full resync and opt-in transcript windows (`conversation-resync.ts`, `transcript-*.ts`), shared chat kickoff and queued message ownership, participant and affinity lookup, mention routing and per-user attention, Team membership and board history, tree navigation and forks, usage and private recaps, provider login, extension UI and panels, subagent views, holds and independent my-pi subagent board subscriptions (`subagent-host.ts`), host extension contributions to independently loaded child runtimes (`conversation-manager.ts`, SDK subagent provider), presentation patches, conversation records and runtime-free archive reads (`archived-conversation.ts`), Git capture and review (`conversation-change-history/`)
 
 **Dependencies:** Protocol for commands and events, SDK for activity guards and subagent providers, Workspaces for task admission and checkout scope, Federation for conversation addresses and Manager discovery, Voice and Delivery for built-in tools, Server for configuration, image storage and push. `conversation-change-history/extension.ts` connects root and child turn hooks to `recorder.ts`; children outside the root scope get separate checkout histories.
 
@@ -131,7 +131,7 @@ Manages persistent Agents, Team boards, coding conversations and their Pi or ext
 - `server/src/agents/**` — optional memory per Agent home, direct and guest contexts, shared defaults and per-Agent overrides (`settings.ts`, `config.ts`), persistent direct chat selections, request completion, native extensions, transcript paging, events and conversation activity
 - `server/src/conversations/**` — mention dispatch (`router.ts`), directory and affinity (`directory.ts`), Team board views, SQLite rosters, posts, invitations and delivery cursors (`records.ts`), guest inspection
 - `server/src/conversation-change-history/**`
-- `server/src/{conversation-,harness-model-}*.ts`
+- `server/src/{conversation-,archived-conversation,harness-model-}*.ts`
 - `server/src/{session-file,subagent-,transcript-,external-,follow-up-}*.ts`
 - `server/src/{codemode-,event-buffer,message-,presentation-,queue-,recap-}*.ts`
 - `server/src/{extension-ui-,file-references,login-,panel-,shared-,takeover}*.ts`
@@ -156,14 +156,14 @@ Builds each user’s queue from the outstanding work supplied by its sources, in
 
 Discovers and curates primary workspaces, manages task checkouts and exposes them to the workspace tree and the Manager.
 
-**Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search and task history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`), repository, Agent home and code hub creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager Agent seeding, orchestration tools and queue monitoring (`manager/`), local requests and remote Manager delegation (`manager/ask-manager.ts`)
+**Responsibilities:** sparse tree of folders and occurrences (`workspace-model/`), contributed sources and open hooks (`workspace-sources/`), cached discovery (`repo-index.ts`), canonical entries and curation (`workspace-registry.ts`), pinned listing windows, search, task and archive history (`workspace-listing.ts`, `workspace-search.ts`, `task-index.ts`, `archive-index.ts`), repository, Agent home and code hub creation, member manifests, Git identity checks, task isolation, archive and restore (`task-workspaces.ts`), completion declarations (`task-runtime.ts`), Manager Agent seeding, orchestration tools and queue monitoring (`manager/`), local requests and remote Manager delegation (`manager/ask-manager.ts`)
 
 **Dependencies:** SDK for workspace sources, Protocol for workspace and task contracts, Conversations for summaries, delivery, holders and lifecycle checks, Work Queue for Manager subscriptions, Federation for conversation addresses, remote queue entries and shared Managers, Server for Manager service bindings. Manager is a persistent Agent at the canonical manager root, excluded from discovery.
 
 **Files:**
 
 - `server/src/{manager,workspace-model,workspace-sources}/**`
-- `server/src/{git-,hub-,repo-index,task-,workspace-}*.ts`
+- `server/src/{archive-index,git-,hub-,repo-index,task-,workspace-}*.ts`
 
 ### Federation
 

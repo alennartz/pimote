@@ -183,7 +183,7 @@
   const draft = $derived.by(() => {
     const conversation = conversationRegistry.viewed;
     if (isMobileViewport() || activeEditorKey || !conversation || conversationRegistry.viewedSubagentAttachment) return false;
-    if (!conversation.workspace && !conversation.conversationId.startsWith('pending-')) return false;
+    if (conversation.archived || (!conversation.workspace && !conversation.conversationId.startsWith('pending-'))) return false;
     return (
       !conversation.isRestoring &&
       !conversation.isStreaming &&
@@ -337,7 +337,7 @@
             <InlineSelect />
           {/snippet}
         </InputBar>
-        {#if browserPreview && !isMobileViewport()}
+        {#if browserPreview && !isMobileViewport() && !conversationRegistry.viewed?.archived}
           <div class="relative"><BrowserLink preview /></div>
         {/if}
       </div>

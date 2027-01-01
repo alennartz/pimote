@@ -1,4 +1,4 @@
-import { isPimoteCommandEnvelope } from '../../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTaskResult } from '../../../shared/dist/index.js';
 import type { WorkspaceListingService } from '../workspace-listing.js';
 import type { CatalogRead, Ranked } from '../workspace-search.js';
 import { compareMatches } from '../workspace-search.js';
@@ -10,12 +10,16 @@ type NativeResult<K extends CatalogRead['type']> = Extract<CatalogResult, { type
 export type ReadCatalog = <K extends CatalogRead['type']>(origin: Origin, query: CatalogRead & { type: K }) => Promise<NativeResult<K>>;
 
 export function isCatalogRead(value: unknown): value is CatalogRead {
+  if (value && typeof value === 'object' && 'type' in value && value.type === 'archives') {
+    const command = { ...value, type: 'task_workspace' };
+    return isPimoteCommandEnvelope(command) && command.type === 'task_workspace' && command.request.op === 'archives';
+  }
   return (
     isPimoteCommandEnvelope(value) && (value.type === 'list_workspaces' || value.type === 'search_launcher' || (value.type === 'task_workspace' && value.request.op === 'index'))
   );
 }
 
-function matches(value: unknown): boolean {
+function matches(value: unknown): value is Array<{ row: unknown; key: unknown }> {
   return Array.isArray(value) && value.every((item: unknown) => typeof item === 'object' && item !== null && 'row' in item && 'key' in item);
 }
 
@@ -35,6 +39,9 @@ function isCatalogResult<K extends CatalogRead['type']>(value: unknown, type: K)
   }
   if (!('rows' in value) || !matches(value.rows) || !('total' in value) || typeof value.total !== 'number') {
     return false;
+  }
+  if (value.type === 'archives') {
+    return isTaskResult('archives', { archives: { rows: value.rows.map(({ row }) => row), total: value.total } });
   }
   return value.type === 'list_workspaces'
     ? 'roots' in value && Array.isArray(value.roots) && 'managerRoot' in value && typeof value.managerRoot === 'string'

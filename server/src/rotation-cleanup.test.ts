@@ -230,6 +230,17 @@ describe('archiving from conversation rotation', () => {
     expect(archived.size).toBe(0);
   });
 
+  it('attributes an entire task archive to the queue user', async () => {
+    const { path } = await create();
+    await record(path, 'one', 'done');
+    const profiles = new UserProfiles(join(root, 'profiles.json'));
+    await profiles.load();
+    await profiles.link('Alice', { conversationId: 'one', workspacePath: path });
+    const rotation = new Rotation({ profiles, facts, tasks: () => [], emit: () => {}, participants: () => ['Alice'], cleanup });
+    await rotation.action('Alice', await action(path));
+    expect(tasks.getByPath(path)).toMatchObject({ state: 'archived', archivedBy: 'Alice', archivedAt: expect.any(Number) });
+  });
+
   it('archives a final reply after disconnect without retiring the task or its other conversations', async () => {
     const { path } = await create();
     const reply = await record(path, 'one', 'waiting', true);

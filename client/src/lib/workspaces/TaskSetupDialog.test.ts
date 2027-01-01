@@ -72,7 +72,7 @@ beforeEach(() => {
         return {
           index: {
             rows: [{ ...created, ...base, lastActivity: 1, openConversationCount: 0, openUsers: [] }],
-            counts: { active: 1, ready: 0, archived: 1 },
+            counts: { active: 1, archived: 1 },
             total: 1,
             primaries: [{ path: primary, name: 'Hub' }],
           },

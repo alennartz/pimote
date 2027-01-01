@@ -26,10 +26,11 @@ export async function archiveConversationRecord(
   sessionFilePath: string,
   metadata: Pick<FileConversationMetadataStore, 'isArchived' | 'setArchived'>,
   live?: { slot: ManagedSlot; abort?: true; close: () => Promise<void> },
+  actor?: string,
 ): Promise<string | undefined> {
   const archive = async (): Promise<string | undefined> => {
     const wasArchived = metadata.isArchived(sessionFilePath);
-    await metadata.setArchived(sessionFilePath, true);
+    await metadata.setArchived(sessionFilePath, true, actor);
     if (live?.abort) {
       try {
         await abortForArchive(live.slot);

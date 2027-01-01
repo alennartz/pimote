@@ -10,7 +10,7 @@
     selectTab: (tab: HomeTaskState['tab']) => void;
     taskRow: Snippet<[TaskIndexRow, boolean, () => void, HTMLButtonAttributes]>;
     taskConversation: Snippet<[TaskIndexRow, TaskConversation, HTMLButtonAttributes]>;
-    cleanupTasks: (path: string, ids: string[]) => void;
+    archives: Snippet;
     loading: boolean;
     revealId?: string;
   }
@@ -28,17 +28,19 @@
   import { openUsersLabel } from '#lib/home/open-users.js';
   import { isConversationOpenCancelledResponse } from '#lib/conversation-open-response.js';
   import { connection } from '#lib/stores/connection.svelte.js';
-  import { openExistingConversation, openNewConversation, conversationRegistry, switchToConversation } from '#lib/stores/conversation-registry.svelte.js';
+  import { openNewConversation } from '#lib/stores/conversation-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { taskWorkspace } from '#lib/task-workspaces.js';
   import CheckoutForm from './CheckoutForm.svelte';
-  import TaskCleanup from './TaskCleanup.svelte';
+  import ArchiveList from './ArchiveList.svelte';
+  import TaskArchive from './TaskArchive.svelte';
   import TaskDialog from './TaskDialog.svelte';
   import TaskRow from './TaskRow.svelte';
   import { keepTaskOrder, readTaskIndex } from './task-index.js';
 
   let {
-    search,
+    search = $bindable(''),
+    tab = $bindable('all'),
     target,
     expandedIds = [],
     onHandled,
@@ -46,6 +48,7 @@
     children,
   }: {
     search: string;
+    tab?: HomeTaskState['tab'];
     target?: HomeTarget;
     expandedIds?: string[];
     onHandled?: () => void;
@@ -55,12 +58,9 @@
 
   type Details = NonNullable<TaskResult['tasks']>[number];
   type Dialog =
-    | { view: 'cleanup'; primary: string; ids: string[] }
-    | { view: 'goal'; task: TaskIndexRow }
-    | { view: 'checkout'; task: TaskWorkspace; member?: string; openUsers?: string[] }
-    | { view: 'resume'; task: TaskWorkspace; conversationId: string };
+    { view: 'archive'; primary: string; id: string } | { view: 'goal'; task: TaskIndexRow } | { view: 'checkout'; task: TaskWorkspace; member?: string; openUsers?: string[] };
 
-  let tab = $state<HomeTaskState['tab']>('all');
+  let archiveTarget = $state<string>();
   let index = $state.raw<TaskIndex>();
   let loading = $state(true);
   let listError = $state('');
@@ -73,14 +73,18 @@
   let goalDraft = $state('');
   const connected = $derived(connection.status === 'connected');
   const query = $derived(search.trim());
-  const request = $derived<TaskIndexRequest>({
-    op: 'index',
-    tab: tab === 'all' && !query ? 'active' : tab,
-    query: query || undefined,
-    includeArchived: workspaceStore.showArchived,
-  });
+  const request = $derived<TaskIndexRequest | undefined>(
+    tab === 'archived'
+      ? undefined
+      : {
+          op: 'index',
+          tab: tab === 'all' && !query ? 'active' : tab,
+          query: query || undefined,
+          includeArchived: workspaceStore.showArchived,
+        },
+  );
   const rows = $derived(index?.rows ?? []);
-  const counts = $derived(index?.counts ?? { active: 0, ready: 0, archived: 0 });
+  const counts = $derived(index?.counts ?? { active: 0, archived: 0 });
   const destination = $derived(target?.kind === 'task' ? target : undefined);
 
   $effect(() => {
@@ -92,19 +96,14 @@
   $effect(() => {
     void revision;
     void destination;
-    if (!connected) return;
+    if (!connected || !request) return;
     const signal = getAbortSignal();
-    const hadReady = untrack(() => !!index?.counts.ready);
     const previous = untrack(() => (expandedIds.length ? index : undefined));
     loading = true;
     listError = '';
     void readTaskIndex(request, signal)
       .then((result) => {
         if (signal.aborted) return;
-        if (!query && tab === 'ready' && hadReady && result.counts.ready === 0) {
-          tab = 'all';
-          return;
-        }
         index = keepTaskOrder(result, previous);
         loading = false;
       })
@@ -116,6 +115,7 @@
   });
 
   $effect(() => {
+    if (tab === 'archived') return;
     const state = { loading: loading || !connected, count: rows.length };
     untrack(() => onSearchState?.(state));
   });
@@ -127,7 +127,6 @@
     }
     const expanded = new Set(expandedIds);
     const selected: Pick<TaskWorkspace, 'primary' | 'id'>[] = rows.filter((task) => expanded.has(task.id) && !task.matchedConversations);
-    if (dialog?.view === 'resume') selected.push(dialog.task);
     if (destination) selected.push(destination);
     const version = revision;
     untrack(() => {
@@ -175,7 +174,9 @@
         event.type !== 'conversation_state_changed'
       )
         return;
-      if ('workspacePath' in event && !query && !rows.some((task) => task.path === event.workspacePath)) return;
+      if (tab === 'archived') {
+        if (event.type !== 'workspaces_changed' && event.type !== 'conversation_archived' && event.type !== 'conversation_renamed' && event.type !== 'conversation_deleted') return;
+      } else if ('workspacePath' in event && !query && !rows.some((task) => task.path === event.workspacePath)) return;
       refresh = setTimeout(() => {
         revision++;
         refresh = undefined;
@@ -188,8 +189,7 @@
   });
 
   const reveal = $derived(destination && details.get(destination.id));
-  const revealTab = $derived(reveal?.task?.state === 'archived' ? 'archived' : 'all');
-  const revealId = $derived(!loading && connected && !query && tab === revealTab && reveal?.task && rows.some((row) => row.id === reveal.task?.id) ? reveal.task.id : undefined);
+  const revealId = $derived(!loading && connected && !query && tab === 'all' && reveal?.task && rows.some((row) => row.id === reveal.task?.id) ? reveal.task.id : undefined);
 
   $effect(() => {
     if (!destination || !connected || !reveal || query) return;
@@ -199,8 +199,15 @@
       return;
     }
     if (!reveal.task) return;
-    if (tab !== revealTab) {
-      selectTab(revealTab);
+    if (reveal.task.state === 'archived') {
+      selectTab('archived');
+      search = reveal.task.name;
+      archiveTarget = reveal.task.id;
+      onHandled?.();
+      return;
+    }
+    if (tab !== 'all') {
+      selectTab('all');
       return;
     }
     if (loading || revealId) return;
@@ -214,6 +221,7 @@
 
   function selectTab(next: HomeTaskState['tab']) {
     tab = next;
+    archiveTarget = undefined;
     report = [];
     error = '';
   }
@@ -221,11 +229,6 @@
   function closeDialog() {
     dialog = undefined;
     error = '';
-  }
-
-  function cleanupTasks(path: string, ids: string[]) {
-    error = '';
-    dialog = { view: 'cleanup', primary: path, ids };
   }
 
   async function perform(operation: () => Promise<void>) {
@@ -242,47 +245,23 @@
     }
   }
 
-  function update(request: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'restore' | 'isolate' | 'set_goal' }>, resume?: TaskConversation) {
+  function update(request: Extract<TaskRequest, { op: 'restore' | 'isolate' | 'set_goal' }>) {
     void perform(async () => {
       const { task } = await taskWorkspace(request);
       if (!task) throw new Error('The updated task was not returned.');
       closeDialog();
       if (request.op === 'restore' || request.op === 'isolate') {
         showWorkspaces({ kind: 'task', primary: task.primary, id: task.id });
-      } else if (request.op !== 'set_goal') {
-        report = [request.op === 'ready' ? 'Ready for cleanup. No files removed.' : 'Ready mark removed.'];
       }
       revision++;
-      if (resume) await resumeConversation(task, resume);
     });
   }
 
-  async function resumeConversation(task: TaskWorkspace, conversation: TaskConversation) {
-    if (conversation.archived) {
-      const response = await connection.send({ type: 'archive_conversation', workspacePath: task.path, conversationIds: [conversation.id], archived: false });
-      if (!response.success) throw new Error(response.error ?? 'Could not unarchive this conversation.');
-      revision++;
-    }
-    if (conversationRegistry.isActiveConversation(conversation.id)) switchToConversation(conversation.id);
-    else if (!(await openExistingConversation(conversation.id, task.path, { switchTo: true, harness: conversation }))) throw new Error('Could not resume this conversation.');
-    conversationRegistry.stageWorkspaceShare(conversation.id);
-  }
-
-  function start(task: TaskWorkspace, conversation?: TaskConversation) {
-    if (conversation && task.state === 'archived') {
-      error = '';
-      dialog = { view: 'resume', task, conversationId: conversation.id };
-      return;
-    }
+  function start(task: TaskWorkspace) {
     void perform(async () => {
-      if (conversation) {
-        await resumeConversation(task, conversation);
-      } else {
-        const response = await openNewConversation(task.path);
-        if (isConversationOpenCancelledResponse(response)) return;
-        if (!response.success) throw new Error(response.error ?? 'Could not start a conversation.');
-      }
-      closeDialog();
+      const response = await openNewConversation(task.path);
+      if (isConversationOpenCancelledResponse(response)) return;
+      if (!response.success) throw new Error(response.error ?? 'Could not start a conversation.');
     });
   }
 </script>
@@ -293,12 +272,13 @@
     {expanded}
     {toggle}
     {control}
-    cleanup={tab === 'ready'}
     loading={!conversations(task)}
     detailError={task.matchedConversations ? undefined : details.get(task.id)?.error}
     disabled={!connected || busy}
-    onReady={() => update({ op: task.state === 'ready' ? 'reopen' : 'ready', id: task.id })}
-    onCleanup={() => cleanupTasks(task.primary, [task.id])}
+    onArchive={() => {
+      error = '';
+      dialog = { view: 'archive', primary: task.primary, id: task.id };
+    }}
     onGoal={() => {
       error = '';
       goalDraft = task.goal ?? '';
@@ -313,14 +293,20 @@
 {/snippet}
 
 {#snippet taskConversation(task: TaskIndexRow, conversation: TaskConversation, control: HTMLButtonAttributes)}
-  <ConversationItem
-    {control}
-    conversation={conversationInfo(conversation)}
-    workspacePath={task.path}
-    onOpen={() => start(task, conversation)}
-    readOnly={task.state === 'archived'}
-    hideDelete
-    compact
+  <ConversationItem {control} conversation={conversationInfo(conversation)} workspacePath={task.path} readOnly={task.state === 'archived'} hideDelete compact />
+{/snippet}
+
+{#snippet archives()}
+  <ArchiveList
+    {query}
+    {revision}
+    {onSearchState}
+    revealId={archiveTarget}
+    onRevealed={() => (archiveTarget = undefined)}
+    onRestore={(task) => {
+      error = '';
+      dialog = { view: 'checkout', task };
+    }}
   />
 {/snippet}
 
@@ -335,12 +321,12 @@
   </div>
 {/if}
 
-{@render children({ rows, counts, tab, selectTab, taskRow, taskConversation, conversations, cleanupTasks, loading: loading || !connected, revealId })}
+{@render children({ rows, counts, tab, selectTab, taskRow, taskConversation, conversations, archives, loading: loading || !connected, revealId })}
 
-{#if dialog?.view === 'cleanup'}
-  <TaskCleanup
+{#if dialog?.view === 'archive'}
+  <TaskArchive
     primary={dialog.primary}
-    ids={dialog.ids}
+    id={dialog.id}
     onClose={closeDialog}
     onComplete={(messages) => {
       report = messages;
@@ -378,23 +364,5 @@
       <p class="text-status-reconnecting mb-2">Open: {openUsersLabel(dialog.openUsers)}. Close active conversations before creating a dedicated checkout.</p>
     {/if}
     <CheckoutForm task={dialog.task} member={dialog.member} submit={update} cancel={closeDialog} />
-  </TaskDialog>
-{:else if dialog?.view === 'resume'}
-  {@const id = dialog.conversationId}
-  {@const detail = details.get(dialog.task.id)}
-  {@const task = detail?.task}
-  {@const conversation = task?.conversations.find((item) => item.id === id)}
-  <TaskDialog title={task?.state === 'archived' ? 'Restore task and resume conversation' : 'Resume conversation'} {busy} {error} onClose={closeDialog}>
-    {#if detail?.error}<p role="alert">{detail.error}</p>
-    {:else if !task}<p role="status">Loading conversation…</p>
-    {:else if !conversation}<p>This conversation is unavailable.</p>
-    {:else}
-      <h3 class="font-semibold">{conversation.name || conversation.id}</h3>
-      {#if task.state === 'archived'}
-        <CheckoutForm {task} submit={(request) => update(request, conversation)} cancel={closeDialog} />
-      {:else}
-        <Button class="h-11" onclick={() => start(task, conversation)}>{conversation.archived ? 'Unarchive & resume' : 'Resume conversation'}</Button>
-      {/if}
-    {/if}
   </TaskDialog>
 {/if}

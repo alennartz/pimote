@@ -33,8 +33,8 @@ export function isRotationSnapshot(value: unknown): value is RotationSnapshot {
   );
 }
 
-function qualifyConversation(origin: Origin, { conversationId, workspacePath }: ConversationRef): ConversationRef {
-  return { conversationId: qualifyId(origin, conversationId), workspacePath: qualifyPath(origin, workspacePath) };
+function qualifyConversation(origin: Origin, { conversationId, workspacePath, archived }: ConversationRef): ConversationRef {
+  return { conversationId: qualifyId(origin, conversationId), workspacePath: qualifyPath(origin, workspacePath), ...(archived && { archived }) };
 }
 
 /** Team boards have no peer attachment protocol. Project only at the server boundary, never on the host's own contribution. */

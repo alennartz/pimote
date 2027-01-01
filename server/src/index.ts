@@ -260,6 +260,9 @@ export async function main(options: StartOptions = {}) {
       return rows.map((row) => taskConversation({ ...row, modified: new Date(row.modified) }, row.archived));
     },
     transcript: (path, id) => readFullTaskTranscript({ external: managerExternal.current, records: conversationRecords }, path, id),
+    archiveStateChanged: (path) => {
+      void reconcileTaskReaders(path).catch((error: unknown) => console.error('[tasks] Could not refresh open task conversations', error));
+    },
     changed: (primary) => {
       void rotationRef.current?.tasksChanged().catch((error: unknown) => console.error('[rotation] Could not save task returns', error));
       WsHandler.broadcastWorkspacesChanged(workspaceListing, [primary], [], clientRegistryRef.current);
@@ -275,7 +278,7 @@ export async function main(options: StartOptions = {}) {
     config.roots,
     config.managerRoot,
     conversationRecords,
-    taskWorkspaces.paths(),
+    taskWorkspaces,
     conversationMetadataStore,
     externalConversationsDirectory,
     conversationStore,
@@ -286,7 +289,6 @@ export async function main(options: StartOptions = {}) {
     await gcStaticHostStore({ storeDir: PIMOTE_STATIC_HOST_DIR, validConversationIds });
   }
 
-  // Archived records still own their artifacts but cannot be open in a user's queue.
   const userProfiles = new UserProfiles(PIMOTE_USER_PROFILES_PATH, (paths) => {
     workspaceListing.invalidateConversationMetadata(paths);
     const primaries = new Set(paths.map((path) => taskWorkspaces.getByPath(path)?.primary ?? path));
@@ -304,7 +306,11 @@ export async function main(options: StartOptions = {}) {
     const external = new ExternalConversationStorage(externalConversationsDirectory);
     const openIds = new Set(userProfiles.summaries().flatMap(({ name }) => userProfiles.get(name).map(({ conversationId }) => conversationId)));
     for (const id of inventory.externalIds) {
-      if (openIds.has(id) && (await external.read(id))?.archived) {
+      if (!openIds.has(id)) {
+        continue;
+      }
+      const record = await external.read(id);
+      if (record && (record.archived || taskWorkspaces.isArchived(record.workspacePath))) {
         inventory.archivedConversationIds.add(id);
       }
     }
@@ -484,6 +490,9 @@ export async function main(options: StartOptions = {}) {
     enrichRows: (rows) => workspaceRegistry.enrichRows(rows),
     conversationSummaries,
     archivedLookup: (paths) => conversationMetadataStore.getArchivedLookup(paths),
+    archiveMetadata: (path) => conversationMetadataStore.get(path),
+    contributed: (user, id) => userProfiles.contributed(user, id),
+    startedTask: (user, id) => taskWorkspaces.startedTask(user, id),
     listLiveConversations: liveConversations,
     listExternalConversations: () => managerExternal.current?.summaries() ?? [],
   });
@@ -622,7 +631,40 @@ export async function main(options: StartOptions = {}) {
     }
     return record.workspacePath;
   };
-  const notifyUnarchived = (conversationId: string, workspacePath: string, originalPath = workspacePath) => {
+  // Manual task retirement leaves individual conversation flags intact. Only
+  // change profile links whose effective archive state has actually changed.
+  async function reconcileTaskReaders(path: string) {
+    const ids = new Set(
+      userProfiles.summaries().flatMap(({ name }) =>
+        userProfiles
+          .get(name)
+          .filter((ref) => ref.workspacePath === path)
+          .map((ref) => ref.conversationId),
+      ),
+    );
+    for (const id of ids) {
+      await conversationManager.withConversationOperation(id, async () => {
+        const external = managerExternal.current?.getSummary(id);
+        const file = external ? undefined : await conversationRecords.resolveConversationPath(path, id);
+        if (external?.archived || (file && conversationMetadataStore.isArchived(file))) {
+          return;
+        }
+        if (taskWorkspaces.isArchived(path)) {
+          for (const { name } of userProfiles.summaries()) {
+            if (userProfiles.get(name).some((ref) => ref.conversationId === id && !ref.archived) && (await userProfiles.unlink(name, id))) {
+              WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, name);
+            }
+          }
+        } else {
+          await notifyUnarchived(id, path);
+        }
+      });
+    }
+  }
+  const notifyUnarchived = async (conversationId: string, workspacePath: string, originalPath = workspacePath) => {
+    for (const user of await userProfiles.resumeArchived(conversationId)) {
+      WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, user);
+    }
     workspaceListing.invalidateConversationMetadata([...new Set([originalPath, workspacePath])]);
     if (taskWorkspaces.getByPath(workspacePath)) {
       rotation.changed(conversationId, workspacePath);
@@ -631,10 +673,10 @@ export async function main(options: StartOptions = {}) {
       handler.sendToClient({ type: 'conversation_archived', conversationId, workspacePath, archived: false });
     }
   };
-  async function announceConversation(conversationId: string, workspacePath: string, username?: string) {
+  async function announceConversation(conversationId: string, workspacePath: string, username?: string, reason?: 'start') {
     if (username === undefined) {
       await WsHandler.broadcastConversationOpened(conversationId, workspacePath, conversationManager, workspaceRegistry, clientRegistryRef.current, undefined, taskWorkspaces);
-    } else if (await userProfiles.link(username, { conversationId, workspacePath })) {
+    } else if (await userProfiles.link(username, { conversationId, workspacePath }, reason)) {
       WsHandler.broadcastUserConversationsChanged(userProfiles, clientRegistryRef.current, username);
     }
   }
@@ -667,7 +709,7 @@ export async function main(options: StartOptions = {}) {
       const conversationId = pinned ? await conversationManager.openConversation(workspacePath) : await conversationManager.openConversation(workspacePath, undefined, target);
       const slot = conversationManager.getConversation(conversationId);
       const agent = conversationManager.getAgent(conversationId);
-      await announceConversation(conversationId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username);
+      await announceConversation(conversationId, agent?.folder ?? slot?.workspacePath ?? workspacePath, username, pinned ? undefined : 'start');
       const message = firstMessage?.trim();
       if (message && agent) {
         await agent.submit(message);
@@ -714,6 +756,9 @@ export async function main(options: StartOptions = {}) {
         return { conversationId, outcome: 'not_found' };
       }
 
+      if (taskWorkspaces.isArchived(resolved.workspacePath)) {
+        throw new Error('Restore the task before resuming this conversation.');
+      }
       const archived = conversationMetadataStore.isArchived(resolved.sessionFilePath);
       if (existing && !archived) {
         await announceConversation(conversationId, existing.workspacePath, username);
@@ -770,7 +815,7 @@ export async function main(options: StartOptions = {}) {
           }
           throw error;
         }
-        notifyUnarchived(conversationId, workspacePath, resolved.workspacePath);
+        await notifyUnarchived(conversationId, workspacePath, resolved.workspacePath);
       }
       if (slot) {
         await announceConversation(openedId, workspacePath, username);
@@ -807,7 +852,7 @@ export async function main(options: StartOptions = {}) {
             const changed = conversationMetadataStore.isArchived(sessionFilePath);
             if (changed) {
               await conversationMetadataStore.setArchived(sessionFilePath, false);
-              notifyUnarchived(conversationId, workspacePath);
+              await notifyUnarchived(conversationId, workspacePath);
             }
             return { conversationId, workspacePath, changed };
           } finally {
@@ -1227,7 +1272,7 @@ export async function main(options: StartOptions = {}) {
       return !!folder && (await conversationManager.openAgent(folder))?.id === id;
     }
     const saved = await findSavedConversation(id);
-    if (!saved || conversationMetadataStore.isArchived(saved.sessionFilePath)) {
+    if (!saved || taskWorkspaces.isArchived(saved.workspacePath) || conversationMetadataStore.isArchived(saved.sessionFilePath)) {
       return false;
     }
     return (await conversationManager.openConversation(saved.workspacePath, saved.sessionFilePath)) === id;
@@ -1328,7 +1373,7 @@ async function enumerateConversations(
   roots: Array<string>,
   managerRoot: string,
   conversationRecords: ConversationRecords,
-  taskPaths: Array<string>,
+  tasks: TaskWorkspaces,
   metadata: FileConversationMetadataStore,
   externalConversationsDirectory: string,
   conversationStore: ConversationStore,
@@ -1358,12 +1403,12 @@ async function enumerateConversations(
       }
     }
     const archivedConversationIds = new Set<string>();
-    for (const workspacePath of new Set([...conversationEnumerationPaths(tree), managerRoot, ...taskPaths])) {
+    for (const workspacePath of new Set([...conversationEnumerationPaths(tree), managerRoot, ...tasks.paths()])) {
       // Strict enumeration: one unlistable workspace voids completeness too.
       const records = await conversationRecords.listConversationRecords(workspacePath, { failOnError: true });
       for (const record of records) {
         validConversationIds.add(record.id);
-        if (metadata.isArchived(record.path)) {
+        if (tasks.isArchived(workspacePath) || metadata.isArchived(record.path)) {
           archivedConversationIds.add(record.id);
         }
       }

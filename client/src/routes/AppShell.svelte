@@ -75,7 +75,8 @@
       : page.route.id === '/conversations/[conversationId]'
         ? conversationRegistry.viewedConversationId
         : null;
-    if (id && connection.ready && connection.subscribedConversations.has(id)) return conversationBrowsers.watch(id, browserRoute);
+    if (id && connection.ready && connection.subscribedConversations.has(id) && !conversationRegistry.conversations[id]?.archived)
+      return conversationBrowsers.watch(id, browserRoute);
   });
 
   const homeRoute = $derived(page.route.id === '/');
@@ -164,6 +165,7 @@
     });
   }
 
+  $effect(() => rotation.syncArchiveViews());
   $effect(syncThemeConnection);
   $effect(sendFocusState);
 
@@ -422,6 +424,9 @@
 />
 
 <svelte:window
+  onpagehide={(event) => {
+    if (!event.persisted) rotation.releaseArchiveDrafts();
+  }}
   onkeydown={(event) => {
     if (!navigating.to && rotationRoute) {
       focusShortcut(event);
@@ -476,14 +481,16 @@
               <BackToWorkspaces />
             {/if}
             <MobileConversationHeading />
-            <BrowserLink />
+            {#if !conversationRegistry.viewed?.archived}<BrowserLink />{/if}
 
             {#if conversationRegistry.viewedConversationId}
-              <MobileUsageChip />
+              {#if !conversationRegistry.viewed?.archived}<MobileUsageChip />{/if}
               <ConversationChangesButton />
-              {#key conversationRegistry.viewedConversationId}
-                <ConversationControls navigation={mobileConversationNavigation} viewportHeight={appHeight} />
-              {/key}
+              {#if !conversationRegistry.viewed?.archived}
+                {#key conversationRegistry.viewedConversationId}
+                  <ConversationControls navigation={mobileConversationNavigation} viewportHeight={appHeight} />
+                {/key}
+              {/if}
             {/if}
           </header>
         {/if}

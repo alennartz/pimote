@@ -1,7 +1,7 @@
 import type { ConversationInfo } from './protocol.js';
 export const MAX_TASK_GOAL_LENGTH = 8000;
 
-export type TaskState = 'active' | 'ready' | 'archived';
+export type TaskState = 'active' | 'archived';
 export interface TaskCheckout {
   name: string;
   source: string;
@@ -21,6 +21,8 @@ export interface TaskWorkspace {
   goalUpdatedAt?: number;
   state: TaskState;
   createdAt: number;
+  archivedAt?: number;
+  archivedBy?: string;
   basedOn?: string;
   checkouts: Array<TaskCheckout>;
 }
@@ -56,7 +58,7 @@ export interface TaskIndexRow extends TaskWorkspace {
 
 export interface TaskIndex {
   rows: Array<TaskIndexRow>;
-  /** Counts before tab selection. Active includes ready. */
+  /** Counts before tab selection. */
   counts: Record<TaskState, number>;
   total: number;
   /** Matching primary choices, independent of page and primary selection. */
@@ -71,6 +73,28 @@ export interface TaskIndexRequest {
   offset?: number;
   limit?: number;
   includeArchived?: boolean;
+}
+
+export interface ArchiveIndexRequest {
+  op: 'archives';
+  scope: 'mine' | 'all';
+  query?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export interface ArchiveConversation extends TaskConversation {
+  cwd: string;
+  archivedAt: number;
+}
+
+export type ArchiveRow = { primary: string; primaryName: string; archivedAt: number } & (
+  { kind: 'task'; task: TaskWorkspace; conversations: Array<ArchiveConversation> } | { kind: 'conversation'; conversation: ArchiveConversation; task?: TaskWorkspace }
+);
+
+export interface ArchiveIndex {
+  rows: Array<ArchiveRow>;
+  total: number;
 }
 
 export type TaskOverride = { name: string; mode: 'shared' } | { name: string; mode: 'worktree'; branch: string };
@@ -100,20 +124,20 @@ export interface TaskArchiveDecision {
 
 export type TaskRequest =
   | TaskIndexRequest
+  | ArchiveIndexRequest
   | { op: 'list'; primary: string; id?: string }
   | { op: 'choices'; primary: string; basedOn?: string; rootBranch?: string }
   | { op: 'create'; primary: string; name: string; goal?: string; basedOn?: string; overrides: Array<TaskOverride> }
   | { op: 'set_goal'; id: string; goal: string | null; expectedUpdatedAt?: number }
   | { op: 'isolate'; id: string; name: string; branch: string }
-  | { op: 'ready'; id: string; landed?: Record<string, string> }
-  | { op: 'reopen'; id: string }
   | { op: 'archive_review'; id: string; landed?: Record<string, string> }
   | { op: 'fast_forward'; id: string; name: string; branch: string; from: string; to: string }
-  | ({ op: 'archive'; primary: string; ids: Array<string> } & TaskArchiveDecision)
+  | ({ op: 'archive'; primary: string; ids: Array<string>; landed?: Record<string, string> } & TaskArchiveDecision)
   | { op: 'restore'; id: string; replacements: Record<string, string> }
   | { op: 'transcript'; id: string; conversationId: string };
 export interface TaskResult {
   index?: TaskIndex;
+  archives?: ArchiveIndex;
   review?: TaskArchiveReview;
   tasks?: Array<TaskWorkspace & { conversations: Array<TaskConversation> }>;
   choices?: Array<TaskChoice>;

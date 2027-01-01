@@ -4,7 +4,7 @@
   import { beforeNavigate } from '$app/navigation';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
-  import { abortConversation, replaceConversationWithFresh, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
+  import { abortConversation, replaceConversationWithFresh, resumeArchivedConversation, conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
   import { connection, isConnectionLossError } from '#lib/stores/connection.svelte.js';
   import { commandStore } from '#lib/stores/command-store.svelte.js';
@@ -26,7 +26,8 @@
   import { uploadImages } from '#lib/image-upload.js';
   import { caretOnFirstVisualRow, caretOnLastVisualRow } from '#lib/caret-visual-rows.js';
   import AttachmentChip from './AttachmentChip.svelte';
-  import type { FileAttachment } from '@pimote/shared';
+  import type { FileAttachment, TaskWorkspace } from '@pimote/shared';
+  import RestoreForSend from '#lib/workspaces/RestoreForSend.svelte';
   import { MAX_DIFF_QUOTES, mentionChoices, type MentionChoice, splitAttachments, withAttachments } from '@pimote/shared';
   import type { BashResponseData, ChatDelivery, CommandInfo, PimoteConversationSurfaceCommand, PimoteTreeNode, PromptResponseData } from '@pimote/shared';
   import { watchQuoteFreshness } from '#lib/change-history/quote-freshness.svelte.js';
@@ -82,7 +83,8 @@
       recapEligible: recapDialog.isEligible(conversation?.conversationId ?? null),
     }),
   );
-  const { noConversation, acceptsImages, canCancel, recallsQueue } = $derived(policy);
+  const { noConversation, canCancel, recallsQueue } = $derived(policy);
+  const acceptsImages = $derived(conversation?.archived || policy.acceptsImages);
   const { supportsFileReferences, supportsNativeCommands, offersSlashSuggestions } = $derived(policy);
   const durable = $derived(conversation?.durable);
   const team = $derived(Boolean(conversation?.team));
@@ -98,10 +100,11 @@
   const quotes = watchQuoteFreshness(
     () => (activeChild ? undefined : conversation?.conversationId),
     () => chips,
+    () => !!conversation?.archived,
   );
   let preparingDraft = $state.raw<ReplyChip[]>();
   const missingComment = $derived(chips.some((chip) => chip.diff && !chip.body.trim()));
-  const quoteBlocked = $derived(preparingDraft === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'fresh'));
+  const quoteBlocked = $derived(preparingDraft === chips || missingComment || (quotes.state !== 'none' && quotes.state !== 'deferred' && quotes.state !== 'fresh'));
   const hasContent = $derived(draftMessage.trim().length > 0 || attachmentCount > 0);
   const imageOnlySteer = $derived(!policy.acceptsImageOnly && !draftMessage.trim() && !files?.items.some((item) => !item.image));
   const isBangCommand = $derived(!chips.length && policy.isBangCommand(inputText));
@@ -121,8 +124,20 @@
   );
   const deliveries = $derived(policy.deliveries(inputText, directed));
   const canSend = $derived(directed ? policy.canPost : policy.canSend);
+  let resuming = $state<string>();
+  let restore = $state.raw<{ task: Pick<TaskWorkspace, 'id' | 'primary' | 'name'>; resolve: (path?: string) => void }>();
   const canSubmit = $derived(
-    canSend && hasContent && !imageOnlySteer && !unsupportedImage && !commandWithAnswers && !commandWithFiles && !quoteBlocked && !files?.busy && !files?.tooLarge,
+    canSend &&
+      resuming !== activeSurfaceKey &&
+      (!conversation?.archived || conversation.transcriptLoaded) &&
+      hasContent &&
+      !imageOnlySteer &&
+      !unsupportedImage &&
+      !commandWithAnswers &&
+      !commandWithFiles &&
+      !quoteBlocked &&
+      !files?.busy &&
+      !files?.tooLarge,
   );
   let blockedReply = $state<{ conversationId: string; command: string }>();
   let chatFailure = $state<{ conversationId: string; message: string }>();
@@ -222,7 +237,11 @@
 
   $effect(() => {
     const surfaceKey = activeSurfaceKey;
-    return () => untrack(() => clearTyping(surfaceKey));
+    return () =>
+      untrack(() => {
+        clearTyping(surfaceKey);
+        restore?.resolve();
+      });
   });
 
   function setSurfaceDraft(text: string): void {
@@ -593,6 +612,40 @@
       loadDraft(withAttachments(draftText, recalledFiles));
       setSurfaceDraft(draftMessage);
       settleComposerText(inputText);
+      return;
+    }
+
+    if (origin.archived) {
+      const text = draftMessage;
+      const items = origin.draftFiles.items;
+      const visit = conversationRegistry.viewVersion;
+      const unchanged = () =>
+        textareaEl?.isConnected && activeSurfaceKey === conversationId && conversationRegistry.viewVersion === visit && draftMessage === text && files?.items === items;
+      resuming = conversationId;
+      try {
+        if (origin.archivedTask) {
+          const task = origin.archivedTask;
+          const path = await new Promise<string | undefined>((resolve) => {
+            restore = { task, resolve };
+          });
+          restore = undefined;
+          if (!path || !unchanged()) return;
+          const entry = conversationRegistry.conversations[conversationId];
+          entry.archivedTask = undefined;
+          conversationRegistry.setConversationWorkspace(conversationId, path);
+        }
+        await resumeArchivedConversation(conversationId);
+        await tick();
+        if (unchanged()) await quotes.initialCheck;
+      } catch (error) {
+        chatFailure = { conversationId, message: error instanceof Error ? error.message : 'Could not resume the conversation.' };
+        return;
+      } finally {
+        if (resuming === conversationId) resuming = undefined;
+      }
+      // A live restore replaces the registry entry and its capabilities. Re-evaluate
+      // delivery and attachments against the live surface, never the archived one.
+      if (unchanged() && !conversation?.archived) await sendMessage(requestedDelivery);
       return;
     }
 
@@ -1213,7 +1266,13 @@
     }
   }
 
-  const placeholder = $derived(policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }));
+  const placeholder = $derived(
+    conversation?.archived
+      ? conversation.archivedTask
+        ? 'Restore task to send…'
+        : 'Send to unarchive…'
+      : policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }),
+  );
   const textareaClass =
     'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
@@ -1457,6 +1516,7 @@
           {/if}
           {#key `${activeSurfaceKey}:${deliveries.join(':')}:${isMobileViewport()}`}
             <ChatDeliveryButton
+              archived={conversation?.archived}
               {deliveries}
               draft={chips.length ? replyPreview(draftMessage) : inputText}
               {attachmentCount}
@@ -1473,6 +1533,11 @@
     <p id="conversation-composer-argument-hint" class="text-muted-foreground mx-auto mt-1 max-w-3xl px-4 text-xs break-words">{argumentHint}</p>
   {/if}
 </div>
+
+{#if restore}
+  {@const request = restore}
+  <RestoreForSend task={request.task} ready={request.resolve} cancel={() => request.resolve()} />
+{/if}
 
 {#if handoffState}
   <HandoffDialog

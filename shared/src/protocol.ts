@@ -1,5 +1,5 @@
 import type { SaveAgentSettings } from './agent-settings.js';
-import type { ConversationId, ConversationMember, SaveTeamInput } from './conversations.js';
+import type { ConversationId, ConversationMember, ConversationRef, SaveTeamInput } from './conversations.js';
 import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
 import type {
   AgentPath,
@@ -140,7 +140,7 @@ export interface WorkspaceInfo {
    *  via the conversation tier (narrows the lazily-loaded conversation list to just these);
    *  absent on workspace-tier matches (all conversations shown). */
   matchedConversationIds?: Array<string>;
-  /** Present for task-capable primaries. The active count includes ready tasks. */
+  /** Present for task-capable primaries. */
   taskCount?: number;
   archivedTaskCount?: number;
   /** Distinct root conversations in users' open sets, independent of live runtimes. */
@@ -1164,7 +1164,7 @@ export interface SearchLauncherResponseData {
   workspaceOrder?: Array<string>;
   /** Read-only results for Home; never offered as new-conversation destinations. */
   archivedTasks?: Array<{ id: string; name: string; primary: string }>;
-  tasks?: Array<{ id: string; name: string; path: string; primary: string; ready?: boolean; unarchivedConversationCount?: number }>;
+  tasks?: Array<{ id: string; name: string; path: string; primary: string; unarchivedConversationCount?: number }>;
   workspaces: Array<WorkspaceInfo & { unarchivedConversationCount?: number }>;
   conversations: Array<LauncherConversationHit>;
 }
@@ -1321,6 +1321,10 @@ export interface OpenConversationCommand extends CommandBase {
   /** Presence selects windowed delivery. An empty object attaches without history. */
   transcript?: TranscriptAttachment;
   type: 'open_conversation';
+  /** Read archived history without opening a runtime. Requires a conversation id. */
+  archived?: true;
+  /** Profile reconciliation may only read an archive the user still has open. */
+  restoreArchive?: true;
   /** External harness to use at creation. Omit for the configured default. */
   harnessId?: string;
   /** Initial model provider when creating a new conversation. */
@@ -1349,13 +1353,15 @@ export type OpenConversationErrorCode = 'conversation_archived' | 'conversation_
 export type RestoreMode = 'transcript_sync' | 'incremental_replay' | 'full_resync_no_cursor' | 'full_resync_cursor_stale' | 'disk_full_resync';
 
 export interface OpenConversationResponseData {
+  archived?: true;
+  archivedTask?: { id: string; primary: string; name: string };
   conversationId: ConversationId;
   workspacePath?: string;
   restoreMode?: RestoreMode;
   /** Initial supplemental conversation state, included to avoid extra reads. */
   meta?: ConversationMeta;
   commands?: Array<CommandInfo>;
-  /** New-conversation transcript snapshot; existing-conversation snapshots use the event stream. */
+  /** New conversation only; existing and archived conversations use resync events. */
   initialSnapshot?: FullResyncEvent;
   /** The conversation's workspace row. New conversations also receive it in the
    *  conversation_opened event; existing-conversation restores (live reclaim, disk
@@ -1376,6 +1382,14 @@ export interface DetachConversationCommand extends CommandBase {
 export interface ExpireDraftCommand extends CommandBase {
   type: 'expire_draft';
   conversationId: string;
+}
+
+/** Protect a viewed archive or an unsent local draft from expiry on other devices. */
+export interface ArchiveViewStateCommand extends CommandBase {
+  type: 'archive_view_state';
+  conversationId: string;
+  protected: boolean;
+  draft?: true;
 }
 
 export interface CloseConversationCommand extends CommandBase {
@@ -2019,6 +2033,7 @@ export type PimoteCommand =
   | OpenConversationCommand
   | DetachConversationCommand
   | ExpireDraftCommand
+  | ArchiveViewStateCommand
   | CloseConversationCommand
   | ListUsersCommand
   | ListConversationInviteesCommand
@@ -2565,7 +2580,7 @@ export interface UserConversationsChangedEvent {
   type: 'user_conversations_changed';
   automatic?: boolean;
   /** The user's full open-conversation set — server truth, not a delta. */
-  conversations: Array<{ conversationId: string; workspacePath: string }>;
+  conversations: Array<ConversationRef>;
   /** The user's open child views. Addressed by root and path, never chips. */
   views: Array<UserOpenViewRef>;
   /** Every open conversation id in chip order — always the same members as

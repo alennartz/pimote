@@ -22,7 +22,7 @@
   const conversations = $derived(
     rotation.snapshot.rows.flatMap((row) => {
       const conversation = conversationRegistry.conversations[row.conversationId];
-      if (!conversation || row.durable || conversation.durable || row.conversationId === entry.id) return [];
+      if (!conversation || row.archived || conversation.archived || row.durable || conversation.durable || row.conversationId === entry.id) return [];
       return [
         {
           id: row.conversationId,

@@ -108,6 +108,7 @@ const mocks = vi.hoisted(() => {
     gc: vi.fn(async () => undefined),
     dropAllViews: vi.fn(async () => undefined),
     unlinkAll: vi.fn(async (_conversationId: string): Promise<Array<string>> => []),
+    resumeArchived: vi.fn(async (): Promise<Array<string>> => []),
   };
   const UserProfiles = vi.fn(function () {
     return userProfiles;
@@ -849,8 +850,6 @@ describe('main — manager toolset port wiring', () => {
         'pimote_search_tasks',
         'pimote_task_transcript',
         'pimote_isolate_task_checkout',
-        'pimote_mark_task_ready',
-        'pimote_reopen_task',
         'pimote_archive_tasks',
         'pimote_restore_task',
         'pimote_inspect_completion',
@@ -1125,7 +1124,7 @@ describe('main — manager toolset port wiring', () => {
 
     const result = await toolNamed(await registeredManagerTools(), 'pimote_archive_conversations').execute('call-1', { conversationIds: ['s1'] }, undefined, undefined, {});
 
-    expect(mocks.conversationMetadataStore.setArchived).toHaveBeenCalledWith('/conversations/s1.jsonl', true);
+    expect(mocks.conversationMetadataStore.setArchived).toHaveBeenCalledWith('/conversations/s1.jsonl', true, undefined);
     expect(mocks.conversationManager.closeConversation).toHaveBeenCalledWith('s1');
     // The live slot's session file wins; no disk scan is needed.
     expect(mocks.conversationRecords.resolveConversationPath).not.toHaveBeenCalled();
@@ -1168,7 +1167,7 @@ describe('main — manager toolset port wiring', () => {
     const result = await toolNamed(await registeredManagerTools(), 'pimote_archive_conversations').execute('call-1', { conversationIds: ['s2'] }, undefined, undefined, {});
 
     expect(mocks.conversationRecords.resolveConversationPath).toHaveBeenCalledWith('/workspace/alpha', 's2');
-    expect(mocks.conversationMetadataStore.setArchived).toHaveBeenCalledWith('/conversations/s2.jsonl', true);
+    expect(mocks.conversationMetadataStore.setArchived).toHaveBeenCalledWith('/conversations/s2.jsonl', true, undefined);
     expect(mocks.conversationManager.closeConversation).not.toHaveBeenCalled();
     expect(result.structuredContent.results).toEqual([{ conversationId: publicId('s2'), outcome: 'archived' }]);
   });

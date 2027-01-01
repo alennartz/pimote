@@ -1,5 +1,6 @@
 import type {
   AppInfo,
+  ArchiveRow,
   ChangeHistoryData,
   LauncherConversationHit,
   RotationArchive,
@@ -25,6 +26,7 @@ import { projectBlock, projectCall, projectCard, projectChat, projectMessage, pr
 import { surfaceUrl } from './surfaces.js';
 import type { Reply } from './wire.js';
 import { qualifyWorkspace } from './workspaces.js';
+import { archiveRow } from './workspaces-tasks.js';
 
 export function destination(command: PimoteCommand): string {
   if (command.type === 'file_get' || command.type === 'file_put') {
@@ -305,6 +307,9 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       if (typeof origin === 'string') {
         return data;
       }
+      if ('archives' in data && object(data.archives) && 'rows' in data.archives && Array.isArray(data.archives.rows)) {
+        return { ...data, archives: { ...data.archives, rows: data.archives.rows.map((row: ArchiveRow) => archiveRow(origin, row)) } };
+      }
       const taskConversation = (row: TaskConversation) => ({ ...row, id: id(row.id) });
       if ('tasks' in data && Array.isArray(data.tasks)) {
         return { ...data, tasks: data.tasks.map((task: { conversations: Array<TaskConversation> }) => ({ ...task, conversations: task.conversations.map(taskConversation) })) };
@@ -340,11 +345,12 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
       if (!opened(data)) {
         return data;
       }
-      const { workspacePath, initialSnapshot } = data;
+      const { workspacePath, initialSnapshot, archivedTask } = data;
       return {
         ...data,
         conversationId: id(data.conversationId),
         workspacePath: workspacePath && path(workspacePath),
+        ...(archivedTask && { archivedTask: { ...archivedTask, id: qualifyId(remoteOrigin(origin), archivedTask.id), primary: path(archivedTask.primary) } }),
         workspace: data.workspace && workspace(origin, data.workspace),
         initialSnapshot: initialSnapshot && {
           ...projectSnapshotContent(origin, initialSnapshot),

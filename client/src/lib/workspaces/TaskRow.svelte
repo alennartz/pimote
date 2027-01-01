@@ -2,7 +2,6 @@
   import type { HTMLButtonAttributes } from 'svelte/elements';
   import type { TaskIndexRow } from '@pimote/shared';
   import Archive from '@lucide/svelte/icons/archive';
-  import Check from '@lucide/svelte/icons/check';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import GitBranch from '@lucide/svelte/icons/git-branch';
@@ -13,10 +12,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import Target from '@lucide/svelte/icons/target';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
-  import Undo2 from '@lucide/svelte/icons/undo-2';
   import { rotationGesture } from '#lib/components/rotation-gesture.js';
-  import { Button } from '#lib/components/ui/button/index.js';
   import ActionMenu, { type ActionItem } from '#lib/home/ActionMenu.svelte';
   import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { launchWorkspace } from '#lib/launcher/rotation-launcher.js';
@@ -25,37 +21,32 @@
   let {
     task,
     expanded,
-    cleanup,
     control,
     disabled,
     loading,
     detailError,
     toggle,
-    onCleanup,
+    onArchive,
     onGoal,
     onCheckout,
-    onReady,
     onOpen,
   }: {
     task: TaskIndexRow;
     expanded: boolean;
-    cleanup: boolean;
     control: HTMLButtonAttributes;
     disabled: boolean;
     loading: boolean;
     detailError?: string;
     toggle: () => void;
-    onCleanup: () => void;
+    onArchive: () => void;
     onGoal: () => void;
     onCheckout: (member?: string) => void;
-    onReady: () => void;
     onOpen: () => void;
   } = $props();
 
   let rowActions = $state<ActionMenu>();
   let checkoutDetails = $state(false);
   const archived = $derived(task.state === 'archived');
-  const ready = $derived(task.state === 'ready');
   const shared = $derived(task.checkouts.filter((row) => row.mode === 'shared'));
   const openUsers = $derived(openUsersLabel(task.openUsers));
   const Chevron = $derived(expanded ? ChevronDown : ChevronRight);
@@ -69,8 +60,7 @@
           { label: task.goal ? 'Edit task goal…' : 'Add task goal…', icon: Target, run: onGoal },
           { label: 'Stack task…', icon: GitFork, run: () => launchWorkspace({ view: 'create', primary: task.primary, stack: task.id }) },
           ...shared.map(({ name }) => ({ label: `Isolate ${name}…`, icon: GitBranch, run: () => onCheckout(name) })),
-          { label: ready ? 'Undo ready' : 'Mark ready for cleanup', icon: ready ? Undo2 : Check, separator: true, run: onReady },
-          ...(ready && !cleanup ? [{ label: 'Cleanup…', icon: Trash2, run: onCleanup }] : []),
+          { label: 'Archive task…', icon: Archive, separator: true, run: onArchive },
         ],
   );
   const openMenu = rotationGesture('row', (anchor) => rowActions?.open(anchor));
@@ -90,10 +80,10 @@
     <SymbolIcon class="size-4 shrink-0 text-(--link)" />
     <span class="min-w-0 flex-1">
       <span class="wrap-anywhere {expanded ? 'block' : 'md:line-clamp-2'}" title={task.name}>{task.name}</span>
-      {#if ready || archived || task.openConversationCount}
+      {#if archived || task.openConversationCount}
         <span class="text-muted-foreground mt-0.5 flex items-center gap-1.5 text-xs font-normal">
-          {#if ready || archived}
-            <span class="bg-muted rounded px-1 text-[11px]">{ready ? 'Ready' : 'Archived'}</span>
+          {#if archived}
+            <span class="bg-muted rounded px-1 text-[11px]">Archived</span>
           {/if}
           {#if task.openConversationCount}
             <span>{task.openConversationCount} open</span>
@@ -113,10 +103,6 @@
       >
         <RotateCcw class="size-4" />
       </button>
-    {:else if cleanup}
-      <Button variant="ghost" size="icon" class="text-muted-foreground max-md:h-11 max-md:w-9" title="Cleanup · {task.name}" aria-label="Cleanup · {task.name}" onclick={onCleanup}>
-        <Trash2 class="size-4" />
-      </Button>
     {:else}
       <NewConversationButton name={task.name} onclick={onOpen} />
     {/if}
