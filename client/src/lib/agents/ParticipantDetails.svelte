@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { ChevronRight, Users } from '@lucide/svelte';
+  import { ChevronRight, UserMinus, Users } from '@lucide/svelte';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
@@ -12,6 +12,25 @@
   const members = $derived(
     destination && 'members' in destination ? destination.members : conversationDirectory.conversationId === current?.conversationId ? conversationDirectory.members : [],
   );
+  const coding = $derived(members.some((member) => member.kind === 'coding'));
+  let confirming = $state<string>();
+  let busy = $state(false);
+  let error = $state('');
+
+  async function remove(agentId: string) {
+    if (!current || busy) return;
+    busy = true;
+    error = '';
+    try {
+      await conversationDirectory.removeGuest(current.conversationId, agentId);
+      confirming = undefined;
+    } catch (cause) {
+      error = cause instanceof Error ? cause.message : String(cause);
+    } finally {
+      busy = false;
+    }
+  }
+
   const names = $derived(
     hasConversationFeature(current, 'sharedChat')
       ? (current?.chat?.participants ?? []).filter((name) => !members.some((member) => member.kind === 'human' && member.id === name))
@@ -35,16 +54,40 @@
     <span class="text-muted-foreground">In this conversation</span>
     {#each members as member (member.kind + ':' + member.id)}
       {@const agent = member.kind === 'agent' && conversationDirectory.agents.find((agent) => agent.id === member.id)}
-      <button
-        type="button"
-        disabled={!agent}
-        class="enabled:hover:bg-accent flex w-full min-w-0 items-center gap-2 rounded-md text-left enabled:min-h-11 md:enabled:min-h-8"
-        onclick={() => manage(member.id)}
-      >
-        <span class="truncate">{member.name}</span>
-        <span class="text-muted-foreground ml-auto truncate">@{member.handle}</span>
-        {#if agent}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}
-      </button>
+      <div class="flex items-center gap-1">
+        {#if coding && agent && confirming === member.id}
+          <span class="min-w-0 flex-1 truncate">Remove @{member.handle}?</span>
+          <button type="button" class="hover:bg-accent min-h-11 rounded-md px-2 md:min-h-8" disabled={busy} onclick={() => (confirming = undefined)}>Cancel</button>
+          <button type="button" class="text-destructive hover:bg-accent min-h-11 rounded-md px-2 md:min-h-8" disabled={busy} onclick={() => void remove(member.id)}>Remove</button>
+        {:else}
+          <button
+            type="button"
+            disabled={!agent}
+            class="enabled:hover:bg-accent flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:min-h-11 md:enabled:min-h-8"
+            onclick={() => manage(member.id)}
+          >
+            <span class="truncate">{member.name}</span>
+            <span class="text-muted-foreground ml-auto truncate">@{member.handle}</span>
+            {#if agent}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}
+          </button>
+          {#if coding && agent}
+            <button
+              type="button"
+              class="text-muted-foreground hover:text-destructive hover:bg-accent grid size-11 shrink-0 place-items-center rounded-md md:size-8"
+              aria-label="Remove {member.name} from chat"
+              title="Remove {member.name} from chat"
+              disabled={busy}
+              onclick={() => {
+                error = '';
+                confirming = member.id;
+              }}
+            >
+              <UserMinus class="size-4" />
+            </button>
+          {/if}
+        {/if}
+      </div>
+      {#if error && confirming === member.id}<span class="text-destructive" role="alert">{error}</span>{/if}
     {/each}
     {#if names.length}<span class="wrap-anywhere">{names.join(' · ')}</span>{/if}
   </div>

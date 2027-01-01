@@ -86,6 +86,7 @@ const commandTypeList = [
   'get_ui_theme',
   'set_theme',
   'conversation_directory',
+  'remove_guest',
   'save_team',
   'save_agent_affinity',
   'list_apps',
@@ -260,6 +261,7 @@ interface PimoteEnvelopeFields {
   error?: unknown;
   type?: unknown;
   conversationId?: unknown;
+  agentId?: unknown;
   queue?: unknown;
   force?: unknown;
   bindId?: unknown;
@@ -336,6 +338,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     isCommandType(value.type) &&
     (value.type !== 'list_instruction_variants' || (typeof value.workspacePath === 'string' && value.workspacePath !== '')) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
+    (value.type !== 'remove_guest' || (isNonemptyId(value.conversationId) && isNonemptyId(value.agentId))) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&

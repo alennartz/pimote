@@ -21,7 +21,7 @@ import { ConversationRecords } from '../conversation-records.js';
 import { UserProfiles } from '../user-profiles.js';
 import { ConversationDirectoryStore } from './directory.js';
 import { Conversations } from './router.js';
-import { guestInspection } from './inspect.js';
+import { guestInspection, guestLeave } from './inspect.js';
 
 async function collaboration() {
   const root = await mkdtemp(join(tmpdir(), 'pimote-multiplayer-'));
@@ -65,7 +65,8 @@ async function collaboration() {
     },
     cleanup: { summary: async () => undefined, affected: async () => [], commit: async () => {} },
   });
-  const directory = new ConversationDirectoryStore({
+  const directory: ConversationDirectoryStore = new ConversationDirectoryStore({
+    agents: () => manager,
     stateDir: root,
     managerRoot,
     users: () => ['alice', 'bob', 'carol'],
@@ -79,7 +80,9 @@ async function collaboration() {
     agents: (host) =>
       new AgentService({
         config: () => ({}),
+        directory,
         guestExtensions: (folder) => [
+          guestLeave(folder, () => conversations),
           guestInspection(
             folder,
             () => host,
@@ -194,6 +197,70 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(errors).not.toHaveBeenCalled();
 }, 20_000);
 
+it('lets a coding guest leave without a reply, then rejoin when mentioned again', async () => {
+  const { conversations, directory, manager, project, fake, errors, send, say } = await collaboration();
+  const conversationId = await manager.openConversation(project);
+  const surface = manager.getConversation(conversationId)!.conversationSurface!;
+  await send({ type: 'open_conversation', conversationId });
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  fake.setResponses([fauxAssistantMessage(fauxToolCall('leave_conversation', {}), { stopReason: 'toolUse' }), fauxAssistantMessage('Back for another look.')]);
+  await say(conversationId, '@designer you can leave now.');
+  await vi.waitFor(() => expect(conversations.busy(conversationId)).toBe(false), { timeout: 7000 });
+  expect(directory.members(conversationId)).toEqual([]);
+  expect(surface.recentConversation().map((line) => line.message)).toEqual(['@designer you can leave now.', 'Designer left the chat.']);
+  expect(fake.state.callCount).toBe(1);
+
+  await say(conversationId, '@designer review the new layout.');
+  await vi.waitFor(() => expect(surface.recentConversation().at(-1)?.message).toBe('Back for another look.'), { timeout: 7000 });
+  expect(directory.members(conversationId)).toEqual([designer.id]);
+  await vi.waitFor(() => expect(conversations.busy(conversationId)).toBe(false));
+  await send({ type: 'archive_conversation', conversationIds: [conversationId], workspacePath: project, archived: true });
+  expect(directory.members(conversationId)).toEqual([]);
+  expect(errors).not.toHaveBeenCalled();
+}, 20_000);
+
+it('revokes running and queued mentions when a user removes a guest, even if immediately reinvited', async () => {
+  const { conversations, directory, manager, project, fake, errors, send, say } = await collaboration();
+  const conversationId = await manager.openConversation(project);
+  const surface = manager.getConversation(conversationId)!.conversationSurface!;
+  await send({ type: 'open_conversation', conversationId });
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fake.setResponses([
+    async () => {
+      started.resolve();
+      await release.promise;
+      return fauxAssistantMessage('Old answer. @coding keep working.');
+    },
+    fauxAssistantMessage('New answer.'),
+  ]);
+  try {
+    await say(conversationId, '@designer first question');
+    await started.promise;
+    await say(conversationId, '@designer second question');
+    await send({ type: 'remove_guest', conversationId, agentId: designer.id });
+    expect(directory.members(conversationId)).toEqual([]);
+    expect(directory.relays()).toEqual([]);
+    await say(conversationId, '@designer new question');
+  } finally {
+    release.resolve();
+  }
+  await vi.waitFor(() => expect(conversations.busy(conversationId)).toBe(false), { timeout: 7000 });
+  expect(
+    surface
+      .recentConversation()
+      .filter(({ author }) => author === 'designer')
+      .map(({ message }) => message),
+  ).toEqual(['Designer left the chat.', 'New answer.']);
+  expect(fake.state.callCount).toBe(2);
+  expect(errors).not.toHaveBeenCalled();
+}, 20_000);
+
 it('resumes a guest in the original external conversation and delivers attributed context without rerunning the guest', async () => {
   const { conversations, createRouter, directory, project, fake, errors } = await collaboration();
   const prompts: Array<string> = [];
@@ -278,7 +345,7 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   await send({ type: 'open_conversation', conversationId: team.id });
   await say(team.id, 'We changed the mobile layout. @manager @carol');
   expect(directory.posts(team.id)[0].mentions).toEqual([]);
-  expect(manager.getAgents()).toHaveLength(0);
+  expect(fake.state.callCount).toBe(0);
   const seen: Array<string> = [];
   fake.setResponses([
     ({ messages }) => {
@@ -289,6 +356,7 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   await say(team.id, '@designer please review');
   await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ conversationId: team.id, mentioned: true }]), { timeout: 7000 });
   expect(seen[0]).toContain('We changed the mobile layout.');
+  expect(seen[0]).not.toContain('leave_conversation');
   expect(directory.posts(team.id).map((p) => p.author.handle)).toEqual(['alice', 'alice', 'designer']);
   expect(directory.posts(team.id).at(-1)?.mentions).toEqual([bob]);
   expect(rotation.workRows('carol')).toEqual([]);

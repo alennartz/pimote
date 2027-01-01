@@ -1978,6 +1978,7 @@ export type PimoteSubagentSurfaceRelayCommand = PrefixedSubagentSurfaceCommand<
 
 export type PimoteCommand =
   | (CommandBase & { type: 'conversation_directory'; conversationId?: string })
+  | (CommandBase & { type: 'remove_guest'; conversationId: string; agentId: string })
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })

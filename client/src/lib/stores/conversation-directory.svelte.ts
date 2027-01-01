@@ -103,6 +103,16 @@ class ConversationDirectoryStore {
     }
   }
 
+  async removeGuest(conversationId: string, agentId: string): Promise<void> {
+    const result = await connection.send({ type: 'remove_guest', conversationId, agentId });
+    if (!result.success) {
+      throw new Error(result.error ?? 'Could not remove guest');
+    }
+    if (this.conversationId === conversationId) {
+      await this.load();
+    }
+  }
+
   async saveTeam(input: SaveTeamInput): Promise<TeamInfo> {
     const result = await connection.send({ type: 'save_team', ...input });
     if (!result.success || !isTeam(result.data)) {

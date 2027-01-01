@@ -4,6 +4,9 @@ import { decodeReply } from './replies.js';
 /** Pimote's stable transcript address, distinct from a backend session ID. */
 export type ConversationId = string;
 
+/** Directed post IDs reserved for guest departures in coding transcripts. */
+export const GUEST_LEFT_PREFIX = 'guest-left:';
+
 export interface ConversationRef {
   conversationId: ConversationId;
   workspacePath: string;

@@ -923,6 +923,7 @@ export class WsHandler {
           'delete_conversation',
           'rename_conversation',
           'invite_to_conversation',
+          'remove_guest',
           'list_conversation_invitees',
           'expire_draft',
           'handoff',
@@ -1390,6 +1391,16 @@ export class WsHandler {
           break;
         }
 
+        case 'remove_guest': {
+          const access = this.liveConversationAccess(command.conversationId);
+          if (!this.conversations || !access || access.archived || !access.isAttached(this)) {
+            throw new Error('Open this conversation before removing a guest.');
+          }
+          await this.conversations.removeGuest(command.conversationId, command.agentId);
+          this.sendResponse(id, true);
+          break;
+        }
+
         case 'list_conversation_invitees':
         case 'invite_to_conversation': {
           const { access, recipients } = this.conversationInvitees(command.conversationId);
@@ -1557,6 +1568,7 @@ export class WsHandler {
                 const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
                 if (found) {
                   if (command.archived) {
+                    await this.conversations?.archiveGuests(archiveConversationId);
                     await this.unlinkExternalConversation(archiveConversationId, 'archived');
                   }
                   this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);
@@ -1601,6 +1613,7 @@ export class WsHandler {
               // no exclusion, the archiving connection can belong to another
               // user. Unarchive does not relink; reopening links (open_conversation).
               if (command.archived) {
+                await this.conversations?.archiveGuests(archiveConversationId);
                 await WsHandler.unlinkConversationProfiles(archiveConversationId, this.clientRegistry, this.userProfiles, 'archived');
               }
               this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);

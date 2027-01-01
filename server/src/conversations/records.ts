@@ -133,6 +133,10 @@ export class ConversationRecords {
     this.db.prepare('INSERT INTO relays VALUES (?,?)').run(job.id, JSON.stringify(job));
   }
 
+  hasRelay(id: string): boolean {
+    return !!this.db.prepare('SELECT 1 FROM relays WHERE id=?').get(id);
+  }
+
   finishRelay(id: string) {
     this.db.prepare('DELETE FROM relays WHERE id=?').run(id);
   }
@@ -154,6 +158,20 @@ export class ConversationRecords {
 
   async invite(conversationId: string, ids: Array<string>): Promise<void> {
     this.db.prepare('INSERT OR IGNORE INTO invitations SELECT ?, value FROM json_each(?)').run(conversationId, JSON.stringify(ids));
+  }
+
+  removeGuest(conversationId: string, agentId: string) {
+    // Cancelling relay IDs with the invitation prevents replay even after a new invitation.
+    this.db.exec('BEGIN IMMEDIATE');
+    try {
+      this.db.prepare('DELETE FROM invitations WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
+      this.db.prepare('DELETE FROM deliveries WHERE conversation_id = ? AND agent_id = ?').run(conversationId, agentId);
+      this.db.prepare("DELETE FROM relays WHERE json_extract(data, '$.conversationId') = ? AND json_extract(data, '$.recipient.id') = ?").run(conversationId, agentId);
+      this.db.exec('COMMIT');
+    } catch (error) {
+      this.db.exec('ROLLBACK');
+      throw error;
+    }
   }
 
   delivered(conversationId: string, agentId: string): string | undefined {

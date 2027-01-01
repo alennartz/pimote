@@ -73,6 +73,28 @@ function externalActivity(messages: ReadonlyArray<PimoteAgentMessage>) {
   return [...calls.values()];
 }
 
+export function guestLeave(folder: string, conversations: () => Conversations): Extension {
+  const guestId = agentConversationId(folder);
+  return defineExtension({
+    name: 'pimote-guest-leave',
+    tools: [
+      defineTool({
+        name: 'leave_conversation',
+        description: 'Leaves this coding chat and ends your turn without posting a reply. Everyone sees that you left. A later mention can invite you back.',
+        parameters: obj({}),
+        callers: ['model'],
+        replay: 'unsafe',
+        async execute(_args, api, context) {
+          context.abortSignal?.throwIfAborted();
+          const host = await guestConversationId(api, context);
+          await conversations().removeGuest(host, guestId, context.abortSignal);
+          return { ...output('Left the conversation.'), control: { terminate: true } };
+        },
+      }),
+    ],
+  });
+}
+
 export function guestInspection(folder: string, get: () => PimoteConversationManager, teams: () => ConversationDirectoryStore, conversations?: () => Conversations): Extension {
   const guestId = agentConversationId(folder);
 

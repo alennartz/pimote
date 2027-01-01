@@ -207,6 +207,24 @@ it.each([true, false])('opens agent details from the active title instead of ren
   expect(button('Edit workspace affinity')).toBeDefined();
 });
 
+it('removes only a guest from a coding conversation after confirmation', async () => {
+  const id = 'local~coding-chat';
+  conversationRegistry.addConversation(id, '/project', 'Project');
+  conversationRegistry.switchTo(id);
+  conversationDirectory.conversationId = id;
+  conversationDirectory.members = [me, { kind: 'coding', handle: 'coding', name: 'Coding agent', id: 'coding-chat' }, ada];
+  mounted.push(mount(ConversationActions, { target: document.body, props: { onClose: vi.fn(), desktop: true } }));
+  await tick();
+  expect(document.querySelectorAll('[aria-label^="Remove "]')).toHaveLength(1);
+  await click('Remove Ada from chat');
+  await click('Cancel');
+  expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'remove_guest' }));
+  await click('Remove Ada from chat');
+  await click('Remove');
+  expect(connection.send).toHaveBeenCalledWith({ type: 'remove_guest', conversationId: id, agentId: ada.id });
+  await vi.waitFor(() => expect(document.body.textContent).not.toContain('@ada'));
+});
+
 it('edits membership in place from conversation actions', async () => {
   const id = 'local~' + team.id;
   conversationRegistry.addConversation(id, team.workspacePath, team.name);
@@ -215,6 +233,7 @@ it('edits membership in place from conversation actions', async () => {
   mounted.push(mount(ConversationActions, { target: document.body, props: { onClose, desktop: true } }));
   await tick();
   expect(document.body.textContent).toContain('@ada');
+  expect(document.querySelector('[aria-label="Remove Ada from chat"]')).toBeNull();
   await click('Manage Launch');
   expect(onClose).toHaveBeenCalledOnce();
   await click('Edit members');

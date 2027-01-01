@@ -136,6 +136,12 @@ it('keeps invitations and delivery cursors independent per Agent and per convers
   expect(store.delivered('other', iris.id)).toBeUndefined();
   expect((await store.list('Ada', agent, iris.id)).members.filter((member) => member.kind === 'agent')).toEqual([iris]);
   expect((await store.list('Ada', primary, 'other')).members.map((row) => row.kind)).toEqual(['coding', 'human']);
+  store.removeGuest('conversation', manager.id);
+  restart();
+  expect(store.members('conversation')).toEqual([iris.id]);
+  expect(store.delivered('conversation', manager.id)).toBeUndefined();
+  expect(store.delivered('conversation', iris.id)).toBe('pi:2');
+  expect(store.delivered(iris.id, manager.id)).toBe('direct:3');
 });
 
 it('matches Team and Agent globs against the task primary without inviting anyone or exposing private Teams', async () => {

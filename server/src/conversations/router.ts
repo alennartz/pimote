@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
-import { conversationMentions, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
+import { conversationMentions, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
@@ -75,6 +75,39 @@ export class Conversations {
     this.options.changed();
   }
 
+  async archiveGuests(id: string) {
+    const guests = this.directory.members(id);
+    if (!guests.length) {
+      return;
+    }
+    for (const agentId of guests) {
+      this.directory.removeGuest(id, agentId);
+    }
+    this.changed();
+    await Promise.all(guests.map((agentId) => this.options.manager.archiveGuest(id, agentId)));
+  }
+
+  async removeGuest(id: string, agentId: string, signal?: AbortSignal) {
+    if (isAgentConversationId(id) || isTeamConversationId(id)) {
+      throw new Error('Only guests in coding conversations can leave.');
+    }
+    const { manager } = this.options;
+    await manager.withConversationOperation(id, async () => {
+      signal?.throwIfAborted();
+      const directory = await this.list(this.options.holders(id)[0] ?? 'default', id);
+      const guest = directory.members.find((member) => member.kind === 'agent' && member.id === agentId);
+      const host = this.externalConversations?.getLive(id) ?? manager.messageRecipient(id);
+      if (!host || !guest) {
+        throw new Error('This guest is no longer in the conversation.');
+      }
+      signal?.throwIfAborted();
+      await host.appendContext(`${guest.name} left the chat.`, guest, GUEST_LEFT_PREFIX + randomUUID(), false);
+      this.directory.removeGuest(id, agentId);
+      this.changed();
+      await manager.archiveGuest(id, agentId);
+    });
+  }
+
   busy(id: string) {
     return this.pending.has(id) || this.routing.has(id);
   }
@@ -87,8 +120,8 @@ export class Conversations {
   // a live server. Reattach with its original request ID instead of running it again.
   recover(restore: (id: string) => Promise<boolean>) {
     for (const job of this.directory.relays()) {
-      // Older servers allowed guests in direct chats. Don't resume those invitations.
-      if (isAgentConversationId(job.conversationId)) {
+      // Discard stale jobs before reopening a host, including legacy direct-chat invitations.
+      if (!this.directory.isGuest(job.conversationId, job.recipient.id)) {
         this.directory.finishRelay(job.id);
         continue;
       }
@@ -171,7 +204,7 @@ export class Conversations {
           return;
         }
         const mentions = this.targets(directory, author, message);
-        await this.deliver(id, directory, author, mentions, { author: author.handle, message, id: entryId });
+        await this.deliverAddress(id, directory, author, mentions, { author: author.handle, message, id: entryId });
       })
       .catch((error: unknown) => this.report(users, error))
       .finally(() => {
@@ -218,7 +251,7 @@ export class Conversations {
       requestId,
       accepted: async () => {
         this.remaining.delete(id);
-        await this.deliver(id, directory, author, mentions, { author: author.handle, message: text, id: requestId });
+        await this.deliverAddress(id, directory, author, mentions, { author: author.handle, message: text, id: requestId });
       },
     };
   }
@@ -260,6 +293,12 @@ export class Conversations {
     return this.externalConversations?.getLive(id)?.workspacePath ?? this.options.manager.getConversation(id)?.workspacePath ?? this.options.manager.getAgent(id)?.folder;
   }
 
+  private deliverAddress(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
+    const send = () => this.deliver(id, directory, author, mentions, source);
+    // Serialize new invitations with removals. Guest replies already hold the host lock.
+    return mentions.some((m) => m.kind === 'agent' && m.id !== id) ? this.options.manager.withConversationOperation(id, send) : send();
+  }
+
   private async deliver(id: string, directory: ConversationDirectory, author: Member, mentions: Array<Member>, source: Turn) {
     if (!mentions.length) {
       return;
@@ -290,7 +329,7 @@ export class Conversations {
       if (author.kind !== 'human' && !this.allowWake(id)) {
         continue;
       }
-      if (member.kind !== 'agent') {
+      if (member.kind !== 'agent' || !this.directory.isGuest(id, member.id)) {
         continue;
       }
       const job: GuestRelay = { id: randomUUID(), conversationId: id, recipient: { ...member, kind: 'agent' }, source, sender: author.kind === 'human' ? author.id : undefined };
@@ -305,7 +344,7 @@ export class Conversations {
     this.pending.set(id, turns);
     const run = (turns.get(recipient.id) ?? Promise.resolve())
       .then(async () => {
-        if (this.stopping) {
+        if (this.stopping || !this.directory.hasRelay(job.id)) {
           return;
         }
         if (restore && !this.path(id)) {
@@ -318,7 +357,7 @@ export class Conversations {
         await this.wake(job);
       })
       .catch((error: unknown) => {
-        if (!this.stopping) {
+        if (!this.stopping && this.directory.hasRelay(job.id)) {
           this.report(job.sender ? [job.sender] : this.options.holders(id), error);
         }
       })
@@ -376,7 +415,8 @@ export class Conversations {
   }
 
   private async wake({ conversationId: id, recipient: member, source, id: entryId }: GuestRelay) {
-    if (isTeamConversationId(id) && this.directory.posted(id, entryId)) {
+    const current = () => !this.stopping && this.directory.hasRelay(entryId);
+    if (!current() || (isTeamConversationId(id) && this.directory.posted(id, entryId))) {
       return;
     }
     const { manager } = this.options;
@@ -401,30 +441,36 @@ export class Conversations {
           name: workspace ? `Coding chat: ${basename(workspace)}` : 'Coding chat',
           description: this.externalConversations?.getLive(id)?.summary().name ?? manager.getConversation(id)?.session.sessionName,
         };
-    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence);
-    if (this.stopping || !reply.trim()) {
+    if (!current()) {
+      return;
+    }
+    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence, current);
+    if (!current() || !reply.trim()) {
       return;
     }
     if (isTeamConversationId(id)) {
       await this.postAsAgent(id, member.id, reply, entryId);
-      if (latest) {
+      if (latest && current()) {
         await this.directory.markDelivered(id, member.id, latest);
       }
       return;
     }
-    const refreshed = await this.audience(id, member);
-    const targets = this.targets(refreshed, member, reply);
-    const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
     await manager.withConversationOperation(id, async () => {
+      if (!current()) {
+        return;
+      }
+      const refreshed = await this.audience(id, member);
+      const targets = this.targets(refreshed, member, reply);
+      const wake = targets.some((m) => m.kind !== 'human' && m.id === id) && this.allowWake(id);
       const recipient = this.externalConversations?.getLive(id) ?? manager.messageRecipient(id);
       if (!recipient) {
         throw new Error('The conversation closed before the Agent replied');
       }
       await recipient.appendContext(reply, member, entryId, wake);
+      if (latest) {
+        await this.directory.markDelivered(id, member.id, latest);
+      }
+      await this.deliver(id, refreshed, member, targets, { id: entryId, author: member.handle, message: reply });
     });
-    if (latest) {
-      await this.directory.markDelivered(id, member.id, latest);
-    }
-    await this.deliver(id, refreshed, member, targets, { id: entryId, author: member.handle, message: reply });
   }
 }
