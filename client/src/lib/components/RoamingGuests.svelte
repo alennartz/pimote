@@ -9,7 +9,7 @@
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import * as Dialog from './ui/dialog/index.js';
-  import { agentColor, type LiveVisits, type Visit } from './live-visits.svelte.js';
+  import { agentHue, type LiveVisits, type Visit } from './live-visits.svelte.js';
   import type { Entry } from './rotation-view.js';
 
   type Tile = { entry: Entry; guests: Visit[] };
@@ -100,7 +100,7 @@
     // The fixed identity in a direct chat is an endpoint only when the
     // Agent has no floating face in a coding conversation.
     const endpoints = new Map(faces.map((face) => [face.agentId, face]));
-    const beams: Array<{ key: string; path: string; color: string }> = [];
+    const beams: Array<{ key: string; path: string; hue: number }> = [];
     const arriving = new SvelteMap<string, string>();
     for (const post of playback.playing.values()) {
       const from = endpoints.get(post.agentId);
@@ -116,7 +116,7 @@
         const bend = Math.min(75, Math.abs(to.x - from.x) / 4);
         const path = `M ${from.x} ${from.y} Q ${(from.x + to.x) / 2} ${(from.y + to.y) / 2 - bend} ${to.x} ${to.y}`;
         const key = JSON.stringify([post.conversationId, post.entryId, agentId]);
-        beams.push({ key, path, color: agentColor(from.agentId) });
+        beams.push({ key, path, hue: agentHue(from.agentId) });
         arriving.set(agentId, key);
       }
     }
@@ -135,13 +135,19 @@
 
 <div class="overlay" bind:this={layer}>
   {#each layout.beams as beam (beam.key)}
-    <svg class="beam" aria-hidden="true" style:color={beam.color}>
-      <path d={beam.path} fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" pathLength="100" />
+    <svg class="beam live-agent-tone" aria-hidden="true" style:--agent-hue={beam.hue}>
+      <path d={beam.path} fill="none" stroke="var(--tone)" stroke-width="4" stroke-linecap="round" pathLength="100" />
     </svg>
   {/each}
   {#each layout.faces as face ((face.resident ? 'resident:' : 'visitor:') + face.agentId)}
     {@const arrival = layout.endpoints.get(face.agentId) === face && layout.arriving.get(face.agentId)}
-    <div class="visitor" style:--tone={agentColor(face.agentId)} style:--size="{face.size}px" style:transform="translate({face.x}px,{face.y}px)" class:resident={face.resident}>
+    <div
+      class="visitor live-agent-tone"
+      style:--agent-hue={agentHue(face.agentId)}
+      style:--size="{face.size}px"
+      style:transform="translate({face.x}px,{face.y}px)"
+      class:resident={face.resident}
+    >
       <button aria-label="{face.name} activity" title={face.name} onclick={() => (selected = face)}>
         <AgentIcon id={face.agentId} class="size-full rounded-full">
           {#snippet fallback()}<strong>{face.name.slice(0, 1).toUpperCase()}</strong>{/snippet}
@@ -253,7 +259,7 @@
     border: 2px solid var(--tone);
     box-shadow:
       0 0 0 3px color-mix(in srgb, var(--tone) 17%, transparent),
-      0 3px 9px #0002;
+      0 3px 9px color-mix(in srgb, var(--shadow-color) 75%, transparent);
   }
   .visitor button span {
     position: absolute;
@@ -280,7 +286,7 @@
     line-height: 1.35;
     font-size: 13px;
     padding: 8px 12px;
-    box-shadow: 0 4px 16px #0001;
+    box-shadow: 0 4px 16px color-mix(in srgb, var(--shadow-color) 37%, transparent);
     animation: talk 3.5s both;
   }
   .bubble span {

@@ -9,7 +9,7 @@
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
-  import { agentColor, type Visit } from './live-visits.svelte.js';
+  import { agentHue, type Visit } from './live-visits.svelte.js';
   import LiveAgentFeed from './LiveAgentFeed.svelte';
   import { conversationPrice } from '#lib/conversation-price.js';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
@@ -148,7 +148,8 @@
         {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
         {#if present.length}
           <span class="presence" title={present.map((guest) => guest.name).join(', ')}>
-            {#each present.slice(0, 4) as guest (guest.agentId)}<i style:--tone={agentColor(guest.agentId)} aria-label="{guest.name} active here"></i>{/each}
+            {#each present.slice(0, 4) as guest (guest.agentId)}<i class="live-agent-tone" style:--agent-hue={agentHue(guest.agentId)} aria-label="{guest.name} active here"
+              ></i>{/each}
             {#if present.length > 4}+{present.length - 4}{/if}
           </span>
         {/if}

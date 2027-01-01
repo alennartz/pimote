@@ -109,10 +109,10 @@ export class LiveVisits {
   }
 }
 
-export function agentColor(id: string) {
+export function agentHue(id: string) {
   let hash = 0;
   for (const character of id) {
     hash = (hash * 31 + character.charCodeAt(0)) >>> 0;
   }
-  return `oklch(73% 0.15 ${hash % 360})`;
+  return hash % 360;
 }
