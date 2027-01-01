@@ -828,7 +828,7 @@ export class WsHandler {
       const contribution = this.peer ? peerRotation(snapshot) : snapshot;
       const visible = this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
       if (!this.peer && this.conversations && this.userProfiles) {
-        const hosts = new Set(visible.rows.map((row) => row.conversationId));
+        const hosts = new Set(visible.rows.filter((row) => !row.archived).map((row) => row.conversationId));
         return { ...visible, guestRuns: await this.conversations.guestRuns(this.user, hosts) };
       }
       return visible;
@@ -3863,7 +3863,11 @@ export class WsHandler {
     }
     if (await this.userProfiles.link(this.user, { conversationId, workspacePath, ...(mode === 'archive' && { archived: true }) }, mode === 'start' ? 'start' : false)) {
       if (this.globalSettings?.rotation) {
-        this.sendToClient({ type: 'rotation_changed' });
+        if (isTeamConversationId(conversationId)) {
+          WsHandler.sendToUser(this.clientRegistry, this.user, { type: 'rotation_changed' });
+        } else {
+          this.sendToClient({ type: 'rotation_changed' });
+        }
       }
       WsHandler.broadcastUserConversationsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
@@ -4161,6 +4165,9 @@ export class WsHandler {
         return false;
       }
       WsHandler.broadcastUserConversationsChanged(profiles, registry, user, exceptClientId);
+      if (isTeamConversationId(conversationId)) {
+        WsHandler.sendToUser(registry, user, { type: 'rotation_changed' });
+      }
       return true;
     });
   }

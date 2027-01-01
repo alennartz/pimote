@@ -122,6 +122,19 @@
     editor.mentions.length > 0 &&
       !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicConversationId(member.id) === activeSurfaceKey)),
   );
+  const previousRecipients = $derived(
+    team
+      ? (conversation?.messages.findLast((post) => post.teamRecipients && post.username === userIdentity.connectionName)?.teamRecipients ?? conversationDirectory.teamRecipients)
+      : [],
+  );
+  const teamAddress = $derived.by(() => {
+    if (!team || !members.length) return '';
+    const targets = editor.mentions.length ? editor.mentions.map(({ member }) => member) : previousRecipients;
+    return members
+      .filter((member) => targets.some(({ kind, id }) => member.kind === kind && member.id === id))
+      .map((member) => '@' + member.handle)
+      .join(' ');
+  });
   const deliveries = $derived(policy.deliveries(inputText, directed));
   const canSend = $derived(directed ? policy.canPost : policy.canSend);
   let resuming = $state<string>();
@@ -1031,6 +1044,22 @@
     selectedCommand = null;
   }
 
+  async function insertTeamMention() {
+    const field = textareaEl;
+    if (!field) return;
+    focusTextarea();
+    const before = editor.slice(0, field.selectionStart);
+    const after = editor.slice(field.selectionEnd);
+    const prefix = mentionPrefix(before);
+    const token = prefix ? '' : before && !/\s$/.test(before) ? ' @' : '@';
+    const cursor = field.selectionStart + token.length;
+    inputText = before + token + (after && !/^\s/.test(after) ? ' ' : '') + after;
+    await tick();
+    if (field !== textareaEl) return;
+    field.setSelectionRange(cursor, cursor);
+    handleInput();
+  }
+
   function insertSlash() {
     if (!textareaEl) return;
     const start = textareaEl.selectionStart ?? inputText.length;
@@ -1325,7 +1354,26 @@
     {/if}
   {/snippet}
 
+  {#snippet address()}
+    <button
+      type="button"
+      class="text-muted-foreground hover:text-foreground md:hover:bg-accent flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-xs max-md:mb-1 max-md:min-h-7 max-md:max-w-full md:h-9 md:max-w-[75%]"
+      aria-label="Mention a Team member"
+      aria-describedby={teamAddress ? 'team-recipients' : undefined}
+      title={teamAddress || 'Mention a Team member'}
+      onpointerdown={(e) => e.preventDefault()}
+      onclick={insertTeamMention}
+    >
+      {#if teamAddress}
+        To <span id="team-recipients" class="text-foreground truncate">{teamAddress}</span>
+      {:else}
+        <span class="font-semibold">@</span> Mention a member
+      {/if}
+    </button>
+  {/snippet}
+
   {@render beforeComposer?.()}
+  {#if team && mentionEnabled && isMobileViewport()}{@render address()}{/if}
   {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
     {#if offersSlashSuggestions && !noConversation && !chips.length && !inputText.startsWith('/')}
@@ -1493,7 +1541,9 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
-        {#if !isMobileViewport() && !team}
+        {#if !isMobileViewport() && team && mentionEnabled}
+          {@render address()}
+        {:else if !isMobileViewport() && !team}
           {#key activeSurfaceKey}
             <ComposerTools
               allowContext={!durable}

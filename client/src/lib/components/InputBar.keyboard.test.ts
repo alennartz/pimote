@@ -494,6 +494,7 @@ describe('conversation mentions', () => {
 
   afterEach(() => {
     conversationDirectory.conversationId = undefined;
+    conversationDirectory.teamRecipients = [];
     conversationDirectory.members = [];
     conversationDirectory.agents = [];
     conversationDirectory.humans = [];
@@ -661,6 +662,34 @@ describe('conversation mentions', () => {
     await settle();
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'submit_chat_message', message: '@sage @tom' }));
     expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
+  });
+
+  it.each([false, true])('shows the previous Team address until a new mention takes over (mobile=%s)', async (mobile) => {
+    setMobile(mobile);
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.team = conversation.durable = true;
+    conversationDirectory.members = [ren, iris];
+    conversationDirectory.teamRecipients = [iris];
+    const target = await render();
+    const field = await enter(target, 'Why?');
+    const address = target.querySelector<HTMLButtonElement>('[aria-label="Mention a Team member"]')!;
+    expect(address.textContent).toContain('@iris');
+    expect(field.value).toBe('Why?');
+    address.click();
+    await settle();
+    expect(field.value).toBe('Why? @');
+    keydown(field, 'Tab');
+    await settle();
+    expect(field.value).toBe('Why? @ren ');
+    expect(address.textContent).toContain('@ren');
+    expect(address.textContent).not.toContain('@iris');
+    conversation.messages = [
+      { role: 'user', username: 'default', content: [{ type: 'text', text: field.value }], teamRecipients: [ren] },
+      { role: 'user', username: ren.id, content: [{ type: 'text', text: '@iris Thoughts?' }], teamRecipients: [iris] },
+    ];
+    await enter(target, 'Anything else?');
+    expect(address.textContent).toContain('@ren');
+    expect(field.value).toBe('Anything else?');
   });
 
   it('restricts a Team to its roster, posts without a model or a workspace and does not recall guest posts', async () => {

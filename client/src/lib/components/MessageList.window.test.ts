@@ -481,6 +481,23 @@ describe('durable conversation history', () => {
     expect(container.textContent).toContain('New arrival');
   });
 
+  it('shows only activity on this Team and clears it when delivery settles', async ({ onTestFinished }) => {
+    const { rotation } = await import('#lib/stores/rotation.svelte.js');
+    const previous = rotation.snapshot;
+    onTestFinished(() => {
+      rotation.snapshot = previous;
+    });
+    const team = openTail(true);
+    const run = { conversationId: team.conversationId, agentId: 'iris', name: 'Iris' };
+    rotation.snapshot = { ...previous, guestRuns: [run, { ...run, agentId: 'tom', name: 'Tom', queued: true }, { ...run, name: 'Sam', conversationId: 'other' }] };
+    flushSync();
+    expect(target.textContent).toContain('Iris is working… Tom is queued…');
+    expect(target.textContent).not.toContain('Sam');
+    rotation.snapshot = { ...previous, guestRuns: [] };
+    flushSync();
+    expect(target.textContent).not.toContain('Iris is working');
+  });
+
   it('can keep searching earlier Team posts after a recent match and navigate back to it', async () => {
     openTail(true, 'Recent needle');
     find('needle');

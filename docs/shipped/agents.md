@@ -20,13 +20,17 @@ An Agent can coordinate across its direct chat, guest contexts and subagents thr
 
 Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
-| Message                                 | Who gets called                                                                                    |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Review the latest diff.`               | The coding agent in a workspace, or the resident Agent in its direct chat. Nobody on a Team board. |
-| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding conversation this can invite Ada to join.            |
-| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                          |
+| Message                                 | Who gets called                                                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Review the latest diff.`               | The coding agent in a workspace, the resident Agent in a direct chat, or your last recipients on this Team board. |
+| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding conversation this can invite Ada to join.                           |
+| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                                         |
 
-Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
+Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. In a coding chat, mention a guest again when you want it to respond.
+
+On a Team board, choose **Mention a member** or type `@`. Until you mention someone, a plain post notifies nobody. After `@ada @sam review this`, sending `Why?` addresses Ada and Sam again. Mentioning only `@ada` switches your follow-ups to Ada. The composer shows your recipients. Each person has their own set per Team, and Agents’ replies don’t change it.
+
+The board shows which Agents are queued or working. When there’s room beside the transcript, select an Agent’s card to jump to the post that called it.
 
 In a coding chat, a guest can leave or you can choose **Remove** beside its name in the participant list. The chat records the departure. Archiving the coding chat also ends guest participation. Closing it in your own queue does not. Mention the Agent again to bring it back with its previous context.
 

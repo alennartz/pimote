@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Context } from '@earendil-works/chord/context';
 import { configure, defineDoc, LiveDoc } from '@earendil-works/pi-durable';
-import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi, Tx } from '@earendil-works/pi-durable';
+import type { AgentChange, ConversationId, Extension, Harness, LiveState, PromptInput, ToolExecutionApi, Tx } from '@earendil-works/pi-durable';
 import { isTeamConversationId } from '../../../shared/dist/index.js';
 
 const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId; generation?: number }> }>({
@@ -42,50 +42,81 @@ export async function archiveGuestThread(harness: Harness, host: string) {
   }, ctx);
 }
 
-/** One observer for the whole runtime. Only the busy bit of bound coding threads leaves it. */
+// Extension and model-supplied names can contain private information.
+const publicActivity = new Map([
+  ['read', 'Reading a file'],
+  ['write', 'Writing a file'],
+  ['edit', 'Editing a file'],
+  ['bash', 'Running a command'],
+  ['grep', 'Searching files'],
+  ['find', 'Finding files'],
+  ['ls', 'Listing files'],
+  ['web_search', 'Searching the web'],
+  ['web_fetch', 'Reading a web page'],
+  ['pimote_conversation_read', 'Reading the conversation'],
+]);
+
 export class GuestActivity {
   private readonly bindings = new Map<ConversationId, { host: string; generation: number }>();
-  readonly running = new Map<string, number>();
+  private readonly lastMention = new Map<string, string>();
+  readonly running = new Map<string, { generation: number; since: number; activity?: string }>();
   changed?: (host: string) => void;
 
-  bind(id: ConversationId, host: string, generation: number, busy = false) {
-    if (isTeamConversationId(host) || this.bindings.get(id)?.generation === generation) {
+  bind(id: ConversationId, host: string, generation: number, live?: LiveState) {
+    if (this.bindings.get(id)?.generation === generation) {
       return;
     }
     this.bindings.set(id, { host, generation });
-    this.update(id, busy);
+    this.update(id, live);
   }
 
-  private update(id: ConversationId, busy: boolean) {
+  private update(id: ConversationId, live?: LiveState) {
     const binding = this.bindings.get(id);
     if (!binding) {
       return;
     }
     const { host, generation } = binding;
-    if (this.running.get(host) === (busy ? generation : undefined)) {
+    const previous = this.running.get(host);
+    if (live?.run) {
+      const tool = isTeamConversationId(host) && live.tools?.find((slot) => slot.status === 'running');
+      const activity = tool ? (publicActivity.get(tool.name) ?? 'Using a tool') : undefined;
+      if (previous?.generation === generation && previous.activity === activity) {
+        return;
+      }
+      this.running.set(host, { generation, since: previous?.generation === generation ? previous.since : Date.now(), activity });
+    } else if (!this.running.delete(host)) {
       return;
-    }
-    if (busy) {
-      this.running.set(host, generation);
-    } else {
-      this.running.delete(host);
     }
     // Keep server callbacks off Durable's synchronous commit line.
     queueMicrotask(() => this.changed?.(host));
+  }
+
+  // Keep the last placement through delivery: the run can end before the reply is posted.
+  placed(id: ConversationId, requestId?: string) {
+    const binding = this.bindings.get(id);
+    if (binding && isTeamConversationId(binding.host) && requestId?.startsWith('mention:')) {
+      this.lastMention.set(binding.host, requestId);
+    }
+  }
+
+  started(host: string, requestId: string) {
+    return this.lastMention.get(host) === requestId;
   }
 
   observe(harness: Harness) {
     harness.observeCommits({
       advance: ({ changes }) => {
         for (const change of changes) {
-          if (change.type === 'document' && change.record.kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
-            this.update(change.conversationId, change.kind === 'change' && !!change.value.run);
+          if (change.type === 'submission' && change.value.status === 'placed') {
+            this.placed(change.value.conversationId, change.value.requestId);
+          } else if (change.type === 'document' && change.record.kind === LiveDoc.definition.kind && change.conversationId !== undefined) {
+            this.update(change.conversationId, change.kind === 'change' ? change.value : undefined);
           }
         }
       },
       end: () => {
         for (const id of this.bindings.keys()) {
-          this.update(id, false);
+          this.update(id);
         }
       },
     });
@@ -114,8 +145,14 @@ export async function configureThreads(
       // The roster can change while this Agent is unloaded. Revoke before recovering any work.
       if (membership && membership(host) !== generation) {
         await archiveConversation(tx, id);
-      } else if (activity && !isTeamConversationId(host)) {
-        activity.bind(id, host, generation, !!(await tx.doc(LiveDoc, id)).run);
+      } else if (activity) {
+        const live = await tx.doc(LiveDoc, id);
+        activity.bind(id, host, generation, live);
+        if (isTeamConversationId(host)) {
+          for (const input of live.run?.inputs ?? []) {
+            activity.placed(id, (await tx.submission(input))?.requestId);
+          }
+        }
       }
     }
   }, ctx);

@@ -402,6 +402,7 @@ export interface ConversationMessageDetails {
 
 export interface PimoteAgentMessage {
   author?: ConversationMember;
+  teamRecipients?: Array<Pick<ConversationMember, 'kind' | 'id'>>;
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;
   role: string;

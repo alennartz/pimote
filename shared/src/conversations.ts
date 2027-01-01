@@ -45,11 +45,14 @@ export interface TeamPost {
   author: ConversationMember;
   message: string;
   mentions: Array<ConversationMember>;
+  implicit?: true;
 }
 
 export const MAX_AGENT_ICON_BYTES = 64 * 1024;
 
 export interface ConversationDirectory {
+  /** Current user's follow-up recipients on this Team board. */
+  teamRecipients?: Array<ConversationMember>;
   /** Content revisions only; icons are fetched once, never copied into members or messages. */
   agentIcons?: Record<string, string>;
   agentOverrideCounts?: Record<string, number>;

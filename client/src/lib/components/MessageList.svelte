@@ -1,4 +1,5 @@
 <script lang="ts">
+  import TeamActivity from './TeamActivity.svelte';
   import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
@@ -1134,6 +1135,9 @@
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
   {/if}
 
+  {#if !source && !readOnly && conversation?.team}
+    <TeamActivity conversationId={conversation.conversationId} />
+  {/if}
   {#if !source && !readOnly && hasConversationFeature(conversation, 'sharedChat') && conversation?.chat}
     {@const kickoff = !conversation.isStreaming ? conversation.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}

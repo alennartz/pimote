@@ -26,6 +26,8 @@
       const box = anchor?.getBoundingClientRect();
       const beside = box && bounds.width >= 310 + defaultTranscriptWidth.pixels + 16;
       compact = !beside;
+      main.style.setProperty('--beside-queue-height', beside ? `${list.offsetHeight}px` : '0px');
+      main.style.setProperty('--beside-queue-space', beside ? `${box.left - bounds.left}px` : '0px');
       if (beside) open = false;
       const bottom = beside ? box.top - 16 : host.getBoundingClientRect().top - 6;
       list.style.right = beside ? `calc(${innerWidth - box.left}px + var(--composer-side-gap))` : 'auto';
@@ -35,6 +37,7 @@
     };
     const observer = new ResizeObserver(measure);
     observer.observe(main);
+    observer.observe(list);
     observer.observe(host);
     if (anchor) {
       observer.observe(anchor);
@@ -45,6 +48,8 @@
     window.addEventListener('resize', measure);
     return () => {
       observer.disconnect();
+      main.style.removeProperty('--beside-queue-height');
+      main.style.removeProperty('--beside-queue-space');
       window.removeEventListener('resize', measure);
     };
   }

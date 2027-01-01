@@ -91,6 +91,29 @@ it('restores membership, attributed posts, and independent board sequences witho
   expect(store.recentPosts(team.id, 2)).toEqual([second, third]);
 });
 
+it('keeps each human’s last explicit recipients per Team across replies, restarts and roster edits', async () => {
+  const {
+    agents: [manager, iris],
+    humans: [ada, bob],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Research', members: [iris, bob, manager], workspaces: [] });
+  const other = await store.saveTeam('Ada', { name: 'Planning', members: [iris, bob], workspaces: [] });
+  await store.post(team.id, ada, '@iris @bob thoughts?');
+  await store.post(team.id, bob, '@manager check this');
+  await store.post(team.id, iris, '@manager a question');
+  expect((await store.post(team.id, iris, 'An update')).mentions).toEqual([]);
+  expect((await store.post(other.id, ada, 'Separate topic')).mentions).toEqual([]);
+  restart();
+  expect((await store.list('Ada', undefined, team.id)).teamRecipients).toEqual([iris, bob]);
+  expect(await store.post(team.id, ada, 'And why?')).toMatchObject({ message: 'And why?', mentions: [iris, bob] });
+  expect((await store.post(team.id, bob, 'Any luck?')).mentions).toEqual([manager]);
+  await store.post(team.id, ada, '@iris just you');
+  await writeFile(join(agent, '.pimote', 'agent.json'), JSON.stringify({ name: 'Researcher' }));
+  expect((await store.post(team.id, ada, 'More?')).mentions).toMatchObject([{ id: iris.id, handle: 'researcher' }]);
+  await store.saveTeam('Ada', { ...team, teamId: team.id, members: [manager, bob] });
+  expect((await store.post(team.id, ada, 'Anyone?')).mentions).toEqual([]);
+});
+
 it('uses current handles to address an existing Team after an Agent rename without changing earlier posts', async () => {
   const {
     agents: [, iris],

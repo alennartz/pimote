@@ -13,7 +13,8 @@ import type { GuestRelay } from './records.js';
 type Member = ConversationMember;
 type LiveEvent = LiveAgentEvent | { type: 'rotation_changed' };
 type LiveListener = { user: string; send: (event: LiveEvent) => void };
-type Turn = { id: string; requestId?: string; author: string; message: string };
+type Turn = { id: string; requestId?: string; timestamp?: number; author: string; message: string };
+type PendingTurns = { tail: Promise<void>; jobs: Set<GuestRelay> };
 type Options = {
   manager: PimoteConversationManager;
   rotation: Pick<Rotation, 'mention' | 'messageSent'>;
@@ -22,6 +23,10 @@ type Options = {
   changed(): void;
   error(users: Array<string>, message: string): void;
 };
+
+function mentionId(job: GuestRelay) {
+  return `mention:${job.conversationId}:${job.source.id}`;
+}
 
 function preview(text: string) {
   return text.length > 320 ? text.slice(0, 319).replace(/[\uD800-\uDBFF]$/, '') + '…' : text;
@@ -66,7 +71,7 @@ function guestPrompt(directory: ConversationDirectory, recipient: Member, turns:
 /** Native chats own their transcripts. Only Teams append to a separate log. */
 export class Conversations {
   externalConversations?: Pick<ExternalConversations, 'getLive' | 'has' | 'reopen'>;
-  private readonly pending = new Map<string, Map<string, Promise<void>>>();
+  private readonly pending = new Map<string, Map<string, PendingTurns>>();
   private readonly routing = new Map<string, number>();
   private stopping = false;
   private restoreHost?: (id: string) => Promise<boolean>;
@@ -177,7 +182,7 @@ export class Conversations {
   }
 
   async guestRuns(user: string, hosts: ReadonlySet<string>): Promise<Array<LiveGuest>> {
-    const active = this.options.manager.getAgents().filter((chat) => [...chat.guestActivity.running.keys()].some((id) => hosts.has(id)));
+    const active = this.options.manager.getAgents().filter((chat) => [...chat.guestActivity.running.keys()].some((id) => hosts.has(id) && !isTeamConversationId(id)));
     // A guest recovered at startup or woken by inner dialogue may have no relay in this process.
     if (active.some((chat) => !this.guestNames.has(chat))) {
       const directory = await this.directory.list(user).catch((error: unknown) => console.warn('[conversations] Could not recover guest names', error));
@@ -191,9 +196,10 @@ export class Conversations {
     const runs: Array<LiveGuest> = [];
     for (const chat of active) {
       const name = this.guestNames.get(chat);
-      for (const [conversationId, generation] of chat.guestActivity.running) {
+      for (const [conversationId, { generation }] of chat.guestActivity.running) {
         if (
           name &&
+          !isTeamConversationId(conversationId) &&
           hosts.has(conversationId) &&
           this.options.holders(conversationId).includes(user) &&
           this.directory.isGuest(conversationId, chat.id) &&
@@ -201,6 +207,37 @@ export class Conversations {
         ) {
           runs.push({ conversationId, agentId: chat.id, name });
         }
+      }
+    }
+    for (const id of hosts) {
+      if (isTeamConversationId(id) && this.options.holders(id).includes(user)) {
+        runs.push(...this.teamRuns(id, user));
+      }
+    }
+    return runs;
+  }
+
+  private teamRuns(conversationId: string, user: string): Array<LiveGuest> {
+    const team = this.directory.team(conversationId);
+    if (!team?.members.some((m) => m.kind === 'human' && m.id === user)) {
+      return [];
+    }
+    const runs: Array<LiveGuest> = [];
+    for (const { kind, id: agentId, name } of team.members) {
+      if (kind !== 'agent') {
+        continue;
+      }
+      const guest = this.options.manager.getAgent(agentId)?.guestActivity;
+      const active = guest?.running.get(conversationId);
+      const running = active && active.generation === this.directory.guestGeneration(conversationId, agentId) ? active : undefined;
+      // Relays are serialized per member. A revoked job can still be draining when the member rejoins.
+      const turns = this.pending.get(conversationId)?.get(agentId);
+      const job = turns && Array.from(turns.jobs).find((job) => this.directory.hasRelay(job.id));
+      const started = job && guest?.started(conversationId, mentionId(job));
+      if (job && (!running || started)) {
+        runs.push({ conversationId, agentId, name, since: job.source.timestamp, requestId: job.source.id, queued: !started, activity: running?.activity });
+      } else if (running) {
+        runs.push({ conversationId, agentId, name, since: running.since, activity: running.activity });
       }
     }
     return runs;
@@ -221,6 +258,7 @@ export class Conversations {
       }
     } finally {
       this.changed();
+      this.publish(team.id, { type: 'rotation_changed' });
     }
     return team;
   }
@@ -405,7 +443,7 @@ export class Conversations {
       this.remaining.delete(team.id);
       await this.options.rotation.messageSent(author.id, team.id);
     }
-    await this.deliver(team.id, undefined, post.author, post.mentions, { id: post.id, author: post.author.handle, message }, current);
+    await this.deliver(team.id, undefined, post.author, post.mentions, { id: post.id, timestamp: post.timestamp, author: post.author.handle, message }, current);
     return post;
   }
 
@@ -473,9 +511,12 @@ export class Conversations {
 
   private schedule(job: GuestRelay) {
     const { conversationId: id, recipient } = job;
-    const turns = this.pending.get(id) ?? new Map<string, Promise<void>>();
+    const turns = this.pending.get(id) ?? new Map<string, PendingTurns>();
     this.pending.set(id, turns);
-    const run = (turns.get(recipient.id) ?? Promise.resolve())
+    const queue = turns.get(recipient.id) ?? { tail: Promise.resolve(), jobs: new Set<GuestRelay>() };
+    turns.set(recipient.id, queue);
+    queue.jobs.add(job);
+    queue.tail = queue.tail
       .then(async () => {
         if (this.stopping || !this.directory.hasRelay(job.id)) {
           return;
@@ -492,19 +533,21 @@ export class Conversations {
         if (!this.stopping) {
           this.directory.finishRelay(job.id);
         }
-        if (turns.get(recipient.id) === run) {
+        queue.jobs.delete(job);
+        if (!queue.jobs.size) {
           turns.delete(recipient.id);
         }
         if (!turns.size) {
           this.pending.delete(id);
-          // The run ends before its public reply is delivered. Archive no longer
-          // needs to abort the host only once the last delivery drains.
-          if (!isTeamConversationId(id)) {
-            this.publish(id, { type: 'rotation_changed' });
-          }
+        }
+        // Coding hosts become archivable only once the last delivery drains.
+        if (isTeamConversationId(id) || !turns.size) {
+          this.publish(id, { type: 'rotation_changed' });
         }
       });
-    turns.set(recipient.id, run);
+    if (isTeamConversationId(id)) {
+      this.publish(id, { type: 'rotation_changed' });
+    }
   }
 
   private report(users: Array<string>, error: unknown) {
@@ -549,7 +592,8 @@ export class Conversations {
     return { directory, member };
   }
 
-  private async wake({ conversationId: id, recipient, source, id: entryId }: GuestRelay) {
+  private async wake(job: GuestRelay) {
+    const { conversationId: id, recipient, source, id: entryId } = job;
     const current = () => !this.stopping && this.directory.hasRelay(entryId);
     if (!current() || (isTeamConversationId(id) && this.directory.posted(id, entryId))) {
       return;
@@ -580,7 +624,7 @@ export class Conversations {
       return;
     }
     this.guestNames.set(agent, member.name);
-    const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence, current);
+    const reply = await agent.participate(id, prompt, mentionId(job), presence, current);
     if (!current() || !reply.trim()) {
       return;
     }

@@ -40,6 +40,7 @@ function isDirectory(value: unknown): value is ConversationDirectory {
     typeof value === 'object' &&
     (!('agentIcons' in value) ||
       (!!value.agentIcons && typeof value.agentIcons === 'object' && Object.values(value.agentIcons).every((revision) => typeof revision === 'string'))) &&
+    (!('teamRecipients' in value) || (Array.isArray(value.teamRecipients) && value.teamRecipients.every(isMember))) &&
     'agents' in value &&
     Array.isArray(value.agents) &&
     value.agents.every(isMember) &&
@@ -64,6 +65,7 @@ class ConversationDirectoryStore {
   humans = $state.raw<Array<ConversationMember>>([]);
   teams = $state.raw<Array<TeamInfo>>([]);
   members = $state.raw<Array<ConversationMember>>([]);
+  teamRecipients = $state.raw<Array<ConversationMember>>([]);
   affinity = $state.raw<Array<string>>([]);
   agentOverrideCounts = $state.raw<Record<string, number>>({});
   conversationId = $state<string>();
@@ -78,6 +80,7 @@ class ConversationDirectoryStore {
     const id = local && !conversationId?.startsWith('pending-') ? conversationId : undefined;
     if (id !== this.conversationId) {
       this.members = [];
+      this.teamRecipients = [];
       this.affinity = [];
       this.conversationId = id;
     }
@@ -103,6 +106,7 @@ class ConversationDirectoryStore {
       this.humans = data.humans;
       this.teams = data.teams;
       this.members = data.members;
+      this.teamRecipients = data.teamRecipients ?? [];
       this.affinity = data.affinity;
       this.agentOverrideCounts = data.agentOverrideCounts ?? {};
       this.loaded = true;
