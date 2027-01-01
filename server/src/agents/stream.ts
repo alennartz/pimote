@@ -5,6 +5,7 @@ import type { AgentSessionEvent } from '@earendil-works/pi-coding-agent';
 import type { Conversation, ConversationView, ConversationWatch, Cursor, EntryId, EntryRecord, InboxState, LiveState, UsageState } from '@earendil-works/pi-durable';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { conversationPost, humanInput, queueNotice, voiceGreeting } from './posts.js';
+import { requestDone } from './request-done.js';
 
 type ChatEvent = AgentSessionEvent & { clientMessageId?: string; entryId?: string };
 type Listener = (event: ChatEvent) => void;
@@ -154,6 +155,10 @@ export class AgentStream {
         await this.advance(call.value);
       }
     });
+  }
+
+  get requestDone() {
+    return !this.isStreaming && !live(this.view).runFailure && requestDone(this.view.entries);
   }
 
   latestReply() {

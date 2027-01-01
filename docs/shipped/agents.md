@@ -20,6 +20,8 @@ Everyone in the conversation can see the message and its replies. To include the
 
 While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘+Enter** queues a follow-up. Team boards support immediate posts only.
 
+When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](sessions.md#session-rotation). The history stays available. Send another request to continue in the same chat.
+
 Direct chats, Team boards and guest requests are text-only. Send images to Pi without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
 
 A mention of a person opens or reopens the conversation in their [work queue](sessions.md#session-rotation) as **Waiting**. Reading it doesn't count as a reply. Send a message to clear the mention, **Park** to defer it or **Close** to take the conversation out of your queue. A new mention brings it back. Other participants have their own queues.

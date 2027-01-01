@@ -3,7 +3,7 @@ import { once } from 'node:events';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { createModels, fauxAssistantMessage, fauxProvider } from '@earendil-works/pi-ai';
+import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocket } from 'ws';
@@ -259,6 +259,40 @@ it('advances the sender’s queue for direct Agent requests and queued messages,
   } finally {
     response.resolve();
   }
+}, 15_000);
+
+it('marks a fulfilled direct request Done without closing the chat or clearing another user’s mention', async () => {
+  const { directory, rotation, fake, say, send } = await collaboration();
+  const { agents } = await directory.list('alice');
+  const sessionId = agents[0].id;
+  await send({ type: 'open_session', sessionId });
+  const finish = Promise.withResolvers<void>();
+  const answering = Promise.withResolvers<void>();
+  fake.setResponses([
+    fauxAssistantMessage(fauxToolCall('pimote_request_done', {}), { stopReason: 'toolUse' }),
+    async () => {
+      answering.resolve();
+      await finish.promise;
+      return fauxAssistantMessage('The layout fits.');
+    },
+    fauxAssistantMessage('Which screen size?'),
+  ]);
+  const rows = () => rotation.workRows('alice');
+  try {
+    await say(sessionId, '@manager review the layout. FYI @bob');
+    await answering.promise;
+    expect(rows()).toMatchObject([{ sessionId, phase: 'working' }]);
+  } finally {
+    finish.resolve();
+  }
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ sessionId, durable: true, phase: 'done' }]));
+  await send({ type: 'detach_session', sessionId });
+  expect(rows()).toEqual([]);
+  expect(rotation.workRows('bob')).toMatchObject([{ sessionId, phase: 'waiting', mentioned: true }]);
+  await send({ type: 'open_session', sessionId });
+  expect(rows()).toMatchObject([{ sessionId, phase: 'done' }]);
+  await say(sessionId, 'Try another size.');
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ sessionId, phase: 'waiting' }]));
 }, 15_000);
 
 it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {
