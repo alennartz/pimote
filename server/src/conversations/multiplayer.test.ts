@@ -4,10 +4,11 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createModels, fauxAssistantMessage, fauxProvider, fauxToolCall } from '@earendil-works/pi-ai';
+import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { ModelRuntime } from '@earendil-works/pi-coding-agent';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocket } from 'ws';
-import type { PimoteCommand, PimoteResponse } from '../../../shared/dist/index.js';
+import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage } from '../../../shared/dist/index.js';
 import { AgentResources } from '../agents/models.js';
 import { AgentService } from '../agents/runtime.js';
 import { parseConfig } from '../config.js';
@@ -127,14 +128,14 @@ async function collaboration() {
     profiles,
   );
   const port = await server.start(0, '127.0.0.1');
-  const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=alice&user=alice`);
-  const responses: Array<PimoteResponse> = [];
-  ws.on('message', (data) => responses.push(JSON.parse(data.toString())));
+  const sockets: Array<WebSocket> = [];
   onTestFinished(async () => {
     for (const router of routers) {
       router.stop();
     }
-    ws.terminate();
+    for (const socket of sockets) {
+      socket.terminate();
+    }
     await server.close();
     await manager.dispose();
     rotation.dispose();
@@ -143,16 +144,32 @@ async function collaboration() {
     vi.restoreAllMocks();
     await rm(root, { recursive: true, force: true });
   });
-  await once(ws, 'open');
-  const send = async (command: PimoteCommand) => {
-    const id = randomUUID();
-    ws.send(JSON.stringify({ ...command, id }));
-    const result = await vi.waitUntil(() => responses.find((response) => response.id === id), { timeout: 5000 });
-    expect(result, result.error).toMatchObject({ success: true });
-    return result.data;
+  const connect = async (user: string) => {
+    const ws = new WebSocket(`ws://127.0.0.1:${port}/ws?clientId=${randomUUID()}&user=${user}`);
+    sockets.push(ws);
+    const responses: Array<PimoteResponse> = [];
+    const events: Array<PimoteEvent> = [];
+    ws.on('message', (data) => {
+      const frame: PimoteServerMessage = JSON.parse(data.toString());
+      if ('type' in frame) {
+        events.push(...(frame.type === 'event_batch' ? frame.events : [frame]));
+      } else {
+        responses.push(frame);
+      }
+    });
+    await once(ws, 'open');
+    const send = async (command: PimoteCommand) => {
+      const id = randomUUID();
+      ws.send(JSON.stringify({ ...command, id }));
+      const result = await vi.waitUntil(() => responses.find((response) => response.id === id), { timeout: 5000 });
+      expect(result, result.error).toMatchObject({ success: true });
+      return result.data;
+    };
+    return { send, events, posts: () => events.filter((event) => event.type === 'guest_reply' || event.type === 'team_exchange') };
   };
+  const { send, events, posts } = await connect('alice');
   const say = (conversationId: string, message: string) => send({ type: 'submit_chat_message', conversationId, message, delivery: 'steer', clientMessageId: randomUUID() });
-  return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors };
+  return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors, connect, events, posts };
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
@@ -264,7 +281,7 @@ it('does not let a delayed invitation cross a removal and revokes guests when de
 }, 20_000);
 
 it('revokes running and queued mentions when a user removes a guest, even if immediately reinvited', async () => {
-  const { conversations, directory, manager, project, fake, errors, send, say } = await collaboration();
+  const { conversations, directory, manager, project, fake, errors, send, say, connect, posts } = await collaboration();
   const conversationId = await manager.openConversation(project);
   const surface = manager.getConversation(conversationId)!.conversationSurface!;
   await send({ type: 'open_conversation', conversationId });
@@ -284,10 +301,15 @@ it('revokes running and queued mentions when a user removes a guest, even if imm
   try {
     await say(conversationId, '@designer first question');
     await started.promise;
+    const viewer = await connect('alice');
+    expect(await viewer.send({ type: 'get_rotation' })).toMatchObject({
+      guestRuns: [{ conversationId: expect.stringContaining(`~${conversationId}`), agentId: designer.id, name: designer.name }],
+    });
     await say(conversationId, '@designer second question');
     await send({ type: 'remove_guest', conversationId, agentId: designer.id });
     expect(directory.members(conversationId)).toEqual([]);
     expect(directory.relays()).toEqual([]);
+    expect(await viewer.send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
     await say(conversationId, '@designer new question');
   } finally {
     release.resolve();
@@ -299,9 +321,61 @@ it('revokes running and queued mentions when a user removes a guest, even if imm
       .filter(({ author }) => author === 'designer')
       .map(({ message }) => message),
   ).toEqual(['Designer left the chat.', 'New answer.']);
+  expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+  expect(posts()).toEqual([
+    {
+      type: 'guest_reply',
+      conversationId: expect.stringContaining(`~${conversationId}`),
+      agentId: designer.id,
+      name: designer.name,
+      text: 'New answer.',
+      entryId: surface.recentConversation().at(-1)?.id,
+    },
+  ]);
   expect(fake.state.callCount).toBe(2);
   expect(errors).not.toHaveBeenCalled();
 }, 20_000);
+
+it('reflects a guest woken by inner dialogue on an open coding host without publishing its private exchange', async () => {
+  const { directory, manager, project, fake, send, connect, events, posts } = await collaboration();
+  const conversationId = await manager.openConversation(project);
+  await send({ type: 'open_conversation', conversationId });
+  const outsider = await connect('bob');
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  await directory.invite(conversationId, [designer.id]);
+  const chat = (await manager.openAgent(designer.workspacePath!))!;
+  const thread = (await chat.joinGuest(conversationId, { name: 'Coding' }))!;
+  const release = Promise.withResolvers<void>();
+  const started = Promise.withResolvers<void>();
+  const respond = async ({ messages }: TranscriptContext) => {
+    if (messages.some((m) => m.role === 'system' && m.toolsAdded?.some((tool) => tool.name === 'pimote_request_done'))) {
+      return fauxAssistantMessage('Direct reply.');
+    }
+    started.resolve();
+    await release.promise;
+    return fauxAssistantMessage('Private reply.');
+  };
+  fake.setResponses([fauxAssistantMessage(fauxToolCall('inner_dialogue_post', { to: [thread.id], message: 'Private request.' }), { stopReason: 'toolUse' }), respond, respond]);
+  events.length = 0;
+  try {
+    await chat.submit('Notify coding.');
+    await started.promise;
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+    expect(await send({ type: 'get_rotation' })).toMatchObject({
+      guestRuns: [{ name: designer.name, agentId: designer.id, conversationId: expect.stringContaining(`~${conversationId}`) }],
+    });
+    expect(await outsider.send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+    events.length = 0;
+  } finally {
+    release.resolve();
+  }
+  await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+  expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+  expect(posts()).toEqual([]);
+  expect(outsider.posts()).toEqual([]);
+}, 15_000);
 
 it('resumes a guest in the original external conversation and delivers attributed context without rerunning the guest', async () => {
   const { conversations, createRouter, directory, project, fake, errors } = await collaboration();
@@ -406,6 +480,44 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   expect(rotation.workRows('alice')).toEqual([]);
   expect((await rotation.snapshot('alice')).rows).toMatchObject([{ conversationId: team.id, phase: 'active' }]);
   expect(errors).not.toHaveBeenCalled();
+}, 15_000);
+
+it('shows only newly addressed Agent posts to open Team members, even while a revoked user still holds the board', async () => {
+  const { directory, conversations, fake, send, connect, posts } = await collaboration();
+  const {
+    agents: [manager, designer],
+    humans: [, bob, carol],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [manager, designer, bob, carol], workspaces: [] });
+  const board = { type: 'open_conversation', conversationId: team.id } as const;
+  const removed = await connect('bob');
+  const closed = await connect('carol');
+  await send(board);
+  await removed.send(board);
+  await directory.saveTeam('alice', { ...team, teamId: team.id, members: [manager, designer, carol] });
+  await conversations.postAsAgent(team.id, manager.id, 'No call: `@designer`, @manager.');
+  fake.setResponses([fauxAssistantMessage('Looks good.')]);
+  const text = '@designer @designer check this, @alice.';
+  const post = await conversations.postAsAgent(team.id, manager.id, text);
+  await vi.waitFor(() => expect(conversations.busy(team.id)).toBe(false));
+  expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+  expect(posts()).toEqual([
+    {
+      type: 'team_exchange',
+      conversationId: expect.stringContaining(`~${team.id}`),
+      boardName: team.name,
+      agentId: manager.id,
+      name: manager.name,
+      entryId: post.id,
+      text,
+      recipients: [{ agentId: designer.id, name: designer.name }],
+    },
+  ]);
+  const reconnected = await connect('alice');
+  for (const client of [reconnected, removed, closed]) {
+    await client.send({ type: 'get_rotation' });
+    expect(client.posts()).toEqual([]);
+  }
 }, 15_000);
 
 it('does not wake a rejoined Team member for a mention from its prior membership', async () => {

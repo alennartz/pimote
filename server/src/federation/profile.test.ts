@@ -104,6 +104,7 @@ function snapshot(origin: string): RotationSnapshot {
   return {
     autoAdvance: !!origin,
     delaySeconds: origin ? 12 : 2,
+    guestRuns: [{ conversationId: 'same', agentId: origin || 'local-agent', name: 'Reviewer' }],
     rows: [
       {
         conversationId: 'same',
@@ -138,6 +139,7 @@ it('merges the queue by handoff priority, keeps live countdowns separate, and ro
   expect(response?.data).toMatchObject({
     autoAdvance: false,
     delaySeconds: 2,
+    guestRuns: [{ conversationId: 'same', agentId: 'local-agent', name: 'Reviewer' }],
     rows: [
       { conversationId: 'same' },
       {

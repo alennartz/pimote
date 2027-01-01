@@ -1,18 +1,11 @@
-import { readFileSync } from 'node:fs';
-
 const board = 'team-df199402-9e6f-4112-abb6-761ae1841415';
 const team = { id: board, name: 'Release', revision: 1, workspacePath: '/teams/release', workspaces: [] };
 const profiles = [
-  ['architect', 'Architect', '#af93fc', ['drafts', 'sync']],
-  ['designer', 'Designer', '#ff8b69', ['mobile', 'sync']],
-  ['manager', 'Manager', '#51cdb0', ['manager']],
-].map(([id, name, color, visits]) => ({
-  id,
-  name,
-  color,
-  visits,
-  icon: 'data:image/svg+xml;base64,' + readFileSync(new URL(`../../docs/tmp/live-guests/${id}.svg`, import.meta.url)).toString('base64'),
-}));
+  ['architect', 'Architect', ['drafts', 'sync']],
+  ['designer', 'Designer', ['mobile', 'sync']],
+  ['manager', 'Manager', []],
+].map(([id, name, visits]) => ({ id, name, visits }));
+export const guestRuns = profiles.flatMap(({ id, name, visits }) => visits.map((conversationId) => ({ conversationId, agentId: id, name })));
 const agents = profiles.map(({ id, name }) => ({ kind: 'agent', id, name, handle: id, workspacePath: `/agents/${id}` }));
 team.members = agents;
 export function directory(conversationId) {
@@ -97,6 +90,13 @@ export function play(send) {
       cursor: ++cursor,
       message: { ...text(conversationId === board ? 'assistant' : 'user', line), author, entryId: `visit-${index}`, createdAtMs: Date.now() },
     });
+    const post = { agentId: id, name: author.name, text: line, conversationId, entryId: `visit-${index}` };
+    if (conversationId === board) {
+      const recipients = agents.flatMap(({ id, handle, name }) => (line.startsWith('@' + handle + ' ') ? [{ agentId: id, name }] : []));
+      send({ ...post, type: 'team_exchange', boardName: team.name, recipients });
+    } else {
+      send({ ...post, type: 'guest_reply' });
+    }
     if (index % 2 === 0) {
       const [room, message] = progress[update++ % progress.length];
       send({ type: 'message_end', conversationId: room, cursor: ++cursor, message: { ...text('assistant', message), entryId: `update-${update}`, createdAtMs: Date.now() } });
@@ -106,4 +106,4 @@ export function play(send) {
   timer = setTimeout(next, 1400);
   return () => clearTimeout(timer);
 }
-export const preview = { board: team.name, profiles };
+export const boardName = team.name;

@@ -708,6 +708,7 @@ export class WsHandler {
   private readonly client?: ClientSocket;
   private readonly ws: EventSocket & { close(): void };
   private readonly peer: boolean;
+  private readonly unsubscribeLive?: () => void;
   private readonly hiddenManager?: ManagerPrivacy;
   private readonly browserKey = randomUUID();
   /** This connection's child-view observer per root. Socket death detaches every one of them. */
@@ -756,6 +757,13 @@ export class WsHandler {
     this.peer = !!peer;
     this.client = localId && !this.peer ? new ClientSocket(socket, localId) : undefined;
     this.ws = this.client ?? socket;
+    if (userProfiles) {
+      this.unsubscribeLive = this.conversations?.subscribeLive(user, (event) => {
+        if (this.isCurrentConnection()) {
+          this.sendEvent(event);
+        }
+      });
+    }
     if (peer && !peer.shareManager) {
       this.hiddenManager = new ManagerPrivacy(managerRoot, (id) =>
         id === agentConversationId(managerRoot)
@@ -816,7 +824,12 @@ export class WsHandler {
       }
       const snapshot = await rotation.snapshot(this.user);
       const contribution = this.peer ? peerRotation(snapshot) : snapshot;
-      return this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
+      const visible = this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
+      if (!this.peer && this.conversations && this.userProfiles) {
+        const hosts = new Set(visible.rows.map((row) => row.conversationId));
+        return { ...visible, guestRuns: await this.conversations.guestRuns(this.user, hosts) };
+      }
+      return visible;
     }
     const { workspaceListing, repoIndex } = this.requireWorkspaceDeps();
     if (read.type === 'list_workspace_parents') {
@@ -4587,6 +4600,7 @@ export class WsHandler {
   }
 
   cleanup(): void {
+    this.unsubscribeLive?.();
     this.gateway?.close();
     const voice = this.resolveVoiceOrchestrator();
     if (voice) {

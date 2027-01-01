@@ -133,7 +133,8 @@ export class ConversationChat {
     if (requestId) {
       const existing = this.options.readBranch().find((entry) => entry.type === 'custom' && readChatPost(entry)?.submission.id === id);
       if (existing) {
-        return existing.id;
+        // A resumed relay must not announce a second guest reply.
+        return author?.kind === 'agent' ? undefined : existing.id;
       }
     }
     const shared = !author && this.snapshot().participants.length > 1;

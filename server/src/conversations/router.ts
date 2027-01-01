@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { basename } from 'node:path';
 import { conversationMentions, GUEST_LEFT_PREFIX, isTeamConversationId, mentionChoices } from '../../../shared/dist/index.js';
-import type { ConversationDirectory, ConversationMember, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
+import type { ConversationDirectory, ConversationMember, LiveAgentEvent, LiveGuest, TeamInfo, TeamPost } from '../../../shared/dist/index.js';
 import { isAgentConversationId } from '../agents/id.js';
 import type { AgentChat } from '../agents/runtime.js';
 import type { ExternalConversations } from '../external-conversations.js';
@@ -11,6 +11,8 @@ import type { ConversationDirectoryStore } from './directory.js';
 import type { GuestRelay } from './records.js';
 
 type Member = ConversationMember;
+type LiveEvent = LiveAgentEvent | { type: 'rotation_changed' };
+type LiveListener = { user: string; send: (event: LiveEvent) => void };
 type Turn = { id: string; requestId?: string; author: string; message: string };
 type Options = {
   manager: PimoteConversationManager;
@@ -20,6 +22,10 @@ type Options = {
   changed(): void;
   error(users: Array<string>, message: string): void;
 };
+
+function preview(text: string) {
+  return text.length > 320 ? text.slice(0, 319).replace(/[\uD800-\uDBFF]$/, '') + '…' : text;
+}
 
 function isMember(members: Array<Member>, member: Member) {
   return members.some((other) => other.kind === member.kind && other.id === member.id);
@@ -65,6 +71,8 @@ export class Conversations {
   private stopping = false;
   private restoreHost?: (id: string) => Promise<boolean>;
   private readonly observing = new WeakSet<AgentChat>();
+  private readonly guestNames = new WeakMap<AgentChat, string>();
+  private readonly live = new Set<LiveListener>();
   private readonly remaining = new Map<string, number>();
 
   constructor(
@@ -142,6 +150,61 @@ export class Conversations {
     }
   }
 
+  subscribeLive(user: string, send: LiveListener['send']) {
+    const listener = { user, send };
+    this.live.add(listener);
+    return () => this.live.delete(listener);
+  }
+
+  private publish(host: string, event: LiveEvent) {
+    if (this.stopping || !this.live.size) {
+      return;
+    }
+    const users = this.options.holders(host);
+    const board = isTeamConversationId(host);
+    const team = board ? this.directory.team(host) : undefined;
+    for (const { user, send } of this.live) {
+      if (!users.includes(user) || (board && !team?.members.some((m) => m.kind === 'human' && m.id === user))) {
+        continue;
+      }
+      try {
+        send(event);
+      } catch (error) {
+        console.error('[conversations] Live listener failed:', error);
+      }
+    }
+  }
+
+  async guestRuns(user: string, hosts: ReadonlySet<string>): Promise<Array<LiveGuest>> {
+    const active = this.options.manager.getAgents().filter((chat) => [...chat.guestActivity.running.keys()].some((id) => hosts.has(id)));
+    // A guest recovered at startup or woken by inner dialogue may have no relay in this process.
+    if (active.some((chat) => !this.guestNames.has(chat))) {
+      const directory = await this.directory.list(user).catch((error: unknown) => console.warn('[conversations] Could not recover guest names', error));
+      for (const chat of active) {
+        const member = directory?.agents.find((agent) => agent.id === chat.id);
+        if (member) {
+          this.guestNames.set(chat, member.name);
+        }
+      }
+    }
+    const runs: Array<LiveGuest> = [];
+    for (const chat of active) {
+      const name = this.guestNames.get(chat);
+      for (const [conversationId, generation] of chat.guestActivity.running) {
+        if (
+          name &&
+          hosts.has(conversationId) &&
+          this.options.holders(conversationId).includes(user) &&
+          this.directory.isGuest(conversationId, chat.id) &&
+          this.directory.guestGeneration(conversationId, chat.id) === generation
+        ) {
+          runs.push({ conversationId, agentId: chat.id, name });
+        }
+      }
+    }
+    return runs;
+  }
+
   subscribe(listener: (id: string, post: TeamPost) => void) {
     return this.directory.subscribe(listener);
   }
@@ -201,6 +264,10 @@ export class Conversations {
       return;
     }
     this.observing.add(chat);
+    chat.guestActivity.changed = (host) => this.publish(host, { type: 'rotation_changed' });
+    for (const host of chat.guestActivity.running.keys()) {
+      chat.guestActivity.changed(host);
+    }
     chat.onReply((message, id) => this.reply(chat.id, message, id));
   }
 
@@ -304,6 +371,21 @@ export class Conversations {
     const mentions = conversationMentions(message, team.members).filter((m) => !isMember([author], m));
     const current = this.captureGuests(team.id, mentions);
     const post = await this.directory.post(team.id, author, message, mentions, entryId);
+    if (post.author.kind === 'agent') {
+      const recipients = post.mentions.filter((m) => m.kind === 'agent').map(({ id, name }) => ({ agentId: id, name }));
+      if (recipients.length) {
+        this.publish(team.id, {
+          type: 'team_exchange',
+          conversationId: team.id,
+          boardName: team.name,
+          entryId: post.id,
+          agentId: post.author.id,
+          name: post.author.name,
+          text: preview(post.message),
+          recipients,
+        });
+      }
+    }
     if (author.kind === 'human') {
       this.remaining.delete(team.id);
       await this.options.rotation.messageSent(author.id, team.id);
@@ -476,6 +558,7 @@ export class Conversations {
     if (!current()) {
       return;
     }
+    this.guestNames.set(agent, member.name);
     const reply = await agent.participate(id, prompt, `mention:${id}:${source.id}`, presence, current);
     if (!current() || !reply.trim()) {
       return;
@@ -498,7 +581,10 @@ export class Conversations {
       if (!recipient) {
         throw new Error('The conversation closed before the Agent replied');
       }
-      await recipient.appendContext(reply, member, entryId, wake);
+      const posted = await recipient.appendContext(reply, member, entryId, wake);
+      if (posted && current()) {
+        this.publish(id, { type: 'guest_reply', conversationId: id, agentId: member.id, name: member.name, entryId, text: preview(reply) });
+      }
       if (latest) {
         await this.directory.markDelivered(id, member.id, latest);
       }

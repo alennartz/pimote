@@ -212,6 +212,8 @@ const eventTypeList = [
   'notification_state',
   'user_conversations_changed',
   'rotation_changed',
+  'guest_reply',
+  'team_exchange',
   'rotation_archives',
   'rotation_restore',
   'rotation_advance',

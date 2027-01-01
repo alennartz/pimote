@@ -292,7 +292,12 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
   switch (type) {
     case 'get_rotation':
       return isRotationSnapshot(data)
-        ? { ...data, rows: data.rows.map((row) => ({ ...conversation(origin, row), park: mapPark(row.park, id) })), archives: archives(origin, data.archives) }
+        ? {
+            ...data,
+            rows: data.rows.map((row) => ({ ...conversation(origin, row), park: mapPark(row.park, id) })),
+            guestRuns: data.guestRuns?.map((guest) => conversation(origin, guest)),
+            archives: archives(origin, data.archives),
+          }
         : data;
     case 'list_workspaces':
     case 'search_launcher':
