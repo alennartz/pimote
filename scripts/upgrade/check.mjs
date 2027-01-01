@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { execFile, spawn } from 'node:child_process';
-import { once } from 'node:events';
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
@@ -88,10 +87,20 @@ async function inventory(before, id) {
   return { ...JSON.parse(stdout), ...(await historySnapshot(source, before, stateDir, id)) };
 }
 
-async function serve(source, action, interrupt = false) {
-  const port = await freePort();
+async function migrate(interrupt = false) {
   const preload = interrupt ? ['--import', join(import.meta.dirname, 'interrupt.mjs')] : [];
-  const server = spawn(process.execPath, [...preload, join(source, 'bin/pimote.js'), '--loopback', '--port', String(port)], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
+  const worker = run(process.execPath, [...preload, join(root, 'migrations/cli.mjs'), '--apply', '--offline'], { cwd: home, env });
+  if (interrupt) {
+    await assert.rejects(worker, { signal: 'SIGKILL' }, 'Migration did not reach the interruption checkpoint');
+  } else {
+    const { stdout } = await worker;
+    console.log(stdout.trim());
+  }
+}
+
+async function serve(source, action) {
+  const port = await freePort();
+  const server = spawn(process.execPath, [join(source, 'bin/pimote.js'), '--loopback', '--port', String(port)], { cwd: home, env, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   const capture = (chunk) => {
     log = (log + chunk).slice(-3000);
@@ -100,17 +109,10 @@ async function serve(source, action, interrupt = false) {
   server.stderr.on('data', capture);
   try {
     await waitForListening(server, port, 'startup output');
-    if (interrupt) {
-      console.log('No state replacement detected; interrupting immediately after boot.');
-      server.kill('SIGKILL');
-      await once(server, 'exit');
-    } else if (action) {
+    if (action) {
       await action(port);
     }
   } catch (error) {
-    if (interrupt && server.signalCode === 'SIGKILL') {
-      return;
-    }
     console.error(log);
     throw error;
   } finally {
@@ -149,7 +151,7 @@ async function synthetic() {
   await gitInit(workspacePath, 'main', { env });
   const sessions = join(agentDir, 'sessions');
   const transcript = async (text) => {
-    const id = await seedSession(sessions, workspacePath, text, 'Ready for review');
+    const id = await seedSession(sessions, workspacePath, text, 'Ready for review', { idleMarker: 'session-idle' });
     const dir = seedSessionDir(sessions, workspacePath);
     return {
       id,
@@ -162,6 +164,9 @@ async function synthetic() {
   const { id, file: sessionFile } = await transcript('Upgrade continuity probe');
   const second = await transcript('Parked conversation');
   const archive = await transcript('Archived conversation');
+  // An offline catalog lets Pimote recreate parked drafts without credentials or a live provider.
+  const provider = { baseUrl: 'http://127.0.0.1:1/v1', api: 'openai-completions', apiKey: 'fixture', models: [{ id: 'fixture', name: 'Fixture' }] };
+  await writeFile(join(agentDir, 'models.json'), JSON.stringify({ providers: { fabricated: provider } }));
   await writeFile(config, JSON.stringify({ roots: [workspacePath], updateCheck: false }));
   await run(process.execPath, [join(import.meta.dirname, 'seed.mjs'), previousRoot, workspacePath, id, archive.id, archive.file, second.id], { cwd: home, env });
   await seedHistory({ previousRoot, stateDir, workspacePath, id, sessionFile });
@@ -178,24 +183,33 @@ async function synthetic() {
   for (const key of ['refs', 'schedule', 'pending', 'archive', 'reports', 'downloads', 'apps', 'federation']) {
     assert(before[key].length, `Missing baseline ${key}`);
   }
-  assert(before.schedule.some((row) => row.followUp && row.park?.conversationIds.includes(id)), 'Missing parked follow-up');
-  assert(before.apps.some((app) => app.createdBy === id), 'Missing App creator');
+  assert(
+    before.schedule.some((row) => row.followUp && row.park?.conversationIds.includes(id)),
+    'Missing parked follow-up',
+  );
+  assert(
+    before.apps.some((app) => app.createdBy === id),
+    'Missing App creator',
+  );
   assert(before.config.doneCriteria, 'Missing completion criteria');
   console.log('PASS previous server, saved state, transcript and Git review');
   const backup = join(home, 'original');
   for (const dir of ['config', 'state', 'agent']) {
     await cp(join(home, dir), join(backup, dir), { recursive: true });
   }
+  await migrate();
   await serve(root);
   const after = await inventory(false, id);
   compare('upgrade', before, after);
+  await migrate();
   await serve(root);
   compare('second startup', after, await inventory(false, id));
   for (const dir of ['config', 'state', 'agent']) {
     await rm(join(home, dir), { recursive: true });
     await cp(join(backup, dir), join(home, dir), { recursive: true });
   }
-  await serve(root, null, true);
+  await migrate(true);
+  await migrate();
   await serve(root);
   const recovered = await inventory(false, id);
   check({
@@ -225,7 +239,7 @@ try {
   await mkdir(join(home, 'config/pimote'), { recursive: true });
   if (real) {
     const { rehearse } = await import('./rehearse.mjs');
-    await rehearse({ home, stateDir, config, env, root, previousRoot, inventory, compare });
+    await rehearse({ home, stateDir, config, env, root, previousRoot, inventory, compare, migrate });
   } else {
     await synthetic();
   }

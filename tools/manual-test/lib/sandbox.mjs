@@ -68,7 +68,7 @@ export async function writeAgent(dir, name, description) {
  * `options.at` fixes entry timestamps so recency-ordering fixtures control
  * `ConversationSummary.modified` deterministically.
  */
-export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at } = {}) {
+export async function seedSession(sessionsRoot, workspaceDir, userText, assistantText, { at, idleMarker } = {}) {
   const sessionId = randomUUID();
   const sessionDir = seedSessionDir(sessionsRoot, workspaceDir);
   await mkdir(sessionDir, { recursive: true });
@@ -102,6 +102,9 @@ export async function seedSession(sessionsRoot, workspaceDir, userText, assistan
       },
     },
   ];
+  if (idleMarker) {
+    lines.push({ type: 'custom', id: 'idle-0001', parentId: lines.at(-1).id, timestamp: isoNow, customType: idleMarker, data: { at: isoNow } });
+  }
   await writeFile(join(sessionDir, filename), lines.map((l) => JSON.stringify(l)).join('\n') + '\n');
   return sessionId;
 }

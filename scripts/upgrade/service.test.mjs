@@ -88,7 +88,7 @@ async function fixture(t) {
   return { service: userService(host), worker, unstage, active, env, root, state, output, operations };
 }
 
-test('Manager queues the staged release outside Pimote, then the worker stops, applies and starts the verified unit', async (t) => {
+await test('Manager queues the staged release outside Pimote, then the worker stops, applies and starts the verified unit', async (t) => {
   const { service, worker, root, state, operations } = await fixture(t);
   await service.schedule();
   assert.deepEqual(operations, []);
@@ -103,7 +103,7 @@ test('Manager queues the staged release outside Pimote, then the worker stops, a
   assert.deepEqual(operations, ['stop', 'apply', 'start']);
 });
 
-test('unverified commands, different storage roots and unstaged releases cannot stop the service', async (t) => {
+await test('unverified commands, different storage roots and unstaged releases cannot stop the service', async (t) => {
   const { service, worker, active, state, operations, unstage, env } = await fixture(t);
   await assert.rejects(service.runService(assert.fail), /No matching scheduled migration/);
   await assert.rejects(service.assertOffline(), /Stop pimote-dev.service/);
@@ -125,7 +125,7 @@ test('unverified commands, different storage roots and unstaged releases cannot 
   assert.deepEqual(operations, []);
 });
 
-test('an acknowledged stop is not enough if the service is still running', async (t) => {
+await test('an acknowledged stop is not enough if the service is still running', async (t) => {
   const { service, worker, operations, state } = await fixture(t);
   await service.schedule();
   state.reactivated = true;
@@ -133,7 +133,7 @@ test('an acknowledged stop is not enough if the service is still running', async
   assert.deepEqual(operations, ['stop']);
 });
 
-test('failed apply leaves the target stopped and status shows the journal even after collection', async (t) => {
+await test('failed apply leaves the target stopped and status shows the journal even after collection', async (t) => {
   const { service, worker, operations, output } = await fixture(t);
   await service.schedule();
   await assert.rejects(
@@ -148,7 +148,7 @@ test('failed apply leaves the target stopped and status shows the journal even a
   assert.match(output.join('\n'), /ActiveState=inactive\nPrevious run: copy failed/);
 });
 
-test('a release change during apply cannot start an incompatible build', async (t) => {
+await test('a release change during apply cannot start an incompatible build', async (t) => {
   const { service, worker, operations, unstage } = await fixture(t);
   await service.schedule();
   await assert.rejects(worker().runService(unstage), /Stage the candidate/);

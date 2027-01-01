@@ -18,6 +18,8 @@ Manager is a shared [Agent](agents.md). Everyone with access to Manager on this 
 
 **Ask Manager** uses the server you're connected to. If another server [shares its Manager](federation.md#share-manager-access), search for **Manager** in the launcher or the mobile conversation picker. Choose **Manager on Laptop** (or the [origin’s display name](federation.md#server-names-and-local-aliases)) to open that Manager’s shared conversation.
 
+For an upgrade, ask Manager to [check and run migrations](migrations.md) before restarting on the new release.
+
 If you're not sure where to start, try asking Manager “How do I get my project to show up here?” or “Can I have two agents work on different fixes without sharing edits?” If you already know the project, select it in the results to work there directly.
 
 **Open** counts distinct conversations in this checkout across all users, including parked conversations. The names indicate who has them open, not who is currently online. Expanding a workspace also shows closed, non-archived conversations. Choose **… → Show archived** and select an archived conversation to unarchive and open it. If the whole [task was archived](tasks.md#ready-archive-and-restore), confirm the checkout restore first. Primary counts exclude task checkouts. Your work queue is personal.

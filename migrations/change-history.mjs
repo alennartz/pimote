@@ -243,7 +243,13 @@ export async function changeHistory({ stateDir, apply, backupDir, report }) {
     if (original !== undefined && retry !== undefined && original !== retry) {
       throw new Error('Conflicting deferred history');
     }
-    const { id, converted, stores } = convert(original ?? retry);
+    let log;
+    try {
+      log = convert(original ?? retry);
+    } catch (error) {
+      throw new Error(`Cannot migrate ${name}: ${error instanceof SyntaxError ? 'Invalid JSON history' : error.message}`, { cause: error });
+    }
+    const { id, converted, stores } = log;
     const names = storageNames(id);
     if (!names.has(name) || roots.has(id)) {
       throw new Error(`Ambiguous history storage: ${name}`);

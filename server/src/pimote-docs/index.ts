@@ -83,6 +83,10 @@ export const PIMOTE_DOC_FILES: ReadonlyArray<{ path: string; purpose: string }> 
     purpose: 'Design HTML reports and mockups.',
   },
   {
+    path: 'docs/shipped/migrations.md',
+    purpose: 'Ask Manager to preview and run installation migrations before starting a new release.',
+  },
+  {
     path: 'docs/shipped/hosting.md',
     purpose: 'Hosting, reverse proxies, PWA installation, Android verification and sign-in.',
   },

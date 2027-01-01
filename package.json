@@ -23,10 +23,12 @@
     "access": "public"
   },
   "bin": {
-    "pimote": "bin/pimote.js"
+    "pimote": "bin/pimote.js",
+    "pimote-migrate": "migrations/cli.mjs"
   },
   "files": [
     "bin/pimote.js",
+    "migrations/*.mjs",
     "client/build/**",
     "client/src/lib/highlight-theme.css",
     "server/dist/**/*.js",

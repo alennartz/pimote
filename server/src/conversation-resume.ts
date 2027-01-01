@@ -25,7 +25,8 @@ function endsWithIdleMarker(ctx: ExtensionContext): boolean {
   const branch: Array<SessionEntry> = ctx.sessionManager.getBranch();
   for (let i = branch.length - 1; i >= 0; i--) {
     const entry = branch[i];
-    if (entry.type === 'custom' && entry.customType === CONVERSATION_IDLE_MARKER) {
+    // Older Pi transcripts carry the original marker; missing it starts an unsolicited turn.
+    if (entry.type === 'custom' && (entry.customType === CONVERSATION_IDLE_MARKER || entry.customType === 'session-idle')) {
       return true;
     }
     // User-initiated !/!! bash results belong to the user, not to a run.

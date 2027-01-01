@@ -44,7 +44,7 @@ async function transcripts(root, before, agent, paths) {
   return rows.sort((a, b) => a.id.localeCompare(b.id));
 }
 
-export async function rehearse({ home, stateDir, config, env, root, previousRoot, inventory, compare }) {
+export async function rehearse({ home, stateDir, config, env, root, previousRoot, inventory, compare, migrate }) {
   await cp('/input/state', stateDir, {
     recursive: true,
     filter: async (file) => {
@@ -63,6 +63,7 @@ export async function rehearse({ home, stateDir, config, env, root, previousRoot
     `Offline snapshot: ${before.users.length} profiles, ${before.transcripts.length} open Pi transcripts, ${before.archive.length} archives, ${Object.keys(before.history).length} histories`,
   );
   const boot = async () => {
+    await migrate();
     try {
       await promisify(execFile)(process.execPath, [join(import.meta.dirname, 'storage-boot.mjs')], { env, cwd: home, timeout: 60_000 });
     } catch {

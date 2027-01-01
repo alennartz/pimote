@@ -95,6 +95,7 @@ check: ## Run type checking (svelte-check + tsc)
 # ── Test
 
 validate-upgrade: build ## Rehearse an upgrade from UPGRADE_FROM with isolated fixtures and Chromium
+	node --test scripts/upgrade/*.test.mjs
 	bash scripts/validate-upgrade.sh
 
 validate-upgrade-real: build-server ## Compare a private copy of installed state offline (Linux, bubblewrap)
