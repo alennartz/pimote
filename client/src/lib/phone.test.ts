@@ -14,8 +14,13 @@ function transfer(phone: Phone, source = 'android-app://phone.example/com.pimote
   phone.attach(new MessageEvent('message', { origin: source, ports: [port1] }));
   return {
     received,
-    post: (body: { type: string; debug?: boolean; request?: string; settings?: { user?: string; notifications?: boolean; siteCalls?: unknown }; call?: { phase: string } }) =>
-      port2.postMessage(JSON.stringify({ pimote: 1, channel: 'tab', ...body })),
+    post: (body: {
+      type: string;
+      debug?: boolean;
+      request?: string;
+      settings?: { user?: string; notifications?: boolean; siteCalls?: unknown };
+      call?: { phase: string; errorId?: string };
+    }) => port2.postMessage(JSON.stringify({ pimote: 1, channel: 'tab', ...body })),
   };
 }
 
@@ -57,6 +62,26 @@ it('requires native calling from Android launch through a reload even before the
   expect(new Phone().requiresNativeCall).toBe(true);
   location.search = '';
   expect(new Phone().requiresNativeCall).toBe(true);
+});
+
+it.each([true, false])('keeps dismissed failures hidden on resume but reports a new call failure (error IDs: %s)', async (withIds) => {
+  const phone = new Phone();
+  const tab = transfer(phone);
+  tab.post({ type: 'hello' });
+  const failed = { ...state.call, lastError: 'peer_failed', errorId: withIds ? 'first' : undefined };
+  tab.post({ ...state, call: failed });
+  await vi.waitFor(() => expect(phone.call?.lastError).toBe('peer_failed'));
+  phone.dismissCallError();
+  expect(phone.call?.lastError).toBeNull();
+  tab.post({ ...state, call: failed, settings: { ...state.settings, notifications: true } });
+  await vi.waitFor(() => expect(phone.settings?.notifications).toBe(true));
+  expect(phone.call?.lastError).toBeNull();
+  if (!withIds) {
+    expect(phone.open('call.start', { queue: true })).toBe(true);
+  }
+  tab.post({ ...state, call: { ...failed, errorId: withIds ? 'second' : undefined } });
+  await vi.waitFor(() => expect(phone.settings?.notifications).toBe(false));
+  await vi.waitFor(() => expect(phone.call?.lastError).toBe('peer_failed'));
 });
 
 it('sends only pending IDs and the viewed conversation for the matching phone profile', async () => {

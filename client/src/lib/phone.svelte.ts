@@ -58,6 +58,7 @@ function isSnapshot(value: unknown): value is Snapshot {
     'routes' in call &&
     Array.isArray(call.routes) &&
     call.routes.every((route) => typeof route === 'string') &&
+    (!('errorId' in call) || typeof call.errorId === 'string') &&
     'lastError' in call &&
     (call.lastError === null || typeof call.lastError === 'string')
   );
@@ -87,6 +88,7 @@ export class Phone {
   }
 
   private snapshot = $state.raw<Snapshot | null>(null);
+  private dismissedCallError = $state.raw<PhoneCall | null>(null);
   private port?: MessagePort;
   private channel?: string;
   private debug = false;
@@ -104,7 +106,26 @@ export class Phone {
 
   get call() {
     const call = this.snapshot?.call;
-    return call && this.failure === 'call' ? { ...call, lastError: 'phone_unreachable' } : (call ?? null);
+    if (!call) {
+      return null;
+    }
+    if (this.failure === 'call') {
+      return { ...call, lastError: 'phone_unreachable' };
+    }
+    const dismissed = this.dismissedCallError;
+    if (dismissed && call.errorId === dismissed.errorId && call.id === dismissed.id && call.lastError === dismissed.lastError) {
+      return { ...call, lastError: null };
+    }
+    return call;
+  }
+
+  dismissCallError() {
+    if (this.failure === 'call') {
+      this.failure = null;
+    }
+    if (this.snapshot?.call.lastError) {
+      this.dismissedCallError = this.snapshot.call;
+    }
   }
 
   private clearRequest() {
@@ -117,6 +138,10 @@ export class Phone {
   // acknowledge dispatch; never retry a call through the browser.
   private request(port: MessagePort, action: string, data: { id?: string; muted?: boolean; route?: string; conversationId?: string; queue?: boolean; enabled?: boolean }) {
     this.clearRequest();
+    // Older Android builds don't identify failures between consecutive attempts.
+    if (!this.dismissedCallError?.errorId && (action === 'call.start' || action === 'call.abort')) {
+      this.dismissedCallError = null;
+    }
     const request = crypto.randomUUID();
     const timer = setTimeout(() => {
       this.pending = undefined;
@@ -164,6 +189,9 @@ export class Phone {
           this.clearRequest();
         } else if (message.type === 'state') {
           this.snapshot = isSnapshot(message) ? message : null;
+          if (!this.snapshot?.call.lastError) {
+            this.dismissedCallError = null;
+          }
         }
       }
     };

@@ -64,7 +64,7 @@ internal class PimoteConnection(
                     return false
                 }
                 presentation = call
-                controller.startOutgoing(target, this, fromCar = call.handsFree)
+                controller.startOutgoing(target, this, fromCar = call.handsFree, webCallId = call.id.takeIf { call.fromWeb })
                 if (!closed) {
                     if (held) controller.setHeld(true)
                     val audio = checkNotNull(control).watchAudio()
