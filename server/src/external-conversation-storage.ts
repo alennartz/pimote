@@ -33,6 +33,8 @@ export interface ExternalConversationRecord {
   lifetimeCostUsd?: number;
   preferences?: ExternalConversationPreferences;
   archived: boolean;
+  archivedAt?: string;
+  archivedBy?: string;
   created: string;
   modified: string;
   messages: Array<PimoteAgentMessage>;
@@ -103,6 +105,8 @@ function isRecord(value: unknown): value is ExternalConversationRecord {
     value.externalId !== '' &&
     'archived' in value &&
     typeof value.archived === 'boolean' &&
+    (!('archivedAt' in value) || typeof value.archivedAt === 'string') &&
+    (!('archivedBy' in value) || typeof value.archivedBy === 'string') &&
     (!('name' in value) || typeof value.name === 'string') &&
     (!('harnessTitle' in value) || typeof value.harnessTitle === 'string') &&
     (!('pendingSeedContext' in value) || typeof value.pendingSeedContext === 'string') &&

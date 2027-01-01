@@ -38,12 +38,13 @@
     workspacePath: string;
     onOpen?: () => void;
     readOnly?: boolean;
+    archiveContext?: string;
     hideDelete?: boolean;
     compact?: boolean;
     control?: HTMLButtonAttributes;
   }
 
-  let { conversation, workspacePath, control, onOpen, readOnly = false, hideDelete = false, compact = false }: Props = $props();
+  let { conversation, workspacePath, control, onOpen, archiveContext, readOnly = false, hideDelete = false, compact = false }: Props = $props();
 
   const isActive = $derived(conversationRegistry.isActiveConversation(conversation.id));
   const queueRow = $derived(isActive ? rotation.snapshot.rows.find((row) => row.conversationId === conversation.id) : undefined);
@@ -83,7 +84,7 @@
   let actionError = $state('');
   $effect(() => {
     availableInvitees = [];
-    if (!menuVisible || !isActive || readOnly || !hasConversationFeature(conversation, 'sharedChat')) return;
+    if (!menuVisible || !isActive || readOnly || conversation.archived || !hasConversationFeature(conversation, 'sharedChat')) return;
     const signal = getAbortSignal();
     void listConversationInvitees(conversation.id)
       .then((users) => {
@@ -100,7 +101,7 @@
     if (!readOnly && isActive) {
       const users = availableInvitees;
       if (users.length) items.push({ label: 'Invite to chat', icon: UserPlus, run: () => (invitees = users) });
-      if (queueRow) {
+      if (queueRow && !conversation.archived) {
         items.push(
           queueRow.park
             ? { label: 'Unpark conversation', icon: Clock, run: () => void rotation.act({ op: 'park', conversationId: conversation.id, park: null }) }
@@ -109,7 +110,7 @@
       }
       items.push({ label: 'Close conversation', icon: X, run: () => closeConversation(conversation.id) });
     }
-    if (conversation.durable) return items;
+    if (conversation.durable || readOnly) return items;
     items.push({
       label: conversation.archived ? 'Unarchive conversation' : abort ? 'Abort and archive' : 'Archive conversation',
       icon: conversation.archived ? Undo2 : Archive,
@@ -157,16 +158,12 @@
   async function openConversation() {
     actionError = '';
     if (onOpen) return onOpen();
-    if (readOnly) return;
     const conversationId = conversation.id;
     try {
       if (isActive) {
         switchToConversation(conversationId);
       } else {
-        // The server rejects a soft open of an archived conversation (DR-068). A
-        // click is an explicit user action: unarchive first, then open.
-        if (conversation.archived && !(await setArchived(false))) return;
-        if (!(await openExistingConversation(conversationId, workspacePath, { switchTo: true, harness: conversation }))) {
+        if (!(await openExistingConversation(conversationId, workspacePath, { switchTo: true, archived: readOnly || conversation.archived, harness: conversation }))) {
           actionError = 'Could not open conversation.';
           return;
         }
@@ -242,7 +239,7 @@
     <SwipeableCard
       contextMenu={false}
       actionLeft={!readOnly && isActive ? { label: 'Close', icon: X, onAction: swipeClose } : undefined}
-      actionRight={conversation.durable
+      actionRight={conversation.durable || readOnly
         ? undefined
         : {
             label: conversation.archived ? 'Unarchive' : abort ? 'Abort and archive' : 'Archive',
@@ -264,12 +261,14 @@
             <span class={compact ? 'md:line-clamp-2' : 'block font-medium md:truncate'} class:opacity-60={conversation.archived} title={displayName()}>{displayName()}</span>
             {#if compact}
               <span class="text-muted-foreground flex items-center gap-1.5 text-xs">
-                {#if conversation.archived}
+                {#if archiveContext}
+                  <span class="wrap-anywhere md:truncate" title={archiveContext}>{archiveContext}</span>
+                {:else if conversation.archived}
                   <span>Archived</span>
                 {:else if openUsers}
                   <span class="wrap-anywhere md:truncate" title={openUsers}>{openUsers}</span>
                 {/if}
-                {#if !conversation.durable}<span class="truncate not-first:border-l not-first:pl-1.5">{getHarnessLabel(conversation)}</span>{/if}
+                {#if !archiveContext && !conversation.durable}<span class="truncate not-first:border-l not-first:pl-1.5">{getHarnessLabel(conversation)}</span>{/if}
                 <time class="shrink-0 tabular-nums not-first:border-l not-first:pl-1.5" datetime={conversation.modified}>{formatRelativeTime(conversation.modified)}</time>
               </span>
             {:else}
@@ -283,7 +282,7 @@
             {/if}
           </span>
         </button>
-        {#if !conversation.durable || (isActive && !readOnly)}
+        {#if readOnly ? hasConversationFeature(conversation, 'changeHistory') : !conversation.durable || isActive}
           <ActionMenu
             class="hover:bg-transparent {compact ? 'size-8 max-md:h-11 max-md:w-9' : ''}"
             bind:this={rowActions}

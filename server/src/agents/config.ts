@@ -2,12 +2,14 @@ import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { Type as T } from 'typebox';
+import type { PimoteJsonValue } from '../../../shared/dist/index.js';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
 
 const nonblank = T.String({ pattern: String.raw`\S` });
-const model = T.Optional(T.String({ pattern: String.raw`^[^/\s]+/\S+$` }));
-const positive = T.Integer({ minimum: 1 });
+const model = T.String({ pattern: String.raw`^[^/\s]+/\S+$` });
+const positive = T.Integer({ minimum: 1, maximum: Number.MAX_SAFE_INTEGER });
+const nonnegative = T.Integer({ minimum: 0, maximum: Number.MAX_SAFE_INTEGER });
 const workspaceGlobs = T.Array(T.String({ maxLength: 4096, pattern: String.raw`^(?=.*\S)[^\x00\r\n]+$` }));
 const embedding = T.Object(
   {
@@ -22,13 +24,47 @@ const embedding = T.Object(
   { additionalProperties: false },
 );
 const settings = {
-  model,
-  memoryModel: model,
-  dreamModel: model,
-  decision: model,
+  model: T.Optional(model),
+  memoryModel: T.Optional(model),
+  dreamModel: T.Optional(T.Union([model, T.Literal('memoryModel')])),
+  decision: T.Optional(model),
+  subagents: T.Optional(T.Object({ enabled: T.Optional(T.Boolean()), maxDepth: T.Optional(positive), maxConcurrent: T.Optional(positive) }, { additionalProperties: false })),
+  context: T.Optional(
+    T.Object(
+      {
+        limit: T.Optional(T.Union([T.Literal('firstTier'), positive])),
+        strict: T.Optional(T.Boolean()),
+        verbatimExchanges: T.Optional(positive),
+        compactedExchanges: T.Optional(nonnegative),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  memory: T.Optional(
+    T.Object(
+      {
+        enabled: T.Optional(T.Boolean()),
+        idleFlushMs: T.Optional(nonnegative),
+        dreamEnabled: T.Optional(T.Boolean()),
+        dreamIdleMinutes: T.Optional(T.Number({ exclusiveMinimum: 0 })),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  recall: T.Optional(
+    T.Object(
+      {
+        timeoutMs: T.Optional(T.Integer({ minimum: 1, maximum: 2_147_483_647 })),
+        maxDepth: T.Optional(nonnegative),
+        maxHints: T.Optional(T.Union([T.Literal('auto'), positive])),
+      },
+      { additionalProperties: false },
+    ),
+  ),
+  web: T.Optional(T.Union([T.Literal('off'), T.Literal('fetch'), T.Literal('search')])),
   extensions: T.Optional(T.Array(nonblank)),
   skills: T.Optional(T.Array(nonblank)),
-  mcpServers: T.Optional(T.Record(T.String(), T.Unknown())),
+  mcpServers: T.Optional(T.Record(T.String(), T.Unsafe<PimoteJsonValue>({}))),
 };
 const globalSchema = T.Object(
   {
@@ -52,7 +88,7 @@ const localSchema = T.Object(
 export type AgentConfig = Static<typeof globalSchema>;
 export type AgentEmbedding = Static<typeof embedding>;
 
-export function parseAgentConfig(value: unknown, configPath: string, home: string): AgentConfig | undefined {
+export function validateAgentConfig(value: unknown, configPath: string): AgentConfig | undefined {
   if (value === undefined) {
     return undefined;
   }
@@ -60,7 +96,12 @@ export function parseAgentConfig(value: unknown, configPath: string, home: strin
     const problem = Value.Errors(globalSchema, value)[0];
     throw new Error(`Invalid config agents${problem?.instancePath ?? ''} in ${configPath}: ${problem?.message ?? 'check Agent settings'}`);
   }
-  if (value.embedding) {
+  return value;
+}
+
+export function parseAgentConfig(raw: unknown, configPath: string, home: string): AgentConfig | undefined {
+  const value = validateAgentConfig(raw, configPath);
+  if (value?.embedding) {
     for (const field of ['endpointFile', 'apiKeyFile', 'cacheDir'] as const) {
       const path = value.embedding[field];
       if (path) {
@@ -91,11 +132,15 @@ export async function readAgentConfig(folder: string): Promise<Static<typeof loc
   } catch {
     throw new Error(`Invalid JSON in ${path}`);
   }
+  return parseLocalAgentConfig(value, path);
+}
+
+export function parseLocalAgentConfig(value: unknown, path = '.pimote/agent.json'): Static<typeof localSchema> {
   if (!Value.Check(localSchema, value)) {
     const problem = Value.Errors(localSchema, value)[0];
-    throw new Error(
-      `Invalid Agent settings in ${path}${problem?.instancePath ?? ''}: ${problem?.message ?? 'check settings'}. Configure embedding and trustedExtras in Pimote, not the Agent.`,
-    );
+    const field = problem?.instancePath ?? '';
+    const message = field === '/embedding' || field === '/trustedExtras' ? 'Configure embedding and trustedExtras in Pimote, not the Agent.' : problem?.message;
+    throw new Error(`Invalid Agent settings in ${path}${field}: ${message ?? 'check settings'}`);
   }
   return value;
 }
@@ -108,11 +153,14 @@ export function workspacePatterns(input: unknown): Array<string> {
 }
 
 export async function updateAgentConfig(folder: string, patch: Pick<Static<typeof localSchema>, 'workspaces' | 'iconSvg'>): Promise<void> {
+  await writeAgentConfig(folder, { ...(await readAgentConfig(folder)), ...patch });
+}
+
+export async function writeAgentConfig(folder: string, config: Static<typeof localSchema>): Promise<void> {
   const settings = join(folder, '.pimote');
   if (!(await lstat(folder)).isDirectory()) {
     throw new Error('Expected an Agent directory.');
   }
-  const config = { ...(await readAgentConfig(folder)), ...patch };
   await mkdir(settings, { recursive: true });
   const temporary = join(settings, `.agent-${randomUUID()}.tmp`);
   try {

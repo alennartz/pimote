@@ -29,6 +29,7 @@ interface TaskEnvironment {
   conversations(path: string): Promise<Array<TaskConversation>>;
   transcript(path: string, conversationId: string): Promise<NonNullable<TaskResult['transcript']>>;
   changed?(primary: string): void;
+  archiveStateChanged?(path: string): void;
 }
 
 export type RetireTask = (
@@ -37,6 +38,7 @@ export type RetireTask = (
   archiveConversations: () => Promise<void>,
   verifyMembership: () => Promise<void>,
   decision?: TaskArchiveDecision,
+  by?: string,
 ) => Promise<void>;
 
 export class TaskPreservationRequiredError extends Error {
@@ -87,7 +89,6 @@ function verifyRecord(t: TaskWorkspace, root: string, id: string) {
     t.id !== id ||
     t.path !== join(root, id) ||
     !isAbsolute(t.primary) ||
-    !['active', 'ready', 'archived'].includes(t.state) ||
     !Array.isArray(t.checkouts) ||
     t.checkouts[0]?.source !== t.primary ||
     t.checkouts[0].mode !== 'worktree'
@@ -128,6 +129,7 @@ function memberNames(t: TaskWorkspace, c: TaskCheckout) {
 
 export class TaskWorkspaces {
   private readonly tasks = new Map<string, TaskWorkspace>();
+  private readonly starters = new Map<string, string>();
   private readonly prepared = new Set<string>();
   private readonly byPath = new Map<string, TaskWorkspace>();
   private readonly openings = new Map<string, number>();
@@ -157,6 +159,9 @@ export class TaskWorkspaces {
         continue;
       }
       const t: unknown = JSON.parse(await readFile(join(records, file), 'utf8'));
+      if (t && typeof t === 'object' && 'state' in t && t.state === 'ready') {
+        t.state = 'active';
+      }
       // Older task records use the same non-isolatable symlink mode under its former name.
       if (t && typeof t === 'object' && 'checkouts' in t && Array.isArray(t.checkouts)) {
         const checkouts: Array<unknown> = t.checkouts;
@@ -170,6 +175,11 @@ export class TaskWorkspaces {
       if (prepared) {
         Reflect.deleteProperty(t, 'preparingArchive');
       }
+      // Creator identity is private to the local archive filter, not part of TaskWorkspace.
+      if (t && typeof t === 'object' && 'createdBy' in t && typeof t.createdBy === 'string') {
+        service.starters.set(file.slice(0, -5), t.createdBy);
+        Reflect.deleteProperty(t, 'createdBy');
+      }
       if (!isTaskWorkspace(t)) {
         throw new Error(`Invalid task record: ${file}`);
       }
@@ -180,6 +190,10 @@ export class TaskWorkspaces {
       if (prepared && (await absent(t.path))) {
         await service.save({ ...t, state: 'archived' });
       } else {
+        if (prepared) {
+          delete t.archivedAt;
+          delete t.archivedBy;
+        }
         service.track(t);
       }
     }
@@ -189,18 +203,24 @@ export class TaskWorkspaces {
     this.tasks.set(t.id, t);
     this.byPath.set(t.path, t);
   }
-  private async save(t: TaskWorkspace, preparingArchive = false) {
+  private async save(t: TaskWorkspace, preparingArchive = false, createdBy = this.starters.get(t.id)) {
     verifyRecord(t, this.root, t.id);
     const path = join(this.records, t.id + '.json');
     const tmp = path + '.' + randomUUID();
-    await writeFile(tmp, JSON.stringify(preparingArchive ? { ...t, preparingArchive: true } : t), { flag: 'wx', mode: 0o600 });
+    await writeFile(tmp, JSON.stringify({ ...t, createdBy, ...(preparingArchive && { preparingArchive }) }), { flag: 'wx', mode: 0o600 });
     await rename(tmp, path);
+    if (createdBy) {
+      this.starters.set(t.id, createdBy);
+    }
     if (preparingArchive) {
       this.prepared.add(t.id);
     } else {
       this.prepared.delete(t.id);
     }
     this.track(t);
+  }
+  startedTask(user: string, id: string) {
+    return this.starters.get(id) === user;
   }
   listTasks() {
     return [...this.tasks.values()];
@@ -365,7 +385,7 @@ export class TaskWorkspaces {
     }
     return { choices, commits };
   }
-  async request(r: Exclude<TaskRequest, { op: 'index' }>): Promise<TaskResult> {
+  async request(r: Exclude<TaskRequest, { op: 'index' | 'archives' }>, by?: string): Promise<TaskResult> {
     switch (r.op) {
       case 'list': {
         await this.primary(r.primary);
@@ -383,7 +403,7 @@ export class TaskWorkspaces {
         return { transcript: await this.env.transcript(t.path, r.conversationId) };
       }
       default:
-        return this.write(() => this.change(r));
+        return this.write(() => this.change(r, by));
     }
   }
   // A single writer also serializes different hubs that share a Git repository.
@@ -403,14 +423,12 @@ export class TaskWorkspaces {
       if (this.require(task.id) !== task || task.state === 'archived') {
         throw new Error('Task changed. Review the archive options again.');
       }
-      const retire: RetireTask = async (ids, landed, archiveConversations, verifyMembership, decision) => {
-        const next = { ...task, checkouts: task.checkouts.map((c) => ({ ...c })) };
-        recordLanded(next.checkouts, landed);
+      const retire: RetireTask = async (ids, landed, archiveConversations, verifyMembership, decision, by) => {
         if (this.prepared.has(task.id)) {
           await this.requireIdle(task, ids);
         }
-        await this.validateSources(next);
-        await this.archive(next, decision, async () => {
+        await this.validateSources(task);
+        await this.archive(task, decision, by, landed, async () => {
           await this.requireIdle(task, ids);
           await archiveConversations();
           await this.requireIdle(task);
@@ -426,7 +444,7 @@ export class TaskWorkspaces {
       }
     });
   }
-  private async change(r: Exclude<TaskRequest, { op: 'index' | 'list' | 'choices' | 'transcript' }>): Promise<TaskResult> {
+  private async change(r: Exclude<TaskRequest, { op: 'index' | 'archives' | 'list' | 'choices' | 'transcript' }>, by?: string): Promise<TaskResult> {
     if (r.op === 'archive_review' || r.op === 'fast_forward') {
       const t = this.require(r.id);
       if (t.state === 'archived') {
@@ -462,10 +480,11 @@ export class TaskWorkspaces {
       for (const id of new Set(r.ids)) {
         try {
           const t = this.require(id);
-          if (t.primary !== r.primary || t.state !== 'ready') {
-            throw new Error('Task is not ready for this workspace');
+          if (t.primary !== r.primary || t.state !== 'active') {
+            throw new Error('Task is not active in this workspace');
           }
-          await this.exclusive(t, () => this.archive(t, r));
+          await this.exclusive(t, () => this.archive(t, r, by, r.landed));
+          this.env.archiveStateChanged?.(t.path);
         } catch (error) {
           skipped.push({ id, reason: message(error), preserveToken: error instanceof TaskPreservationRequiredError ? error.preserveToken : undefined });
         }
@@ -473,11 +492,14 @@ export class TaskWorkspaces {
       this.env.changed?.(r.primary);
       return { skipped };
     }
-    const task = r.op === 'create' ? await this.create(r) : await this.update(this.require(r.id), r);
+    const task = r.op === 'create' ? await this.create(r, by) : await this.update(this.require(r.id), r);
+    if (r.op === 'restore') {
+      this.env.archiveStateChanged?.(task.path);
+    }
     this.env.changed?.(task.primary);
     return { task };
   }
-  private async update(t: TaskWorkspace, r: Extract<TaskRequest, { op: 'ready' | 'reopen' | 'isolate' | 'restore' | 'set_goal' }>) {
+  private async update(t: TaskWorkspace, r: Extract<TaskRequest, { op: 'isolate' | 'restore' | 'set_goal' }>) {
     if (r.op === 'restore') {
       if (t.state !== 'archived') {
         throw new Error('Task already active');
@@ -500,26 +522,7 @@ export class TaskWorkspaces {
       await this.save(next);
       return next;
     }
-    if (r.op === 'isolate') {
-      return this.exclusive(t, () => this.isolate(t, r.name, r.branch));
-    }
-    const next: TaskWorkspace = { ...t, state: r.op === 'ready' ? 'ready' : 'active', checkouts: t.checkouts.map((c) => ({ ...c })) };
-    if (r.op === 'ready') {
-      if (t.state === 'active') {
-        for (const c of next.checkouts) {
-          delete c.landedCommit;
-        }
-      }
-      recordLanded(next.checkouts, r.landed ?? {});
-    }
-    if (r.op === 'reopen') {
-      for (const c of next.checkouts) {
-        delete c.landedCommit;
-        delete c.finalCommit;
-      }
-    }
-    await this.save(next);
-    return next;
+    return this.exclusive(t, () => this.isolate(t, r.name, r.branch));
   }
   private async reserve<T>(t: TaskWorkspace, op: () => Promise<T>) {
     if (this.openings.has(t.path)) {
@@ -544,7 +547,7 @@ export class TaskWorkspaces {
       return op();
     });
   }
-  private async create(r: Start) {
+  private async create(r: Start, by?: string) {
     const name = r.name.trim();
     if (!name || name.length > 160) {
       throw new Error('Choose a task name up to 160 characters');
@@ -588,9 +591,9 @@ export class TaskWorkspaces {
       basedOn: r.basedOn,
       checkouts,
     };
-    return this.materialize(t);
+    return this.materialize(t, by);
   }
-  private async materialize(t: TaskWorkspace) {
+  private async materialize(t: TaskWorkspace, by?: string) {
     const created: Array<TaskCheckout> = [];
     try {
       for (const c of t.checkouts) {
@@ -605,7 +608,7 @@ export class TaskWorkspaces {
         }
         created.push(c);
       }
-      await this.save(t);
+      await this.save(t, false, by);
       return t;
     } catch (error) {
       try {
@@ -686,8 +689,9 @@ export class TaskWorkspaces {
       : undefined;
     return { risks, token };
   }
-  private async archive(t: TaskWorkspace, decision?: TaskArchiveDecision, archiveConversations?: () => Promise<void>) {
+  private async archive(t: TaskWorkspace, decision?: TaskArchiveDecision, by?: string, landed: Record<string, string> = {}, archiveConversations?: () => Promise<void>) {
     const next: TaskWorkspace = { ...t, checkouts: t.checkouts.map((c) => ({ ...c })) };
+    recordLanded(next.checkouts, landed);
     // A crash can leave a prepared archive partway through removing members.
     // Reconstruct absent members from the saved tips before repeating every guard.
     if (this.prepared.has(t.id)) {
@@ -723,7 +727,8 @@ export class TaskWorkspaces {
     await archiveConversations?.();
     // An interrupted retirement is retryable from manual task management.
     // Durably record every tip before removing even the first checkout.
-    await this.save({ ...next, state: 'ready' }, true);
+    const stamped = { ...next, archivedAt: Date.now(), ...(by && { archivedBy: by }) };
+    await this.save(stamped, true);
     const removed: Array<TaskCheckout> = [];
     try {
       for (const c of [...next.checkouts].reverse()) {
@@ -731,7 +736,7 @@ export class TaskWorkspaces {
         await this.remove(next, c, c.finalCommit, approval);
         removed.push(c);
       }
-      await this.save({ ...next, state: 'archived' });
+      await this.save({ ...stamped, state: 'archived' });
     } catch (error) {
       for (const c of removed.reverse()) {
         if (c.mode === 'worktree') {
@@ -771,6 +776,9 @@ export class TaskWorkspaces {
     if (refs.size) {
       throw new Error('Unknown replacement checkout');
     }
-    return this.materialize({ ...t, state: 'active', checkouts });
+    const restored: TaskWorkspace = { ...t, state: 'active', checkouts };
+    delete restored.archivedAt;
+    delete restored.archivedBy;
+    return this.materialize(restored);
   }
 }

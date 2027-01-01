@@ -1,5 +1,17 @@
 import { MAX_TASK_GOAL_LENGTH } from './task-workspaces.js';
-import type { TaskCheckout, TaskChoice, TaskGitStatus, TaskIndex, TaskIndexRow, TaskRequest, TaskResult, TaskConversation, TaskWorkspace } from './task-workspaces.js';
+import type {
+  ArchiveConversation,
+  ArchiveIndex,
+  TaskCheckout,
+  TaskChoice,
+  TaskGitStatus,
+  TaskIndex,
+  TaskIndexRow,
+  TaskRequest,
+  TaskResult,
+  TaskConversation,
+  TaskWorkspace,
+} from './task-workspaces.js';
 
 type Check = (value: unknown) => boolean;
 type Fields<T> = { [Key in keyof T]-?: Check };
@@ -36,7 +48,7 @@ const optional =
   (check: Check): Check =>
   (value) =>
     value === undefined || check(value);
-const taskState: Check = (value) => value === 'active' || value === 'ready' || value === 'archived';
+const taskState: Check = (value) => value === 'active' || value === 'archived';
 
 function override(value: unknown): boolean {
   return matches(value, { name: text, mode: (mode) => mode === 'shared' }) || matches(value, { name: text, mode: (mode) => mode === 'worktree', branch: text });
@@ -54,6 +66,13 @@ function isTaskRequest(value: unknown): value is TaskRequest {
   }
   const { op, ...params } = value;
   switch (op) {
+    case 'archives':
+      return matches(params, {
+        scope: (scope) => scope === 'mine' || scope === 'all',
+        query: optional(string),
+        offset: optional(count),
+        limit: optional((limit) => count(limit) && limit > 0),
+      });
     case 'index':
       return matches(params, {
         tab: (tab) => taskState(tab) || tab === 'all',
@@ -76,12 +95,11 @@ function isTaskRequest(value: unknown): value is TaskRequest {
     case 'fast_forward':
       return matches(params, { id: text, name: text, branch: text, from: commit, to: commit });
     case 'archive_review':
-    case 'ready':
       return matches(params, { id: text, landed: (map) => map === undefined || refs(map, true) });
-    case 'reopen':
-      return matches(params, { id: text });
-    case 'archive':
-      return matches(params, { primary: text, ids: listOf(text), preserveToken: optionalText }) || matches(params, { primary: text, ids: listOf(text), discardToken: text });
+    case 'archive': {
+      const archive = { primary: text, ids: listOf(text), landed: optional((map) => refs(map, true)) };
+      return matches(params, { ...archive, preserveToken: optionalText }) || matches(params, { ...archive, discardToken: text });
+    }
     case 'restore':
       return matches(params, { id: text, replacements: (map) => refs(map, false) });
     case 'transcript':
@@ -115,6 +133,8 @@ const workspace: Fields<TaskWorkspace> = {
   goalUpdatedAt: optional(count),
   state: taskState,
   createdAt: Number.isFinite,
+  archivedAt: optional(count),
+  archivedBy: optionalText,
   basedOn: optionalText,
   checkouts: listOf((item) => matches(item, checkout)),
 };
@@ -136,6 +156,18 @@ const conversation: Fields<TaskConversation> = {
   harnessLabel: optionalText,
   features: optional(listOf(text)),
 };
+const archivedConversation: Fields<ArchiveConversation> = { ...conversation, cwd: text, archivedAt: count };
+const isArchivedConversation = (item: unknown) => matches(item, archivedConversation);
+const archiveContext = { primary: text, primaryName: string, archivedAt: count };
+const archives: Fields<ArchiveIndex> = {
+  rows: listOf(
+    (row) =>
+      matches(row, { ...archiveContext, kind: (kind) => kind === 'task', task: isTaskWorkspace, conversations: listOf(isArchivedConversation) }) ||
+      matches(row, { ...archiveContext, kind: (kind) => kind === 'conversation', task: optional(isTaskWorkspace), conversation: isArchivedConversation }),
+  ),
+  total: count,
+};
+
 const conversations = listOf((item) => matches(item, conversation));
 const listedTask = { ...workspace, conversations };
 const indexRow: Fields<TaskIndexRow> = {
@@ -149,7 +181,7 @@ const indexRow: Fields<TaskIndexRow> = {
 };
 const index: Fields<TaskIndex> = {
   rows: listOf((row) => matches(row, indexRow)),
-  counts: (counts) => matches(counts, { active: count, ready: count, archived: count }),
+  counts: (counts) => matches(counts, { active: count, archived: count }),
   total: count,
   primaries: listOf((primary) => matches(primary, { path: text, name: text })),
 };
@@ -173,6 +205,8 @@ const gitStatus: Fields<TaskGitStatus> = {
 
 export function isTaskResult(op: TaskRequest['op'], value: unknown): value is TaskResult {
   switch (op) {
+    case 'archives':
+      return matches(value, { archives: (item) => matches(item, archives) });
     case 'index':
       return matches(value, { index: (item) => matches(item, index) });
     case 'list':

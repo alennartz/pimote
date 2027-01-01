@@ -3,7 +3,9 @@ import { mkdtemp, mkdir, readFile, realpath, rm, symlink, writeFile } from 'node
 import { tmpdir } from 'node:os';
 import { basename, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { isTaskResult } from '../../shared/dist/index.js';
 import { TaskWorkspaces } from './task-workspaces.js';
+import { WorkspaceListing } from './workspace-listing.js';
 
 function git(cwd: string, ...args: Array<string>) {
   return execFileSync('git', args, { cwd, encoding: 'utf8' }).trim();
@@ -99,13 +101,54 @@ describe('task workspace lifecycle', () => {
     await service.request({ op: 'set_goal', id, goal: null, expectedUpdatedAt: edited.task!.goalUpdatedAt });
     expect(service.getByPath(path)?.goal).toBeUndefined();
   });
-  it('rejects unsafe cleanup independently and restores the same conversation location after restart', async () => {
+  it('treats a legacy ready task as active after restart', async () => {
+    const task = await create('Legacy');
+    await writeFile(join(root, 'state', 'records', task.id + '.json'), JSON.stringify({ ...task, state: 'ready' }));
+    service = await start();
+    expect((await service.request({ op: 'list', primary })).tasks).toMatchObject([{ id: task.id, state: 'active' }]);
+    await service.verify(task.path);
+  });
+
+  it('keeps an empty task in its starter’s Mine after another user archives it, without publishing the starter', async () => {
+    const result = await service.request({ op: 'create', primary, name: 'Experiment', overrides: [] }, 'starter');
+    expect(isTaskResult('create', result)).toBe(true);
+    const id = result.task!.id;
+    service = await start();
+    expect((await service.request({ op: 'archive', primary, ids: [id] }, 'archiver')).skipped).toEqual([]);
+    service = await start();
+    const listing = new WorkspaceListing({
+      listRows: async () => [
+        {
+          path: primary,
+          name: 'Project',
+          nature: 'code',
+          shortcutCount: 0,
+          favorite: false,
+          archived: false,
+          tags: [],
+          missing: false,
+          activeConversationCount: 0,
+          externalProcessCount: 0,
+        },
+      ],
+      listTasks: () => service.listTasks(),
+      startedTask: (user, taskId) => service.startedTask(user, taskId),
+      conversationSummaries: { listMany: async () => new Map() },
+      archivedLookup: () => new Map(),
+      listLiveConversations: () => [],
+      enrichRows: async () => {},
+    });
+    const request = { op: 'archives', scope: 'mine' } as const;
+    const archives = await listing.archiveIndex(request, 'starter');
+    expect(archives).toMatchObject({ total: 1, rows: [{ task: { id }, conversations: [] }] });
+    expect(isTaskResult('archives', { archives })).toBe(true);
+    expect(await listing.archiveIndex(request, 'observer')).toEqual({ total: 0, rows: [] });
+  });
+
+  it('archives active tasks independently and restores the same conversation location after restart', async () => {
     const good = await create('Done'),
       dirty = await create('Still working');
-    for (const t of [good, dirty]) {
-      await service.request({ op: 'ready', id: t.id });
-    }
-    const archive = () => service.request({ op: 'archive', primary, ids: [good.id, dirty.id] });
+    const archive = () => service.request({ op: 'archive', primary, ids: [good.id, dirty.id] }, 'Alice');
     occupied = true;
     expect((await archive()).skipped).toHaveLength(2);
     occupied = false;
@@ -117,11 +160,16 @@ describe('task workspace lifecycle', () => {
     expect(await readFile(join(dirty.path, 'uncommitted'), 'utf8')).toBe('important');
     await expect(realpath(good.path)).rejects.toThrow();
     service = await start();
+    expect(service.getByPath(good.path)).toMatchObject({ state: 'archived', archivedBy: 'Alice', archivedAt: expect.any(Number) });
+    expect(service.getByPath(dirty.path)).not.toHaveProperty('archivedAt');
     expect(service.paths()).toContain(good.path);
     expect(() => service.beginOpen(good.path)).toThrow();
     const history = await service.request({ op: 'transcript', id: good.id, conversationId: 'history' });
     expect(history.transcript?.[0].text).toBe('original conversation');
-    expect((await service.request({ op: 'restore', id: good.id, replacements: {} })).task?.path).toBe(good.path);
+    const restored = (await service.request({ op: 'restore', id: good.id, replacements: {} })).task;
+    expect(restored).toMatchObject({ path: good.path, state: 'active' });
+    expect(restored).not.toHaveProperty('archivedAt');
+    expect(restored).not.toHaveProperty('archivedBy');
     await service.verify(good.path);
     expect((await service.request({ op: 'list', primary })).tasks?.find((t) => t.id === good.id)?.conversations[0].id).toBe('history');
   });
@@ -136,7 +184,6 @@ describe('task workspace lifecycle', () => {
     const task = await create('Moved');
     git(primary, 'worktree', 'move', task.path, join(root, 'moved'));
     git(primary, 'worktree', 'add', '--quiet', '--detach', task.path, 'main');
-    await service.request({ op: 'ready', id: task.id });
     await expect(service.verify(task.path)).rejects.toThrow();
     expect((await service.request({ op: 'archive', primary, ids: [task.id] })).skipped).toHaveLength(1);
     expect(await realpath(task.path)).toEqual(task.path);
@@ -145,8 +192,7 @@ describe('task workspace lifecycle', () => {
     const t = await create('Unpublished');
     await writeFile(join(t.path, 'file'), 'new');
     git(t.path, 'commit', '-qam', 'detached');
-    await service.request({ op: 'ready', id: t.id, landed: { example: git(primary, 'rev-parse', 'HEAD') } });
-    const result = await service.request({ op: 'archive', primary, ids: [t.id] });
+    const result = await service.request({ op: 'archive', primary, ids: [t.id], landed: { example: git(primary, 'rev-parse', 'HEAD') } });
     expect(result.skipped).toHaveLength(1);
     expect(await readFile(join(t.path, 'file'), 'utf8')).toBe('new');
   });
@@ -154,7 +200,6 @@ describe('task workspace lifecycle', () => {
     const { id, path } = await create('Feature');
     git(path, 'commit', '--allow-empty', '-qm', 'detached');
     git(path, 'branch', 'feature');
-    await service.request({ op: 'ready', id });
     const archive = (preserveToken?: string) => service.request({ op: 'archive', primary, ids: [id], preserveToken });
     expect((await archive()).skipped?.[0].reason).toMatch(/feature.*not merged into main/);
     const { review } = await service.request({ op: 'archive_review', id });
@@ -171,7 +216,6 @@ describe('task workspace lifecycle', () => {
     git(path, 'commit', '--allow-empty', '-qm', 'work');
     const head = git(path, 'rev-parse', 'HEAD');
     const base = git(primary, 'rev-parse', 'main');
-    await service.request({ op: 'ready', id });
     const { review } = await service.request({ op: 'archive_review', id });
     expect(review?.token).toBeTruthy();
     expect((await service.request({ op: 'archive', primary, ids: [id], preserveToken: review!.token })).skipped).toEqual([]);
@@ -184,7 +228,6 @@ describe('task workspace lifecycle', () => {
     const t = await create('Reset');
     git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
     git(t.path, 'reset', '--hard', 'main');
-    await service.request({ op: 'ready', id: t.id });
     expect((await service.request({ op: 'archive', primary, ids: [t.id] })).skipped).toEqual([]);
     expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
   });
@@ -217,14 +260,12 @@ describe('task workspace lifecycle', () => {
     expect(git(primary, 'rev-parse', 'HEAD')).toBe(to);
     expect(await readFile(join(primary, 'file'), 'utf8')).toBe('finished');
     expect((await review())?.token).toBeUndefined();
-    await service.request({ op: 'ready', id });
     expect((await service.request({ op: 'archive', primary, ids: [id] })).skipped).toEqual([]);
     expect(git(primary, 'for-each-ref', 'refs/pimote/archived')).toBe('');
   });
 
   it('only discards the reviewed detached history and never uncommitted files', async () => {
     const { id, path } = await create('Discard');
-    await service.request({ op: 'ready', id });
     const discard = (discardToken?: string) => service.request({ op: 'archive', primary, ids: [id], discardToken });
     git(path, 'commit', '--allow-empty', '-qm', 'first');
     const token = (await service.request({ op: 'archive_review', id })).review?.token;
@@ -244,7 +285,6 @@ describe('task workspace lifecycle', () => {
   it('preserves only reviewed work, including abandoned tips, across garbage collection and restore', async () => {
     const t = await create('Keep history');
     const archive = (preserveToken?: string) => service.request({ op: 'archive', primary, ids: [t.id], preserveToken });
-    await service.request({ op: 'ready', id: t.id });
     git(t.path, 'commit', '--allow-empty', '-qm', 'abandoned');
     const abandoned = git(t.path, 'rev-parse', 'HEAD');
     git(t.path, 'switch', '--detach', '-q', 'main');
@@ -303,8 +343,8 @@ describe('task workspace lifecycle', () => {
     git(primary, 'merge', '--squash', git(api, 'rev-parse', 'HEAD'));
     git(primary, 'commit', '-qm', 'squashed');
     const squash = git(primary, 'rev-parse', 'HEAD');
-    await service.request({ op: 'ready', id, landed: { api: squash } });
-    const { review } = await service.request({ op: 'archive_review', id });
+    const landed = { api: squash };
+    const { review } = await service.request({ op: 'archive_review', id, landed });
     expect(review?.checkouts).toMatchObject([
       { name: 'hub', containedBy: 'main' },
       { name: 'api', squash },
@@ -314,7 +354,7 @@ describe('task workspace lifecycle', () => {
     await service.request({ op: 'fast_forward', id, name: 'web', branch: 'main', from, to });
     expect(git(primary, 'rev-parse', 'HEAD')).toBe(squash);
     expect(git(other, 'rev-parse', 'HEAD')).toBe(to);
-    expect((await service.request({ op: 'archive', primary: hub, ids: [id] })).skipped).toEqual([]);
+    expect((await service.request({ op: 'archive', primary: hub, ids: [id], landed })).skipped).toEqual([]);
     for (const repo of [primary, other]) {
       expect(git(repo, 'for-each-ref', 'refs/pimote/archived')).toBe('');
     }
@@ -338,7 +378,6 @@ describe('task workspace lifecycle', () => {
     await service.request({ op: 'isolate', id: a.id, name: 'api', branch: 'main' });
     expect(await realpath(join(a.path, 'api'))).not.toBe(primary);
     expect(await realpath(join(hub, 'api'))).toBe(primary);
-    await service.request({ op: 'ready', id: a.id });
     await rm(join(a.path, 'web'));
     await symlink(primary, join(a.path, 'web'));
     const archive = () => service.request({ op: 'archive', primary: hub, ids: [a.id] });

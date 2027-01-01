@@ -68,6 +68,7 @@ const commandTypeList = [
   'open_conversation',
   'detach_conversation',
   'expire_draft',
+  'archive_view_state',
   'close_conversation',
   'list_users',
   'list_conversation_invitees',
@@ -91,6 +92,8 @@ const commandTypeList = [
   'get_agent_icon',
   'save_agent_icon',
   'save_agent_affinity',
+  'get_agent_settings',
+  'save_agent_settings',
   'list_apps',
   'register_app',
   'update_app',
@@ -270,6 +273,10 @@ interface PimoteEnvelopeFields {
   svg?: unknown;
   queue?: unknown;
   force?: unknown;
+  archived?: unknown;
+  protected?: unknown;
+  draft?: unknown;
+  restoreArchive?: unknown;
   bindId?: unknown;
   historyId?: unknown;
   workspacePath?: unknown;
@@ -343,6 +350,10 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     isEnvelopeObject(value) &&
     isCommandType(value.type) &&
     (value.type !== 'list_instruction_variants' || (typeof value.workspacePath === 'string' && value.workspacePath !== '')) &&
+    (value.type !== 'open_conversation' || value.archived === undefined || (value.archived === true && isNonemptyId(value.conversationId))) &&
+    (value.type !== 'open_conversation' || value.restoreArchive === undefined || (value.restoreArchive === true && value.archived === true)) &&
+    (value.type !== 'archive_view_state' ||
+      (isNonemptyId(value.conversationId) && typeof value.protected === 'boolean' && (value.draft === undefined || (value.draft === true && value.protected)))) &&
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
     (value.type !== 'get_agent_icon' || (isNonemptyId(value.agentId) && isNonemptyId(value.revision))) &&
     (value.type !== 'save_agent_icon' || (isNonemptyId(value.agentId) && (typeof value.svg === 'string' || value.svg === null))) &&

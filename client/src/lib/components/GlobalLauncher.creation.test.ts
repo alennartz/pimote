@@ -6,6 +6,7 @@ import { homeNavigation } from '#lib/home/navigation.svelte.js';
 import { connection } from '#lib/stores/connection.svelte.js';
 import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
 import { serverCapabilities } from '#lib/stores/server-capabilities.svelte.js';
+import { archivedSnapshot } from '../../test/workspace-fixtures.js';
 import { drainBodyScrollLockCleanup } from '../../test/bits-ui-cleanup.js';
 import { launchWorkspace, openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
 import GlobalLauncher from './GlobalLauncher.svelte';
@@ -55,25 +56,37 @@ afterEach(async () => {
 });
 
 async function launch(
-  options: { workspaces?: Array<WorkspaceInfo>; workspaceOrder?: Array<string>; error?: string; ready?: boolean; archived?: boolean; opening?: Promise<PimoteResponse> } = {},
+  options: {
+    workspaces?: Array<WorkspaceInfo>;
+    workspaceOrder?: Array<string>;
+    error?: string;
+    archived?: boolean;
+    taskArchived?: boolean;
+    opening?: Promise<PimoteResponse>;
+  } = {},
 ) {
   const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
     const ack = { id: 'ack', success: true };
     if (command.type === 'search_launcher') {
-      const conversations = options.archived && !command.includeArchived ? [] : [{ ...conversation, archived: !!options.archived }];
+      const conversations =
+        (options.archived || options.taskArchived) && !command.includeArchived ? [] : [{ ...conversation, archived: !!options.archived, taskArchived: options.taskArchived }];
       const archivedTasks = command.includeArchived ? [{ id: 'retired', name: 'Cache cleanup', primary: primary.path }] : [];
       return {
         ...ack,
         data: {
           workspaceOrder: options.workspaceOrder,
           workspaces: options.workspaces ?? [primary],
-          tasks: [{ ...task, ready: options.ready, unarchivedConversationCount: 2 }],
+          tasks: [{ ...task, unarchivedConversationCount: 2 }],
           conversations,
           archivedTasks,
         },
       };
     }
     if (command.type === 'open_conversation') {
+      if (command.archived) {
+        conversationRegistry.handleEvent(archivedSnapshot(conversation.conversationId));
+        return { ...ack, data: { conversationId: conversation.conversationId, workspacePath: task.path, archived: true } };
+      }
       if (options.opening) {
         return options.opening;
       }
@@ -83,8 +96,8 @@ async function launch(
       return { ...ack, data: { conversationId: command.conversationId ?? 'started', workspacePath: command.workspacePath } };
     }
     if (command.type === 'task_workspace') {
-      if (command.request.op === 'reopen') {
-        return { ...ack, data: { task: workspace } };
+      if (command.request.op === 'archive') {
+        return { ...ack, data: { skipped: [] } };
       }
       if (command.request.op === 'list') {
         return { ...ack, data: { tasks: [{ ...workspace, conversations: [] }] } };
@@ -192,15 +205,15 @@ describe('creating a conversation from the launcher', () => {
   });
 
   it('steps through task actions and back to the exact workspace in the same search', async () => {
-    const send = await launch({ ready: true });
+    const send = await launch();
     await query('# pimote');
     expect(selected()).toContain(primary.path);
     await key('ArrowDown');
-    expect(selected()).toContain('Pimote · Ready');
+    expect(selected()).toContain('Pimote · Task');
     await key('ArrowRight');
     expect(document.activeElement?.textContent).toContain('Stack task…');
     await key('ArrowDown');
-    expect(document.activeElement?.textContent).toContain('Cleanup…');
+    expect(document.activeElement?.textContent).toContain('Archive task…');
     await key('ArrowLeft');
     expect(selected()).toContain(task.name);
     expect((document.activeElement as HTMLInputElement).value).toBe('# pimote');
@@ -238,12 +251,18 @@ describe('creating a conversation from the launcher', () => {
     expect(selected()).toContain(primary.path);
   });
 
-  it('undoes readiness in the selected task without opening a conversation', async () => {
-    const send = await launch({ ready: true });
+  it('archives the selected task without opening a conversation', async () => {
+    const send = await launch();
     button('Actions for Offline drafts')!.click();
     await tick();
-    button('Undo ready')!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'task_workspace', request: { op: 'reopen', id: task.id } }));
+    button('Archive task…')!.click();
+    const confirm = () => [...document.querySelectorAll('button')].find((item) => item.textContent?.trim() === 'Archive task');
+    await vi.waitFor(() => expect(confirm()).toBeDefined());
+    confirm()!.click();
+    await vi.waitFor(() =>
+      expect(send).toHaveBeenCalledWith({ type: 'task_workspace', request: expect.objectContaining({ op: 'archive', primary: primary.path, ids: [task.id] }) }),
+    );
+    await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
@@ -350,17 +369,16 @@ describe('creating a conversation from the launcher', () => {
     expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'open_conversation' }));
   });
 
-  it('unarchives before explicitly resuming archived conversations', async () => {
-    const send = await launch({ archived: true });
+  it.each([{ archived: true }, { taskArchived: true }])('reads archived conversations without restoring the checkout or conversation (%o)', async (flags) => {
+    const send = await launch(flags);
     button('Include archived')!.click();
-    await tick();
-    await vi.waitFor(() => expect(option('Unarchive & resume')).toBeDefined());
+    await vi.waitFor(() => expect(option(conversation.name)).toBeDefined());
     expect(send).toHaveBeenCalledWith(expect.objectContaining({ type: 'search_launcher', includeArchived: true }));
     option(conversation.name)!.click();
-    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: conversation.conversationId }));
-    const operations = send.mock.calls.map(([request]) => request.type);
-    expect(operations).toContain('archive_conversation');
-    expect(operations.indexOf('archive_conversation')).toBeLessThan(operations.indexOf('open_conversation'));
+    await vi.waitFor(() => expect(send).toHaveBeenCalledWith({ type: 'open_conversation', workspacePath: task.path, conversationId: conversation.conversationId, archived: true }));
+    await vi.waitFor(() => expect(conversationRegistry.viewed).toMatchObject({ conversationId: conversation.conversationId, archived: true, transcriptLoaded: true }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'archive_conversation' }));
+    expect(send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'task_workspace', request: expect.objectContaining({ op: 'restore' }) }));
   });
 
   it.each([undefined, 'external'])('uses the Pimote default for a stacked checkout regardless of the current harness (%s)', async (harnessId) => {

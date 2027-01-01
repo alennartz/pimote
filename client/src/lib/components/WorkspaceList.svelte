@@ -57,8 +57,8 @@
     'text-primary hover:bg-accent inline-flex min-h-8 shrink-0 cursor-pointer items-center gap-1 rounded-md px-1.5 text-[13px] font-medium whitespace-nowrap disabled:opacity-50 max-md:min-h-11';
   const query = $derived(search.trim());
   const searching = $derived(query.length > 0);
-  const displayWorkspaces = $derived(workspaceStore.visibleWorkspaces.filter((workspace) => workspace.nature === 'code'));
   const tab = $derived(tasks?.tab ?? 'all');
+  const displayWorkspaces = $derived(tab === 'archived' ? [] : workspaceStore.visibleWorkspaces.filter((workspace) => workspace.nature === 'code'));
   function expansion(): { choices: SvelteMap<string, boolean>; all?: boolean } {
     return { choices: new SvelteMap<string, boolean>() };
   }
@@ -86,9 +86,8 @@
   const treeProps = $derived(api.getTreeProps());
   const tabs = $derived([
     { key: 'all', label: 'All' },
-    { key: 'active', label: 'Tasks', count: tasks?.counts.active },
-    { key: 'ready', label: 'Cleanup', count: tasks?.counts.ready },
-    ...(tab === 'archived' ? [{ key: 'archived' as const, label: 'Archived', count: tasks?.counts.archived }] : []),
+    { key: 'active', label: 'Tasks', count: tab === 'archived' ? undefined : tasks?.counts.active },
+    { key: 'archived', label: 'Archived' },
   ] as const);
   let rowMenuPath = $state<string | null>(null);
   let openError = $state('');
@@ -108,6 +107,10 @@
   });
 
   $effect(() => {
+    if (tab === 'archived') {
+      searchPending = false;
+      return;
+    }
     const term = query;
     if (term === untrack(() => workspaceStore.query)) return;
     const signal = getAbortSignal();
@@ -121,7 +124,7 @@
   });
 
   $effect(() => {
-    const loading = searchPending || workspaceStore.loading;
+    const loading = tab !== 'archived' && (searchPending || workspaceStore.loading);
     const count = tab === 'all' ? displayWorkspaces.length : 0;
     untrack(() => onSearchState?.({ loading, count }));
   });
@@ -202,7 +205,7 @@
 
   $effect(() => {
     const lastItem = virtualItems.at(-1);
-    if (connection.status !== 'connected' || !workspaceStore.more) return;
+    if (tab === 'archived' || connection.status !== 'connected' || !workspaceStore.more) return;
     // Folder and conversation rows don't advance the server's window of primaries.
     const tail = lastItem?.index ?? -1;
     const primaries = rows.slice(0, tail + 1).filter(({ node }) => node.kind === 'primary' && !node.contextOnly).length;
@@ -489,67 +492,70 @@
         {#if 'count' in option && option.count != null}<span class="text-xs font-normal tabular-nums">{option.count}</span>{/if}
       </button>
     {/each}
-    <div class="ml-auto flex items-center gap-1">
-      {#if rows.length}
-        {@const label = model.expandedValue.length ? 'Collapse all' : 'Expand all'}
-        <button
-          class="{link} text-muted-foreground justify-center max-md:min-w-9 @max-[340px]:w-8"
-          aria-label={label}
-          title={label}
-          onclick={() => {
-            const expand = !model.expandedValue.length;
-            view.choices.clear();
-            view.all = expand;
-          }}
-        >
-          <span class="@max-[340px]:hidden">{label}</span>
-          {#if model.expandedValue.length}<ChevronsDownUp class="size-4 @min-[340px]:hidden" />{:else}<ChevronsUpDown class="size-4 @min-[340px]:hidden" />{/if}
-        </button>
-      {/if}
-      <ActionMenu
-        label="More workspace actions"
-        class="size-8 max-md:size-11"
-        vertical
-        bind:visible={actionsMenuOpen}
-        items={[
-          { icon: Archive, label: 'Archived tasks', run: () => tasks?.selectTab('archived') },
-          {
-            icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
-            label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
-            run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
-          },
-          {
-            icon: workspaceStore.hideMissing ? Eye : EyeOff,
-            label: workspaceStore.hideMissing ? 'Show missing workspaces' : 'Hide missing workspaces',
-            run: () => workspaceStore.setHideMissing(!workspaceStore.hideMissing),
-          },
-          {
-            icon: RefreshCw,
-            label: 'Refresh workspaces',
-            disabled: connection.status !== 'connected' || workspaceStore.loading,
-            run: () => void refreshDirectory(),
-          },
-          {
-            icon: Archive,
-            label: 'Archive all inactive…',
-            disabled: connection.status !== 'connected' || archivableCount === 0,
-            run: () => (showArchiveAllDialog = true),
-          },
-        ]}
-      />
-    </div>
+    {#if tab !== 'archived'}
+      <div class="ml-auto flex items-center gap-1">
+        {#if rows.length}
+          {@const label = model.expandedValue.length ? 'Collapse all' : 'Expand all'}
+          <button
+            class="{link} text-muted-foreground justify-center max-md:min-w-9 @max-[340px]:w-8"
+            aria-label={label}
+            title={label}
+            onclick={() => {
+              const expand = !model.expandedValue.length;
+              view.choices.clear();
+              view.all = expand;
+            }}
+          >
+            <span class="@max-[340px]:hidden">{label}</span>
+            {#if model.expandedValue.length}<ChevronsDownUp class="size-4 @min-[340px]:hidden" />{:else}<ChevronsUpDown class="size-4 @min-[340px]:hidden" />{/if}
+          </button>
+        {/if}
+        <ActionMenu
+          label="More workspace actions"
+          class="size-8 max-md:size-11"
+          vertical
+          bind:visible={actionsMenuOpen}
+          items={[
+            {
+              icon: workspaceStore.showArchived ? Undo2 : ArchiveRestore,
+              label: workspaceStore.showArchived ? 'Hide archived' : 'Show archived',
+              run: () => workspaceStore.setShowArchived(!workspaceStore.showArchived),
+            },
+            {
+              icon: workspaceStore.hideMissing ? Eye : EyeOff,
+              label: workspaceStore.hideMissing ? 'Show missing workspaces' : 'Hide missing workspaces',
+              run: () => workspaceStore.setHideMissing(!workspaceStore.hideMissing),
+            },
+            {
+              icon: RefreshCw,
+              label: 'Refresh workspaces',
+              disabled: connection.status !== 'connected' || workspaceStore.loading,
+              run: () => void refreshDirectory(),
+            },
+            {
+              icon: Archive,
+              label: 'Archive all inactive…',
+              disabled: connection.status !== 'connected' || archivableCount === 0,
+              run: () => (showArchiveAllDialog = true),
+            },
+          ]}
+        />
+      </div>
+    {/if}
   </div>
-  {#if openError}
+  {#if openError && tab !== 'archived'}
     <p class="text-destructive px-1 py-2 text-sm wrap-anywhere" role="alert">{openError}</p>
   {/if}
-  {#if workspaceStore.loading}
+  {#if tasks && tab === 'archived'}
+    {@render tasks.archives()}
+  {:else if workspaceStore.loading}
     <div class="text-muted-foreground flex items-center justify-center py-8">
       <Loader2 class="size-5 animate-spin" />
       <span class="ml-2 text-sm">Loading workspaces…</span>
     </div>
   {:else if !searching && !rows.length && tab !== 'all'}
     <p class="text-muted-foreground py-5 text-sm">
-      {tasks?.loading || workspaceStore.more ? 'Loading tasks…' : tab === 'ready' ? 'No tasks ready for cleanup.' : tab === 'archived' ? 'No archived tasks.' : 'No active tasks.'}
+      {tasks?.loading || workspaceStore.more ? 'Loading tasks…' : 'No active tasks.'}
     </p>
   {:else if !searching && !rows.length}
     <div class="text-muted-foreground border-t px-3 py-8 text-center text-sm">
@@ -619,19 +625,6 @@
                 }
               }
             />
-            {#if tab === 'ready' && node.tasks.length > 1}
-              <button
-                class="{link} ml-6"
-                aria-label="Clean up all ready tasks in {node.label}"
-                onclick={() =>
-                  tasks?.cleanupTasks(
-                    path,
-                    node.tasks.map((t) => t.id),
-                  )}
-              >
-                <Trash2 class="size-4" />Clean up all ({node.tasks.length})
-              </button>
-            {/if}
           {:else if node.kind === 'task' && tasks}
             {@render tasks.taskRow(node.task, expanded, () => toggle(node.value), control)}
           {:else if node.kind === 'task-conversation' && tasks}
@@ -646,7 +639,7 @@
       {/each}
     </div>
   {/if}
-  {#if workspaceStore.more}
+  {#if tab !== 'archived' && workspaceStore.more}
     <button class={link} onclick={() => void workspaceStore.fetchNextWindow()}>Load more workspaces</button>
   {/if}
 </section>

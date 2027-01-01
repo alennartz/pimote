@@ -263,12 +263,10 @@ it('maps a user once at the origin, merges rotation, and routes conversation eve
   await expect.poll(owner.profile, eventual).toMatchObject({ conversations: [{ workspacePath: workspace }] });
   expect(originOf(conversationId)).toBe(leaf.id);
   expect(owner.profile()!.conversations[0].conversationId).toBe(conversationId);
-  await expect
-    .poll(mirror.profile, eventual)
-    .toMatchObject({
-      conversations: expect.arrayContaining([{ conversationId, workspacePath: remotePath }]),
-      order: expect.arrayContaining([local.conversationId, conversationId]),
-    });
+  await expect.poll(mirror.profile, eventual).toMatchObject({
+    conversations: expect.arrayContaining([{ conversationId, workspacePath: remotePath }]),
+    order: expect.arrayContaining([local.conversationId, conversationId]),
+  });
   expect(mirror.events.filter((event) => event.type === 'conversation_opened' && event.conversationId === conversationId)).toMatchObject([{ workspace: { path: remotePath } }]);
 
   const execution = await client.send({ type: 'bash', conversationId, command: 'printf %s "$HOME"', excludeFromContext: true });
@@ -304,6 +302,37 @@ it('maps a user once at the origin, merges rotation, and routes conversation eve
   expect(await client.rotation()).toMatchObject([{ conversationId: local.conversationId }]);
   await client.send({ type: 'close_conversation', conversationId: local.conversationId });
 }, 40_000);
+
+it('searches as the mapped user and shares a read-only archive preview across two hops', async () => {
+  const [client, mirror, owner] = await Promise.all([connect(root, 'alice'), connect(root, 'alice'), connect(leaf, 'mapped-alice')]);
+  const native = randomUUID();
+  const conversationId = qualifyId(leaf.id, native);
+  const dir = sessionDirFor(workspace, join(directory, 'leaf', '.pi', 'agent'));
+  await mkdir(dir, { recursive: true });
+  const timestamp = new Date();
+  const message = { role: 'user', content: [{ type: 'text', text: 'Winter notebook' }], timestamp: timestamp.getTime() };
+  const header = { type: 'session', version: 3, id: native, cwd: workspace, timestamp };
+  const post = { type: 'message', id: '1', parentId: null, timestamp, message };
+  await writeFile(join(dir, `${native}.jsonl`), [JSON.stringify(header), JSON.stringify(post)].join('\n'));
+  expect(await owner.send({ type: 'archive_conversation', workspacePath: workspace, conversationIds: [conversationId], archived: true })).toMatchObject({ count: 1 });
+  const request = { op: 'archives', scope: 'mine', query: 'winter' } as const;
+  expect(await client.send({ type: 'task_workspace', request })).toMatchObject({
+    archives: { total: 1, rows: [{ kind: 'conversation', primary: remotePath, conversation: { id: conversationId, cwd: remotePath } }] },
+  });
+  const preview = { conversationId, workspacePath: remotePath, archived: true } as const;
+  expect(await client.send({ type: 'open_conversation', ...preview })).toMatchObject(preview);
+  expect(client.events.find((event) => event.type === 'full_resync' && event.conversationId === conversationId)).toMatchObject({
+    state: { conversationId, cwd: remotePath },
+    messages: [{ content: message.content }],
+  });
+  await expect.poll(mirror.profile, eventual).toMatchObject({ conversations: [preview] });
+  await client.send({ type: 'archive_view_state', conversationId, protected: true });
+  await mirror.send({ type: 'expire_draft', conversationId });
+  expect(await mirror.rotation()).toMatchObject([preview]);
+  expect(await client.request({ type: 'get_state', conversationId })).toMatchObject({ success: false });
+  expect(await client.request({ type: 'open_conversation', conversationId, workspacePath: remotePath })).toMatchObject({ success: false, error: 'conversation_archived' });
+  await client.send({ type: 'close_conversation', conversationId });
+}, 20_000);
 
 it('restores a Team only on its host while still sharing that user’s coding queue', async () => {
   const user = 'team-member';
@@ -347,6 +376,7 @@ it('keeps a private Manager out of search, membership and live events even with 
   expect(await client.rotation()).toEqual([]);
   for (const command of [
     { type: 'open_conversation', conversationId: savedId },
+    { type: 'open_conversation', conversationId: savedId, workspacePath: manager, archived: true },
     { type: 'open_conversation', conversationId: savedId, workspacePath: qualifyPath(right.id, join(directory, 'right-manager')) },
     { type: 'open_conversation', workspacePath: manager },
     { type: 'open_conversation', workspacePath: qualifyPath(right.id, alias) },

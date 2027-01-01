@@ -34,7 +34,9 @@ export const taskFields = {
   name: str(),
   goal: opt(str()),
   goalUpdatedAt: opt(int()),
-  state: oneOf(['active', 'ready', 'archived']),
+  state: oneOf(['active', 'archived']),
+  archivedAt: opt(int()),
+  archivedBy: opt(str()),
   createdAt: int(),
   basedOn: opt(str()),
   checkouts: arr(checkout),
@@ -69,7 +71,7 @@ const override = union([
 const searchParameters = toolObject({
   query: opt(str({ description: 'Case-insensitive substring of task or primary name, Conversation title or first message, or path if it contains a slash; default no filter.' })),
   primary: opt(str({ description: 'Exact primary path, default all eligible primaries.' })),
-  tab: opt(oneOf(['active', 'ready', 'archived', 'all'], { description: 'Task state filter, default all; active includes ready.' })),
+  tab: opt(oneOf(['active', 'archived', 'all'], { description: 'Task state filter, default all.' })),
   includeArchived: opt(
     bool({
       description: 'Include archived primaries, archived Conversations and archived tasks under all, default false; archived tasks always include their archived Conversations.',
@@ -128,7 +130,7 @@ export function registerManagerTaskTools(
       annotations: { readOnlyHint: true },
       outputSchema: obj({
         rows: arr(indexedTask),
-        counts: obj({ active: int(), ready: int(), archived: int() }),
+        counts: obj({ active: int(), archived: int() }),
         total: int(),
         truncated: bool(),
         nextOffset: opt(int()),

@@ -2,13 +2,15 @@
 
 Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home. Select an Agent to open its direct chat, or a Team to open its board. To bring someone into a coding conversation instead, mention them right in the chat. The directory and mention picker are local to the server you're using.
 
-Each Agent has one identity, memory and commitments across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
+Each Agent shares its identity, commitments and, when enabled, long-term memory across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
+
+Choose **… → Agent settings** beside an Agent to edit its profile, instructions, workspace affinity, Team memberships, models, memory and tools. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
 
 To change an Agent’s portrait, open **Agents → …** beside its name, select the portrait, then choose **Change icon**. Choose a self-contained SVG up to 64 KiB without scripts, animation or external resources. Select the portrait again and choose **Reset to default** to remove a custom icon. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
 
 Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
 
-You can [call an Agent](conversations.md#voice-calls) in its direct chat. The Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
+You can [call an Agent](conversations.md#voice-calls) in its direct chat. With subagents enabled, the Agent can delegate work to background conversations and bring results back to the chat. Only the resident speaks on the call.
 
 An Agent can coordinate across its direct chat, guest contexts and subagents through inner dialogue, even when they’re idle. Stopping a subagent leaves it available for more work. Tearing it down archives it and its descendants. The parent can resurrect it with its previous history.
 

@@ -17,7 +17,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import WorkspaceNatureIcon, { workspaceIconKind } from '#lib/components/WorkspaceNatureIcon.svelte';
   import TaskSetupDialog from '#lib/workspaces/TaskSetupDialog.svelte';
-  import TaskCleanup from '#lib/workspaces/TaskCleanup.svelte';
+  import TaskArchive from '#lib/workspaces/TaskArchive.svelte';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import type { LauncherContextRow, LauncherConversationHit } from '@pimote/shared';
   import { groupColor } from './rotation-view.js';
@@ -61,7 +61,7 @@
   let cursor = $state(0);
   let previous = $state.raw<{ query: string; archived: boolean; selected: number }>();
   let workspace = $state.raw<WorkspaceHit>();
-  let overlay = $state.raw<Extract<RotationLaunch, { view: 'create' }> | { view: 'cleanup'; primary: string; ids: string[] }>();
+  let overlay = $state.raw<Extract<RotationLaunch, { view: 'create' }> | { view: 'archive'; primary: string; id: string }>();
   let error = $state('');
   let operation = $state<symbol>();
   const busy = $derived(operation !== undefined);
@@ -321,8 +321,8 @@
         hit={workspace}
         onBack={back}
         onStart={start}
-        onCleanup={(primary, task) => {
-          overlay = { view: 'cleanup', primary, ids: [task] };
+        onArchive={(primary, id) => {
+          overlay = { view: 'archive', primary, id };
         }}
         {perform}
       />
@@ -459,8 +459,8 @@
         : undefined}
     />
   {/key}
-{:else if overlay?.view === 'cleanup'}
-  <TaskCleanup primary={overlay.primary} ids={overlay.ids} onClose={close} />
+{:else if overlay?.view === 'archive'}
+  <TaskArchive primary={overlay.primary} id={overlay.id} onClose={close} />
 {/if}
 
 <style>

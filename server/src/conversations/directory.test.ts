@@ -1,11 +1,13 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, expect, it } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { conversationMentions, isTeamConversationId, MAX_AGENT_ICON_BYTES } from '../../../shared/dist/index.js';
 import { readAgentConfig } from '../agents/config.js';
 import { agentConversationId } from '../agents/id.js';
+import type { PimoteConversationManager } from '../conversation-manager.js';
 import { ConversationDirectoryStore } from './directory.js';
+import { Conversations } from './router.js';
 
 let root: string;
 let managerRoot: string;
@@ -87,6 +89,35 @@ it('restores membership, attributed posts, and independent board sequences witho
   const third = await store.post(team.id, ada, 'confirmed', []);
   expect(third.sequence).toBe(3);
   expect(store.recentPosts(team.id, 2)).toEqual([second, third]);
+});
+
+it('uses current handles to address an existing Team after an Agent rename without changing earlier posts', async () => {
+  const {
+    agents: [, iris],
+    humans: [ada, bob],
+  } = await store.list('Ada');
+  const team = await store.saveTeam('Ada', { name: 'Research', members: [iris, bob], workspaces: [] });
+  const original = await store.post(team.id, iris, '@bob, ready?', [bob]);
+  await writeFile(join(agent, '.pimote', 'agent.json'), JSON.stringify({ name: 'Bob', description: 'Research assistant' }));
+  const current = await store.list('Ada', team.workspacePath, team.id);
+  const renamed = { ...iris, name: 'Bob', handle: 'bob', description: 'Research assistant' };
+  expect(current.members).toEqual([ada, renamed, { ...bob, handle: 'bob-2' }]);
+  expect(current.teams).toEqual([{ ...team, members: current.members }]);
+
+  const participate = vi.fn(async () => 'Ready.');
+  const router = new Conversations(store, {
+    manager: { resolveAgentFolder: async () => agent, openAgent: async () => ({ id: iris.id, participate }) } as unknown as PimoteConversationManager,
+    rotation: { mention: vi.fn(), messageSent: vi.fn() },
+    holders: () => ['Ada'],
+    linked: vi.fn(),
+    changed: vi.fn(),
+    error: vi.fn(),
+  });
+  const question = await router.postTeam(team.id, 'Ada', '@bob, any updates?');
+  expect(question.mentions).toEqual([renamed]);
+  await vi.waitFor(() => expect(router.busy(team.id)).toBe(false));
+  expect(participate.mock.calls[0]).toEqual(expect.arrayContaining([team.id, expect.stringContaining('You are @bob ')]));
+  expect(store.posts(team.id)).toEqual([original, question, expect.objectContaining({ author: renamed })]);
 });
 
 it('rejects a stale affinity edit rather than restoring a removed Team member', async () => {

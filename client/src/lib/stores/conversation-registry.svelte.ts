@@ -317,7 +317,9 @@ function isFullResyncEvent(value: unknown): value is FullResyncEvent {
 /** Open-conversation response fields this registry consumes, each kept only when it
  *  matches the wire contract. Malformed fields fall back to the caller's
  *  existing defaults. */
-type ValidatedOpenConversationData = Partial<Pick<OpenConversationResponseData, 'conversationId' | 'workspacePath' | 'workspace' | 'meta' | 'commands' | 'initialSnapshot'>>;
+type ValidatedOpenConversationData = Partial<
+  Pick<OpenConversationResponseData, 'conversationId' | 'workspacePath' | 'workspace' | 'meta' | 'commands' | 'initialSnapshot' | 'archived' | 'archivedTask'>
+>;
 
 function validatedOpenConversationData(value: unknown): ValidatedOpenConversationData {
   if (!isObject(value)) {
@@ -338,6 +340,13 @@ function validatedOpenConversationData(value: unknown): ValidatedOpenConversatio
   }
   if ('commands' in value && isCommandInfoArray(value.commands)) {
     data.commands = value.commands;
+  }
+  if ('archived' in value && value.archived === true) {
+    data.archived = true;
+    const task = 'archivedTask' in value ? value.archivedTask : undefined;
+    if (isObject(task) && 'id' in task && typeof task.id === 'string' && 'primary' in task && typeof task.primary === 'string' && 'name' in task && typeof task.name === 'string') {
+      data.archivedTask = { id: task.id, primary: task.primary, name: task.name };
+    }
   }
   if ('initialSnapshot' in value && isFullResyncEvent(value.initialSnapshot)) {
     data.initialSnapshot = value.initialSnapshot;
@@ -907,6 +916,8 @@ export interface BashExecutionState {
 }
 
 export interface PerConversationState {
+  archived?: true;
+  archivedTask?: OpenConversationResponseData['archivedTask'];
   durable?: true;
   team?: true;
   hasOlder?: boolean;
@@ -2625,6 +2636,8 @@ export class ConversationRegistry {
         rebuilt.isSwitchingHarness = conversation.isSwitchingHarness;
         rebuilt.transcriptLoaded = true;
         rebuilt.workspace = conversation.workspace;
+        rebuilt.archived = conversation.archived;
+        rebuilt.archivedTask = conversation.archivedTask;
         rebuilt.durable = conversation.durable;
         rebuilt.team = conversation.team;
         if (conversation.team) {
@@ -3672,6 +3685,9 @@ export class ConversationRegistry {
       throw new Error('conversation view is closed');
     }
     const type = command.type;
+    if (conversation.archived) {
+      throw new Error('Conversation is archived.');
+    }
     if (conversation.isSwitchingHarness && (type === 'prompt' || type === 'submit_chat_message')) {
       throw new Error('A harness switch is in progress.');
     }
@@ -3928,19 +3944,78 @@ export async function openTeam(team: TeamInfo): Promise<void> {
   }
 }
 
+function beginArchiveRead(conversationId: string): void {
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId)) {
+    return;
+  }
+  const entry = conversationRegistry.conversations[conversationId];
+  entry.archived = true;
+  entry.features = [];
+  // The transcript can arrive before the response that says a task must be restored.
+  entry.isRestoring = true;
+}
+
+function applyExistingOpen(conversationId: string, data: ValidatedOpenConversationData): void {
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId)) {
+    return;
+  }
+  const entry = conversationRegistry.conversations[conversationId];
+  if (entry.archived) {
+    entry.isRestoring = false;
+  }
+  entry.archived = data.archived;
+  entry.archivedTask = data.archivedTask;
+  conversationRegistry.setRestorable(conversationId, true);
+  if (data.workspacePath) {
+    conversationRegistry.setConversationWorkspace(conversationId, data.workspacePath);
+  }
+  if (data.workspace) {
+    conversationRegistry.bindConversationWorkspace(conversationId, data.workspace);
+  }
+  applyOpenConversationData(conversationId, data);
+  attachedConversationIds.add(conversationId);
+}
+
+export async function resumeArchivedConversation(conversationId: string): Promise<void> {
+  const entry = conversationRegistry.conversations[conversationId];
+  if (!entry?.archived) {
+    return;
+  }
+  if (entry.archivedTask) {
+    throw new Error('Restore the task before sending.');
+  }
+  const workspacePath = entry.workspacePath;
+  await connection.unarchiveForSend(conversationId, workspacePath);
+  if (!conversationRegistry.conversations[conversationId]) {
+    return;
+  }
+  const response = await connection.send({ type: 'open_conversation', conversationId, workspacePath });
+  if (!response.success) {
+    throw new Error(response.error || 'Could not resume this conversation.');
+  }
+  const data = validatedOpenConversationData(response.data);
+  if (data.archived) {
+    throw new Error('Conversation is still archived.');
+  }
+  applyExistingOpen(conversationId, data);
+}
+
 /** Open a conversation by id. `workspacePath` may be unknown for a deep link — the
  *  server then resolves the workspace and reports it in the response. Explicit
  *  opens preserve the original request semantics and always ask the server. */
 export async function openExistingConversation(
   conversationId: string,
   workspacePath: string | undefined,
-  opts?: { switchTo?: boolean; reportFailure?: boolean; harness?: ConversationCapabilities },
+  opts?: { switchTo?: boolean; reportFailure?: boolean; harness?: ConversationCapabilities; archived?: boolean },
 ): Promise<boolean> {
   const workspaceName = workspacePath ? workspacePath.split('/').pop() || 'Unknown' : 'Unknown';
   const shouldSwitch = opts?.switchTo !== false;
   const reportFailure = opts?.reportFailure ?? shouldSwitch;
   if (reportFailure) {
     conversationRegistry.openError = null;
+  }
+  if (!Object.hasOwn(conversationRegistry.conversations, conversationId) && conversationId in conversationRegistry.conversations) {
+    return false;
   }
   const existing = conversationRegistry.conversations[conversationId];
   const alreadyTracked = !!existing;
@@ -3951,13 +4026,24 @@ export async function openExistingConversation(
   } else if (existing.features === undefined && opts?.harness?.features !== undefined) {
     existing.features = [...opts.harness.features];
   }
-  connection.addSubscribedConversation(conversationId, workspacePath ?? '');
+  let archived = opts?.archived ?? existing?.archived;
+  if (archived) {
+    beginArchiveRead(conversationId);
+  }
+  connection.addSubscribedConversation(conversationId, workspacePath ?? '', archived);
   if (shouldSwitch) {
     conversationRegistry.switchTo(conversationId, { local: true });
   }
 
   try {
-    const response = await connection.send({ type: 'open_conversation', workspacePath, conversationId });
+    let response = await connection.send({ type: 'open_conversation', workspacePath, conversationId, ...(archived && { archived: true }) });
+    if (!response.success && response.error === 'conversation_archived' && !archived && reportFailure) {
+      // Deep links don't know the archive state until the server resolves the ID.
+      archived = true;
+      beginArchiveRead(conversationId);
+      connection.addSubscribedConversation(conversationId, workspacePath ?? '', true);
+      response = await connection.send({ type: 'open_conversation', workspacePath, conversationId, archived: true });
+    }
     if (!response.success) {
       if (reportFailure) {
         conversationRegistry.openError = response.error ? `Could not reopen conversation: ${response.error}` : 'Could not reopen conversation.';
@@ -3983,22 +4069,17 @@ export async function openExistingConversation(
       return false;
     }
 
-    conversationRegistry.setRestorable(conversationId, true);
     const data = validatedOpenConversationData(response.data);
-    const resolvedWorkspace = data.workspacePath ?? workspacePath;
-    if (resolvedWorkspace) {
-      conversationRegistry.setConversationWorkspace(conversationId, resolvedWorkspace);
-      connection.addSubscribedConversation(conversationId, resolvedWorkspace);
+    if (archived && !data.archived) {
+      throw new Error('Archived transcript unavailable.');
     }
-    if (data.workspace) {
-      conversationRegistry.bindConversationWorkspace(conversationId, data.workspace);
-    }
-    applyOpenConversationData(conversationId, data);
+    connection.addSubscribedConversation(conversationId, data.workspacePath ?? workspacePath ?? '', data.archived);
+    applyExistingOpen(conversationId, data);
     cancelledNewConversationIds.delete(conversationId);
-    if (shouldSwitch) {
+    // Route adoption may have selected before the archive link existed.
+    if (shouldSwitch || (archived && reportFailure && conversationRegistry.viewedConversationId === conversationId)) {
       conversationRegistry.selectConversation(conversationId);
     }
-    attachedConversationIds.add(conversationId);
     return true;
   } catch (error) {
     console.error('[ConversationRegistry] Failed to open existing conversation:', error);
@@ -4358,14 +4439,7 @@ connection.onConversationRestored = (conversationId, data) => {
     const workspacePath = data.workspacePath ?? connection.subscribedConversations.get(conversationId) ?? '';
     conversationRegistry.addConversation(conversationId, workspacePath, workspacePath.split('/').pop() || 'Unknown', { restoreDraft: true });
   }
-  if (data.workspacePath) {
-    conversationRegistry.setConversationWorkspace(conversationId, data.workspacePath);
-  }
-  if (data.workspace) {
-    conversationRegistry.bindConversationWorkspace(conversationId, data.workspace);
-  }
-  applyOpenConversationData(conversationId, data);
-  attachedConversationIds.add(conversationId);
+  applyExistingOpen(conversationId, validatedOpenConversationData(data));
 };
 
 // When restoring/opening is rejected because the conversation is gone server-side
@@ -4399,11 +4473,13 @@ connection.onConversationDropped = (conversationId) => {
 // (full_resync) before the open_conversation response, and handleEvent drops
 // events for conversations the registry does not track — a late entry would
 // render the conversation empty forever.
-connection.onReconcileAdopt = (conversationId, workspacePath) => {
-  if (conversationRegistry.conversations[conversationId]) {
-    return;
+connection.onReconcileAdopt = (conversationId, workspacePath, archived) => {
+  if (!conversationRegistry.conversations[conversationId]) {
+    conversationRegistry.addConversation(conversationId, workspacePath, workspacePath.split('/').pop() || 'Unknown', { restoreDraft: true });
   }
-  conversationRegistry.addConversation(conversationId, workspacePath, workspacePath.split('/').pop() || 'Unknown', { restoreDraft: true });
+  if (archived) {
+    beginArchiveRead(conversationId);
+  }
 };
 
 connection.onConversationArchived = (conversationId) => {

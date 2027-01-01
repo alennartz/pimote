@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
-import type { ListWorkspacesCommand, SearchLauncherCommand, TaskIndexRequest, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
+import type { ArchiveIndexRequest, ListWorkspacesCommand, SearchLauncherCommand, TaskIndexRequest, TaskWorkspace, WorkspaceInfo } from '../../shared/dist/index.js';
 
-export type CatalogRead = ListWorkspacesCommand | SearchLauncherCommand | { type: 'task_workspace'; request: TaskIndexRequest };
+export type CatalogRead =
+  ListWorkspacesCommand | SearchLauncherCommand | { type: 'task_workspace'; request: TaskIndexRequest } | { type: 'archives'; request: ArchiveIndexRequest };
 
 export interface OrderKey {
   rank: number;

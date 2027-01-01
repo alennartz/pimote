@@ -55,7 +55,7 @@ function workspaceRows(snapshot: LauncherSnapshot, mode: LauncherMode): Array<Wo
       key: `task:${task.id}`,
       heading,
       title: task.name,
-      detail: `${task.primary.split('/').at(-1)} · ${task.ready ? 'Ready' : 'Task'}`,
+      detail: `${task.primary.split('/').at(-1)} · Task`,
     });
   }
   const order = snapshot.workspaceOrder ?? destinations.keys();
@@ -139,7 +139,7 @@ export function launcherResults(
       heading: snapshot.includeArchived ? 'Conversations' : 'Conversations · Resume',
       hint: conversation.phase && phases[conversation.phase],
       title: conversation.name?.trim() || conversation.firstMessage.trim() || conversation.conversationId,
-      detail: conversation.taskArchived ? `${detail} · Archived task · Show in Workspaces` : conversation.archived ? `${detail} · Archived · Unarchive & resume` : detail,
+      detail: conversation.taskArchived ? `${detail} · Archived task` : conversation.archived ? `${detail} · Archived` : detail,
     });
   }
   for (const command of snapshot.commands) {

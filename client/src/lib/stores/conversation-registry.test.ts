@@ -3664,6 +3664,38 @@ describe('openExistingConversation (deep link without a workspace path)', () => 
     connection.removeSubscribedConversation('s-workspace-patch');
   });
 
+  it('rejects archive links targeting inherited registry properties before subscribing', async () => {
+    const send = vi.spyOn(connection, 'send');
+    expect(await openExistingConversation('__proto__', undefined, { archived: true })).toBe(false);
+    expect(connection.subscribedConversations.has('__proto__')).toBe(false);
+    expect(send).not.toHaveBeenCalled();
+  });
+
+  it.each([true, false])('selects a deep-linked archive after its read is acknowledged only if the same route is still viewed (%s)', async (stay) => {
+    const conversationId = 's-deep';
+    const workspacePath = '/repos/proj';
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      if (command.type === 'open_conversation') {
+        if (!command.archived) {
+          return { id: 'first', success: false, error: 'conversation_archived' };
+        }
+        conversationRegistry.handleEvent({ type: 'full_resync', conversationId, state: makeRuntimeState(conversationId), messages: [makeUserMessage('remember')] });
+        return { id: 'open', success: true, data: { conversationId, workspacePath, archived: true } };
+      }
+      return { id: 'ack', success: true };
+    });
+    const pending = openExistingConversation(conversationId, undefined, { switchTo: false, reportFailure: true });
+    conversationRegistry.adoptRouteView(conversationId);
+    conversationRegistry.selectConversation(conversationId);
+    if (!stay) {
+      conversationRegistry.adoptHomeRoute();
+    }
+    expect(await pending).toBe(true);
+    const postRead = send.mock.calls.filter(([cmd]) => cmd.type === 'view_conversation' && cmd.workspacePath === workspacePath);
+    expect(postRead).toHaveLength(stay ? 1 : 0);
+    expect(send).toHaveBeenCalledWith({ type: 'open_conversation', conversationId, workspacePath: undefined, archived: true });
+  });
+
   it('records the workspace resolved by the server on the conversation and subscription', async () => {
     vi.spyOn(connection, 'send').mockImplementation(async (cmd: any) => ({
       id: cmd.id ?? 'test',
@@ -3938,6 +3970,38 @@ describe('reconnect restore attachment cache', () => {
       connection.removeSubscribedConversation(conversationId);
     }
     vi.unstubAllGlobals();
+  });
+
+  it.each(['boot', 'remote'])('reads archived snapshots adopted on %s and promotes in place on remote resume', async (mode) => {
+    const conversationId = 'cache-hydrated';
+    const ref = { conversationId, workspacePath: workspace.path };
+    connection.connect();
+    const ws = FakeWebSocket.instances.at(-1)!;
+    ws.readyState = FakeWebSocket.OPEN;
+    ws.onopen!();
+    const sync = (archived?: true) => ws.onmessage!({ data: JSON.stringify({ type: 'user_conversations_changed', conversations: [{ ...ref, archived }], fresh: false }) });
+    if (mode === 'remote') {
+      ws.onmessage!({ data: JSON.stringify({ type: 'user_conversations_changed', conversations: [], fresh: false }) });
+      await flush();
+    }
+    sync(true);
+    await flush();
+    expect(openCommands(ws)).toContainEqual(expect.objectContaining({ ...ref, archived: true, restoreArchive: true }));
+    const messages = [makeUserMessage('archived transcript')];
+    ws.onmessage!({ data: JSON.stringify({ type: 'full_resync', conversationId, state: makeRuntimeState(conversationId), messages }) });
+    respondToOpen(ws, { success: true, data: { ...ref, archived: true } });
+    await flush();
+    const entry = conversationRegistry.conversations[conversationId];
+    expect(entry).toMatchObject({ archived: true, messages });
+    entry.draftText = 'local draft';
+    sync();
+    await flush();
+    const promoted = openCommands(ws).at(-1)!;
+    expect(promoted).not.toHaveProperty('archived');
+    ws.onmessage!({ data: JSON.stringify({ id: promoted.id, success: true, data: ref }) });
+    await flush();
+    expect(conversationRegistry.conversations[conversationId].draftText).toBe('local draft');
+    expect(conversationRegistry.conversations[conversationId]).not.toMatchObject({ archived: true });
   });
 
   it('keeps review open after a remote close or replacement event', () => {

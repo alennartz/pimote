@@ -34,8 +34,9 @@ describe('Pimote protocol envelopes', () => {
       { op: 'set_goal', id, goal: 'Ship the filters.' },
       { op: 'set_goal', id, goal: null, expectedUpdatedAt: 123 },
       { op: 'isolate', id, name: 'web', branch: 'release/test' },
-      { op: 'ready', id, landed: { api: 'a'.repeat(40) } },
-      { op: 'reopen', id },
+      { op: 'archives', scope: 'mine', query: 'issue', offset: 1, limit: 2 },
+      { op: 'archives', scope: 'all' },
+      { op: 'archive', primary, ids: [id], landed: { api: 'a'.repeat(40) } },
       { op: 'archive', primary, ids: [id] },
       { op: 'restore', id, replacements: { api: 'release/test' } },
       { op: 'transcript', id, conversationId: 'conversation' },
@@ -56,6 +57,15 @@ describe('Pimote protocol envelopes', () => {
   it('rejects malformed task filters before dispatch', () => {
     for (const invalid of [{ tab: 'deleted' }, { offset: -1 }, { limit: 1.5 }, { query: 1 }, { includeArchived: 'false' }, { primary: '' }]) {
       expect(isPimoteCommandEnvelope({ type: 'task_workspace', request: { op: 'index', tab: 'active', ...invalid } })).toBe(false);
+    }
+    for (const request of [
+      { op: 'ready', id: 'one' },
+      { op: 'reopen', id: 'one' },
+      { op: 'index', tab: 'ready' },
+      { op: 'archives' },
+      { op: 'archives', scope: 'all', viewer: 'other' },
+    ]) {
+      expect(isPimoteCommandEnvelope({ type: 'task_workspace', request })).toBe(false);
     }
     expect(isPimoteCommandEnvelope({ type: 'search_launcher', query: '', taskCapableOnly: 'yes' })).toBe(false);
   });

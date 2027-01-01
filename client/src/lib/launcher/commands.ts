@@ -23,24 +23,12 @@ export const defaultActions: GlobalLauncherActions = {
     }
   },
   async openConversation(hit) {
-    const { conversationId, workspacePath, archived, taskArchived, taskId, primary } = hit;
-    if (taskArchived) {
-      if (!taskId || !primary) {
-        throw new Error('Could not find this archived task.');
-      }
-      return showWorkspaces({ kind: 'task', primary, id: taskId });
-    }
+    const { conversationId, workspacePath, archived, taskArchived } = hit;
     if (conversationRegistry.isActiveConversation(conversationId)) {
       return switchToConversation(conversationId);
     }
-    if (archived) {
-      const response = await connection.send({ type: 'archive_conversation', workspacePath, conversationIds: [conversationId], archived: false });
-      if (!response.success) {
-        throw new Error(response.error ?? 'Could not unarchive the conversation.');
-      }
-    }
-    if (!(await openExistingConversation(conversationId, workspacePath, { switchTo: true, harness: hit }))) {
-      throw new Error('Could not resume this conversation.');
+    if (!(await openExistingConversation(conversationId, workspacePath, { switchTo: true, archived: archived || taskArchived, harness: hit }))) {
+      throw new Error('Could not open this conversation.');
     }
   },
 };
@@ -48,7 +36,7 @@ export const defaultActions: GlobalLauncherActions = {
 function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherCommand> {
   const commands: Array<LauncherCommand> = [];
   const current = conversationRegistry.viewed;
-  if (current?.workspacePath && !current.durable) {
+  if (current?.workspacePath && !current.durable && !current.archived) {
     const task = rotation.snapshot.tasks.find((entry) => entry.path === current.workspacePath);
     const primary = task?.primary ?? current.workspacePath;
     commands.push({

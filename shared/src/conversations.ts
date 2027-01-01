@@ -8,6 +8,8 @@ export type ConversationId = string;
 export const GUEST_LEFT_PREFIX = 'guest-left:';
 
 export interface ConversationRef {
+  /** A saved transcript, never an attachment to a runtime. */
+  archived?: true;
   conversationId: ConversationId;
   workspacePath: string;
 }
@@ -50,6 +52,7 @@ export const MAX_AGENT_ICON_BYTES = 64 * 1024;
 export interface ConversationDirectory {
   /** Content revisions only; icons are fetched once, never copied into members or messages. */
   agentIcons?: Record<string, string>;
+  agentOverrideCounts?: Record<string, number>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;
   teams: Array<TeamInfo>;

@@ -1,7 +1,7 @@
 import { BACKGROUND_CONTEXT as ctx } from '@earendil-works/chord/context';
 import type { Context } from '@earendil-works/chord/context';
 import { configure, defineDoc, LiveDoc } from '@earendil-works/pi-durable';
-import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi } from '@earendil-works/pi-durable';
+import type { AgentChange, ConversationId, Extension, Harness, PromptInput, ToolExecutionApi, Tx } from '@earendil-works/pi-durable';
 import { isTeamConversationId } from '../../../shared/dist/index.js';
 
 const guests = defineDoc<{ threads: Array<{ host: string; id: ConversationId; generation?: number }> }>({
@@ -100,6 +100,7 @@ export async function configureThreads(
   direct?: Pick<AgentChange, 'model' | 'thinkingLevel'>,
   membership?: (host: string) => number | undefined,
   activity?: GuestActivity,
+  configureRoot?: (tx: Tx, id: ConversationId) => Promise<void>,
 ) {
   const { archiveConversation, configurePresence } = await import('p-agents');
   const resident = { ...without(configuration, guestOnly), ...direct };
@@ -107,6 +108,7 @@ export async function configureThreads(
   await harness.commit(async (tx) => {
     await configure(tx, root.id, resident);
     await configurePresence(tx, root.id, { name: 'Direct chat' });
+    await configureRoot?.(tx, root.id);
     for (const { id, host, generation = 0 } of (await tx.doc(guests)).threads) {
       await configure(tx, id, without(configuration, residentOnly, host));
       // The roster can change while this Agent is unloaded. Revoke before recovering any work.

@@ -1,4 +1,5 @@
 export * from './protocol.js';
+export * from './agent-settings.js';
 export * from './default-model.js';
 export * from './compaction.js';
 export * from './conversations.js';

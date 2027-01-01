@@ -525,6 +525,7 @@ function createMockWorkspaceListing(overrides: Partial<WorkspaceListingService>)
     query: unimplemented,
     searchLauncher: unimplemented,
     taskIndex: unimplemented,
+    archiveIndex: unimplemented,
     buildDelta: unimplemented,
     invalidateConversationMetadata: () => {},
     ...overrides,
@@ -680,6 +681,22 @@ function taskService(path = '/tasks/change') {
 }
 
 describe('task workspace transport', () => {
+  it('does not attach an individually active conversation in a retired task on stale navigation', async ({ onTestFinished }) => {
+    const dir = mkdtempSync(join(tmpdir(), 'pimote-retired-'));
+    onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
+    const userProfiles = new UserProfiles(join(dir, 'profiles.json'));
+    const taskWorkspaces = taskService();
+    const workspacePath = taskWorkspaces.paths()[0];
+    taskWorkspaces.getByPath(workspacePath)!.state = 'archived';
+    const conversationRecords = mockConversationRecords({ resolveConversationPath: async () => '/disk/session' });
+    const { handler, sent } = createTestHandler('device', { user: 'alice', userProfiles, taskWorkspaces, conversationRecords });
+    const ref = { conversationId: 'saved', workspacePath };
+    await handler.handleMessage(JSON.stringify({ type: 'view_conversation', ...ref, id: 'select' }));
+    expect(userProfiles.get('alice')).toEqual([]);
+    await handler.handleMessage(JSON.stringify({ type: 'open_conversation', ...ref, id: 'open' }));
+    expect(findResponse(sent, 'open')).toMatchObject({ success: false, error: 'conversation_archived' });
+  });
+
   it('counts shared and offline open conversations once per checkout and reports everyone holding each conversation', async ({ onTestFinished }) => {
     const dir = mkdtempSync(join(tmpdir(), 'pimote-open-conversations-'));
     onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
@@ -881,7 +898,9 @@ describe('persistent conversation transport', () => {
     await bob.send('attach', { ...open, transcript: { initial: { anchor: { kind: 'tail' }, count: 1 } } });
     expect(findEvents(bob.sent, 'transcript_sync')).toMatchObject([{ leafId: first.id, window: { entries: [{ message: { username: 'alice', author: first.author } }] } }]);
     const reply = await conversations.postAsAgent(team.id, agents[0].id, 'Ready.');
-    expect(findEvents(bob.sent, 'message_end')).toMatchObject([{ entry: { parentId: first.id }, message: { entryId: reply.id, role: 'assistant', author: reply.author } }]);
+    expect(findEvents(bob.sent, 'message_end')).toMatchObject([
+      { entry: { parentId: first.id }, message: { entryId: reply.id, role: 'assistant', author: { id: reply.author.id, handle: reply.author.handle } } },
+    ]);
     expect(await bob.send('before', { type: 'get_transcript_window', query: { anchor: { kind: 'before', entryId: reply.id }, count: 1 } })).toMatchObject({
       data: { entries: [{ id: first.id, message: { content: [{ text: 'Release today?' }] } }] },
     });

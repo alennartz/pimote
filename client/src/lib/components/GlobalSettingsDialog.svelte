@@ -2,6 +2,8 @@
   import { untrack } from 'svelte';
   import { settingsNavigation } from '#lib/settings/mobile-navigation.svelte.js';
   import { isConfigurationFile, type GlobalSettingsStore } from '#lib/stores/global-settings.svelte.js';
+  import AgentSettings from '#lib/agents/AgentSettings.svelte';
+  import Users from '@lucide/svelte/icons/users';
   import UserSettings from '#lib/settings/UserSettings.svelte';
   import PhoneSettings from '#lib/settings/PhoneSettings.svelte';
   import { phone } from '#lib/phone.svelte.js';
@@ -43,6 +45,7 @@
   } = $props();
 
   const mobile = $derived(viewport === 'mobile');
+  let editingAgents = $state(false);
   const navigation = settingsNavigation({
     get store() {
       return store;
@@ -97,6 +100,17 @@
         icon: Settings2,
         dirty: store.configurationFiles.some((file) => file.dirty),
       });
+    const native = store.files.find((file) => file.kind === 'pimote');
+    if (native) {
+      server.push({
+        key: 'agents',
+        label: 'Agents',
+        subtitle: native.dirty ? 'Save or revert Configuration first' : 'Shared defaults and individual Agents',
+        keywords: 'models context budget memory involuntary recall subagents teams workspace affinity SOUL.md skills MCP',
+        icon: Users,
+        disabled: native.dirty || native.loading,
+      });
+    }
     for (const file of store.files) {
       if (isConfigurationFile(file)) continue;
       const instructions = file.kind === 'instructions';
@@ -140,6 +154,11 @@
   const saveDisabled = $derived(saving || (key === 'user' ? !userStatus?.canSave : !dirty.length || !!invalid || files.some((file) => !file.loaded)));
 
   function select(pane: Pane) {
+    if (pane.key === 'agents') {
+      saved = false;
+      editingAgents = true;
+      return;
+    }
     if (key === 'user' && pane.key !== 'user') themeStore?.cancel();
     if (pane.key !== 'configuration' || !matchesConfiguration(query)) query = '';
     navigation.enter();
@@ -317,6 +336,14 @@
         {/if}
       </div>
     </div>
+    {#if editingAgents}
+      <AgentSettings
+        onClose={() => {
+          editingAgents = false;
+          void store.refreshNativeConfig();
+        }}
+      />
+    {/if}
   </Dialog.Content>
 </Dialog.Root>
 

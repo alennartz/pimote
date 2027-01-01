@@ -282,7 +282,7 @@ A linear run in the branch explorer represented by its first and last meaningful
 _Avoid_: intermediate nodes
 
 **Archived conversation**:
-A saved coding conversation removed from everyone’s work queue with its runtime and observers closed. Unarchiving it does not by itself open it.
+A saved coding conversation with no live runtime or observers. Archiving removes it from everyone’s work queue. A user can then open its transcript without resuming it.
 _Avoid_: deleted conversation
 
 **Voice mode**:
@@ -446,7 +446,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **presentation annotator** calls one provider's **presenters**; each **subagent card** sits on the native block it describes
 - One **assistant message row** renders one assistant message; matching tool results contribute to that row's cost, while the later assistant response has its own row
 - Only a `started` **prompt outcome** echoes a stamped user message that settles an **optimistic entry**; a `queued` outcome yields a **queued message** instead
-- An **archived conversation** has no live runtime; dashboard unarchiving does not open it, while the explicit manager resume action clears the flag and opens the original record
+- Reading an **archived conversation** changes only the reader’s open set. Sending a message or explicitly resuming through Manager unarchives the original record.
 - A connection owns one **pinned order**: **listing windows** slice it, and the **order token** names it on the wire
 - A **repin** replaces a pinned order. Rows merge by canonical path, so windows across pins never duplicate
 - **Two-tier search** filters the whole set. **Matched conversations** narrow only the conversation lists of conversation-tier rows

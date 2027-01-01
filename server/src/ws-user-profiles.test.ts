@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
@@ -753,6 +753,132 @@ describe('user profile wire flows', () => {
     expect(store.get('alice')).toEqual([S1]);
     expect(slot.observers.has('alice-a')).toBe(false);
     expect(slot.observers.has('alice-b')).toBe(false);
+  });
+
+  it('protects an archived draft across devices until five minutes after release, without affecting other readers', async () => {
+    const store = new UserProfiles(storePath());
+    const archived = { ...S1, archived: true } as const;
+    await store.link('alice', archived);
+    await store.link('bob', archived);
+    const opts = { user: 'alice', userProfiles: store, clientRegistry: new Map() };
+    const phone = createTestHandler('phone', opts);
+    createTestHandler('desktop', opts);
+    const bob = createTestHandler('bob', { ...opts, user: 'bob' });
+    await bob.handler.handleMessage(JSON.stringify({ type: 'archive_view_state', conversationId: S1.conversationId, protected: true }));
+    const protect = (active: boolean) => phone.handler.handleMessage(JSON.stringify({ type: 'archive_view_state', conversationId: S1.conversationId, protected: active }));
+    const expire = () => WsHandler.expireArchiveViews(store, opts.clientRegistry);
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await protect(true);
+      vi.advanceTimersByTime(600_000);
+      await expire();
+      expect(store.get('alice')).toEqual([archived]);
+      await protect(false);
+      await expire();
+      expect(store.get('alice')).toEqual([archived]);
+      vi.advanceTimersByTime(300_000);
+      await expire();
+      expect(store.get('alice')).toEqual([]);
+      expect(store.get('bob')).toEqual([archived]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('retains private draft protection through a disconnect and does not reset the away deadline on reconnect', async () => {
+    const profiles = new UserProfiles(storePath());
+    const archived = { ...S1, archived: true } as const;
+    const clientRegistry: ClientRegistry = new Map();
+    const connect = (userProfiles: UserProfiles) => createTestHandler('tablet', { user: 'alice', userProfiles, clientRegistry });
+    const report = (tab: TestContext, draft: boolean) =>
+      tab.handler.handleMessage(
+        JSON.stringify({
+          type: 'archive_view_state',
+          conversationId: S1.conversationId,
+          protected: draft,
+          ...(draft && { draft: true }),
+        }),
+      );
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      await profiles.link('alice', archived);
+      const first = connect(profiles);
+      await report(first, true);
+      first.handler.cleanup();
+      clientRegistry.clear();
+      const restored = new UserProfiles(storePath());
+      await restored.load();
+      vi.advanceTimersByTime(600_000);
+      await WsHandler.expireArchiveViews(restored, clientRegistry);
+      expect(restored.get('alice')).toEqual([archived]);
+      const second = connect(restored);
+      await report(second, false);
+      vi.advanceTimersByTime(240_000);
+      await report(connect(restored), false);
+      await WsHandler.expireArchiveViews(restored, clientRegistry);
+      expect(restored.get('alice')).toEqual([archived]);
+      vi.advanceTimersByTime(60_000);
+      const restarted = new UserProfiles(storePath());
+      await restarted.load();
+      await restarted.gc(new Set([S1.conversationId]), new Set([S1.conversationId]));
+      expect(restarted.get('alice')).toEqual([]);
+      // The original, disconnected instance never got the tab's final release.
+      vi.advanceTimersByTime(8 * 24 * 60 * 60_000);
+      await WsHandler.expireArchiveViews(profiles, new Map());
+      expect(profiles.get('alice')).toEqual([]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('shares an archived transcript and selection across devices without opening a runtime, including after restart', async () => {
+    const store = new UserProfiles(storePath());
+    await store.load();
+    const archived = { ...S1, archived: true };
+    const path = join(tempDir, 'saved.jsonl');
+    const timestamp = new Date().toISOString();
+    await writeFile(
+      path,
+      [
+        { type: 'session', version: 3, id: S1.conversationId, cwd: S1.workspacePath, timestamp },
+        { type: 'message', id: 'first', parentId: null, timestamp, message: { role: 'user', content: 'Keep this context', timestamp: Date.now() } },
+      ]
+        .map((row) => JSON.stringify(row))
+        .join('\n') + '\n',
+    );
+    const conversationMetadataStore = createMockConversationMetadataStore();
+    await conversationMetadataStore.setArchived(path, true);
+    const conversations = new Map<string, ManagedSlot>();
+    const options = {
+      user: 'alice',
+      userProfiles: store,
+      conversations,
+      clientRegistry: new Map(),
+      conversationMetadataStore,
+      conversationRecords: createMockConversationRecords({ resolveConversationPath: async () => path }),
+    };
+    const phone = createTestHandler('phone', options);
+    const desktop = createTestHandler('desktop', options);
+    const bob = createTestHandler('bob', { ...options, user: 'bob' });
+    await phone.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'read', ...archived }));
+    expect(findResponse(phone.sent, 'read')).toMatchObject({ success: true, data: archived });
+    expect(phone.sent).toContainEqual(expect.objectContaining({ type: 'full_resync', conversationId: S1.conversationId }));
+    await phone.handler.handleMessage(JSON.stringify({ type: 'view_conversation', id: 'select', ...S1 }));
+    expect(profileEvents(desktop.sent).at(-1)).toMatchObject({ conversations: [archived], selectedConversationId: S1.conversationId });
+    expect(profileEvents(bob.sent)).toEqual([]);
+    await desktop.handler.handleMessage(JSON.stringify({ type: 'expire_draft', id: 'stale', conversationId: S1.conversationId }));
+    const restarted = new UserProfiles(storePath());
+    await restarted.load();
+    await restarted.gc(new Set([S1.conversationId]), new Set([S1.conversationId]));
+    expect(restarted.get('alice')).toEqual([archived]);
+    expect(restarted.selection('alice')).toBe(S1.conversationId);
+    await desktop.handler.handleMessage(JSON.stringify({ type: 'detach_conversation', id: 'detach', conversationId: S1.conversationId }));
+    expect(profileEvents(phone.sent).at(-1)).toMatchObject({ conversations: [], selectedConversationId: null });
+    await phone.handler.handleMessage(JSON.stringify({ type: 'open_conversation', id: 'restore', ...archived, restoreArchive: true }));
+    expect(findResponse(phone.sent, 'restore')).toMatchObject({ success: false });
+    expect(store.get('alice')).toEqual([]);
+    expect(conversations.size).toBe(0);
+    expect(conversationMetadataStore.isArchived(path)).toBe(true);
   });
 
   it('removes an archived conversation from every profile and notifies each affected user, including the archiving connection', async () => {

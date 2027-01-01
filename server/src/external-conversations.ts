@@ -602,7 +602,7 @@ class LiveExternalSlot implements ExternalSlot {
       };
     }
     if (record.archived) {
-      record = { ...record, archived: false };
+      record = { ...record, archived: false, archivedBy: undefined, archivedAt: undefined };
     }
     const title = runtime.title;
     this.record = title === undefined ? record : withHarnessTitle(record, title);
@@ -2184,6 +2184,7 @@ function containsFolder(base: string, workspacePath: string): boolean {
 
 export class ExternalConversations {
   private readonly records = new Map<string, ExternalConversationRecord>();
+  private readonly legacyContributors = new Map<string, Array<string>>();
   private readonly slots = new Map<string, LiveExternalSlot>();
   private readonly opening = new Set<LiveExternalSlot>();
   private readonly operations = new Map<string, ExternalConversationOperation>();
@@ -2200,6 +2201,16 @@ export class ExternalConversations {
     const conversations = new ExternalConversations(storage, options);
     for (const record of await storage.list()) {
       conversations.records.set(record.id, record);
+      // Older profiles discarded participation on archive. Recover it once while loading saved messages.
+      const contributors = new Set<string>();
+      for (const message of record.messages) {
+        if (message.role === 'user' && message.username && message.author?.kind !== 'agent') {
+          contributors.add(message.username);
+        }
+      }
+      if (contributors.size) {
+        conversations.legacyContributors.set(record.id, [...contributors]);
+      }
     }
     if (options.conversations) {
       options.conversations.externalConversations = conversations;
@@ -2220,8 +2231,13 @@ export class ExternalConversations {
     return this.records.get(id)?.messages;
   }
 
-  summaries(): Array<ConversationInfo> {
-    return Array.from(this.records.values(), (record) => this.summaryFor(record));
+  summaries() {
+    return Array.from(this.records.values(), (record) => ({
+      ...this.summaryFor(record),
+      archivedAt: record.archivedAt,
+      archivedBy: record.archivedBy,
+      contributors: this.legacyContributors.get(record.id),
+    }));
   }
 
   getSummary(id: string): ConversationInfo | undefined {
@@ -2292,6 +2308,11 @@ export class ExternalConversations {
     );
   }
 
+  private forgetRecord(id: string) {
+    this.records.delete(id);
+    this.legacyContributors.delete(id);
+  }
+
   /** Retire the live runtime and drop the local external JSON record without deleting the harness's backend session. */
   removeLocalRecord(id: string, commit?: () => Promise<void>): Promise<void> {
     return this.serialize(id, async () => {
@@ -2312,7 +2333,7 @@ export class ExternalConversations {
         previous?.releaseReplacement();
         throw error;
       }
-      this.records.delete(id);
+      this.forgetRecord(id);
       this.slots.delete(id);
       await previous?.stop().catch((error: unknown) => console.warn('[ExternalConversations] Removed runtime cleanup failed:', error));
     });
@@ -2479,7 +2500,7 @@ export class ExternalConversations {
         return false;
       }
       await this.retire(id);
-      this.records.delete(id);
+      this.forgetRecord(id);
       await this.storage.remove(id);
       this.options.rotationFacts?.clear(id);
       return true;
@@ -2548,8 +2569,8 @@ export class ExternalConversations {
     return (await this.updateArchive(id, archived, { workspacePath, actor, abort })) !== undefined;
   }
 
-  async archiveForRotation(id: string, workspacePath: string, abort: true | undefined, admit: () => void): Promise<void> {
-    if (!(await this.updateArchive(id, true, { workspacePath, abort, admit }))) {
+  async archiveForRotation(id: string, workspacePath: string, abort: true | undefined, admit: () => void, actor?: string): Promise<void> {
+    if (!(await this.updateArchive(id, true, { workspacePath, abort, admit, actor }))) {
       throw new Error('Conversation changed. Refresh and try again.');
     }
   }
@@ -2594,7 +2615,7 @@ export class ExternalConversations {
           }
           await this.retire(id);
         }
-        await this.save({ ...this.requireRecord(id), archived });
+        await this.save({ ...this.requireRecord(id), archived, archivedAt: archived ? new Date().toISOString() : undefined, archivedBy: archived ? actor : undefined });
       }
       return { workspacePath: record.workspacePath, closedRuntime, changed: record.archived !== archived };
     });
@@ -2619,7 +2640,7 @@ export class ExternalConversations {
       this.assertNoGuest(id);
       await this.retire(id);
       await harness.deleteConversation({ cwd: record.workspacePath, externalId: record.externalId });
-      this.records.delete(id);
+      this.forgetRecord(id);
       await this.storage.remove(id);
       this.options.rotationFacts?.clear(id);
       return true;

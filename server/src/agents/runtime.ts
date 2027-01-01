@@ -7,6 +7,7 @@ import { createEventBus } from '@earendil-works/pi-coding-agent';
 import type { AgentRuntime, ConversationPresence } from 'p-agents';
 import { configure, ROOT_CONVERSATION_ID } from '@earendil-works/pi-durable';
 import type { Conversation, Extension, HarnessOptions } from '@earendil-works/pi-durable';
+import { agentPolicyDefaults as defaults } from '../../../shared/dist/index.js';
 import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../conversation-change-history/git.js';
@@ -244,7 +245,9 @@ export class AgentChat {
       return false;
     }
     const { tasks, submissions } = await this.runtime.harness.inspect(ctx);
-    return !this.participating && !this.isStreaming && tasks.length === 0 && submissions.length === 0;
+    // A disabled extension (notably memory) can leave durable work that only a future open can resume.
+    const dormant = tasks.every(({ state }) => state.kind === 'blocked' && state.reason === 'missing_task');
+    return !this.participating && !this.isStreaming && dormant && submissions.length === 0;
   }
 
   onClose(callback: () => void) {
@@ -306,13 +309,16 @@ export class AgentService {
     await using resources = new AsyncDisposableStack();
     const directory = await privateDirectory(folder);
     const { models, settings, global, local } = await this.resources.prepare(folder);
+    const { enabled, maxDepth, maxConcurrent } = { ...defaults.subagents, ...global.subagents, ...local.subagents };
+    const web = local.web ?? global.web ?? defaults.web;
     const [{ openAgent }, { createWebExtension }, { NodeExecutionEnv }, { loadAgentExtensions }] = await Promise.all([
       import('p-agents'),
       import('p-agents/web'),
       import('@earendil-works/pi-durable/env/node'),
       import('./extensions.js'),
     ]);
-    const web = createWebExtension({ cacheDirectory: join(directory, 'web-cache'), braveApiKey: process.env.BRAVE_API_KEY });
+    const webTools =
+      web === 'off' ? [] : [createWebExtension({ cacheDirectory: join(directory, 'web-cache'), braveApiKey: web === 'search' ? process.env.BRAVE_API_KEY : undefined })];
     const extras = await loadAgentExtensions(folder, global, local);
     resources.defer(extras.close);
     const conversationId = agentConversationId(folder);
@@ -350,13 +356,17 @@ export class AgentService {
         instructions,
         ignoredMemoryKinds: [...(settings.ignoredMemoryKinds ?? []), voiceGreeting.kind, queueNotice.kind],
       },
-      extensions: [web, ...extras.extensions, ...managers, ...guestOnly],
+      extensions: [...webTools, ...extras.extensions, ...managers, ...guestOnly],
+      maxConcurrentSubagents: maxConcurrent,
       nonDelegatedExtensions: direct,
       onReport: (report) => console.error(`[Agent] ${folder}: ${report.kind}`, report.error),
-      beforeResume: async (harness, configuration, delegation) => {
+      beforeResume: async (harness, configuration, delegation, restoreDelegation) => {
         runSettings = await AgentRunSettings.load(harness, models, configuration);
-        const delegated = { ...configuration, extensions: [...configuration.extensions, delegation] };
-        return configureThreads(harness, delegated, [...residentOnly, delegation], guestOnly, runSettings.selection, guestGeneration, guestActivity);
+        const policy = enabled ? { ...configuration, extensions: [...configuration.extensions, delegation] } : configuration;
+        const children = { ...configuration, extensions: configuration.extensions.filter((entry) => !guestOnly.includes(entry)) };
+        return configureThreads(harness, policy, [...residentOnly, delegation], guestOnly, runSettings.selection, guestGeneration, guestActivity, (tx, id) =>
+          restoreDelegation(tx, id, enabled ? maxDepth : 0, children),
+        );
       },
     });
     resources.defer(() => runtime.close());

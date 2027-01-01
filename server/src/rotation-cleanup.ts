@@ -95,7 +95,7 @@ export class RotationCleanup {
     return selected.map(({ id }) => id);
   }
 
-  async commit(workspacePath: string, action: Archive, admit?: () => void): Promise<void> {
+  async commit(workspacePath: string, action: Archive, admit?: () => void, by?: string): Promise<void> {
     const { task, members, selected } = await this.decision(workspacePath, action);
     const piSelected = selected.filter(isPi);
     const externalSelected = selected.filter((member) => !isPi(member));
@@ -106,10 +106,16 @@ export class RotationCleanup {
       }
       const run = async () => {
         await this.decision(workspacePath, action);
-        await external.archiveForRotation(action.conversationId, workspacePath, action.abort, () => {
-          this.requireArchivable(selected, action);
-          admit?.();
-        });
+        await external.archiveForRotation(
+          action.conversationId,
+          workspacePath,
+          action.abort,
+          () => {
+            this.requireArchivable(selected, action);
+            admit?.();
+          },
+          by,
+        );
       };
       await (task ? this.deps.tasks.withConversationArchive(task, run) : run());
       // Unlinking can start a scheduled follow-up in this checkout.
@@ -142,7 +148,7 @@ export class RotationCleanup {
           }
           admit?.();
           if (files.length) {
-            await metadata.setArchivedMany(files, true);
+            await metadata.setArchivedMany(files, true, by);
             recorded = true;
           }
           this.requireArchivable(selected, action);
@@ -155,7 +161,7 @@ export class RotationCleanup {
           }
           if (external) {
             for (const member of externalSelected) {
-              await external.archiveForRotation(member.id, workspacePath, undefined, () => {});
+              await external.archiveForRotation(member.id, workspacePath, undefined, () => {}, by);
               archivedExternal.push(member.id);
             }
           }
@@ -176,6 +182,7 @@ export class RotationCleanup {
                 }
               },
               action,
+              by,
             );
           } else {
             await archiveConversations();

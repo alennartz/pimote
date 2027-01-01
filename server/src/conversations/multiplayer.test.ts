@@ -462,6 +462,7 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   await send({ type: 'save_team', name: 'Review', members: [alice, bob, designer], workspaces: [] });
   const [team] = directory.teams();
   await send({ type: 'open_conversation', conversationId: team.id });
+  expect(await send({ type: 'conversation_directory', conversationId: team.id })).toMatchObject({ members: team.members });
   await say(team.id, 'We changed the mobile layout. @manager @carol');
   expect(directory.posts(team.id)[0].mentions).toEqual([]);
   expect(fake.state.callCount).toBe(0);

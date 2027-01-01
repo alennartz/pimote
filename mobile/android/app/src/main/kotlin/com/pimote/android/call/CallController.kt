@@ -53,7 +53,12 @@ sealed interface CallState {
     data class Active(val conversationId: String) : CallState {
         val startedAt = System.currentTimeMillis()
     }
-    data class Ended(val conversationId: String?, val reason: CallEndReason, val serverId: String? = null) : CallState
+    data class Ended(
+        val conversationId: String?,
+        val reason: CallEndReason,
+        val serverId: String? = null,
+        val webCallId: String? = null,
+    ) : CallState
 }
 
 enum class CallEndReason {
@@ -75,7 +80,7 @@ interface CallController {
     val audioRoute: StateFlow<AudioRouteSnapshot?>
     val isSpeakerphoneOn: StateFlow<Boolean>
 
-    fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean = false)
+    fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean = false, webCallId: String? = null)
     fun endCurrentCall()
     fun confirmTakeover()
     fun abortRun()
@@ -90,7 +95,7 @@ interface CallController {
 /** Shared across admissions; only the current Telecom controller can publish changes. */
 class CallSignals {
     internal val phase = MutableStateFlow<CallState>(CallState.Idle)
-    internal val abortFailed = MutableStateFlow(false)
+    internal val failedAbortId = MutableStateFlow<String?>(null)
     internal val muted = MutableStateFlow(false)
     internal val held = MutableStateFlow(false)
     internal val route = MutableStateFlow<AudioRouteSnapshot?>(null)
@@ -132,7 +137,7 @@ class CallControllerImpl(
     // All transitions synchronize on the controller. Network and ICE waits never hold it.
     private data class Binding(val id: String, val conversationId: String, val signalUrl: String)
 
-    private class Call(val connection: CallConnection, val car: Boolean, val target: ConversationTarget) {
+    private class Call(val connection: CallConnection, val car: Boolean, val target: ConversationTarget, val webCallId: String?) {
         lateinit var job: Job
         var conversationId: String? = null
         var binding: Binding? = null
@@ -144,9 +149,9 @@ class CallControllerImpl(
     private var current: Call? = null
 
     @Synchronized
-    override fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean) {
+    override fun startOutgoing(target: ConversationTarget, connection: CallConnection, fromCar: Boolean, webCallId: String?) {
         endCurrentCall()
-        val call = Call(connection, fromCar, target)
+        val call = Call(connection, fromCar, target, webCallId)
         call.job = scope.launch(start = CoroutineStart.LAZY) {
             try {
                 connect(call)
@@ -160,7 +165,7 @@ class CallControllerImpl(
             }
         }
         current = call
-        signals.abortFailed.value = false
+        signals.failedAbortId.value = null
         _isMicMuted.value = false
         _isHeld.value = false
         _audioRoute.value = null
@@ -347,7 +352,7 @@ class CallControllerImpl(
             }
         }.onFailure { L.w("Call", "Could not disconnect Telecom", it) }
         if (reason == CallEndReason.CONVERSATION_GONE) call.conversationId?.let(onConversationGone)
-        _state.value = CallState.Ended(call.conversationId, reason, serverId)
+        _state.value = CallState.Ended(call.conversationId, reason, serverId, call.webCallId)
     }
 
     @Synchronized
@@ -359,17 +364,18 @@ class CallControllerImpl(
     override fun abortRun() {
         val call = current ?: return
         val binding = call.binding ?: return
-        signals.abortFailed.value = false
+        signals.failedAbortId.value = null
         scope.launch(call.job) {
+            val command = CallAbortCommand(newId(), binding.conversationId)
             val success = try {
-                wsClient.request(CallAbortCommand(newId(), binding.conversationId), Unit.serializer()).success
+                wsClient.request(command, Unit.serializer()).success
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) {
                 false
             }
             synchronized(this@CallControllerImpl) {
-                if (current === call) signals.abortFailed.value = !success
+                if (current === call) signals.failedAbortId.value = command.id.takeUnless { success }
             }
         }
     }

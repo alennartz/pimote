@@ -8,6 +8,7 @@
     subtitle: string;
     icon: typeof Settings;
     dirty?: boolean;
+    disabled?: boolean;
     theme?: ResolvedTheme | null;
     keywords?: string;
   }
@@ -61,7 +62,13 @@
     <h3>{group.label}</h3>
     <div class="group-list">
       {#each group.panes as pane (pane.key)}
-        <button type="button" aria-label={pane.label} aria-current={!mobile && current?.key === pane.key ? 'page' : undefined} {disabled} onclick={() => select(pane)}>
+        <button
+          type="button"
+          aria-label={pane.label}
+          aria-current={!mobile && current?.key === pane.key ? 'page' : undefined}
+          disabled={disabled || pane.disabled}
+          onclick={() => select(pane)}
+        >
           <pane.icon class="text-status-active size-[1.125rem] shrink-0" />
           <span class="min-w-0 flex-1">
             <span class="flex items-center gap-2 font-medium">
@@ -147,7 +154,11 @@
   button + button {
     border-top: 1px solid var(--border);
   }
-  button:hover {
+  button:disabled {
+    opacity: 0.65;
+    cursor: default;
+  }
+  button:hover:not(:disabled) {
     background: var(--surface-hover);
   }
   button[aria-current] {

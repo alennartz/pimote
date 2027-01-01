@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Agent settings · Pimote</title>
+    <link rel="stylesheet" href="style.css" />
+    <script type="module" src="/pwa/theme-bridge.js"></script>
+    <script defer src="app.js"></script>
+  </head>
+  <body>
+    <div id="preview">
+      <div class="switcher">
+        <button id="desktop">
+          <svg viewBox="0 0 24 24">
+            <rect x="2" y="3" width="20" height="14" rx="2" />
+            <path d="M12 17v4M7 21h10" /></svg
+          >Desktop
+        </button>
+        <button id="mobile">
+          <svg viewBox="0 0 24 24">
+            <rect x="6" y="2" width="12" height="20" rx="2" />
+            <path d="M11 19h2" /></svg
+          >Mobile
+        </button>
+      </div>
+    </div>
+    <div id="stage">
+      <main>
+        <aside>
+          <strong>Agent settings</strong>
+          <nav></nav>
+        </aside>
+        <article>
+          <header>
+            <div class="line">
+              <h1></h1>
+              <select id="scope" aria-label="Agent settings"></select
+              ><button id="filter"></button>
+            </div>
+            <label class="search"
+              ><svg viewBox="0 0 24 24">
+                <circle cx="10" cy="10" r="7" />
+                <path d="m15 15 6 6" /></svg
+              ><input type="search" placeholder="Find a setting" aria-label="Find a setting"
+            /></label>
+          </header>
+          <div id="fields"></div>
+          <footer><span role="status"></span><button id="revert">Revert</button><button id="save">Save</button></footer>
+        </article>
+      </main>
+    </div>
+  </body>
+</html>

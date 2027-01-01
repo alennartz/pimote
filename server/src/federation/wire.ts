@@ -14,6 +14,7 @@ export const watchSchema = T.Object(
     shareManager: T.Optional(T.Boolean()),
     path: T.Array(T.String(), { minItems: 2, maxItems: 128 }),
     resume: T.Array(T.Object({ conversationId: T.String(), windowed: T.Boolean() })),
+    protectedArchives: T.Optional(T.Array(T.String())),
   },
   { additionalProperties: false },
 );

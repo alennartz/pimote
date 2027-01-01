@@ -1,8 +1,23 @@
 import { defaultAdvanceDelay, rotationReady } from '@pimote/shared';
-import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
+import type { RotationAction, RotationEvent, RotationRow, RotationSnapshot } from '@pimote/shared';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
 import { closeConversation, conversationRegistry, switchToConversation } from './conversation-registry.svelte.js';
+import type { PerConversationState } from './conversation-registry.svelte.js';
+
+const expiryDelay = 5 * 60_000;
+
+function hasDraft(conversation: PerConversationState): boolean {
+  return !!(conversation.draftText || conversation.chatDraftImages?.length || conversation.draftFiles.items.length);
+}
+
+function inUse(conversation: PerConversationState): boolean {
+  return conversationRegistry.viewedConversationId === conversation.conversationId || hasDraft(conversation);
+}
+
+function availableWork(row: RotationRow): boolean {
+  return !row.park && !row.archived && !conversationRegistry.conversations[row.conversationId]?.archived && conversationRegistry.isActiveConversation(row.conversationId);
+}
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
 
@@ -59,8 +74,55 @@ class RotationStore {
   private archiveVersion = 0;
   private pendingLocks = new Set<string>();
   private unusedSince = new Map<string, number>();
+  private archiveViews = new Map<string, 'draft' | 'viewed' | 'away'>();
+
+  /** A tab going away discards its private attachments; a connection loss alone doesn't. */
+  releaseArchiveDrafts(): void {
+    if (!connection.ready) {
+      return;
+    }
+    for (const [conversationId, state] of this.archiveViews) {
+      if (state === 'draft') {
+        void connection.send({ type: 'archive_view_state', conversationId, protected: false }).catch(() => undefined);
+      }
+    }
+    this.archiveViews.clear();
+  }
+
+  syncArchiveViews(): void {
+    if (!connection.ready) {
+      return;
+    }
+    for (const id of this.archiveViews.keys()) {
+      if (!conversationRegistry.conversations[id]?.archived) {
+        this.archiveViews.delete(id);
+      }
+    }
+    for (const conversation of conversationRegistry.activeConversations) {
+      if (!conversation.archived) {
+        continue;
+      }
+      const { conversationId } = conversation;
+      const state = hasDraft(conversation) ? 'draft' : conversationRegistry.viewedConversationId === conversationId ? 'viewed' : 'away';
+      if (this.archiveViews.get(conversationId) === state) {
+        continue;
+      }
+      this.archiveViews.set(conversationId, state);
+      const retry = () => {
+        if (this.archiveViews.get(conversationId) === state) {
+          this.archiveViews.delete(conversationId);
+        }
+      };
+      void connection.send({ type: 'archive_view_state', conversationId, protected: state !== 'away', ...(state === 'draft' && { draft: true as const }) }).then((response) => {
+        if (!response.success) {
+          retry();
+        }
+      }, retry);
+    }
+  }
 
   checkUnusedDrafts(): void {
+    this.syncArchiveViews();
     if (!connection.ready) {
       return;
     }
@@ -76,17 +138,15 @@ class RotationStore {
         locked ||
         task ||
         !conversation ||
-        conversationRegistry.viewedConversationId === conversationId ||
-        conversation.draftText ||
-        conversation.chatDraftImages?.length ||
-        conversation.draftFiles.items.length ||
+        conversation.archived ||
+        inUse(conversation) ||
         Object.values(conversation.bashExecutions).some((execution) => execution.status === 'running')
       ) {
         continue;
       }
       const since = this.unusedSince.get(conversationId) ?? now;
       unused.set(conversationId, since);
-      if (now - since >= 5 * 60_000) {
+      if (now - since >= expiryDelay) {
         // Wait for the authoritative profile update; the server can veto cleanup.
         void connection.send({ type: 'expire_draft', conversationId }).catch(() => undefined);
       }
@@ -192,6 +252,7 @@ class RotationStore {
       }
       this.archiveAttempts.clear();
       this.unusedSince.clear();
+      this.archiveViews.clear();
       this.submissions = undefined;
       this.stopWakeObserver();
       this.reading = undefined;
@@ -249,7 +310,7 @@ class RotationStore {
   }
 
   private showQueueOrHome(): void {
-    if (this.snapshot.rows.some((row) => !row.park && row.phase !== 'active' && conversationRegistry.isActiveConversation(row.conversationId))) {
+    if (this.snapshot.rows.some((row) => row.phase !== 'active' && availableWork(row))) {
       conversationRegistry.goIdle();
     } else if (this.launching) {
       this.launching = false;
@@ -297,9 +358,7 @@ class RotationStore {
 
   get readyRows() {
     const source = conversationRegistry.viewedConversationId;
-    return this.snapshot.rows.filter(
-      (row) => row.conversationId !== source && !row.park && rotationReady(row.phase) && conversationRegistry.isActiveConversation(row.conversationId),
-    );
+    return this.snapshot.rows.filter((row) => row.conversationId !== source && rotationReady(row.phase) && availableWork(row));
   }
 
   get idle(): boolean {
