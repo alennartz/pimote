@@ -4,6 +4,8 @@ import { homedir, tmpdir } from 'node:os';
 import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { completeFileRefs, resolveFdPath } from './file-references.js';
 import type { FdInvocation, FdRunResult, FdRunner } from './file-references.js';
+import { gitInitDir } from './workspace-sources/git-init.js';
+import { materializeHubWorkspace } from './workspace-sources/materialize.js';
 
 const CWD = '/home/user/project';
 
@@ -16,6 +18,27 @@ describe('fd file lookup', () => {
       await writeFile(binary, '');
       await chmod(binary, 0o755);
       expect(resolveFdPath([dir])).toBe(binary);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it.skipIf(!resolveFdPath())('searches hub files and linked members while respecting member ignore rules', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'fd-hub-'));
+    try {
+      const member = join(dir, 'poe2');
+      await mkdir(join(member, 'docs', 'tmp'), { recursive: true });
+      await gitInitDir(member);
+      await writeFile(join(member, '.gitignore'), '/pob-cache.json\n');
+      await writeFile(join(member, 'pob-cache.json'), '');
+      await writeFile(join(member, 'docs', 'tmp', 'pob-notes.md'), '');
+      const cwd = await materializeHubWorkspace({ kind: 'hub', name: 'hub', path: join(dir, 'hub'), memberPaths: [member, join(dir, 'missing')] });
+      await writeFile(join(cwd, 'pob.md'), '');
+
+      const { items } = await completeFileRefs({ prefix: '@pob', cwd });
+      expect(items.map((item) => item.value).sort()).toEqual(['@pob.md', '@poe2/docs/tmp/pob-notes.md']);
+      expect((await completeFileRefs({ prefix: '@poe', cwd })).items).toContainEqual({ label: 'poe2/', value: '@poe2/' });
+      expect((await completeFileRefs({ prefix: '@poe2/pob', cwd })).items).toEqual([{ label: 'docs/tmp/pob-notes.md', value: '@poe2/docs/tmp/pob-notes.md' }]);
     } finally {
       await rm(dir, { recursive: true, force: true });
     }

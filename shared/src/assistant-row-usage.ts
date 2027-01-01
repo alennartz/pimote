@@ -4,7 +4,7 @@ import type { AssistantRowUsage, PimoteAgentMessage, PimoteUsage, RecentTurnCost
 export function recentTurnCost<T extends { role: string }>(messages: ReadonlyArray<T>, project: (message: T) => PimoteAgentMessage): RecentTurnCost | undefined {
   const recent: Array<PimoteAgentMessage> = [];
   let rows = 0;
-  for (let i = messages.length - 1; i >= 0 && rows < 3; i--) {
+  for (let i = messages.length - 1; i >= 0 && rows < 10; i--) {
     const entry = messages[i];
     if (entry.role === 'assistant') {
       const row = project(entry);

@@ -662,7 +662,8 @@ async function probeHubShapes(
       }
     }
     const marker = entries.some((entry) => entry.name === HUB_MARKER_FILE) ? await readHubMarker(path) : undefined;
-    const representation: HubMemberRepresentation = marker === 'worktree' || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
+    const representation: HubMemberRepresentation =
+      marker?.representation === 'worktree' || members.some((member) => member.representation === 'worktree') ? 'worktree' : 'symlink';
     if (members.length > 0 || marker || retainEmptyPaths.has(path)) {
       members.sort((a, b) => a.name.localeCompare(b.name));
       return [path, { members, representation }];

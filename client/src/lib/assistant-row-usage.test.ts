@@ -49,17 +49,17 @@ const toolResult = (toolCallId: string, resultUsage?: UsageFixture): PimoteAgent
   return message;
 };
 
-it('averages the last three assistant rows, including only matching tool-result costs', () => {
+it('averages the last ten assistant rows, including only matching tool-result costs', () => {
   const charge = (total: number) => usage({ input: total, output: 0, cacheRead: 0, cacheWrite: 0, total });
   const messages = [
     assistant([], charge(60)),
-    assistant([], charge(1)),
+    ...Array.from({ length: 8 }, () => assistant([], charge(1))),
     assistant([{ type: 'tool_call', toolCallId: 'call' }], charge(2)),
     toolResult('call', charge(3)),
     toolResult('unrelated', charge(9)),
     assistant([], charge(0)),
   ];
-  expect(recentTurnCost(messages, (message) => message)).toEqual({ turns: 3, meanUsd: 2 });
+  expect(recentTurnCost(messages, (message) => message)).toEqual({ turns: 10, meanUsd: 1.3 });
   expect(recentTurnCost([assistant([], charge(0.25)), assistant([])], (message) => message)).toEqual({ turns: 1, meanUsd: 0.25 });
   expect(recentTurnCost([assistant([])], (message) => message)).toBeUndefined();
 });
