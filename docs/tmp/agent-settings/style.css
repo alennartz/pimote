@@ -275,6 +275,44 @@ select,
   text-align: right;
   color: var(--text);
 }
+.budget {
+  display: grid;
+  gap: 8px;
+  justify-items: end;
+}
+.modes {
+  display: flex;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 3px;
+  background: var(--base);
+}
+.modes button {
+  font-size: 12.5px;
+  padding: 6px 10px;
+}
+.budget output,
+.limited {
+  color: var(--active);
+  font-variant-numeric: tabular-nums;
+}
+.budget .number {
+  width: 100%;
+}
+.budget .number input {
+  flex: 1;
+  width: 100px;
+}
+.mobile .budget {
+  flex: 1;
+}
+.mobile .modes {
+  width: 100%;
+}
+.mobile .modes button {
+  flex: auto;
+  min-height: 34px;
+}
 .reset {
   padding: 6px;
   color: var(--active);

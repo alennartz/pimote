@@ -43,7 +43,37 @@ const saved = {
 };
 const scopes = Object.keys(saved);
 const drafts = structuredClone(saved);
-const models = ['GPT-6 Luna · Low', 'GPT-6 Luna · Medium', 'GPT-6 Luna · High', 'GPT-6 Luna · Max', 'GPT-6.3 Astra · Medium', 'GPT-6.3 Astra · High'];
+// Snapshot of the local Pi catalog for this standalone preview.
+const catalog = {
+  'GPT-6 Luna': {
+    contextWindow: 272_000,
+    cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, tiers: [{ inputTokensAbove: 272_000, input: 0.2, output: 0.75, cacheRead: 0.02, cacheWrite: 0.25 }] },
+  },
+  'GPT-6.3 Astra': {
+    contextWindow: 272_000,
+    cost: { input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10, tiers: [{ inputTokensAbove: 272_000, input: 16, output: 60, cacheRead: 0.8, cacheWrite: 20 }] },
+  },
+  'Claude Haiku 5.5': {
+    contextWindow: 1_000_000,
+    cost: { input: 0.1, output: 0.5, cacheRead: 0.01, cacheWrite: 0.125, tiers: [{ inputTokensAbove: 100_000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite: 0.625 }] },
+  },
+  'Gemini 3.1 Pro Preview': {
+    contextWindow: 1_048_576,
+    cost: { input: 2, output: 12, cacheRead: 0.2, cacheWrite: 0, tiers: [{ inputTokensAbove: 200_000, input: 4, output: 18, cacheRead: 0.4, cacheWrite: 0 }] },
+  },
+  'GPT-4.1': { contextWindow: 1_047_576, cost: { input: 2, output: 8, cacheRead: 0.5, cacheWrite: 0 } },
+};
+const models = [
+  'GPT-6 Luna · Low',
+  'GPT-6 Luna · Medium',
+  'GPT-6 Luna · High',
+  'GPT-6 Luna · Max',
+  'GPT-6.3 Astra · Medium',
+  'GPT-6.3 Astra · High',
+  'Claude Haiku 5.5 · High',
+  'Gemini 3.1 Pro Preview · High',
+  'GPT-4.1 · Off',
+];
 const sections = {
   Subagents: [
     ['subagents.enabled', 'Allow subagents', 'The Agent can delegate work from its direct chat.', true],
@@ -63,13 +93,7 @@ const sections = {
     ],
   ],
   'Working context': [
-    [
-      'context.limit',
-      'Input token budget',
-      'Choose “First price tier” to aim for the most context before the token price goes up.',
-      'First price tier',
-      ['First price tier', '32k tokens', '64k tokens', '128k tokens', '256k tokens'],
-    ],
+    ['context.limit', 'Input token budget', 'First price tier or custom token limit', 'First price tier', 'tokens'],
     ['context.strict', 'Stay within budget', 'Leave older messages out of the next request if needed. You can still read them in the chat.', false],
     ['context.verbatimExchanges', 'Keep in full', 'How many recent question-and-answer pairs to keep word for word.', 1, 'pairs', 1],
     ['context.compactedExchanges', 'Keep as summaries', 'How many older pairs to include as summaries.', 8, 'pairs', 0],
@@ -83,13 +107,7 @@ const sections = {
   'Involuntary recall': [
     ['recall.timeoutMs', 'Search time limit', 'How long to look for relevant memories and commitments in the background.', 4, 'sec', 1],
     ['recall.maxDepth', 'Memory links to follow', 'Each step finds memories linked to the previous results. Set to 0 for direct matches only.', 2, 'steps', 0],
-    [
-      'recall.maxHints',
-      'Maximum reminders',
-      'For example, 2 allows up to two memories and two open commitments per message.',
-      'Automatic',
-      ['Automatic', '1', '2', '4', '8', '12'],
-    ],
+    ['recall.maxHints', 'Maximum reminders', 'For example, 2 allows up to two memories and two open commitments per message.', 'Automatic', 'reminders'],
   ],
   Tools: [['web', 'Web tools', 'Search uses Brave. Reading a page by URL doesn’t need a search key.', 'Read and search', ['Off', 'Read pages only', 'Read and search']]],
 };
@@ -112,13 +130,61 @@ const format = (v, unit) => (typeof v === 'boolean' ? (v ? 'On' : 'Off') : typeo
 const reset = '<svg viewBox="0 0 24 24"><path d="M3 10a9 9 0 1 1 1 7M3 4v6h6"/></svg>';
 const people = '<svg viewBox="0 0 24 24"><circle cx="9" cy="8" r="3.6"/><path d="M2 20a7 7 0 0 1 14 0m0-15a3.5 3.5 0 0 1 0 7m2 2q4 1 4 6"/></svg>';
 
+const tokens = (n) => n.toLocaleString('en-US');
+const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 3 });
+function pricing() {
+  const name = value('model', models[2]).split(' · ')[0];
+  const { contextWindow, cost } = catalog[name];
+  const next = (cost.tiers ?? [])
+    .filter((tier) => ['input', 'output', 'cacheRead', 'cacheWrite'].some((rate) => tier[rate] > cost[rate]))
+    .sort((a, b) => a.inputTokensAbove - b.inputTokensAbove)[0];
+  const firstTier = Math.min(contextWindow, next?.inputTokensAbove ?? Infinity);
+  return { name, contextWindow, cost, next, firstTier };
+}
+const rate = (tier) => `${dollars.format(tier.input)} input · ${dollars.format(tier.output)} output`;
+function priceInfo(v) {
+  const { name, contextWindow, cost, next, firstTier } = pricing();
+  const cap = typeof v === 'number' ? Math.min(v, contextWindow) : firstTier;
+  let note = 'No price increase within the context window.';
+  if (next && firstTier < contextWindow) {
+    note = `Above ${tokens(firstTier)} tokens: ${rate(next)} per million.`;
+  }
+  return `<small>${name} · ${tokens(contextWindow)} token window</small>
+    <small>Up to ${tokens(firstTier)} tokens: ${rate(cost)} per million.</small>
+    <small>${note}</small>
+    ${v > contextWindow ? `<small class="limited">Using ${tokens(cap)} of ${tokens(v)} requested tokens.</small>` : ''}`;
+}
+function budgetControl(key, title, v, fallback) {
+  const isBudget = key === 'context.limit';
+  const { contextWindow, firstTier } = pricing();
+  const automatic = v === fallback;
+  const cap = isBudget ? contextWindow : Number.MAX_SAFE_INTEGER;
+  const defaultNumber = isBudget ? firstTier : 4;
+  const amount = automatic ? defaultNumber : Math.min(v, cap);
+  return `<div class="budget">
+    <div class="modes">
+      <button data-mode="auto" aria-pressed="${automatic}">${fallback}</button>
+      <button data-mode="custom" aria-pressed="${!automatic}">Custom</button>
+    </div>
+    ${
+      automatic
+        ? isBudget
+          ? `<output>${tokens(firstTier)} tokens</output>`
+          : ''
+        : `<div class="number"><input aria-label="${title}" id="field-${key}" type="number" min="1" max="${cap}" inputmode="numeric" required value="${amount}"/>${isBudget ? 'tokens' : 'reminders'}</div>`
+    }
+  </div>`;
+}
+
 function row([key, title, hint, fallback, choices, min]) {
   const v = value(key, fallback);
   const inherited = base(key, fallback);
   const changed = Object.hasOwn(active(), key);
   const id = `field-${key}`;
   let control;
-  if (typeof v === 'boolean') {
+  if (key === 'context.limit' || key === 'recall.maxHints') {
+    control = budgetControl(key, title, v, fallback);
+  } else if (typeof v === 'boolean') {
     control = `<button id="${id}" role="switch" class="toggle" aria-checked="${v}" aria-label="${title}"></button>`;
   } else if (typeof v === 'number') {
     control = `<div class="number"><input id="${id}" type="number" inputmode="numeric" min="${min}" required value="${v}" />${choices}</div>`;
@@ -129,7 +195,7 @@ function row([key, title, hint, fallback, choices, min]) {
   const label = changed ? `${origin}: ${format(inherited, choices)}` : local() ? 'Inherited' : '';
   const revert = `Reset ${title} to ${origin}: ${format(inherited, choices)}`;
   return `<div class="row ${changed ? 'changed' : ''} ${typeof v === 'boolean' ? 'compact' : ''}" data-key="${key}">
-    <div><label for="${id}">${title}</label><small>${hint}</small></div>
+    <div><label for="${id}">${title}</label>${key === 'context.limit' ? priceInfo(v) : `<small>${hint}</small>`}</div>
     <div><div class="control">${control}${changed ? `<button class="reset" aria-label="${revert}" title="${revert}">${reset}</button>` : ''}</div>
     ${label ? `<small class="source">${label}</small>` : ''}</div>
   </div>`;
@@ -190,7 +256,7 @@ function extras(match) {
     </details>`;
   });
   return `<section><h2>Skills and extensions</h2><div class="group extras">${rows.join('')}
-    <small>${local() ? 'These additions need server approval. They don’t replace the shared settings.' : 'Use absolute paths or start with ~/. Only add trusted tools.'}</small>
+    <small>${local() ? 'Saving approves these additions for this Agent. Shared tools stay available.' : 'Use absolute paths or start with ~/. Only add trusted tools.'}</small>
   </div></section>`;
 }
 
@@ -279,6 +345,23 @@ $('#fields').onclick = (event) => {
     return;
   }
   const key = button.closest('.row').dataset.key;
+  if (button.dataset.mode) {
+    const budget = key === 'context.limit';
+    const fallback = budget ? 'First price tier' : 'Automatic';
+    const current = value(key, fallback);
+    const automatic = button.dataset.mode === 'auto';
+    if (automatic === (current === fallback)) {
+      return;
+    }
+    active()[key] = automatic ? fallback : budget ? pricing().firstTier : 4;
+    render();
+    if (!automatic) {
+      const input = document.getElementById(`field-${key}`);
+      input.focus();
+      input.select();
+    }
+    return;
+  }
   if (button.classList.contains('reset')) {
     delete active()[key];
   } else {
@@ -294,8 +377,13 @@ $('#fields').oninput = ({ target }) => {
     } else {
       active()[key] = target.value;
     }
-  } else if (target.type === 'number' && target.validity.valid) {
-    active()[target.closest('.row').dataset.key] = target.valueAsNumber;
+  } else if (target.type === 'number' && Number.isInteger(target.valueAsNumber)) {
+    const field = target.closest('.row').dataset.key;
+    if (field === 'context.limit') {
+      active()[field] = Math.max(1, Math.min(pricing().contextWindow, target.valueAsNumber));
+    } else if (target.validity.valid) {
+      active()[field] = target.valueAsNumber;
+    }
   } else {
     return;
   }
@@ -307,6 +395,9 @@ $('#fields').onchange = ({ target }) => {
     active().teams = Object.keys(teams).filter((name) => (name === team ? target.checked : active().teams.includes(name)));
     updateStatus();
   } else if (target.tagName === 'SELECT' || target.type === 'number') {
+    if (target.id === 'field-context.limit' && Number.isInteger(target.valueAsNumber)) {
+      target.value = String(active()['context.limit']);
+    }
     if (!target.reportValidity()) {
       target.focus();
       return;
@@ -378,3 +469,6 @@ $('#mobile').onclick = () => {
 window.onresize = size;
 size();
 render();
+if (location.hash === '#budget') {
+  $('[data-key="model"]').scrollIntoView({ block: 'start' });
+}
