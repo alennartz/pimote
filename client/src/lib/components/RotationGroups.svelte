@@ -134,16 +134,20 @@
       {@const swipe = entry.row?.task?.remaining === 1 ? entry.archives.findLast((choice) => !choice.menuOnly) : entry.archives[0]}
       {@const task = swipe?.action.scope === 'task'}
       {#if !desktop}
+        {@const closeAction = { label: 'Close', icon: X, onAction: () => close(entry.id) }}
+        {@const agent = (entry.session.durable || entry.row?.durable) && !entry.session.team}
         {#key JSON.stringify(swipe?.action)}
           <SwipeableCard
             contextMenu={false}
-            actionLeft={{ label: 'Close', icon: X, onAction: () => close(entry.id) }}
-            actionRight={swipe && {
-              label: task ? 'Archive task' : swipe.action.abort ? swipe.label : 'Archive',
-              icon: Archive,
-              requireTap: task || swipe.action.abort,
-              onAction: () => archive(entry, swipe.action),
-            }}
+            actionLeft={closeAction}
+            actionRight={agent
+              ? closeAction
+              : swipe && {
+                  label: task ? 'Archive task' : swipe.action.abort ? swipe.label : 'Archive',
+                  icon: Archive,
+                  requireTap: task || swipe.action.abort,
+                  onAction: () => archive(entry, swipe.action),
+                }}
           >
             {@render face(entry, group)}
           </SwipeableCard>

@@ -592,6 +592,15 @@ describe('session rotation', () => {
     expect(rotation.close).toHaveBeenCalledWith('Ada');
   });
 
+  it.each([-130, 130])('closes an Agent chat with a horizontal swipe (%i) without archiving', async (dx) => {
+    add('Ada', 'waiting', 2, { durable: true });
+    await render();
+    await swipe('Next: Ada', 0, -50);
+    await swipe('Ada', dx);
+    expect(rotation.close).toHaveBeenCalledExactlyOnceWith('Ada');
+    expect(rotation.act).not.toHaveBeenCalled();
+  });
+
   it('offers abort and archive for a session waiting on a tool dialog', async () => {
     add('Question', 'waiting', 2);
     sessionRegistry.sessions.Question.isStreaming = true;
