@@ -28,9 +28,7 @@
     onclick={() => void managerDraft.open()}
   >
     {#if connection.managerRoot}
-      <AgentIcon workspacePath={connection.managerRoot}>
-        {#snippet fallback()}<Sparkles class="size-4" />{/snippet}
-      </AgentIcon>
+      <AgentIcon workspacePath={connection.managerRoot} />
     {:else}
       <Sparkles class="size-4" />
     {/if}Ask Manager

@@ -1,11 +1,11 @@
 <script lang="ts">
   import type { Snippet } from 'svelte';
+  import Sparkles from '@lucide/svelte/icons/sparkles';
   import UserRound from '@lucide/svelte/icons/user-round';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import designer from './designer.svg';
   import architect from './architect.svg';
-  import manager from './manager.svg';
 
   let {
     id,
@@ -22,7 +22,7 @@
     ),
   );
   const custom = $derived(agent && conversationDirectory.agentIcon(agent.id));
-  const bundled = $derived(agent?.handle === 'designer' ? designer : agent?.handle === 'architect' ? architect : agent?.handle === 'manager' ? manager : undefined);
+  const bundled = $derived(agent?.handle === 'designer' ? designer : agent?.handle === 'architect' ? architect : undefined);
   let failed = $state<string>();
 </script>
 
@@ -31,6 +31,8 @@
     <img class="object-contain {className}" alt="" {src} draggable="false" onerror={() => (failed = src)} />
   {:else if bundled}
     <img class="object-contain {className}" alt="" src={bundled} draggable="false" />
+  {:else if agent?.handle === 'manager' || (workspacePath && connection.managerLabel(workspacePath))}
+    <Sparkles class={className} aria-hidden="true" />
   {:else if fallback}
     {@render fallback()}
   {:else}
