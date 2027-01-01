@@ -149,8 +149,8 @@ export async function stopPimote(child) {
 export async function waitForListening(child, port, logPath) {
   const deadline = Date.now() + 30_000;
   while (Date.now() < deadline) {
-    if (child.exitCode !== null) {
-      throw new Error(`pimote exited early (${child.exitCode}); see ${logPath}`);
+    if (child.exitCode !== null || child.signalCode) {
+      throw new Error(`pimote exited early (${child.signalCode ?? child.exitCode}); see ${logPath}`);
     }
     try {
       const response = await fetch(`http://127.0.0.1:${port}/health`, { signal: AbortSignal.timeout(1000) });

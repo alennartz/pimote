@@ -1,6 +1,6 @@
 .PHONY: all install install-antigravity install-claude build patch-dependencies build-shared build-sdk build-server build-client package version \
         dev dev-server dev-client \
-        start test clean help \
+        start test validate-upgrade validate-upgrade-real clean help \
         format format-check lint check \
         android-image android-build android-test android-connect android-install android-run android-uninstall android-shell \
         android-gradle android-clean android-tooling-test
@@ -93,6 +93,12 @@ check: ## Run type checking (svelte-check + tsc)
 	npm run check
 
 # ── Test
+
+validate-upgrade: build ## Rehearse an upgrade from UPGRADE_FROM with isolated fixtures and Chromium
+	bash scripts/validate-upgrade.sh
+
+validate-upgrade-real: build-server ## Compare a private copy of installed state offline (Linux, bubblewrap)
+	bash scripts/validate-upgrade.sh --real
 
 test: patch-dependencies ## Run server, client, patch, and version tests
 	npm run test --workspace=@pimote/server -- --run

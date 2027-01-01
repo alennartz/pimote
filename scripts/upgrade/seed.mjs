@@ -32,7 +32,7 @@ async function seed(root, workspacePath, id, archivedId, archivedFile, secondId)
     transcriptWidth: { pixels: 960, fullWidth: false },
     costBands: [2, 4, 8, 20],
   });
-  profiles.recordNotification({ sessionId: id, reason: 'idle' });
+  profiles.recordNotification({ sessionId: secondId, reason: 'idle' });
   await profiles.recordParticipation('Alice', id, 'ac760d45');
 
   const { serverId } = await source('federation/config');
