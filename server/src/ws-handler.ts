@@ -1572,7 +1572,7 @@ export class WsHandler {
                 const found = command.archived ? await update() : await withWorkspaceOpen(this.globalSettings?.taskWorkspaces, archiveWorkspacePath, update);
                 if (found) {
                   if (command.archived) {
-                    await this.conversations?.archiveGuests(archiveConversationId);
+                    await this.globalSettings?.conversations?.archiveGuests(archiveConversationId);
                     await this.unlinkExternalConversation(archiveConversationId, 'archived');
                   }
                   this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);
@@ -1617,7 +1617,7 @@ export class WsHandler {
               // no exclusion, the archiving connection can belong to another
               // user. Unarchive does not relink; reopening links (open_conversation).
               if (command.archived) {
-                await this.conversations?.archiveGuests(archiveConversationId);
+                await this.globalSettings?.conversations?.archiveGuests(archiveConversationId);
                 await WsHandler.unlinkConversationProfiles(archiveConversationId, this.clientRegistry, this.userProfiles, 'archived');
               }
               this.globalSettings?.refreshRotation?.(archiveConversationId, archiveWorkspacePath);
