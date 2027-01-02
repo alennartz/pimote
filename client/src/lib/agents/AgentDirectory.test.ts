@@ -233,10 +233,17 @@ it.each([true, false])('previews, saves and resets the shared icon in Agent sett
   const pick = vi.spyOn(input, 'click');
   await click('Change icon');
   expect(pick).toHaveBeenCalledOnce();
+  expect(input.accept).toBe('');
+  function selectFile(file: File) {
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    input.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  selectFile(new File(['not an icon'], 'notes.txt', { type: 'text/plain' }));
+  await tick();
+  expect(document.querySelector('[role=dialog] [role=alert]')?.textContent).toContain('SVG');
+  expect(button('Save').disabled).toBe(true);
   const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle id="custom-icon" r="10"/></svg>';
-  const file = new File([svg], 'icon.svg', { type: 'image/svg+xml' });
-  Object.defineProperty(input, 'files', { value: [file] });
-  input.dispatchEvent(new Event('change', { bubbles: true }));
+  selectFile(new File([svg], 'icon.svg', { type: 'application/octet-stream' }));
   await vi.waitFor(() => expect(document.querySelector('[role=dialog] img[alt="New icon"]')).toBeTruthy());
   expect(connection.send).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'save_agent_icon' }));
   await click('Save');
