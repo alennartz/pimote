@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, matchesGlob } from 'node:path';
 import { conversationMentions, countAgentOverrides, isTeamConversationId } from '../../../shared/dist/index.js';
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo, TeamPost, WorkspaceInfo } from '../../../shared/dist/index.js';
 import { readAgentConfig, updateAgentConfig, workspacePatterns } from '../agents/config.js';
-import { iconRevision, validateAgentIcon } from '../agents/icon.js';
+import { encodedIcon, iconRevision, validateIcon } from '../icon.js';
 import { agentConversationId, isAgentConversationId } from '../agents/id.js';
 import { mapWithConcurrency } from '../concurrency.js';
 import { expandHomePath } from '../config.js';
@@ -119,12 +120,16 @@ export class ConversationDirectoryStore extends ConversationRecords {
       .map((team) => liveRoster(team, agents, humans));
     const members: Array<ConversationMember> = [];
     const affinity = new Set<string>();
+    let teamRecipients: Array<ConversationMember> | undefined;
     if (conversationId && isTeamConversationId(conversationId)) {
       const team = teams.find((candidate) => candidate.id === conversationId);
       if (!team) {
         throw new Error('Team not found.');
       }
       members.push(...team.members);
+      if (!actingAgentId) {
+        teamRecipients = this.followUp(team, user);
+      }
     } else {
       if (conversationId) {
         const ids = new Set(this.members(conversationId));
@@ -153,7 +158,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
         }
       }
     }
-    return { agents, humans, teams, members, affinity: [...affinity], agentOverrideCounts, agentIcons };
+    return { agents, humans, teams, members, affinity: [...affinity], agentOverrideCounts, agentIcons, teamRecipients };
   }
 
   private async agentFolder(agentId: string) {
@@ -177,18 +182,36 @@ export class ConversationDirectoryStore extends ConversationRecords {
 
   async saveAgentIcon(agentId: string, svg: string | null): Promise<void> {
     if (svg !== null) {
-      validateAgentIcon(svg);
+      validateIcon(svg);
     }
     await this.updateSettings(agentId, { iconSvg: svg ?? undefined });
   }
 
   async agentIcon(agentId: string, revision: string): Promise<string> {
     const { iconSvg } = await readAgentConfig(await this.agentFolder(agentId));
-    if (!iconSvg || iconRevision(iconSvg) !== revision) {
-      throw new Error('Agent icon unavailable.');
+    return encodedIcon(iconSvg, revision);
+  }
+
+  // A directory scan may have finished before the Agent was moved to recovery.
+  private checkNewMembers(members: Array<ConversationMember>, existing = new Set<string>()) {
+    for (const member of members) {
+      if (
+        member.kind === 'agent' &&
+        !existing.has(member.id) &&
+        member.workspacePath !== this.options.managerRoot &&
+        (!member.workspacePath || !existsSync(member.workspacePath))
+      ) {
+        throw new Error('Agent no longer available.');
+      }
     }
-    validateAgentIcon(iconSvg);
-    return Buffer.from(iconSvg).toString('base64');
+  }
+
+  inviteAgents(id: string, agents: Array<ConversationMember>) {
+    this.checkNewMembers(agents);
+    return this.invite(
+      id,
+      agents.map((agent) => agent.id),
+    );
   }
 
   isGuest(host: string, agentId: string): boolean {
@@ -255,6 +278,7 @@ export class ConversationDirectoryStore extends ConversationRecords {
     };
     const previous = agentIds(existing?.members ?? []);
     const current = agentIds(members);
+    this.checkNewMembers(members, previous);
     this.putTeam(
       team,
       [...previous].filter((id) => !current.has(id)),
@@ -276,6 +300,11 @@ export class ConversationDirectoryStore extends ConversationRecords {
     return () => this.listeners.delete(listener);
   }
 
+  private followUp(team: TeamInfo, user: string) {
+    const prior = this.lastAddress(team.id, user);
+    return team.members.filter((member) => prior.some(({ kind, id }) => member.kind === kind && member.id === id));
+  }
+
   async post(id: string, author: ConversationMember, message: string, mentions?: Array<ConversationMember>, entryId: string = randomUUID()): Promise<TeamPost> {
     const generation = author.kind === 'agent' ? this.guestGeneration(id, author.id) : undefined;
     const team = await this.liveTeam(id);
@@ -289,14 +318,17 @@ export class ConversationDirectoryStore extends ConversationRecords {
       throw new Error('A Team post must contain text.');
     }
     const sender = rosterMember(team.members, author);
+    const explicit = mentions
+      ? [...new Set(mentions.map((mention) => rosterMember(team.members, mention)))]
+      : conversationMentions(message, team.members).filter((member) => member !== sender);
+    const inherited = sender.kind === 'human' && !mentions && !explicit.length ? this.followUp(team, sender.id) : [];
     const post = this.append(id, {
       id: entryId,
       timestamp: Date.now(),
       message,
       author: sender,
-      mentions: mentions
-        ? [...new Set(mentions.map((mention) => rosterMember(team.members, mention)))]
-        : conversationMentions(message, team.members).filter((member) => member !== sender),
+      mentions: inherited.length ? inherited : explicit,
+      implicit: inherited.length ? true : undefined,
     });
     for (const listener of this.listeners) {
       try {

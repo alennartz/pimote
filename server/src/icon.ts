@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { SaxesParser } from 'saxes';
-import { MAX_AGENT_ICON_BYTES } from '../../../shared/dist/index.js';
+import { MAX_AGENT_ICON_BYTES } from '../../shared/dist/index.js';
 
 function invalid(): never {
   throw new Error('Choose a valid, self-contained SVG without scripts or external references.');
@@ -10,8 +10,16 @@ export function iconRevision(svg: string): string {
   return createHash('sha256').update(svg).digest('hex');
 }
 
+export function encodedIcon(svg: string | undefined, revision: string): string {
+  if (!svg || iconRevision(svg) !== revision) {
+    throw new Error('Icon unavailable.');
+  }
+  validateIcon(svg);
+  return Buffer.from(svg).toString('base64');
+}
+
 /** Reject active content and invalid XML even for hand-edited configs. Only render as an image. */
-export function validateAgentIcon(svg: string): void {
+export function validateIcon(svg: string): void {
   if (typeof svg !== 'string' || Buffer.byteLength(svg) > MAX_AGENT_ICON_BYTES) {
     throw new Error(`Choose an SVG file up to ${MAX_AGENT_ICON_BYTES / 1024} KB.`);
   }

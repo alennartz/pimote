@@ -463,7 +463,7 @@ class WsClientTest {
         client.connect("https://pimote.example.com", user = "  ")
         first.emit(WsTransport.Event.Open)
         advanceUntilIdle()
-        assertTrue(transport.opens.first().contains("user=default"))
+        assertTrue(transport.opens.first().contains("user=user"))
 
         client.connect("https://pimote.example.com", user = "alice & bob")
         second.emit(WsTransport.Event.Open)

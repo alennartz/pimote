@@ -14,6 +14,7 @@
   import { countAgentOverrides } from '@pimote/shared';
   import { policyError } from './agent-policy.js';
   import { AgentDraft, agentSettings } from './agent-settings.svelte.js';
+  import ParticipantIcon from './ParticipantIcon.svelte';
   import AgentSettingsForm from './AgentSettingsForm.svelte';
 
   let { agentId, onClose }: { agentId?: string; onClose: () => void } = $props();
@@ -87,8 +88,14 @@
     try {
       if (draft.settingsDirty) {
         const snapshot = await agentSettings({ type: 'save_agent_settings', ...draft.saveInput() });
-        drafts.set(scope, new AgentDraft(snapshot, agent, draft.teamEdits));
+        const next = new AgentDraft(snapshot, agent, draft.teamEdits);
+        next.icon = draft.icon;
+        drafts.set(scope, next);
         if (scope) await directory.load();
+      }
+      if (scope && draft.icon !== undefined) {
+        await directory.saveAgentIcon(scope, draft.icon ? await draft.icon.text() : null);
+        draft.icon = undefined;
       }
       await draft.saveTeams([...drafts.values()]);
       saved = true;
@@ -159,12 +166,18 @@
               title={workspacePath ?? name}
               onclick={() => void select(id)}
             >
-              <span
-                aria-hidden="true"
-                class="grid size-7 shrink-0 place-items-center rounded-lg bg-current/10 text-xs font-semibold"
-                style:color={id ? `var(--chart-${1 + (index % 5)})` : 'var(--link)'}
-              >
-                {#if id}{Array.from(name)[0]}{:else}<Users class="size-4" />{/if}
+              <span aria-hidden="true" class="grid size-7 shrink-0 place-items-center">
+                {#if id}
+                  <ParticipantIcon {id} class="size-6">
+                    {#snippet fallback()}
+                      <span class="grid size-7 place-items-center rounded-lg bg-current/10 text-xs font-semibold" style:color={`var(--chart-${1 + (index % 5)})`}>
+                        {Array.from(name)[0]}
+                      </span>
+                    {/snippet}
+                  </ParticipantIcon>
+                {:else}
+                  <Users class="size-5 text-(--link)" />
+                {/if}
               </span>
               <span class="mr-auto text-left wrap-anywhere">{label}</span>
               {#if id && count}<span class="text-muted-foreground text-xs tabular-nums" title="Overrides">{count}</span>{/if}
@@ -175,40 +188,25 @@
       </aside>
     {/if}
     <div class="flex min-h-0 min-w-0 flex-1 flex-col">
-      <header class="shrink-0 border-b px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-3 md:px-6 md:pt-4 md:pb-4">
-        <div class="mb-2.5 flex items-center gap-2 md:mb-3.5">
-          {#if mobile}
-            <select
-              class="bg-background mr-auto h-11 min-w-0 truncate rounded-lg border px-2 text-base font-semibold"
-              aria-label="Agent settings"
-              value={scope}
-              disabled={saving}
-              onchange={(event) => void select(event.currentTarget.value)}
-            >
-              {#each scopes as { id, label } (id)}
-                <option value={id}>{label}{drafts.get(id)?.dirty ? ' •' : ''}</option>
-              {/each}
-            </select>
-          {:else}
-            <h1 class="mr-auto truncate text-xl font-semibold tracking-tight">{scopes.find((entry) => entry.id === scope)?.label ?? 'Agent'}</h1>
-          {/if}
-          <Button
-            variant="outline"
-            class="text-muted-foreground text-xs aria-pressed:border-current aria-pressed:bg-(--link)/10 aria-pressed:text-(--link) max-md:min-h-11"
-            aria-pressed={overridesOnly}
-            disabled={!draft || saving}
-            onclick={() => {
-              overridesOnly = !overridesOnly;
-              fields.scrollTop = 0;
-            }}
+      <header class="flex shrink-0 flex-wrap items-center gap-2 border-b px-3 pt-[max(0.5rem,env(safe-area-inset-top))] pb-3 md:flex-nowrap md:px-6 md:pt-4 md:pb-4">
+        {#if mobile}
+          <select
+            class="bg-background mr-auto h-11 min-w-0 truncate rounded-lg border px-2 text-base font-semibold"
+            aria-label="Agent settings"
+            value={scope}
+            disabled={saving}
+            onchange={(event) => void select(event.currentTarget.value)}
           >
-            {scope ? 'Overrides' : 'Customized'} · {draft ? countAgentOverrides(draft.settings) : 0}
-          </Button>
-          <Button variant="ghost" size="icon" class="text-muted-foreground -mr-1 max-md:size-11" aria-label="Close" onclick={requestClose} disabled={saving}>
-            <X class="size-5" />
-          </Button>
-        </div>
-        <label class="bg-sidebar text-muted-foreground flex items-center gap-2 rounded-lg border px-3 focus-within:border-(--link)">
+            {#each scopes as { id, label } (id)}
+              <option value={id}>{label}{drafts.get(id)?.dirty ? ' •' : ''}</option>
+            {/each}
+          </select>
+        {:else}
+          <h1 class="mr-auto truncate text-xl font-semibold tracking-tight">{scopes.find((entry) => entry.id === scope)?.label ?? 'Agent'}</h1>
+        {/if}
+        <label
+          class="bg-sidebar text-muted-foreground flex w-full min-w-0 items-center gap-2 rounded-lg border px-3 focus-within:border-(--link) max-md:order-last md:w-2/5 md:shrink-0"
+        >
           <Search class="size-4 shrink-0" />
           <input
             class="text-foreground h-11 min-w-0 flex-1 text-base outline-none md:h-9 md:text-sm"
@@ -219,6 +217,21 @@
             oninput={() => (fields.scrollTop = 0)}
           />
         </label>
+        <Button
+          variant="outline"
+          class="text-muted-foreground text-xs aria-pressed:border-current aria-pressed:bg-(--link)/10 aria-pressed:text-(--link) max-md:min-h-11"
+          aria-pressed={overridesOnly}
+          disabled={!draft || saving}
+          onclick={() => {
+            overridesOnly = !overridesOnly;
+            fields.scrollTop = 0;
+          }}
+        >
+          {scope ? 'Overrides' : 'Customized'} · {draft ? countAgentOverrides(draft.settings) : 0}
+        </Button>
+        <Button variant="ghost" size="icon" class="text-muted-foreground -mr-1 max-md:size-11" aria-label="Close" onclick={requestClose} disabled={saving}>
+          <X class="size-5" />
+        </Button>
       </header>
       <div class="@container min-h-0 flex-1 [scrollbar-width:thin] overflow-y-auto overscroll-contain px-3 pt-4 pb-7 md:px-6 md:pt-5" bind:this={fields}>
         {#if directory.error}
@@ -229,7 +242,7 @@
         {/if}
         {#if draft}
           {#key scope}
-            <AgentSettingsForm {draft} {defaults} {search} {overridesOnly} {saving} workspacePath={agent?.workspacePath} />
+            <AgentSettingsForm {draft} {defaults} {search} {overridesOnly} {saving} {agent} />
           {/key}
         {:else if error}
           <div class="grid justify-items-center gap-3 py-8">
@@ -247,7 +260,7 @@
           {:else if draft}
             <span role="status">
               {#if draft.dirty}Unsaved changes
-              {:else if saved}Saved. Settings apply on the next Agent load, not when reopening a chat.
+              {:else if saved}Saved. Model and behavior changes apply on the next Agent load.
               {:else}{scope ? 'Defaults from All Agents' : 'Defaults for every Agent'}{/if}
             </span>
           {/if}

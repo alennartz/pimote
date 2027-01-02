@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mount, tick, unmount } from 'svelte';
+import { encodeReply, withAttachments } from '@pimote/shared';
 import type { PimoteResponse } from '@pimote/shared';
 import { archivedSnapshot } from '../../test/workspace-fixtures.js';
 import type { connection as ConnectionStore } from '#lib/stores/connection.svelte.js';
@@ -494,6 +495,7 @@ describe('conversation mentions', () => {
 
   afterEach(() => {
     conversationDirectory.conversationId = undefined;
+    conversationDirectory.teamRecipients = [];
     conversationDirectory.members = [];
     conversationDirectory.agents = [];
     conversationDirectory.humans = [];
@@ -663,6 +665,34 @@ describe('conversation mentions', () => {
     expect(target.querySelector('[aria-label="Steer"]')).not.toBeNull();
   });
 
+  it.each([false, true])('shows the previous Team address until a new mention takes over (mobile=%s)', async (mobile) => {
+    setMobile(mobile);
+    const conversation = conversationRegistry.conversations.s1;
+    conversation.team = conversation.durable = true;
+    conversationDirectory.members = [ren, iris];
+    conversationDirectory.teamRecipients = [iris];
+    const target = await render();
+    const field = await enter(target, 'Why?');
+    const address = target.querySelector<HTMLButtonElement>('[aria-label="Mention a Team member"]')!;
+    expect(address.textContent).toContain('@iris');
+    expect(field.value).toBe('Why?');
+    address.click();
+    await settle();
+    expect(field.value).toBe('Why? @');
+    keydown(field, 'Tab');
+    await settle();
+    expect(field.value).toBe('Why? @ren ');
+    expect(address.textContent).toContain('@ren');
+    expect(address.textContent).not.toContain('@iris');
+    conversation.messages = [
+      { role: 'user', username: 'user', content: [{ type: 'text', text: field.value }], teamRecipients: [ren] },
+      { role: 'user', username: ren.id, content: [{ type: 'text', text: '@iris Thoughts?' }], teamRecipients: [iris] },
+    ];
+    await enter(target, 'Anything else?');
+    expect(address.textContent).toContain('@ren');
+    expect(field.value).toBe('Anything else?');
+  });
+
   it('restricts a Team to its roster, posts without a model or a workspace and does not recall guest posts', async () => {
     const conversation = conversationRegistry.conversations.s1;
     conversation.team = conversation.durable = true;
@@ -683,7 +713,9 @@ describe('conversation mentions', () => {
     expect(target.textContent).not.toContain('@tom');
     expect(target.querySelector('[aria-label="Context and token usage"]')).toBeNull();
     await enter(target, '@sage @tom @iris ');
-    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris']);
+    expect([...target.querySelectorAll('mark')].map((mark) => mark.textContent)).toEqual(['@iris', '@iris']);
+    expect(target.querySelector('#team-recipients mark svg')).not.toBeNull();
+    expect(field.value).toBe('@sage @tom @iris ');
     await enter(target, 'What changed, @');
     keydown(field, 'Tab');
     await settle();
@@ -1085,6 +1117,34 @@ describe('composer on conversation navigation', () => {
     keydown(composer(target), 'a');
     await settle();
     expect(target.textContent).not.toContain('Include dates');
+  });
+
+  it('shows quoted feedback and attachments without their transport markup on automatic arrival', async () => {
+    const { default: Transition } = await import('./RotationTransition.svelte');
+    setupConversation();
+    conversationRegistry.addConversation('s2', '/tasks/export', 'Export');
+    const quote = {
+      ref: 'passage:1',
+      source: 'passage:1',
+      title: 'CSV format',
+      body: 'Include dates & totals',
+      passage: { conversationId: 's2', message: 'entry:1', block: '0', start: 0, end: 10, excerpt: 'CSV format' },
+    };
+    const file = { name: 'sample.csv', bytes: 12, path: '/tmp/pimote/attachments/sample.csv' };
+    const message = userMessage(61_000, withAttachments(encodeReply([quote], ''), [file]));
+    const destination = conversationRegistry.conversations.s2;
+    destination.messages = [{ ...message, content: [...message.content, { type: 'image', image: { url: '/i/example', mimeType: 'image/png' } }] }];
+    destination.firstMessage = conversationRegistry.firstUserMessage(destination.messages);
+    const target = await render();
+    mounted.push(mount(Transition, { target }));
+    conversationRegistry.switchTo('s2', { automatic: true });
+    await settle();
+    const reminder = target.querySelector('[role="status"]')!;
+    expect(reminder.textContent).toContain(quote.title);
+    expect(reminder.textContent).toContain(quote.body);
+    expect(reminder.textContent).toContain(file.name);
+    expect(reminder.textContent).not.toMatch(/<passage|Attached files|\/tmp\//);
+    expect(reminder.querySelector('img')?.getAttribute('src')).toBe('/i/example');
   });
 
   it('only shows a reminder when the latest interaction is over a minute old at arrival', async () => {

@@ -402,6 +402,10 @@ export interface ConversationMessageDetails {
 
 export interface PimoteAgentMessage {
   author?: ConversationMember;
+  /** Snapshot of the addressed participants, so historical handles cannot resolve to a different person. */
+  teamRecipients?: Array<Pick<ConversationMember, 'kind' | 'id' | 'handle' | 'name'>>;
+  /** Handles at the time a Team follow-up was posted, independent of later roster edits. */
+  implicitTeamHandles?: Array<string>;
   /** Some content is a preview. Request the complete entry by native ID. */
   deferred?: boolean;
   role: string;
@@ -1999,6 +2003,8 @@ export type PimoteCommand =
   | (CommandBase & { type: 'save_team' } & SaveTeamInput)
   | (CommandBase & { type: 'get_agent_icon'; agentId: string; revision: string })
   | (CommandBase & { type: 'save_agent_icon'; agentId: string; svg: string | null })
+  | (CommandBase & { type: 'get_user_icon'; username: string; revision: string })
+  | (CommandBase & { type: 'save_user_icon'; svg: string | null })
   | (CommandBase & { type: 'save_agent_affinity'; agentId: string; workspaces: Array<string> })
   | (CommandBase & { type: 'get_transcript_window'; conversationId: string; query: TranscriptQuery })
   | (CommandBase & { type: 'get_entry_content'; conversationId: string; entryIds: Array<string>; leafId?: string })
@@ -2994,7 +3000,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
-  | { type: 'conversations_changed' }
+  | { type: 'conversations_changed'; origin?: string }
   | TranscriptSyncEvent
   | RotationEvent
   | PimoteConversationEvent

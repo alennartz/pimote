@@ -4,9 +4,11 @@ Choose **Agents** beside **Workspaces** in the desktop sidebar or on mobile Home
 
 Each Agent shares its identity, commitments and, when enabled, long-term memory across conversations. Its direct chat is its shared root conversation. You can close it but not archive it. Open it again from **Agents** to pick up where you left off.
 
-Choose **… → Agent settings** beside an Agent to edit its profile, instructions, workspace affinity, Team memberships, models, memory and tools. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
+Choose the gear beside an Agent to open its settings. Edit its profile, instructions, chat model, memory, subagents, web tools, workspace affinity and Team memberships. Expand **Advanced** for limits, background models, memory tuning, skills and extensions. **All Agents** sets defaults, including for Manager. On an individual Agent, use **Overrides** to see explicit choices and the reset arrow to follow the shared setting again. See [Agent settings](settings.md#agents).
 
-To change an Agent’s portrait, open **Agents → …** beside its name, select the portrait, then choose **Change icon**. Choose a self-contained SVG up to 64 KiB without scripts, animation or external resources. Select the portrait again and choose **Reset to default** to remove a custom icon. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
+In [Ask Manager](workspaces.md#open-manager), you can also ask “Which Agents help with this repository?”, “Give Ada the shared memory settings but keep her chat model” or “Create a Review Team with Ada and me.” Manager uses your Team memberships. Its direct chat is shared, so don’t paste credentials there.
+
+Under **Profile**, choose **Change icon**, select a self-contained SVG up to 64 KiB without scripts, animation or external resources, then choose **Save**. To remove a custom icon, choose **Reset to default** and save. The icon is shared by everyone using that Agent and saved as `iconSvg` in its `.pimote/agent.json`.
 
 Change the model and thinking level in the desktop composer or under **Conversation actions → Run settings** on mobile. The direct chat remembers your choice across restarts. It doesn't change the Agent's model in other conversations or its memory and dream models.
 
@@ -16,15 +18,19 @@ An Agent can coordinate across its direct chat, guest contexts and subagents thr
 
 ## Who replies?
 
-Type `@` to search by name or handle. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
+Type `@` to search by name or handle. In chat, a highlighted mention shows the person’s or Agent’s icon in place of `@`. Copying it keeps the original `@handle`. In a desktop coding conversation, you can also choose **Add context** (+) → **Mention a person or Agent**. In a coding conversation or direct chat you can mention any local user. In a coding conversation the picker suggests participating Agents and those with workspace affinity. You can also type another Agent's full handle to invite it. In a direct chat, you can address the resident Agent but not other Agents. On a Team board, only roster members can be addressed. Other handles are plain text.
 
-| Message                                 | Who gets called                                                                                    |
-| --------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `Review the latest diff.`               | The coding agent in a workspace, or the resident Agent in its direct chat. Nobody on a Team board. |
-| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding conversation this can invite Ada to join.            |
-| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                          |
+| Message                                 | Who gets called                                                                                                   |
+| --------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `Review the latest diff.`               | The coding agent in a workspace, the resident Agent in a direct chat, or your last recipients on this Team board. |
+| `@ada review the latest diff.`          | Only Ada, if the handle resolves. In a coding conversation this can invite Ada to join.                           |
+| `@ada @coding compare your approaches.` | Both Ada and the coding agent in the current coding chat.                                                         |
 
-Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. **An Agent does not monitor the chat just because it joined.** Mention it again when you want it to respond.
+Everyone in the conversation can see the message and its replies. To include the resident in an addressed message, mention it too. A guest can reply to the conversation without waking anyone else. In a coding chat, mention a guest again when you want it to respond.
+
+On a Team board, choose **Mention a member** or type `@`. Until you mention someone, a plain post notifies nobody. After `@ada @sam review this`, sending `Why?` addresses Ada and Sam again. Mentioning only `@ada` switches your follow-ups to Ada. The composer shows your recipients. Each person has their own set per Team, and Agents’ replies don’t change it.
+
+The board shows which Agents are queued or working. When there’s room beside the transcript, select an Agent’s card to jump to the post that called it.
 
 In a coding chat, a guest can leave or you can choose **Remove** beside its name in the participant list. The chat records the departure. Archiving the coding chat also ends guest participation. Closing it in your own queue does not. Mention the Agent again to bring it back with its previous context.
 
@@ -32,7 +38,9 @@ While an Agent is working in its direct chat, **Enter** steers it and **Ctrl/⌘
 
 When an Agent marks your request **Done**, choose **Close chat** to remove the conversation from your [work queue](conversations.md#work-queue). The history stays available. Send another request to continue in the same chat.
 
-Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest. Agents can address people already in the conversation. Humans can also mention another local user in a chat.
+Direct chats, Team boards and guest requests don’t accept file attachments. Send images to a coding agent that accepts them without mentioning a guest.
+
+In a coding chat, only people can mention other people. Human handles in replies from the coding agent or a guest are plain text. In direct chats, the resident Agent can mention people who have the chat open.
 
 A mention puts a **Waiting** item in the person’s [work queue](conversations.md#work-queue), even if they closed the conversation. Reading doesn’t clear it. Reply or choose **Close** to remove the mention from your queue. Choose **Park** to defer it. A new mention brings it back. Other people’s items are unaffected.
 
@@ -52,13 +60,13 @@ A board stays available for the life of its Team. Archiving the board would requ
 
 ## Workspace affinity
 
-Choose **… → Edit workspace affinity** on an Agent or Team. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
+For an Agent, choose the gear beside its name and find **Workspace affinity**. For a Team, choose **… → Edit workspace affinity**. Enter one path pattern per line. For example, `/srv/repos/api` matches one repository; `/srv/repos/web-*` matches both `/srv/repos/web-api` and `/srv/repos/web-ui`. Use `~/` for the server user's home. A task matches against its **primary** workspace, not the task checkout. Agent patterns live in the [workspaces array](settings.md#agents) in `.pimote/agent.json`; Team patterns belong to the Team.
 
-A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address existing participants. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
+A match suggests the Agent, or the Agents on a matching Team. In coding conversations, the coding agent and guest Agents can invite only Agents with a match. They can always address Agents already in the chat. Affinity does not give anyone access, add them to a Team or make them watch a workspace.
 
 ## Create an Agent
 
-[Configure models and memory](settings.md#agents) first. Choose **+** beside **Agents** and select a name and location, or put a regular file named `SOUL.md` in a directory under a [scan root](workspaces.md#discovery). Use **… → Edit SOUL.md** to change the instructions. The entire file is the prompt, with no required template or front matter. For example:
+[Configure models and memory](settings.md#agents) first. Choose **+** beside **Agents** and select a name and location, or put a regular file named `SOUL.md` in a directory under a [scan root](workspaces.md#discovery). To edit `SOUL.md`, choose the gear beside the Agent and expand **Instructions**. The entire file is the prompt, with no required template or front matter. For example:
 
 ```markdown
 You are Ada, a debugging specialist. Start with a reproduction and distinguish observations from guesses.
@@ -69,6 +77,8 @@ Global, ancestor and workspace `AGENTS.md` instructions do not become the Agent'
 **Trust an Agent before you open or invite it.** Its tools can run commands and edit files with the server's permissions. Everyone with access to its direct chat shares that history. Each conversation it joins has its own working context, but the Agent can remember what it learned across conversations. A separate chat is not a privacy boundary.
 
 Commit `SOUL.md` and portable `.pimote/agent.json` settings. Keep `.pimote/agent/` private and out of Git. It holds transcripts, pending work and memory. Stop the server before moving, copying or restoring the directory. A move preserves the stored history but can change the Agent's address. A full copy can diverge independently. A Git clone without private state starts fresh. Symlinks to the same directory share state.
+
+To delete an Agent, close its direct chat for every user, remove it from Teams and hubs, then ask Manager to delete the exact home. Manager won’t delete itself or a busy Agent. It moves the entire directory, including Git, history and memory, into a private recovery folder under `.pimote-deleted-agents` beside the original home. It returns the recovery path and revokes guest invitations and approval for local extras. To recover the Agent, stop Pimote, move the saved home back to its original path, then restart Pimote. Review its extras and invite it again where needed.
 
 ## Guest context
 

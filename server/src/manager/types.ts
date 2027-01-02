@@ -2,6 +2,8 @@ import type { WorkspaceInfo, ConversationHarnessDescriptor, ThemeDiagnostic, The
 import type { QueuePeers } from '../federation/queue-link.js';
 import type { RotationSubscriptions } from '../rotation-subscriptions.js';
 import type { Rotation } from '../rotation.js';
+import type { DirectoryPort } from './directory-tools.js';
+import type { SettingsPort } from './settings-tools.js';
 import type { CompletionPort } from './completion-tools.js';
 import type { WorkspaceListingService } from '../workspace-listing.js';
 import type { PimoteConfig } from '../config.js';
@@ -201,6 +203,10 @@ export interface ManagerToolContext {
   serverId?: string;
   conversations: ConversationManagerPort;
   completion?: CompletionPort;
+  agents?: DirectoryPort &
+    SettingsPort & {
+      deleteAgent(agentId: string, confirmPath: string, signal?: AbortSignal): Promise<string>;
+    };
   queue?: {
     peers?: QueuePeers;
     requester?: () => string;

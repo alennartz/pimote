@@ -1,4 +1,5 @@
 import type { EventBusController } from '@earendil-works/pi-coding-agent';
+import { resolveUserName } from '../../shared/dist/index.js';
 import type { CallBindErrorCode, CallBindResponse, CallEndReason } from '../../shared/dist/index.js';
 import type { SpeechmuxClient, SpeechmuxClientFactory } from './voice/speechmux-client.js';
 import type { PimoteConfig } from './config.js';
@@ -177,7 +178,7 @@ export class VoiceOrchestrator {
       this.release(conversationId);
       return false;
     }
-    const username = args.username ?? 'default';
+    const username = resolveUserName(args.username);
     try {
       binding.unsubscribe = bus.on('pimote:voice:deactivate', (message) => {
         if (this.bindings.get(conversationId) !== binding || !isVoiceDeactivateMessage(message) || message.conversationId !== conversationId) {

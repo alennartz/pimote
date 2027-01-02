@@ -1,6 +1,7 @@
 import type { ToolRegistry } from './registry.js';
 import { arr, compile, int, nullable, obj, oneOf, str } from '@earendil-works/pi-schema';
 import type { Static } from '@earendil-works/pi-schema';
+import { DEFAULT_USER_NAME } from '../../../shared/dist/index.js';
 import type { UserSummary } from '../../../shared/dist/index.js';
 import { toolObject } from '../tool-parameters.js';
 import { jsonToolResult } from '../tool-result.js';
@@ -9,7 +10,7 @@ import { spillRows } from './spill.js';
 import type { ManagerThemeAssignment, ManagerThemeDemoBundle, ManagerToolContext } from './types.js';
 
 const SetThemeParameters = toolObject({
-  user: nullable(str({ minLength: 1 }), { description: 'Known Pimote username; null selects “default” only if no other user exists.' }),
+  user: nullable(str({ minLength: 1 }), { description: `Known Pimote username; null selects “${DEFAULT_USER_NAME}” only if it is the sole known user.` }),
   themeId: nullable(str({ minLength: 1 }), { description: 'Available theme ID, or null to clear the override and follow the server default.' }),
 });
 
@@ -102,7 +103,7 @@ export function registerManagerSetTheme(pi: ToolRegistry, context: ManagerToolCo
         return userError(`Failed to list known users: ${failureMessage(error, signal)}`, []);
       }
       checkAbort(signal);
-      const user = params.user?.trim() ?? (users.length === 1 && users[0].name === 'default' ? 'default' : null);
+      const user = params.user?.trim() ?? (users.length === 1 && users[0].name === DEFAULT_USER_NAME ? DEFAULT_USER_NAME : null);
       if (user === null) {
         return userError(users.length === 0 ? 'No known users are available. Specify a known user.' : 'Specify a known user because the target is ambiguous.', users);
       }

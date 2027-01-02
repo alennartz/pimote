@@ -18,6 +18,7 @@
   import { compactConversation, completionActionId, doneRevision } from './rotation-view.js';
   import ConversationReferences from './ConversationReferences.svelte';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import InlineMentions from './InlineMentions.svelte';
   import { fileReferenceToken } from '#lib/conversation-mentions.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import CommandAutocomplete from './CommandAutocomplete.svelte';
@@ -122,6 +123,20 @@
     editor.mentions.length > 0 &&
       !editor.mentions.some(({ member }) => member.kind === 'coding' || (member.kind === 'agent' && connection.publicConversationId(member.id) === activeSurfaceKey)),
   );
+  const previousRecipients = $derived(
+    team
+      ? (conversation?.messages.findLast((post) => post.teamRecipients && !post.implicitTeamHandles && post.username === userIdentity.connectionName)?.teamRecipients ??
+          conversationDirectory.teamRecipients)
+      : [],
+  );
+  const teamAddress = $derived.by(() => {
+    if (!team || !members.length) return '';
+    const targets = editor.mentions.length ? editor.mentions.map(({ member }) => member) : previousRecipients;
+    return members
+      .filter((member) => targets.some(({ kind, id }) => member.kind === kind && member.id === id))
+      .map((member) => '@' + member.handle)
+      .join(' ');
+  });
   const deliveries = $derived(policy.deliveries(inputText, directed));
   const canSend = $derived(directed ? policy.canPost : policy.canSend);
   let resuming = $state<string>();
@@ -354,14 +369,25 @@
     return { destroy: () => observer.disconnect() };
   }
 
+  function syncMirror() {
+    if (!mirror || !messageTextareaEl) return;
+    // Preserve fractional widths unless a desktop scrollbar occupies space.
+    const scrollbar = isMobileViewport() ? 0 : messageTextareaEl.offsetWidth - messageTextareaEl.clientWidth;
+    mirror.style.width = scrollbar ? `calc(100% - ${scrollbar}px)` : '';
+    mirror.scrollTop = messageTextareaEl.scrollTop;
+  }
+
+  $effect(syncMirror);
+
   function autoResize() {
     if (!textareaEl) return;
     textareaEl.style.overflow = 'hidden';
     textareaEl.style.height = 'auto';
-    const capped = Math.min(textareaEl.scrollHeight, 200);
-    textareaEl.style.height = `${capped}px`;
-    // Only allow scrolling when content exceeds the cap
-    textareaEl.style.overflow = textareaEl.scrollHeight > 200 ? 'auto' : 'hidden';
+    // scrollHeight excludes the mobile border, but the textarea uses border-box.
+    const height = textareaEl.scrollHeight + (textareaEl.offsetHeight - textareaEl.clientHeight);
+    textareaEl.style.height = `${Math.min(height, 200)}px`;
+    textareaEl.style.overflow = height > 200 ? 'auto' : 'hidden';
+    syncMirror();
   }
 
   function removeImage(index: number) {
@@ -1031,6 +1057,22 @@
     selectedCommand = null;
   }
 
+  async function insertTeamMention() {
+    const field = textareaEl;
+    if (!field) return;
+    focusTextarea();
+    const before = editor.slice(0, field.selectionStart);
+    const after = editor.slice(field.selectionEnd);
+    const prefix = mentionPrefix(before);
+    const token = prefix ? '' : before && !/\s$/.test(before) ? ' @' : '@';
+    const cursor = field.selectionStart + token.length;
+    inputText = before + token + (after && !/^\s/.test(after) ? ' ' : '') + after;
+    await tick();
+    if (field !== textareaEl) return;
+    field.setSelectionRange(cursor, cursor);
+    handleInput();
+  }
+
   function insertSlash() {
     if (!textareaEl) return;
     const start = textareaEl.selectionStart ?? inputText.length;
@@ -1273,8 +1315,10 @@
         : 'Send to unarchive…'
       : policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }),
   );
+  // Keep the same layer painting text while a partial handle becomes a mention.
+  const showMirror = $derived(mentionEnabled || (editor.hasReferences && !isBangCommand));
   const textareaClass =
-    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-colors focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
+    'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-[border-color,box-shadow] focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
 
 <svelte:window onkeydown={handleWindowKeydown} />
@@ -1325,7 +1369,26 @@
     {/if}
   {/snippet}
 
+  {#snippet address()}
+    <button
+      type="button"
+      class="text-muted-foreground hover:text-foreground md:hover:bg-accent flex min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-xs max-md:mb-1 max-md:min-h-7 max-md:max-w-full md:h-9 md:max-w-[75%]"
+      aria-label="Mention a Team member"
+      aria-describedby={teamAddress ? 'team-recipients' : undefined}
+      title={teamAddress || 'Mention a Team member'}
+      onpointerdown={(e) => e.preventDefault()}
+      onclick={insertTeamMention}
+    >
+      {#if teamAddress}
+        To <span id="team-recipients" class="text-foreground truncate"><InlineMentions text={teamAddress} {members} /></span>
+      {:else}
+        <span class="font-semibold">@</span> Mention a member
+      {/if}
+    </button>
+  {/snippet}
+
   {@render beforeComposer?.()}
+  {#if team && mentionEnabled && isMobileViewport()}{@render address()}{/if}
   {#if isMobileViewport()}{@render attachedReplies()}{/if}
   <div data-queue-anchor class="composer-row relative flex items-end gap-2">
     {#if offersSlashSuggestions && !noConversation && !chips.length && !inputText.startsWith('/')}
@@ -1436,12 +1499,13 @@
       {/if}
 
       <div class:relative={!isBangCommand}>
-        {#if (editor.hasReferences || editor.mentions.length) && !isBangCommand}
+        {#if showMirror}
           <div
             bind:this={mirror}
-            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap text-transparent! [&_a]:text-transparent! [&_mark]:text-transparent!"
+            aria-hidden="true"
+            class="{textareaClass} pointer-events-none absolute inset-0 z-10 overflow-hidden! border-transparent! bg-transparent! wrap-break-word whitespace-pre-wrap"
           >
-            <ConversationReferences projection={editor} mirror />
+            <ConversationReferences projection={editor} mirror />{editor.text.endsWith('\n') ? '\u200b' : ''}
           </div>
         {/if}
         <textarea
@@ -1451,9 +1515,7 @@
           onbeforeinput={deleteReference}
           oncopy={copyReferences}
           oncut={copyReferences}
-          onscroll={(event) => {
-            if (mirror) mirror.scrollTop = event.currentTarget.scrollTop;
-          }}
+          onscroll={syncMirror}
           oninput={(event) => editMessage(event.currentTarget, event)}
           onkeydown={handleKeydown}
           onclick={updateAutocomplete}
@@ -1468,6 +1530,7 @@
           aria-label="Message"
           aria-describedby={argumentHint ? 'conversation-composer-argument-hint' : undefined}
           class="{textareaClass}
+          {showMirror ? 'caret-foreground text-transparent! selection:bg-(--link)/35 selection:text-transparent' : ''}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
       </div>
@@ -1493,7 +1556,9 @@
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
 
       <div class="md:text-muted-foreground md:flex md:flex-wrap md:items-center md:gap-1 md:text-xs">
-        {#if !isMobileViewport() && !team}
+        {#if !isMobileViewport() && team && mentionEnabled}
+          {@render address()}
+        {:else if !isMobileViewport() && !team}
           {#key activeSurfaceKey}
             <ComposerTools
               allowContext={!durable}

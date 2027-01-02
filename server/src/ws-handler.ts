@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { statSync } from 'node:fs';
 import { firstPrompt } from './conversation-history.js';
 import { listWorkspaceConversations } from './conversation-catalog.js';
-import { AGENT_CONVERSATION_FEATURES, isPimoteCommandEnvelope, isTaskResult, isTeamConversationId, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
+import { AGENT_CONVERSATION_FEATURES, DEFAULT_USER_NAME, isPimoteCommandEnvelope, isTaskResult, isTeamConversationId, MAX_DIFF_QUOTES } from '../../shared/dist/index.js';
 import { basename, dirname, isAbsolute, resolve, sep } from 'node:path';
 import type {
   PimoteCommand,
@@ -16,6 +16,7 @@ import type {
   OpenConversationCommand,
   RestoreMode,
   ConversationClosedEvent,
+  ConversationDirectory,
   ConversationStateChangedEvent,
   ConversationCommandsChangedEvent,
   WorkspaceInfo,
@@ -745,7 +746,7 @@ export class WsHandler {
     private readonly globalSettings?: WsServerDependencies,
     private readonly userProfiles?: UserProfiles,
     /** Honor-system connection identity resolved from the `?user=` query param at socket open. */
-    private readonly user: string = 'default',
+    private readonly user: string = DEFAULT_USER_NAME,
     private readonly themePreferences?: ThemePreferences,
     private readonly appService?: AppService,
     private readonly acceptsConversationInvites = false,
@@ -828,7 +829,7 @@ export class WsHandler {
       const contribution = this.peer ? peerRotation(snapshot) : snapshot;
       const visible = this.hiddenManager ? this.hiddenManager.rotation(contribution) : contribution;
       if (!this.peer && this.conversations && this.userProfiles) {
-        const hosts = new Set(visible.rows.map((row) => row.conversationId));
+        const hosts = new Set(visible.rows.filter((row) => !row.archived).map((row) => row.conversationId));
         return { ...visible, guestRuns: await this.conversations.guestRuns(this.user, hosts) };
       }
       return visible;
@@ -866,6 +867,44 @@ export class WsHandler {
       this.sendSilentDownloadSnapshot(viewedSlot);
     }
     await this.selectConversationForUser(command.conversationId, command.workspacePath, command.automatic === true);
+  }
+
+  /** Peers can render the people in an open conversation, not browse the origin's directory or edit its profiles. */
+  private async peerParticipantData(command: Extract<PimoteCommand, { type: 'conversation_directory' | 'get_agent_icon' | 'get_user_icon' }>) {
+    const { conversationId } = command;
+    const conversations = this.globalSettings?.conversations;
+    if (!conversations || !conversationId || !this.userProfiles?.hasOpenConversation(this.user, conversationId)) {
+      throw new Error('Conversation unavailable');
+    }
+    if (command.type === 'get_user_icon') {
+      if (!this.userProfiles.hasOpenConversation(command.username, conversationId)) {
+        throw new Error('User icon unavailable');
+      }
+      return this.userProfiles.icon(command.username, command.revision);
+    }
+    if (command.type === 'get_agent_icon') {
+      const { agentId } = command;
+      if ((this.hiddenManager && agentId === agentConversationId(this.managerRoot)) || (agentId !== conversationId && !conversations.directory.isGuest(conversationId, agentId))) {
+        throw new Error('Agent icon unavailable');
+      }
+      return conversations.directory.agentIcon(agentId, command.revision);
+    }
+    const directory = await conversations.list(this.user, conversationId);
+    const members = directory.members
+      .filter((member) => !member.workspacePath || !this.hiddenManager || this.hiddenManager.allows(member.workspacePath))
+      .map(({ kind, id, name, handle }) => ({ kind, id, name, handle }));
+    const humans = new Set(members.filter((member) => member.kind === 'human').map(({ id }) => id));
+    const agents = new Set(members.filter((member) => member.kind === 'agent').map(({ id }) => id));
+    return {
+      projectedUser: this.user,
+      members,
+      userIcons: Object.fromEntries(Object.entries(this.userProfiles.iconRevisions()).filter(([name]) => humans.has(name))),
+      agentIcons: Object.fromEntries(Object.entries(directory.agentIcons ?? {}).filter(([id]) => agents.has(id))),
+      teams: [],
+      agents: [],
+      humans: [],
+      affinity: [],
+    } satisfies ConversationDirectory;
   }
 
   async handleMessage(raw: string): Promise<void> {
@@ -960,7 +999,27 @@ export class WsHandler {
         await this.handleSubagentCommand(command, id, promptWireBytes);
         return;
       }
+      if (this.peer && (command.type === 'conversation_directory' || command.type === 'get_user_icon' || command.type === 'get_agent_icon')) {
+        this.sendResponse(id, true, await this.peerParticipantData(command));
+        return;
+      }
       switch (command.type) {
+        case 'get_user_icon':
+        case 'save_user_icon': {
+          if (this.peer || !this.userProfiles) {
+            throw new Error('User profiles unavailable');
+          }
+          if (command.type === 'get_user_icon') {
+            this.sendResponse(id, true, this.userProfiles.icon(command.username, command.revision));
+          } else {
+            this.assertCurrentConnection();
+            if (await this.userProfiles.saveIcon(this.user, command.svg)) {
+              this.conversations?.changed();
+            }
+            this.sendResponse(id, true);
+          }
+          break;
+        }
         case 'conversation_directory':
         case 'save_team':
         case 'get_agent_icon':
@@ -974,18 +1033,18 @@ export class WsHandler {
             if (command.conversationId !== undefined && typeof command.conversationId !== 'string') {
               throw new Error('Invalid conversation');
             }
-            this.sendResponse(id, true, await conversations.list(this.user, command.conversationId));
+            const directory = await conversations.list(this.user, command.conversationId);
+            directory.userIcons = this.userProfiles?.iconRevisions();
+            if (this.userProfiles?.inheritsIcon(this.user)) {
+              directory.inheritedUserIcon = true;
+            }
+            this.sendResponse(id, true, directory);
           } else if (command.type === 'get_agent_icon') {
             this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));
           } else if (command.type === 'save_team') {
-            const prior = command.teamId ? conversations.teamFor(command.teamId, this.user) : undefined;
-            const team = await conversations.directory.saveTeam(this.user, command);
-            for (const member of prior?.members ?? []) {
-              if (member.kind === 'human' && !team.members.some((m) => m.kind === 'human' && m.id === member.id)) {
-                await WsHandler.closeForUser(this.conversationManager, this.clientRegistry, this.userProfiles, member.id, team.id);
-              }
-            }
-            conversations.changed();
+            const team = await conversations.saveTeam(this.user, command, (user, teamId) =>
+              WsHandler.closeForUser(this.conversationManager, this.clientRegistry, this.userProfiles, user, teamId),
+            );
             this.sendResponse(id, true, team);
           } else {
             const save = () =>
@@ -3868,7 +3927,11 @@ export class WsHandler {
     }
     if (await this.userProfiles.link(this.user, { conversationId, workspacePath, ...(mode === 'archive' && { archived: true }) }, mode === 'start' ? 'start' : false)) {
       if (this.globalSettings?.rotation) {
-        this.sendToClient({ type: 'rotation_changed' });
+        if (isTeamConversationId(conversationId)) {
+          WsHandler.sendToUser(this.clientRegistry, this.user, { type: 'rotation_changed' });
+        } else {
+          this.sendToClient({ type: 'rotation_changed' });
+        }
       }
       WsHandler.broadcastUserConversationsChanged(this.userProfiles, this.clientRegistry, this.user, this.clientId);
     }
@@ -4166,6 +4229,9 @@ export class WsHandler {
         return false;
       }
       WsHandler.broadcastUserConversationsChanged(profiles, registry, user, exceptClientId);
+      if (isTeamConversationId(conversationId)) {
+        WsHandler.sendToUser(registry, user, { type: 'rotation_changed' });
+      }
       return true;
     });
   }

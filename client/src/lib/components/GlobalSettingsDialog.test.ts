@@ -10,6 +10,7 @@ import GlobalSettingsDialog from './GlobalSettingsDialog.svelte';
 import { GlobalSettingsStore } from '../stores/global-settings.svelte.js';
 import { ThemeStore } from '../stores/theme-store.svelte.js';
 import { serverCapabilities } from '../stores/server-capabilities.svelte.js';
+import { userIdentity } from '../stores/user-identity.svelte.js';
 import { connection } from '../stores/connection.svelte.js';
 import { conversationRegistry } from '../stores/conversation-registry.svelte.js';
 import { handleError } from '../../hooks.client.js';
@@ -156,7 +157,7 @@ async function choose(label: string, value: string) {
 
 describe('Android settings', () => {
   const device: PhoneSettings = {
-    user: 'default',
+    user: 'user',
     current: true,
     access: 'network',
     siteCalls: false,
@@ -516,6 +517,46 @@ describe('Settings dialog rendering', () => {
     } finally {
       fetchStatus.mockRestore();
     }
+  });
+
+  it('previews a profile icon, saves it for the current user and restores the default', async ({ onTestFinished }) => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="8"/></svg>';
+    let saved: string | null = null;
+    const send = vi.spyOn(connection, 'send').mockImplementation(async (command) => {
+      const result = { id: '1', success: true };
+      if (command.type === 'save_user_icon') {
+        saved = command.svg;
+      }
+      if (command.type === 'get_user_icon' && saved) {
+        return { ...result, data: btoa(saved) };
+      }
+      if (command.type === 'conversation_directory') {
+        return { ...result, data: { agents: [], humans: [], teams: [], members: [], affinity: [], userIcons: saved ? { [userIdentity.connectionName]: 'revision' } : {} } };
+      }
+      if (command.type === 'list_users') {
+        return { ...result, data: { users: [{ name: userIdentity.connectionName, conversationCount: 1 }] } };
+      }
+      return result;
+    });
+    onTestFinished(() => send.mockRestore());
+    const store = await render();
+    await store.loadManifest();
+    await choosePane('User');
+    const picker = control('Choose SVG icon');
+    Object.defineProperty(picker, 'files', { value: [new File([svg], 'profile.svg', { type: 'image/svg+xml' })] });
+    picker.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() => expect(document.querySelector('img[alt="New icon"]')).not.toBeNull());
+    expect(saved).toBeNull();
+    expect(control('User name').disabled).toBe(true);
+    button('Save').click();
+    const icon = `img[src="data:image/svg+xml;base64,${btoa(svg)}"]`;
+    await vi.waitFor(() => expect(document.querySelector('button[aria-pressed="true"] ' + icon)).not.toBeNull());
+    expect(saved).toBe(svg);
+    button('Reset to default').click();
+    await tick();
+    button('Save').click();
+    await vi.waitFor(() => expect(document.querySelector(icon)).toBeNull());
+    expect(saved).toBeNull();
   });
 
   it('edits the current profile’s Auto-advance in User and only applies it on Save', async () => {

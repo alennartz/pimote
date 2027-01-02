@@ -1,6 +1,7 @@
 <script lang="ts">
   import { durationLabel, parseMinutes } from '#lib/components/parking-duration.js';
   import {
+    DEFAULT_USER_NAME,
     defaultAdvanceDelay,
     defaultCostBands,
     defaultParkMinutes,
@@ -23,6 +24,9 @@
   import { rotation } from '../stores/rotation.svelte.js';
   import SwitchRow from '#lib/components/SwitchRow.svelte';
   import { Input } from '#lib/components/ui/input/index.js';
+  import ParticipantIconPicker from '#lib/agents/ParticipantIconPicker.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import UserRound from '@lucide/svelte/icons/user-round';
   import AlignLeft from '@lucide/svelte/icons/align-left';
   import ListChecks from '@lucide/svelte/icons/list-checks';
@@ -33,7 +37,8 @@
   import type { ThemeStore } from '#lib/stores/theme-store.svelte.js';
 
   let { active, mobile, oncomplete, themeStore }: { active: boolean; mobile: boolean; oncomplete: () => void; themeStore: ThemeStore | null } = $props();
-  let themeError = $state<string | null>(null);
+  let saveError = $state<string | null>(null);
+  let icon = $state<File | null>();
   const previewing = $derived(!!themeStore?.isPreviewing);
 
   let userName = $state(getUser() ?? '');
@@ -65,7 +70,7 @@
   const bandsDirty = $derived(bands.some((value, i) => value !== savedBands[i]));
   const otherPreferencesDirty = $derived(bandsDirty || parkDirty || positionDirty || widthDirty);
   const preferencesDirty = $derived(autoDirty || otherPreferencesDirty);
-  const profileLocked = $derived(preferencesDirty || previewing || savingUser);
+  const profileLocked = $derived(preferencesDirty || icon !== undefined || previewing || savingUser);
   const validDurationSettings = $derived(isAdvanceDelay(delay) && isParkMinutes(parkMinutes));
   const bandLabels = [
     { name: 'Typical', color: 'bg-foreground' },
@@ -75,15 +80,15 @@
   ];
   let trimmedName = $derived(userName.trim());
   const switchingProfile = $derived(trimmedName !== '' && trimmedName !== persistedUser);
-  let userDirty = $derived(switchingProfile || preferencesDirty);
-  let currentUser = $derived(persistedUser === '' ? 'default' : persistedUser);
+  let userDirty = $derived(switchingProfile || preferencesDirty || icon !== undefined);
+  let currentUser = $derived(userIdentity.connectionName);
   let adoptedProfileKnown = $derived(profiles.some((profile) => profile.name === trimmedName));
 
   export function status() {
     return {
       dirty: userDirty,
       saving: savingUser,
-      error: themeError,
+      error: saveError,
       canSave: (userDirty || previewing) && (!previewing || !themeStore?.saveDisabled) && validDurationSettings && isCostBands(bands) && isTranscriptWidth(transcriptWidth),
     };
   }
@@ -98,7 +103,7 @@
 
   $effect(() => {
     if (active) void fetchProfiles();
-    else themeError = null;
+    else saveError = null;
   });
 
   $effect(() => {
@@ -145,16 +150,13 @@
       action.delaySeconds = delay;
     }
     savingUser = true;
+    saveError = null;
     try {
-      if (themeStore?.isPreviewing) {
-        themeError = null;
-        try {
-          await themeStore.save();
-        } catch (error) {
-          themeError = error instanceof Error ? error.message : String(error);
-          return;
-        }
+      if (icon !== undefined) {
+        await conversationDirectory.saveUserIcon(icon ? await icon.text() : null);
+        icon = undefined;
       }
+      if (themeStore?.isPreviewing) await themeStore.save();
       if (!preferencesDirty || (await rotation.act(action))) {
         bandDraft = null;
         parkDraft = null;
@@ -164,6 +166,8 @@
         autoDraft = null;
         if (active) oncomplete();
       }
+    } catch (error) {
+      saveError = error instanceof Error ? error.message : String(error);
     } finally {
       savingUser = false;
     }
@@ -192,7 +196,7 @@
           User name
           <Input
             aria-label="User name"
-            placeholder="default"
+            placeholder={DEFAULT_USER_NAME}
             autocomplete="off"
             spellcheck="false"
             bind:value={userName}
@@ -213,6 +217,11 @@
             Android uses <b>{phone.settings.user}</b>. To make calls, choose the same profile in Settings → This phone.
           </p>
         {/if}
+        {#if !switchingProfile}
+          <fieldset disabled={savingUser}>
+            <ParticipantIconPicker kind="human" id={userIdentity.connectionName} bind:icon />
+          </fieldset>
+        {/if}
         {#if profiles.length}
           <div class="text-muted-foreground mt-4 mb-2 text-xs font-medium">Profiles on this server</div>
           <div class="flex flex-wrap gap-2">
@@ -227,6 +236,7 @@
                   : 'border-border bg-background'}"
                 onclick={() => (userName = profile.name)}
               >
+                <ParticipantIcon kind="human" id={profile.name} />
                 <span class="truncate">{profile.name}</span><span class="text-muted-foreground shrink-0">
                   {profile.conversationCount}
                   {profile.conversationCount === 1 ? 'conversation' : 'conversations'}
@@ -250,7 +260,7 @@
                 class="text-muted-foreground min-h-11 shrink-0 px-1 text-xs underline underline-offset-2"
                 onclick={() => {
                   themes.cancel();
-                  themeError = null;
+                  saveError = null;
                 }}
               >
                 Cancel preview
@@ -266,7 +276,7 @@
             defaultThemeId={themeStore.catalog.defaultThemeId}
             selected={themes.effectiveSelectionId}
             change={(id) => {
-              themeError = null;
+              saveError = null;
               themes.preview(id);
             }}
           />

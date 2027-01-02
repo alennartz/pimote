@@ -2,17 +2,15 @@
 //
 // The displayed profile name updates when Settings saves the device identity.
 
+import { DEFAULT_USER_NAME, resolveUserName } from '@pimote/shared';
 import { getUser, setUser } from './persistence.js';
-
-/** Server-side fallback profile name, not a name the user chose. */
-const DEFAULT_USER_NAME = 'default';
 
 export class UserIdentityStore {
   /** Null until this device stores a name of its own. */
   name = $state<string | null>(getUser());
 
   get connectionName(): string {
-    return this.name?.trim().slice(0, 64) || DEFAULT_USER_NAME;
+    return resolveUserName(this.name);
   }
 
   /** The name used for legacy user rows, or null when unnamed. */

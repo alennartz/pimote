@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { EventBus, ExtensionFactory } from '@earendil-works/pi-coding-agent';
+import { resolveUserName } from '../../../shared/dist/index.js';
 import { callPrompt } from './call-prompt.js';
 import { createPiResident } from './pi-resident.js';
 import type { VoiceConversationControl } from './pi-resident.js';
@@ -137,7 +138,7 @@ class VoiceCall {
         await this.corrections;
         if (!signal.aborted) {
           this.pending.add(id);
-          await this.resident.submit({ id, text, greeting, username: this.activation.username ?? 'default' }, signal);
+          await this.resident.submit({ id, text, greeting, username: resolveUserName(this.activation.username) }, signal);
         }
       })
       .catch((error: unknown) => {
@@ -234,9 +235,9 @@ class VoiceCall {
     if (this.writing) {
       if (frame.type === 'token') {
         this.queuedTextBytes += Buffer.byteLength(frame.text);
-        // A slow writer should not spend its whole frame budget on tiny deltas.
+        // Preserve provider deltas unless a stalled writer exhausts the frame budget.
         const last = this.outgoing.at(-1);
-        if (last?.type === 'token' && last.speak_id === frame.speak_id && this.queuedTextBytes <= MAX_QUEUED_TEXT_BYTES) {
+        if (this.outgoing.length >= MAX_QUEUED_FRAMES - 2 && last?.type === 'token' && last.speak_id === frame.speak_id && this.queuedTextBytes <= MAX_QUEUED_TEXT_BYTES) {
           last.text += frame.text;
           return;
         }

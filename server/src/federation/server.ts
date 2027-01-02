@@ -7,6 +7,7 @@ import type { EventSocket } from '../conversation-manager.js';
 import { OriginObserver } from './observer.js';
 import type { Register } from './observer.js';
 import type { ClientRegistry, WsHandler } from '../ws-handler.js';
+import type { UserProfiles } from '../user-profiles.js';
 import type { WebSocketHeartbeat } from '../ws-heartbeat.js';
 import { QueueLink } from './queue-link.js';
 import type { ServeQueue } from './queue-link.js';
@@ -35,19 +36,36 @@ export class Federation {
     register: Register,
     delivery: ConversationDelivery,
     workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void },
+    userProfiles?: UserProfiles,
+    directoryChanged?: () => void,
   ) {
     if (topology.aggregates) {
       this.profiles = new ProfileStore(join(topology.stateDir, 'federation-profiles.json'));
     }
     this.control = new Control(
       topology,
-      (spec, notify) => {
+      (spec, notify, source) => {
         if (this.observers.has(spec.watch)) {
           return;
         }
         const observer = new OriginObserver(spec, notify, clients, register, () => this.observers.delete(spec.watch));
         this.observers.set(spec.watch, observer);
-        return observer;
+        return {
+          read: (query) => observer.read(query),
+          close: observer.close,
+          homeIcon: (svg) => {
+            void userProfiles
+              ?.saveProjectedIcon(spec.user, source, svg)
+              .then((changed) => {
+                if (changed) {
+                  directoryChanged?.();
+                }
+              })
+              .catch((error: unknown) => {
+                console.warn('[federation] Failed to save projected icon:', error instanceof Error ? error.message : error);
+              });
+          },
+        };
       },
       (peer, stream, path) =>
         this.surfaces.incoming(peer, stream, path, () => {
@@ -56,6 +74,7 @@ export class Federation {
         }),
       (request) => delivery.receive(request),
       workQueue?.serve,
+      userProfiles?.watchLocalIcon.bind(userProfiles),
     );
     if (topology.aggregates) {
       workQueue?.connect(new QueueLink(topology, this.control));

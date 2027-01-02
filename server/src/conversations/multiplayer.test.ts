@@ -176,14 +176,14 @@ async function collaboration() {
 }
 
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
-  const { directory, rotation, manager, project, fake, send, say, errors } = await collaboration();
+  const { directory, rotation, conversations, manager, project, fake, send, say, errors } = await collaboration();
   const id = await manager.openConversation(project);
   const slot = manager.getConversation(id)!;
   await slot.session.setModel(fake.getModel());
   await send({ type: 'open_conversation', conversationId: id });
   const prompts: Array<string> = [];
   fake.setResponses(
-    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
+    ['@designer no affinity yet. @bob', 'Try a darker border, @alice.', 'Applied for @alice. @manager ask for approval.', 'Approved. @designer verify.', 'Verified.'].map(
       (reply) =>
         ({ messages }) => {
           prompts.push(JSON.stringify(messages));
@@ -194,7 +194,8 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   await say(id, 'Suggest a design reviewer. @unknown');
   await slot.session.waitForIdle();
   await say(id, '@designer what would you change?');
-  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(conversations.busy(id)).toBe(false), { timeout: 7000 });
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
   expect(rotation.workRows('bob')).toHaveLength(0);
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain(project);
@@ -212,6 +213,7 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(prompts).toHaveLength(2);
   await say(id, '@coding @bob please apply that.');
   await vi.waitFor(() => expect(slot.conversationSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
   expect(prompts[2]).toContain('Try a darker border');
   expect(directory.members(id)).toContain(resident.id);
   expect(errors).not.toHaveBeenCalled();
@@ -486,6 +488,121 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 
+it('shows queued and running Team work only to open members and clears it after delivery', async () => {
+  const { directory, conversations, manager, fake, send, say, connect, events } = await collaboration();
+  const {
+    agents: [, designer],
+    humans: [, bob, carol],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [designer, bob, carol], workspaces: [] });
+  const board = { type: 'open_conversation', conversationId: team.id } as const;
+  const rotation = { type: 'get_rotation' } as const;
+  const removed = await connect('bob');
+  const closed = await connect('carol');
+  await send(board);
+  await removed.send(board);
+  const folder = Promise.withResolvers<string>();
+  vi.spyOn(manager, 'resolveAgentFolder').mockReturnValueOnce(folder.promise);
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fake.setResponses([
+    async () => {
+      started.resolve();
+      await release.promise;
+      return fauxAssistantMessage('Looks good.');
+    },
+  ]);
+  events.length = 0;
+  try {
+    const post = await conversations.postTeam(team.id, 'alice', '@designer please review');
+    const run = { conversationId: expect.stringContaining(`~${team.id}`), agentId: designer.id, name: designer.name, since: post.timestamp, requestId: post.id };
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+    expect(await send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: true }] });
+    expect(await removed.send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: true }] });
+    expect(await closed.send(rotation)).toMatchObject({ guestRuns: [] });
+    // Bypass the socket close to exercise a stale open profile after revocation.
+    await directory.saveTeam('alice', { ...team, teamId: team.id, members: [designer, carol] });
+    expect(await removed.send(rotation)).toMatchObject({ guestRuns: [] });
+    events.length = 0;
+    folder.resolve(designer.workspacePath!);
+    await started.promise;
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+    expect(await send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: false }] });
+    expect(await removed.send(rotation)).toMatchObject({ guestRuns: [] });
+    expect(await closed.send(rotation)).toMatchObject({ guestRuns: [] });
+    events.length = 0;
+  } finally {
+    folder.resolve(designer.workspacePath!);
+    release.resolve();
+  }
+  await vi.waitFor(() => expect(conversations.busy(team.id)).toBe(false));
+  await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+  expect(await send(rotation)).toMatchObject({ guestRuns: [] });
+  expect(directory.posts(team.id).at(-1)?.message).toBe('Looks good.');
+  fake.setResponses([fauxAssistantMessage('The contrast is better.')]);
+  await say(team.id, 'Why?');
+  expect(events).toContainEqual(
+    expect.objectContaining({
+      type: 'message_end',
+      message: expect.objectContaining({ content: [{ type: 'text', text: 'Why?' }], implicitTeamHandles: [designer.handle] }),
+    }),
+  );
+  await vi.waitFor(() => expect(directory.posts(team.id).at(-1)).toMatchObject({ author: { id: designer.id }, message: 'The contrast is better.' }));
+}, 15_000);
+
+it('removes queued activity on Team roster changes even before the old relay drains', async () => {
+  const { directory, conversations, manager, send, events } = await collaboration();
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [designer], workspaces: [] });
+  await send({ type: 'open_conversation', conversationId: team.id });
+  const folder = Promise.withResolvers<string>();
+  vi.spyOn(manager, 'resolveAgentFolder').mockReturnValueOnce(folder.promise);
+  try {
+    await conversations.postTeam(team.id, 'alice', '@designer please review');
+    expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [{ agentId: designer.id, queued: true }] });
+    events.length = 0;
+    await send({ type: 'save_team', teamId: team.id, revision: team.revision, name: team.name, members: [], workspaces: [] });
+    await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
+    expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+  } finally {
+    folder.resolve(designer.workspacePath!);
+  }
+  await vi.waitFor(() => expect(conversations.busy(team.id)).toBe(false));
+}, 15_000);
+
+it('shows an autonomous Team thread without disclosing private input or attributing it to a post', async () => {
+  const { directory, manager, fake, send } = await collaboration();
+  const {
+    agents: [, designer],
+  } = await directory.list('alice');
+  const team = await directory.saveTeam('alice', { name: 'Review', members: [designer], workspaces: [] });
+  await send({ type: 'open_conversation', conversationId: team.id });
+  const started = Promise.withResolvers<void>();
+  const release = Promise.withResolvers<void>();
+  fake.setResponses([
+    async () => {
+      started.resolve();
+      await release.promise;
+      return fauxAssistantMessage('Private reply.');
+    },
+  ]);
+  const reply = manager.getAgent(designer.id)!.participate(team.id, 'Private message.', 'private-id');
+  try {
+    await started.promise;
+    expect(await send({ type: 'get_rotation' })).toEqual(
+      expect.objectContaining({
+        guestRuns: [{ conversationId: expect.stringContaining(`~${team.id}`), agentId: designer.id, name: designer.name, since: expect.any(Number) }],
+      }),
+    );
+  } finally {
+    release.resolve();
+    await reply;
+  }
+  expect(await send({ type: 'get_rotation' })).toMatchObject({ guestRuns: [] });
+}, 15_000);
+
 it('shows only newly addressed Agent posts to open Team members, even while a revoked user still holds the board', async () => {
   const { directory, conversations, fake, send, connect, posts } = await collaboration();
   const {
@@ -561,7 +678,11 @@ it('reattaches a completed durable guest turn after the relay stops without runn
   const next = createRouter();
   onTestFinished(() => next.stop());
   next.recover(async () => false);
+  const [post] = directory.posts(team.id);
+  const hosts = new Set([team.id]);
+  expect(await next.guestRuns('alice', hosts)).toMatchObject([{ requestId: post.id, since: post.timestamp }]);
   await vi.waitFor(() => expect(directory.relays()).toEqual([]), { timeout: 7000 });
+  expect(await next.guestRuns('alice', hosts)).toEqual([]);
   expect(directory.posts(team.id).at(-1)?.message).toBe('Recovered reply.');
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);

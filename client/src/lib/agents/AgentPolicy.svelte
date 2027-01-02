@@ -2,7 +2,7 @@
   import RotateCcw from '@lucide/svelte/icons/rotate-ccw';
   import { agentPolicyDefaults, type AgentSettingsModel, type AgentSettingsValues } from '@pimote/shared';
   import { tick } from 'svelte';
-  import { chatPricing, editPolicy, modelRef, readPolicy, visiblePolicy, type PolicyField, type PolicyValue } from './agent-policy.js';
+  import { chatPricing, editPolicy, modelRef, readPolicy, visiblePolicy, type PolicyField, type PolicyLevel, type PolicyValue } from './agent-policy.js';
 
   let {
     settings,
@@ -10,6 +10,7 @@
     models,
     search,
     overridesOnly,
+    level,
     onChange,
   }: {
     settings: AgentSettingsValues;
@@ -17,6 +18,7 @@
     models: AgentSettingsModel[];
     search: string;
     overridesOnly: boolean;
+    level?: PolicyLevel;
     onChange: (next: AgentSettingsValues) => void;
   } = $props();
 
@@ -98,11 +100,11 @@
 </script>
 
 {#each sections as section (section.title)}
-  {#if section.fields.length}
+  {#if section.fields.length && (!level || section.level === level)}
     <section>
       <h2>{section.title}</h2>
       <div class="group">
-        {#each section.fields as field (field.key)}
+        {#each section.fields as field (`${field.group ?? ''}.${field.key}`)}
           {@const inherited = readPolicy(defaults ?? {}, field) ?? readPolicy(agentPolicyDefaults, field)!}
           {@const own = readPolicy(settings, field)}
           {@const value = own ?? inherited}

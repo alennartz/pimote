@@ -1,6 +1,7 @@
 <script lang="ts">
   import ConversationReferences from './ConversationReferences.svelte';
-  import { connection } from '#lib/stores/connection.svelte.js';
+  import { setContext } from 'svelte';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import type {
     AgentPath,
@@ -30,7 +31,9 @@
   import { openResponseWindow } from '#lib/rich/response-window.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
-  import User from '@lucide/svelte/icons/user';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import InlineMention from './InlineMention.svelte';
+  import { markdownMentions } from '#lib/markdown-mentions.js';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleSlash from '@lucide/svelte/icons/circle-slash';
@@ -215,8 +218,18 @@
   const speaker = $derived('author' in message ? message.author : undefined);
   const agentSpeaker = $derived(speaker && speaker.kind !== 'human' ? speaker : undefined);
   const author = $derived(speaker?.id ?? ('username' in message ? message.username : undefined));
-  const members = $derived(author ? addresses.filter((member) => member.kind !== 'human' || member.id !== author) : addresses);
-  const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== userIdentity.connectionName ? author : undefined));
+  const members = $derived.by(() => {
+    const current = author && !agentSpeaker ? addresses.filter((member) => member.kind !== 'human' || member.id !== author) : addresses;
+    if (!('teamRecipients' in message) || !message.teamRecipients) return current;
+    return [...current, ...message.teamRecipients.filter((member) => member.handle)];
+  });
+  const scope = setContext(participantScope, () => subagentRootConversationId || conversationId);
+  const currentUser = $derived(directoryFor(scope())?.projectedUser ?? userIdentity.connectionName);
+  const username = $derived(author ?? currentUser);
+  function decorateMentions(container: HTMLElement, text: string) {
+    if (text.includes('@')) return markdownMentions(container, () => members, scope);
+  }
+  const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== currentUser ? author : undefined));
 
   let isAbortedAssistant = $derived(message.role === 'assistant' && (message as PimoteAgentMessage).aborted === true);
   let abortedIsEmpty = $derived(
@@ -350,12 +363,20 @@
   });
 </script>
 
+{#snippet userAvatar()}
+  {#if userSpeakerName}
+    <AgentChip leading="user" {username} appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
+  {:else}
+    <ParticipantIcon kind="human" id={username} />
+  {/if}
+{/snippet}
+
 {#if message.role === 'toolResult'}
   <!-- Tool results are displayed inline with their tool calls — skip standalone rendering -->
 {:else if message.role === 'user' && agentSpeaker && 'submissionId' in message && message.submissionId?.startsWith(GUEST_LEFT_PREFIX)}
   <div class="text-muted-foreground py-2 text-center text-xs wrap-anywhere">{textContent}</div>
 {:else if message.role === 'user' && !agentSpeaker}
-  <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
+  <div class="message user-message" class:own={!author || author === currentUser}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
         <button
@@ -364,11 +385,7 @@
           aria-expanded={userMenuOpen}
           onclick={() => (userMenuOpen = !userMenuOpen)}
         >
-          {#if userSpeakerName}
-            <AgentChip leading="user" appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
-          {:else}
-            <User size={16} />
-          {/if}
+          {@render userAvatar()}
         </button>
         {#if userMenuOpen || userCompactionOpen}
           <MessageActionMenu
@@ -390,11 +407,7 @@
       </div>
     {:else if !hideSpeaker}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'message-icon user-icon'}>
-        {#if userSpeakerName}
-          <AgentChip leading="user" appearance="avatar" path={[]} name={userSpeakerName} title={userSpeakerName} />
-        {:else}
-          <User size={16} />
-        {/if}
+        {@render userAvatar()}
       </div>
     {/if}
     <div class="message-body">
@@ -461,6 +474,11 @@
           {/each}
         </div>
       {/if}
+      {#if 'implicitTeamHandles' in message && message.implicitTeamHandles?.length}
+        <div class="team-recipients text-muted-foreground mt-1 w-fit max-w-full px-1 text-[11px] leading-4 wrap-anywhere select-none">
+          To {#each message.implicitTeamHandles as handle, i (i)}{i ? ' ' : ''}<InlineMention {handle} member={members.findLast((member) => member.handle === handle)} />{/each}
+        </div>
+      {/if}
     </div>
   </div>
 {:else if message.role === 'assistant' || agentSpeaker}
@@ -469,7 +487,7 @@
       <div class="mb-1.5 flex min-w-0">
         <AgentChip
           leading="bot"
-          agentId={agentLabel.kind === 'agent' && connection.isLocalConversation(subagentRootConversationId || conversationId) ? agentLabel.id : undefined}
+          agentId={agentLabel.kind === 'agent' ? agentLabel.id : undefined}
           appearance="avatar"
           path={[]}
           name={agentLabel.name}
@@ -507,7 +525,7 @@
               foldWhenOffscreen
             />
           {:else if block.type === 'text'}
-            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} rich={true} {addToReply} {...interactionKeys(key, block.text)} />
+            <TextBlock {cwd} text={block.text ?? ''} streaming={blockStreaming} decorate={decorateMentions} rich={true} {addToReply} {...interactionKeys(key, block.text)} />
           {:else if block.type === 'thinking'}
             <ThinkingBlock text={block.text ?? ''} streaming={blockStreaming} expanded={thinkingOpen[i] ?? false} onExpandedChange={(value) => (thinkingOpen[i] = value)} />
           {:else if block.type === 'image'}
@@ -650,7 +668,7 @@
             {:else}
               <CollapsibleText bind:expanded={customExpanded} needsCollapse={customNeedsCollapse} collapsedHeight="200px" fade>
                 {#snippet body()}
-                  <TextBlock text={userText} />
+                  <TextBlock text={userText} decorate={incoming ? decorateMentions : undefined} />
                 {/snippet}
               </CollapsibleText>
             {/if}
@@ -937,6 +955,7 @@
   }
 
   .own .message-icon.user-icon:not(button),
+  .own .team-recipients,
   .own .user-body {
     margin-inline-start: auto;
   }

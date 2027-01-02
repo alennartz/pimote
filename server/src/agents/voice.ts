@@ -1,5 +1,8 @@
 import { BACKGROUND_CONTEXT as ctx, withAbortSignal } from '@earendil-works/chord/context';
-import { defineExtension, ROOT_CONVERSATION_ID, section } from '@earendil-works/pi-durable';
+import { withClientIdentity } from '@earendil-works/pi-ai';
+import type { AssistantMessageEvent } from '@earendil-works/pi-ai';
+import type { Models } from '@earendil-works/pi-ai/models';
+import { defineExtension, GenerationTask, hook, ROOT_CONVERSATION_ID, section } from '@earendil-works/pi-durable';
 import type { ContextEdit, Conversation, EntryId, Submission } from '@earendil-works/pi-durable';
 import type { AgentRuntime } from 'p-agents';
 import type { ConversationMember } from '../../../shared/dist/index.js';
@@ -14,13 +17,55 @@ import type { AgentRunSettings } from './run-settings.js';
 export type AgentVoice = VoiceResident & { abortForeground(): Promise<void> };
 export type VoiceAuthor = (username: string) => Promise<ConversationMember>;
 
-export function voicePrompt() {
+export function voiceBridge(source: Models) {
   let prompt: string | undefined;
+  let output: ((event: AssistantMessageEvent) => void) | undefined;
+  const requests = new WeakMap<AbortSignal, (event: AssistantMessageEvent) => void>();
+  // Durable watches coalesce progress. Observe the same iterator the harness consumes,
+  // scoped by its generation signal so guests, workers and other calls stay silent.
+  const models = withClientIdentity(source, {});
+  models.streamSimple = (model, context, options) => {
+    const events = source.streamSimple(model, context, options);
+    const signal = options?.signal;
+    const send = signal && requests.get(signal);
+    if (send && signal) {
+      requests.delete(signal);
+      const original = { [Symbol.asyncIterator]: events[Symbol.asyncIterator].bind(events) };
+      events[Symbol.asyncIterator] = async function* () {
+        for await (const event of original) {
+          if (send === output && !signal.aborted) {
+            send(event);
+          }
+          yield event;
+        }
+      };
+    }
+    return events;
+  };
   return {
+    models,
     extension: defineExtension({
       name: 'pimote-voice',
       sections: [section('voice', ({ conversationId }) => (conversationId === ROOT_CONVERSATION_ID ? prompt : undefined))],
+      hooks: [
+        hook(GenerationTask, {
+          beforeRequest(_request, api, { abortSignal }) {
+            if (api.conversationId === ROOT_CONVERSATION_ID && abortSignal && output) {
+              requests.set(abortSignal, output);
+            }
+            return undefined;
+          },
+        }),
+      ],
     }),
+    listen(listener: (event: AssistantMessageEvent) => void) {
+      output = listener;
+      return () => {
+        if (output === listener) {
+          output = undefined;
+        }
+      };
+    },
     set(value: string | undefined) {
       prompt = value;
     },
@@ -71,7 +116,7 @@ export function agentVoice(
   runtime: AgentRuntime,
   thread: Conversation,
   stream: AgentStream,
-  prompt: ReturnType<typeof voicePrompt>,
+  bridge: ReturnType<typeof voiceBridge>,
   settings: AgentRunSettings,
   resolve?: VoiceAuthor,
 ): AgentVoice {
@@ -80,15 +125,21 @@ export function agentVoice(
   let author: Promise<ConversationMember> | undefined;
   return {
     cwd,
-    subscribe: (listener) =>
-      stream.subscribeVoice((event) => {
+    subscribe(listener) {
+      const stop = bridge.listen((event) => stream.voiceProgress(event));
+      const unsubscribe = stream.subscribeVoice((event) => {
         if (event.type === 'message_start' && event.clientMessageId) {
           pending.delete(event.clientMessageId);
         }
         listener(event);
-      }),
+      });
+      return () => {
+        stop();
+        unsubscribe();
+      };
+    },
     setVoicePrompt(value) {
-      prompt.set(value);
+      bridge.set(value);
       author = undefined;
     },
     abortForeground() {

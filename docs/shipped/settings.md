@@ -2,7 +2,7 @@
 
 Open **Settings** and choose a page. On a phone, use Back or tap **‹ Settings** to return to the list. Use Back again or tap **Done** to close it. On desktop, use the sidebar.
 
-- **User** changes your profile and conversation preferences. Preview [themes](themes.md) under **User → Appearance**.
+- **User** changes your profile and conversation preferences. Under **Profile**, choose **Change icon**, select a self-contained SVG up to 64 KiB, then **Save**. Choose **Reset to default** and save to remove it. A blank username uses the `user` profile. To keep using an older `default` profile, enter `default` explicitly. Preview [themes](themes.md) under **User → Appearance**.
 - **Configuration** combines the server’s `config.json` and the agent directory’s `settings.json`. Search by label or JSON key. Set **Conversations → Default model** (`defaultModel` in `config.json`) to choose a model from Pi or an installed harness and set its effort. The model selects the harness. New coding conversations start immediately with that selection, including from the launcher and `/new`. Changing a running conversation does not change this setting. Use **Add scan root** to add a workspace directory. Choose **Default theme** from the previews to change the theme for profiles that follow the server default.
 - **Agents** sets [shared defaults and per-Agent overrides](#agents), including memory, subagents and tools.
 - **Instructions** edits the global `AGENTS.md`. **Other files** lists files added by configuration or extensions.
@@ -100,7 +100,9 @@ A write to a startup-only field succeeds and changes nothing until the server re
 
 ### Agents
 
-Open **Settings → Agents**. **All Agents** changes the defaults for every [Agent](agents.md), including Manager. Choose an Agent to override individual settings. For example, changing its subagent depth still lets it inherit the shared width. **Overrides** filters to explicit choices. The reset arrow removes a choice, so future changes to the default apply again.
+Open **Settings → Agents**. **All Agents** changes the defaults for every [Agent](agents.md), including Manager. Select an Agent here or use the gear beside its name in the Agents directory. Each setting can inherit its default independently. For example, changing subagent depth still lets the Agent inherit the shared width.
+
+Expand **Advanced** for limits, background models, memory tuning, skills and extensions. Search and **Overrides** include collapsed settings. **Overrides** shows only explicit choices. Use the reset arrow to follow the shared setting again.
 
 **Save** writes the selected page only. Agent settings apply when the server next loads that Agent. Closing the chat doesn't unload it; restart the server to apply changes immediately. A model and effort saved in a direct chat still take precedence there, not in guest conversations. Profiles, workspace suggestions and Team rosters update on save.
 
@@ -112,7 +114,7 @@ Shared defaults live under `agents` in the server's `config.json`. Each Agent's 
 | Input token budget | **First price tier** uses the selected model’s first price increase in Pi’s catalog, or its full context window if there's no earlier increase. **Custom** accepts a token count, capped at that model's window. Enable **Stay within budget** to let the Agent omit older messages rather than exceed the target. Chat history is preserved. |
 | Working context    | Normally keep the most recent exchange in full and up to eight earlier exchanges as summaries.                                                                                                                                                                                                                                                |
 | Long-term memory   | On. Save a discussion when the topic changes or after 10 quiet minutes. Dream organizes memories after 10 idle minutes. Turning memory off preserves stored data, chat history and commitments.                                                                                                                                               |
-| Involuntary recall | The Agent looks for relevant memories and open commitments while it starts replying. The default search runs for up to four seconds and follows two links. Automatic reminders pick strong memory matches and up to four commitments.                                                                                                         |
+| Memory recall      | The Agent looks for relevant memories and open commitments while it starts replying. The default search runs for up to four seconds and follows two links. Automatic reminders pick strong memory matches and up to four commitments.                                                                                                         |
 | Web tools          | Read public pages and, with a server key, search Brave. This setting doesn't restrict shell access.                                                                                                                                                                                                                                           |
 
 With long-term memory enabled, configure embeddings in the server's `config.json` before opening an Agent. For local embeddings:
@@ -164,7 +166,7 @@ Every Agent, including Manager, automatically discovers skills at `.agents/skill
 
 Add `extensions` (JavaScript or TypeScript files), `skills` (additional files or directories) and `mcpServers` (named stdio or HTTP connections) in the server's `agents` object for all Agents. An Agent's own file can add extras under the same keys. Global file paths are absolute or start with `~/`; local relative paths start at the Agent's root. Agents don't inherit user-installed Pi skills or MCP servers.
 
-Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. Review the configuration, files and dependencies before saving. Saving new or changed local extras in Agent settings approves them for that Agent home. Changes made outside the editor need review in **Skills and extensions**. The approval in `agents.trustedExtras` covers the settings, **not** the contents of referenced files. Keep secrets out of version control; use `${VARIABLE}` references in MCP headers and environment values.
+Agent extensions default-export a native pi-durable extension or a factory receiving `{ cwd, onClose }`. They are not Pi coding-agent or Pimote server extensions. Load only trusted code. Review the configuration, files and dependencies before saving. Saving new or changed local extras in Agent settings approves them for that Agent home. Changes made outside the editor need review in **Advanced → Skills and extensions**. The approval in `agents.trustedExtras` covers the settings, **not** the contents of referenced files. Keep secrets out of version control; use `${VARIABLE}` references in MCP headers and environment values.
 
 ### Manager root placement
 

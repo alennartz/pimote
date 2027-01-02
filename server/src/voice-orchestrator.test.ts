@@ -131,7 +131,7 @@ describe('VoiceOrchestrator.bindCall', () => {
           type: 'pimote:voice:activate',
           conversationId: 's-1',
           speechmuxWsUrl: 'ws://speechmux/llm',
-          username: 'default',
+          username: 'user',
         },
       },
     ]);

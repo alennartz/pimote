@@ -12,6 +12,7 @@ import { parseLocalAgentConfig, readAgentConfig, writeAgentConfig } from './conf
 import type { AgentConfig } from './config.js';
 import { trustDigest } from './extensions.js';
 import { agentConversationId } from './id.js';
+import { iconRevision } from '../icon.js';
 import { checkMcp } from './mcp.js';
 
 async function catalog(runtime: ModelRuntime, settings: AgentSettingsValues): Promise<Array<AgentSettingsModel>> {
@@ -43,7 +44,18 @@ function editable({ embedding: _, trustedExtras: __, ...settings }: AgentConfig)
   return settings;
 }
 
-async function readScope(global: AgentConfig, folder?: string) {
+interface DraftOptions {
+  includePortrait?: boolean;
+  signal?: AbortSignal;
+}
+
+export class AgentSettingsConflictError extends Error {
+  constructor() {
+    super('Agent settings have changed. Read the latest settings and review your changes.');
+  }
+}
+
+async function readScope(global: AgentConfig, folder: string | undefined, options: DraftOptions) {
   let soul: string | undefined;
   let settings: AgentSettingsValues;
   let iconSvg: string | undefined;
@@ -59,10 +71,12 @@ async function readScope(global: AgentConfig, folder?: string) {
   }
   const digest = folder && trustDigest(settings);
   const requiresApproval = !!digest && global.trustedExtras?.[folder] !== digest;
+  // The profile editor saves portraits separately from its settings draft.
+  const portraitRevision = options.includePortrait && iconSvg !== undefined ? iconRevision(iconSvg) : undefined;
   const revision = createHash('sha256')
-    .update(JSON.stringify([folder, settings, soul, requiresApproval]))
+    .update(JSON.stringify([folder, settings, soul, requiresApproval, portraitRevision]))
     .digest('hex');
-  return { settings, soul, revision, requiresApproval, iconSvg };
+  return { settings, soul, revision, requiresApproval, iconSvg, portraitRevision };
 }
 
 function validateEdit(input: SaveAgentSettings, global: AgentConfig) {
@@ -89,11 +103,12 @@ function validateEdit(input: SaveAgentSettings, global: AgentConfig) {
   return settings;
 }
 
-async function save(runtime: ConfigRuntime, input: SaveAgentSettings, folder?: string) {
+async function save(runtime: ConfigRuntime, input: SaveAgentSettings, folder: string | undefined, options: DraftOptions) {
   await runtime.updateAgents(async (global, write) => {
-    const previous = await readScope(global, folder);
+    const previous = await readScope(global, folder, options);
+    options.signal?.throwIfAborted();
     if (previous.revision !== input.revision) {
-      throw new Error('Agent settings have changed. Reopen the editor to review the latest version.');
+      throw new AgentSettingsConflictError();
     }
     const settings = validateEdit(input, global);
     if (!folder) {
@@ -150,31 +165,32 @@ async function save(runtime: ConfigRuntime, input: SaveAgentSettings, folder?: s
   });
 }
 
-export async function agentSettings(
-  runtime: ConfigRuntime,
-  models: ModelRuntime,
-  command: { type: 'get_agent_settings'; agentId?: string } | ({ type: 'save_agent_settings' } & SaveAgentSettings),
-  path?: string,
-): Promise<AgentSettingsSnapshot> {
+type SettingsCommand = { type: 'get_agent_settings'; agentId?: string } | ({ type: 'save_agent_settings' } & SaveAgentSettings);
+
+export async function agentSettingsDraft(runtime: ConfigRuntime, command: SettingsCommand, path?: string, options: DraftOptions = {}) {
   const { agentId } = command;
   const folder = path && (await realpath(path));
   if (agentId !== undefined && (!folder || agentConversationId(folder) !== agentId)) {
     throw new Error('Agent not found.');
   }
   if (command.type === 'save_agent_settings') {
-    await save(runtime, command, folder);
+    await save(runtime, command, folder, options);
   }
   const config = runtime.snapshot();
   const global = config.agents ?? {};
   const defaults = editable(global);
-  const { iconSvg: _, ...scope } = await readScope(global, folder);
+  const { iconSvg: _, ...scope } = await readScope(global, folder, options);
   return {
     ...scope,
     agentId,
     manager: folder === config.managerRoot,
     defaults,
-    models: await catalog(models, { ...defaults, ...scope.settings }),
     embedding: global.embedding && { model: global.embedding.model, dimensions: global.embedding.dimensions },
     braveAvailable: !!process.env.BRAVE_API_KEY?.trim(),
   };
+}
+
+export async function agentSettings(runtime: ConfigRuntime, models: ModelRuntime, command: SettingsCommand, path?: string): Promise<AgentSettingsSnapshot> {
+  const { portraitRevision: _, ...draft } = await agentSettingsDraft(runtime, command, path);
+  return { ...draft, models: await catalog(models, { ...draft.defaults, ...draft.settings }) };
 }

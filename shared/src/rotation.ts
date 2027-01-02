@@ -118,6 +118,12 @@ export interface LiveGuest {
   conversationId: string;
   agentId: string;
   name: string;
+  /** Team boards only: epoch milliseconds since the request or run began. */
+  since?: number;
+  /** Team post that prompted this run, when known. */
+  requestId?: string;
+  queued?: boolean;
+  activity?: string;
 }
 
 /** Only newly published posts, never private runs or transcript replay. */

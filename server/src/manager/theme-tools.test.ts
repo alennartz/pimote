@@ -107,9 +107,9 @@ describe('manager theme tools', () => {
     expect(result.isError).toBeUndefined();
   });
 
-  it('uses default when it is the sole known user and user is omitted', async () => {
+  it('uses "user" when it is the sole known user and user is omitted', async () => {
     const themePort: ThemePort = {
-      listKnownUsers: vi.fn(() => [{ name: 'default', conversationCount: 1 }]),
+      listKnownUsers: vi.fn(() => [{ name: 'user', conversationCount: 1 }]),
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
@@ -119,12 +119,12 @@ describe('manager theme tools', () => {
     expect(compile(tool.parameters).errors(args)).toEqual([]);
     await tool.execute('call-1', args, undefined, undefined, {});
 
-    expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('default', 'pimote/dark');
+    expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('user', 'pimote/dark');
   });
 
   it('only clears a saved preference for an explicit null ID', async () => {
     const themePort: ThemePort = {
-      listKnownUsers: () => [{ name: 'default', conversationCount: 1 }],
+      listKnownUsers: () => [{ name: 'user', conversationCount: 1 }],
       setKnownUserTheme: vi.fn(async (user, themeId) => assignment(user, themeId)),
       prepareDemo: vi.fn(),
     };
@@ -134,12 +134,12 @@ describe('manager theme tools', () => {
     expect(() => tool.prepareArguments({ user: '', themeId: null })).toThrow();
     const args = tool.prepareArguments({ user: null, themeId: null });
     const result = await tool.execute('clear', args);
-    expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('default', null);
+    expect(themePort.setKnownUserTheme).toHaveBeenCalledWith('user', null);
     expect(result.structuredContent).toMatchObject({ selectedThemeId: null, activeThemeId: 'pimote/light', error: null });
   });
 
-  it('rejects an explicitly blank user even when default is the sole known user', async () => {
-    const users = [{ name: 'default', conversationCount: 1 }];
+  it('rejects an explicitly blank user even when "user" is the sole known user', async () => {
+    const users = [{ name: 'user', conversationCount: 1 }];
     const themePort: ThemePort = {
       listKnownUsers: vi.fn(() => users),
       setKnownUserTheme: vi.fn(),

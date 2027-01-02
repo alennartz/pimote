@@ -23,7 +23,7 @@
     const entries = view.entries;
     untrack(() => playback.retain(entries));
   });
-  const visits = $derived(playback.byHost(rotation.snapshot.guestRuns));
+  const visits = $derived(playback.byHost(rotation.snapshot.guestRuns?.filter((run) => !isTeamConversationId(run.conversationId))));
   const view = $derived(rotationView());
   const labels = { done: 'Done', waiting: 'Waiting', draft: 'Drafts' };
   const queue = $derived(queuePhases.map((phase) => ({ label: labels[phase], entries: view.groups[phase].filter((entry) => entry.row) })));

@@ -5,7 +5,8 @@
   import Cpu from '@lucide/svelte/icons/cpu';
   import GitBranch from '@lucide/svelte/icons/git-branch';
   import Network from '@lucide/svelte/icons/network';
-  import { recentTurnCost, type AgentPath, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { recentTurnCost, type LiveGuest, type AgentPath, type SubagentStepEvent, type SubagentNodeSnapshot } from '@pimote/shared';
   import AgentTile from './AgentTile.svelte';
   import { isActiveSubagent, subagentGrid } from './agent-grid.js';
   import BoardTraces from './BoardTraces.svelte';
@@ -26,12 +27,14 @@
     node,
     nodes,
     guests = [],
+    teamRun,
     onOpenChat,
   }: {
     entry: Entry;
     node?: SubagentNodeSnapshot;
     nodes: TrackedSubagent[];
     guests?: Visit[];
+    teamRun?: LiveGuest;
     onOpenChat: (path: AgentPath) => void;
   } = $props();
   const present = $derived(guests.filter((guest) => guest.running));
@@ -109,91 +112,123 @@
 
 <div class="conversation" class:side class:expanded={shown.length > 0} class:narrow bind:clientWidth={tileWidth} bind:clientHeight={tileHeight}>
   <article class="agent" bind:this={article} bind:clientWidth={width} bind:clientHeight={height}>
-    <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
-      <div class="heading">
-        {#if !node && entry.agentChat}
-          <span data-resident={entry.id} class="size-6 shrink-0"></span>
-        {:else}
-          <span class="signal"></span>
-        {/if}
-        <strong class="truncate">
-          {name}
-        </strong>
-        {#if !node && nodes.length}
-          {@const count = nodes.length === 1 ? '1 subagent' : `All ${nodes.length} subagents`}
-          <span
-            class="subagent-count text-status-active relative z-10 inline-flex shrink-0 cursor-default items-center px-1.5 font-medium"
-            aria-label={`${count} for ${label}`}
-            title={count}
-          >
-            <span class="all">{count}</span>
-            <span class="compact"><Network class="size-3.5" />{nodes.length}</span>
-          </span>
-        {:else if hiddenActive}
-          {@const count = `${hiddenActive} ${hiddenActive === 1 ? 'subagent' : 'subagents'}`}
-          <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{hiddenActive}</span>
-        {/if}
-        {#if node?.held}<span class="held">Held</span>{/if}
-        {#if settled}<span class="state">{phase === 'errored' ? 'Errored' : 'Idle'}</span>
-        {:else if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
-        {#if !node && entry.row?.phase === 'working'}
-          <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
-        {/if}
-        {#if price}<span class="price" data-band={price.band} style:--price-color={price.color} title="Total cost" aria-label={`Total cost: ${price.label}`}>
-            {price.label}
-          </span>{/if}
-        <ArrowUpRight class="open size-4 shrink-0" />
-      </div>
-      <div class="lineage">
-        {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
-        {#if present.length}
-          <span class="presence" title={present.map((guest) => guest.name).join(', ')}>
-            {#each present.slice(0, 4) as guest (guest.agentId)}<i class="live-agent-tone" style:--agent-hue={agentHue(guest.agentId)} aria-label="{guest.name} active here"
-              ></i>{/each}
-            {#if present.length > 4}+{present.length - 4}{/if}
-          </span>
-        {/if}
-        {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
-        <span class="truncate">{task?.name ?? parent}</span>
-        {#if node?.persona}<span class="truncate">· {node.persona}</span>
-        {:else if !roomy && !node && !primary && root.gitBranch && hasConversationFeature(root, 'changeHistory')}
-          <GitBranch class="size-3 shrink-0" /><span class="truncate">{root.gitBranch}</span>
-        {/if}
-        {#if roomy && !node}
-          {#if entry.row?.locked}<span>· Locked</span>{/if}
-          {@const queued = root.chat?.pending.length ?? root.pendingSteeringMessages.length}
-          {#if queued}<span>· {queued} queued</span>{/if}
-        {/if}
-        <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
-          {#if updated}<span class="updated">Last activity {updated}</span>{/if}
-          {#if mean}<span class="turn-cost">Avg {formatCostUsd(mean.meanUsd)}/turn · last {mean.turns}</span>{/if}
-        </span>
-      </div>
-
-      <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} {guestStatus} bind:observed />
-      {#if guests.length}
-        <div data-visit={entry.id}></div>
-      {/if}
-      {#if roomy}
-        <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
-      {:else if model || context != null || tokens}
-        <span class="stats">
-          <span class="model truncate" title={model}>
-            {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
-            {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
-          </span>
-          {#if node?.usage}<span class="turns">{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>{/if}
-          {#if tokens}<span class="tokens" title="Input and output tokens">↑{formatTokenCount(tokens.input)} ↓{formatTokenCount(tokens.output)}</span>{/if}
-          {#if context != null}
-            <span class="context" data-tone={getContextTone(context)} title="Context used">
-              <span class="meter"><span style:width={`${Math.min(context, 100)}%`}></span></span>{Math.round(context)}%
+    {#if teamRun}
+      {@const run = teamRun}
+      {@const post = run.requestId ? root.messages.findLast((message) => message.entryId === run.requestId) : undefined}
+      <div class="panel" class:waiting={run.queued}>
+        <div class="heading">
+          <ParticipantIcon id={run.agentId} class="size-6 shrink-0 rounded-full" />
+          <strong class="truncate">{run.name}</strong>
+          {#if run.since}
+            <span class="inline-flex items-center gap-1" title="Time since request">
+              <Clock class="size-3" />{$rotationClock - run.since < 60_000 ? '<1m' : elapsed(run.since, $rotationClock)}
             </span>
           {/if}
-        </span>
+        </div>
+        <div class="mt-2 flex items-center gap-2.5">
+          <span class="signal"></span>
+          <span class="truncate">{run.queued ? 'Queued' : run.activity ? `${run.activity}…` : 'Working…'}</span>
+        </div>
+        {#if post}
+          <LiveAgentFeed {id} rootId={entry.id} teamPost={post} />
+        {/if}
+      </div>
+      {#if run.requestId}
+        <button
+          type="button"
+          class="absolute inset-0 size-full cursor-pointer"
+          aria-label={`Show request for ${run.name}`}
+          aria-describedby={post ? id : undefined}
+          onclick={() => onOpenChat([])}
+        ></button>
       {/if}
-    </div>
-    <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={() => onOpenChat(node?.path ?? [])}
-    ></button>
+    {:else}
+      <div class="panel" class:waiting class:settled class:errored={phase === 'errored'} class:roomy class:sidebar>
+        <div class="heading">
+          {#if !node && entry.agentChat}
+            <span data-resident={entry.id} class="size-6 shrink-0"></span>
+          {:else}
+            <span class="signal"></span>
+          {/if}
+          <strong class="truncate">
+            {name}
+          </strong>
+          {#if !node && nodes.length}
+            {@const count = nodes.length === 1 ? '1 subagent' : `All ${nodes.length} subagents`}
+            <span
+              class="subagent-count text-status-active relative z-10 inline-flex shrink-0 cursor-default items-center px-1.5 font-medium"
+              aria-label={`${count} for ${label}`}
+              title={count}
+            >
+              <span class="all">{count}</span>
+              <span class="compact"><Network class="size-3.5" />{nodes.length}</span>
+            </span>
+          {:else if hiddenActive}
+            {@const count = `${hiddenActive} ${hiddenActive === 1 ? 'subagent' : 'subagents'}`}
+            <span class="descendants" title={count} aria-label={count}><CornerDownRight class="size-3" />{hiddenActive}</span>
+          {/if}
+          {#if node?.held}<span class="held">Held</span>{/if}
+          {#if settled}<span class="state">{phase === 'errored' ? 'Errored' : 'Idle'}</span>
+          {:else if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
+          {#if !node && entry.row?.phase === 'working'}
+            <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
+          {/if}
+          {#if price}<span class="price" data-band={price.band} style:--price-color={price.color} title="Total cost" aria-label={`Total cost: ${price.label}`}>
+              {price.label}
+            </span>{/if}
+          <ArrowUpRight class="open size-4 shrink-0" />
+        </div>
+        <div class="lineage">
+          {#if node}<CornerDownRight class="size-3 shrink-0" />{/if}
+          {#if present.length}
+            <span class="presence" title={present.map((guest) => guest.name).join(', ')}>
+              {#each present.slice(0, 4) as guest (guest.agentId)}<i class="live-agent-tone" style:--agent-hue={agentHue(guest.agentId)} aria-label="{guest.name} active here"
+                ></i>{/each}
+              {#if present.length > 4}+{present.length - 4}{/if}
+            </span>
+          {/if}
+          {#if primary}<span class="primary truncate">{primary}</span><span>›</span>{/if}
+          <span class="truncate">{task?.name ?? parent}</span>
+          {#if node?.persona}<span class="truncate">· {node.persona}</span>
+          {:else if !roomy && !node && !primary && root.gitBranch && hasConversationFeature(root, 'changeHistory')}
+            <GitBranch class="size-3 shrink-0" /><span class="truncate">{root.gitBranch}</span>
+          {/if}
+          {#if roomy && !node}
+            {#if entry.row?.locked}<span>· Locked</span>{/if}
+            {@const queued = root.chat?.pending.length ?? root.pendingSteeringMessages.length}
+            {#if queued}<span>· {queued} queued</span>{/if}
+          {/if}
+          <span class="ml-auto flex shrink-0 items-center gap-3 text-xs">
+            {#if updated}<span class="updated">Last activity {updated}</span>{/if}
+            {#if mean}<span class="turn-cost">Avg {formatCostUsd(mean.meanUsd)}/turn · last {mean.turns}</span>{/if}
+          </span>
+        </div>
+
+        <LiveAgentFeed {id} rootId={entry.id} {conversation} {node} {guestStatus} bind:observed />
+        {#if guests.length}
+          <div data-visit={entry.id}></div>
+        {/if}
+        {#if roomy}
+          <WorkingAgentDetails {entry} {node} {conversation} {sidebar} compact={height < 600} />
+        {:else if model || context != null || tokens}
+          <span class="stats">
+            <span class="model truncate" title={model}>
+              {#if model}<Cpu class="size-3.5 shrink-0" /><span class="truncate">{model}</span>{/if}
+              {#if level && level !== 'off'}<span class="level">· {level}</span>{/if}
+            </span>
+            {#if node?.usage}<span class="turns">{node.usage.turns} {node.usage.turns === 1 ? 'turn' : 'turns'}</span>{/if}
+            {#if tokens}<span class="tokens" title="Input and output tokens">↑{formatTokenCount(tokens.input)} ↓{formatTokenCount(tokens.output)}</span>{/if}
+            {#if context != null}
+              <span class="context" data-tone={getContextTone(context)} title="Context used">
+                <span class="meter"><span style:width={`${Math.min(context, 100)}%`}></span></span>{Math.round(context)}%
+              </span>
+            {/if}
+          </span>
+        {/if}
+      </div>
+      <button type="button" class="absolute inset-0 size-full cursor-pointer" aria-label={`Open ${label}`} aria-describedby={id} onclick={() => onOpenChat(node?.path ?? [])}
+      ></button>
+    {/if}
   </article>
   {#if shown.length}
     <section bind:this={group} aria-label={`Subagents of ${label}`} style:grid-template={grid.tracks}>
@@ -247,7 +282,6 @@
     width: 100%;
     height: 100%;
     text-align: left;
-    cursor: pointer;
     overflow: hidden;
     background: var(--card);
     color: var(--card-foreground);

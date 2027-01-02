@@ -144,6 +144,10 @@ export class Gateway {
   }
 
   private receive(origin: string, message: PimoteEvent) {
+    if (message.type === 'conversations_changed') {
+      this.send({ type: 'conversations_changed', origin });
+      return;
+    }
     // Live uses the local Agent directory and Team roster only.
     if (message.type === 'guest_reply' || message.type === 'team_exchange') {
       return;

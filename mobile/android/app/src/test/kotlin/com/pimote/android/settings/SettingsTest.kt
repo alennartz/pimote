@@ -169,7 +169,7 @@ class SettingsTest {
                 "https://work.example?token", "https://work.example#fragment", "https://work.example/../")) {
                 rejected { app.save(Settings.Config(bad)) }
             }
-            rejected { app.save(Settings.Config("https://WORK.example:443/", user = " default ")) }
+            rejected { app.save(Settings.Config("https://WORK.example:443/", user = " user ")) }
             rejected { app.save(saved.copy(pimoteOrigin = "https://other.example")) }
             rejected { app.save(saved.copy(user = "other")) }
             assertEquals(saved, app.servers.value.single())

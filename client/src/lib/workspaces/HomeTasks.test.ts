@@ -352,7 +352,7 @@ describe('Home tasks', () => {
       conversations: [
         ...task.conversations,
         { id: 'theirs', name: 'Feedback', updatedAt: 2, archived: false, openUsers: ['Sam'] },
-        { id: 'mine', name: 'Design', updatedAt: 1, archived: false, openUsers: ['default', 'Lee'] },
+        { id: 'mine', name: 'Design', updatedAt: 1, archived: false, openUsers: ['user', 'Lee'] },
       ],
     };
     render();

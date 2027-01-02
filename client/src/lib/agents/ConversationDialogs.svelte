@@ -1,17 +1,23 @@
 <script lang="ts">
   import CreateWorkspaceDialog from '#lib/components/CreateWorkspaceDialog.svelte';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
-  import ConversationProfile from './ConversationProfile.svelte';
+  import AgentSettings from './AgentSettings.svelte';
+  import TeamProfile from './TeamProfile.svelte';
 
   function close() {
     homeNavigation.dialog = undefined;
   }
 </script>
 
-{#if homeNavigation.dialog?.kind === 'agent'}
-  <CreateWorkspaceDialog kind="agent" onClose={close} />
-{:else if homeNavigation.dialog}
+{#if homeNavigation.dialog}
   {#key homeNavigation.dialog}
-    <ConversationProfile id={homeNavigation.dialog.kind === 'manage' ? homeNavigation.dialog.id : undefined} onClose={close} />
+    {@const dialog = homeNavigation.dialog}
+    {#if dialog.kind === 'team'}
+      <TeamProfile id={dialog.id} onClose={close} />
+    {:else if dialog.id}
+      <AgentSettings agentId={dialog.id} onClose={close} />
+    {:else}
+      <CreateWorkspaceDialog kind="agent" onClose={close} />
+    {/if}
   {/key}
 {/if}

@@ -1,7 +1,7 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
-  import { conversationEntry } from '#lib/agents/directory.js';
-  import { homeNavigation, showWorkspaces } from '#lib/home/navigation.svelte.js';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { conversationEntry, manageEntry } from '#lib/agents/directory.js';
+  import { showWorkspaces } from '#lib/home/navigation.svelte.js';
   import { ArrowLeft } from '@lucide/svelte';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
@@ -92,9 +92,9 @@
           type="button"
           class="text-foreground hover:bg-accent truncate rounded-md px-1.5 py-1 font-semibold"
           aria-label="Manage {entry.name}"
-          onclick={() => (homeNavigation.dialog = { kind: 'manage', id: entry.id })}
+          onclick={() => manageEntry(entry)}
         >
-          {#if !('members' in entry)}<AgentIcon id={entry.id} class="mr-1.5 inline-block size-4 align-text-bottom" />{/if}{entry.name}
+          {#if !('members' in entry)}<ParticipantIcon id={entry.id} class="mr-1.5 inline-block size-4 align-text-bottom" />{/if}{entry.name}
         </button>
       {:else if activeChild || conversation?.durable || conversation?.archived}
         <span class="text-foreground truncate font-semibold" title={conversationDisplayName}>{conversationDisplayName}</span>

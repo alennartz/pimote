@@ -1,5 +1,5 @@
 import { once } from 'node:events';
-import { fauxAssistantMessage as reply, fauxText, fauxToolCall, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
+import { createAssistantMessageEventStream, fauxAssistantMessage as reply, fauxText, fauxToolCall, getCurrentSystemPrompt } from '@earendil-works/pi-ai';
 import type { TranscriptContext } from '@earendil-works/pi-ai';
 import { expect, it, onTestFinished, vi } from 'vitest';
 import { WebSocketServer } from 'ws';
@@ -42,11 +42,14 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
   onTestFinished(() => {
     continueAnswer.resolve();
   });
+  const greeting = createAssistantMessageEventStream();
+  const started = Promise.withResolvers<void>();
+  vi.spyOn(resident.provider, 'streamSimple').mockImplementationOnce((_model, context) => {
+    requests.push(context);
+    started.resolve();
+    return greeting;
+  });
   resident.setResponses([
-    (context) => {
-      requests.push(context);
-      return reply('Ready. Two things to cover.');
-    },
     (context) => {
       requests.push(context);
       return reply([fauxText('Checking.'), fauxToolCall('pimote_peek_conversation', {})], { stopReason: 'toolUse' });
@@ -67,6 +70,22 @@ it('streams a queue call in Manager’s shared chat, remembers what was heard an
   expect(requests).toHaveLength(0);
   expect(boot.orchestrator.connected({ conversationId, clientId: 'phone', bindId: 'start' })).toBe(true);
   const peer = await connected.promise;
+  await started.promise;
+  const message = reply('Ready. Two things to cover.');
+  greeting.push({ type: 'start', partial: { ...message, content: [], stopReason: 'pending' } });
+  const partial = { ...message, content: [fauxText('')], stopReason: 'pending' as const };
+  greeting.push({ type: 'text_start', contentIndex: 0, partial });
+  try {
+    for (const delta of ['Ready.', ' Two', ' things']) {
+      partial.content[0].text += delta;
+      greeting.push({ type: 'text_delta', contentIndex: 0, delta, partial });
+    }
+    await vi.waitFor(() => expect(spoken()).toBe('Ready. Two things'));
+    expect(frames.flatMap((frame) => (frame.type === 'token' ? [frame.text] : []))).toEqual(['Ready.', ' Two', ' things']);
+  } finally {
+    greeting.push({ type: 'done', reason: 'stop', message });
+    greeting.end(message);
+  }
   await floor(1);
   expect(spoken()).toBe('Ready. Two things to cover.');
   expect(JSON.stringify(requests[0])).toContain(alice.session.sessionId);

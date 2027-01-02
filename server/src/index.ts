@@ -16,6 +16,7 @@ import { archiveConversationRecord, assertArchiveAllowed } from './conversation-
 import { UserProfiles } from './user-profiles.js';
 import { serverId } from './federation/config.js';
 import { ConversationDelivery } from './conversation-message.js';
+import { deleteAgent } from './agents/delete.js';
 import { AgentService } from './agents/runtime.js';
 import { Conversations } from './conversations/router.js';
 import { ConversationDirectoryStore } from './conversations/directory.js';
@@ -833,14 +834,49 @@ export async function main(options: StartOptions = {}) {
       return { conversationId, workspacePath, outcome: 'resumed' };
     });
   };
+  const closeForUser = (user: string, id: string) => WsHandler.closeForUser(conversationManager, clientRegistryRef.current, userProfiles, user, id);
   const managerContext: ManagerToolContext = {
+    agents: {
+      list: (user) => conversations.list(user),
+      saveTeam: (user, input) => conversations.saveTeam(user, input, closeForUser),
+      runtime: configRuntime,
+      resolveAgentFolder: (id) => conversationManager.resolveAgentFolder(id),
+      saveAgentIcon: (id, svg) => directory.saveAgentIcon(id, svg),
+      changed: (folder) => {
+        repoIndex.invalidateListing();
+        WsHandler.broadcastWorkspacesChanged(workspaceListing, [folder], [], clientRegistryRef.current);
+        conversations.changed();
+      },
+      deleteAgent: (id, path, signal) =>
+        runManagerConversationOperation(id, () =>
+          deleteAgent(
+            {
+              runtime: configRuntime,
+              directory,
+              manager: conversationManager,
+              activity,
+              workspaces: workspaceRegistry,
+              isOpen: () => userProfiles.holders(new Set([id])).length > 0,
+              removed: () => {
+                repoIndex.invalidateListing();
+                rotationFacts.clear(id);
+                WsHandler.broadcastWorkspacesChanged(workspaceListing, [], [path], clientRegistryRef.current);
+                conversations.changed();
+              },
+            },
+            id,
+            path,
+            signal,
+          ),
+        ),
+    },
     serverId: localId,
     taskWorkspaces,
     taskIndex: (request) => workspaceListing.taskIndex(request),
     queue: {
       subscriptions,
       listUsers: () => WsHandler.listUsers(userProfiles, clientRegistryRef.current),
-      close: (user, id) => WsHandler.closeForUser(conversationManager, clientRegistryRef.current, userProfiles, user, id),
+      close: closeForUser,
       rotation,
     },
     completion: {
@@ -949,6 +985,7 @@ export async function main(options: StartOptions = {}) {
     // The workspace creation tool invalidates the listing before sending this delta.
     notifyWorkspacesChanged: (changedPaths) => {
       WsHandler.broadcastWorkspacesChanged(workspaceListing, changedPaths, [], clientRegistryRef.current);
+      conversations.changed();
     },
     get config() {
       return configRuntime.snapshot();

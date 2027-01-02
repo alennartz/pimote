@@ -1,4 +1,6 @@
 <script lang="ts">
+  import InlineUser from './InlineUser.svelte';
+  import TeamActivity from './TeamActivity.svelte';
   import { tick, onDestroy, onMount, untrack } from 'svelte';
   import { createHotkey } from '@tanstack/svelte-hotkeys';
   import { formatRelativeTime } from '#lib/format-relative-time.js';
@@ -9,7 +11,7 @@
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
-  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import { directoryFor } from '#lib/stores/conversation-directory.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -62,8 +64,13 @@
     return (chip: ReplyChip, focus?: boolean) => stage(conversationId, chip, focus);
   });
   const showUsage = $derived(hasConversationFeature(conversation, 'usage'));
-  const directory = $derived(conversation && !childSurface && !source && conversationDirectory.conversationId === conversation.conversationId ? conversationDirectory : null);
+  const directory = $derived.by(() => {
+    if (!conversation || childSurface || source) return;
+    const view = directoryFor(conversation.conversationId);
+    if (view?.conversationId === conversation.conversationId) return view;
+  });
   const members = $derived(directory ? mentionChoices(directory, 'human', conversation?.team).map(({ member }) => member) : []);
+  const agentRecipients = $derived(directory ? mentionChoices(directory, 'agent', conversation?.team).map(({ member }) => member) : []);
   const showUsernames = $derived(
     Boolean(conversation?.team) ||
       (hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1) ||
@@ -1048,7 +1055,7 @@
               abandonedBranchCount={alternateCount(entry)}
               manager={Boolean(source)}
               {showUsernames}
-              {members}
+              members={isHumanMessage(entry.message) ? members : agentRecipients}
               {defaultAgent}
               {readOnly}
               {historyBusy}
@@ -1100,6 +1107,7 @@
           <StickyUserPreview
             message={stickyEntry.message}
             {showUsernames}
+            {members}
             conversationId={conversation.conversationId}
             abandonedBranchCount={alternateCount(stickyEntry)}
             {historyBusy}
@@ -1134,19 +1142,32 @@
     <button class="jump-up" onclick={() => scrollToEntry(jumpEntryId)} title="Jump to previous message" aria-label="Jump to previous message">↑</button>
   {/if}
 
+  {#if !source && !readOnly && conversation?.team}
+    <TeamActivity conversationId={conversation.conversationId} />
+  {/if}
   {#if !source && !readOnly && hasConversationFeature(conversation, 'sharedChat') && conversation?.chat}
     {@const kickoff = !conversation.isStreaming ? conversation.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
-    {@const typingUsers = showUsernames ? (conversation.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
+    {@const typingUsers = showUsernames ? (conversation.chat.typingUsers ?? []).filter((username) => username !== (directory?.projectedUser ?? userIdentity.connectionName)) : []}
     {#if kickoff || typingUsers.length}
       <div class="mx-auto flex w-(--conversation-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
         {#if manualHeld || typingUsers.length}
           <div class="pointer-events-none min-w-0 flex-1" role="status">
             <div class="text-muted-foreground max-w-full text-left text-[13px] wrap-anywhere">
               {#if manualHeld}
-                <p class="text-warning flex items-center gap-1"><Pause class="size-3 fill-current" />{kickoff?.heldBy ? `Held by ${kickoff.heldBy}` : 'On hold'}</p>
+                <p class="text-warning flex items-center gap-1">
+                  <Pause class="size-3 fill-current" />{#if kickoff?.heldBy}<span>
+                      Held by <InlineUser username={kickoff.heldBy} conversationId={conversation.conversationId} />
+                    </span>{:else}On hold{/if}
+                </p>
               {/if}
-              {#if typingUsers.length}<p>{typingNameFormat.format(typingUsers)} {typingUsers.length === 1 ? 'is' : 'are'} typing…</p>{/if}
+              {#if typingUsers.length}<p>
+                  {#each typingNameFormat.formatToParts(typingUsers) as part, i (i)}{#if part.type === 'element'}<InlineUser
+                        username={part.value}
+                        conversationId={conversation.conversationId}
+                      />{:else}{part.value}{/if}{/each}
+                  {typingUsers.length === 1 ? 'is' : 'are'} typing…
+                </p>{/if}
             </div>
           </div>
         {/if}

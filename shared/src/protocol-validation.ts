@@ -91,6 +91,8 @@ const commandTypeList = [
   'save_team',
   'get_agent_icon',
   'save_agent_icon',
+  'get_user_icon',
+  'save_user_icon',
   'save_agent_affinity',
   'get_agent_settings',
   'save_agent_settings',
@@ -269,6 +271,7 @@ interface PimoteEnvelopeFields {
   type?: unknown;
   conversationId?: unknown;
   agentId?: unknown;
+  username?: unknown;
   revision?: unknown;
   svg?: unknown;
   queue?: unknown;
@@ -357,6 +360,8 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'task_workspace' || isTaskWorkspaceCommand(value)) &&
     (value.type !== 'get_agent_icon' || (isNonemptyId(value.agentId) && isNonemptyId(value.revision))) &&
     (value.type !== 'save_agent_icon' || (isNonemptyId(value.agentId) && (typeof value.svg === 'string' || value.svg === null))) &&
+    (value.type !== 'get_user_icon' || (isNonemptyId(value.username) && isNonemptyId(value.revision))) &&
+    (value.type !== 'save_user_icon' || (value.conversationId === undefined && (typeof value.svg === 'string' || value.svg === null))) &&
     (value.type !== 'remove_guest' || (isNonemptyId(value.conversationId) && isNonemptyId(value.agentId))) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&

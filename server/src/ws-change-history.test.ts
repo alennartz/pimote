@@ -432,7 +432,7 @@ describe('unattached change-history requests', () => {
     const rootBefore = await readFile(rootFile);
     const childBefore = await readFile(childFile);
     const metadataBefore = await readFile(metadataFile);
-    const profileBefore = JSON.stringify(profiles.get('default'));
+    const profileBefore = JSON.stringify(profiles.get('user'));
     expect(metadata.isArchived(rootFile)).toBe(true);
     expect(manager.getAllConversations()).toEqual([]);
     const list = await request(socket, { type: 'list_change_histories', conversationId: 'root', childConversationId: 'child' });
@@ -491,7 +491,7 @@ describe('unattached change-history requests', () => {
     expect(await readFile(childFile)).toEqual(childBefore);
     expect(await readFile(metadataFile)).toEqual(metadataBefore);
     expect(metadata.isArchived(rootFile)).toBe(true);
-    expect(JSON.stringify(profiles.get('default'))).toBe(profileBefore);
+    expect(JSON.stringify(profiles.get('user'))).toBe(profileBefore);
     expect(manager.getAllConversations()).toEqual(['root']);
   }, 30_000);
 

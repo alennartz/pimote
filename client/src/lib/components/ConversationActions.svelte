@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from 'svelte';
   import { Download, File, Pencil } from '@lucide/svelte';
+  import InlineUser from './InlineUser.svelte';
   import ParticipantDetails from '#lib/agents/ParticipantDetails.svelte';
   import GitBranchInfo from '#lib/change-history/GitBranchInfo.svelte';
   import { gitLabel } from '#lib/change-history/git-label.js';
@@ -167,7 +168,9 @@
       {#if selectedPath && participants.length}
         <div>
           <dt>In this conversation</dt>
-          <dd>{participants.join(' · ')}</dd>
+          <dd>
+            {#each participants as username, i (username)}{i ? ' · ' : ''}<InlineUser {username} conversationId={root?.conversationId} />{/each}
+          </dd>
         </div>
       {/if}
       {#if !desktop && !conversation?.team && workspace}

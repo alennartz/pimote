@@ -86,28 +86,37 @@ A transfer of work to a new coding conversation with a new ID. Pimote distills t
 _Avoid_: harness switch, fork (which copies history), Done
 
 **Work queue**:
-A user’s prioritized list of outstanding work, independent of what produced it. Automatic advancement takes **Done** items first, then **Waiting**, then **Drafts**, oldest first within each group.
+A user’s prioritized list of **work items**, independent of what produced them. The same item can appear in several users’ queues.
 _Avoid_: rotation, inbox
 
-**Queue item**:
-A view of work a source currently supplies for one user. It disappears when the source stops supplying it; the queue keeps no completion record.
-_Avoid_: conversation (the conversation can outlast the item)
+**Work item**:
+A server-side unit of work supplied by a source. Its identity, state and parking are shared across every queue it appears in.
+_Avoid_: queue item, conversation (one possible source of work)
 
 **Queue monitoring**:
 Manager follows a user's work queue through a live subscription. The subscription can start from a request in chat or a work queue call.
 
 **Queue focus**:
-The one conversation a work queue subscription follows, independently of browser selection. Locks and parking belong to the user.
+The one work item a work queue subscription follows, independently of browser selection.
+
+**New**:
+Work that has not started.
+
+**Active**:
+Work in progress, whether or not an agent is running.
+
+**Blocked**:
+Work that requires intervention to progress.
 
 **Done**:
-The resident’s assessment that its coding assignment or current direct chat request is complete once the run settles. The work stays in the queue for review; **Done** does not authorize checkout removal.
+The work item state indicating that its source considers the work complete. **Done** does not mean the work has been accepted or removed from the queue.
 _Avoid_: archived, accepted
 
 **Park**:
-Defer a queue item for one user until they return it, a deadline passes or all selected conversations or tasks are archived.
+Defer a work item in every queue it appears in until it is unparked, a deadline passes or all selected conversations or tasks are archived.
 
 **Lock**:
-Keep one user on a conversation after sending. Unlocking releases a deferred advance only if that user contributed during the lock; leaving clears the lock and discards any deferred advance.
+Keep one user on a work item instead of advancing automatically. Unlocking releases a deferred advance only if that user contributed during the lock; leaving clears the lock and discards any deferred advance.
 
 **Conversation ID**:
 A stable, origin-local address for the transcript, independent of the participants, display name and backend sessions. A fork or handoff gets a new ID.
@@ -439,7 +448,7 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **manager conversation** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A coding **conversation** can span multiple **backend sessions**. An **Agent** keeps its identity when it joins that conversation as a **guest**.
-- Replying to a mention removes it from your **work queue** without affecting anyone else’s. Archiving a coding **conversation** removes it from everyone’s queue.
+- A **mention** in a coding **conversation** addresses a participant without creating a second **work item**. Archiving the conversation removes its assignment from everyone’s queue.
 - A **conversation** can have multiple **conversation observers**, but at most one **voice call holder**
 - Each **conversation observer** keeps its own **replay cursor** into the conversation's shared event buffer
 - A **conversation observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.

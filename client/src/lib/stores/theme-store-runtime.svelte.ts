@@ -1,3 +1,4 @@
+import { resolveUserName } from '@pimote/shared';
 import { getUser } from './persistence.js';
 import { connection } from './connection.svelte.js';
 import { ThemeStore } from './theme-store.svelte.js';
@@ -21,7 +22,7 @@ const storage = {
 };
 
 function currentUser(): string {
-  return getUser() ?? 'default';
+  return resolveUserName(getUser());
 }
 
 function createStore(user: string): ThemeStore {

@@ -90,14 +90,14 @@ it('prices the inherited Pi chat model, clamps custom input and follows the wind
   const { draft } = render({ name: 'Ada', context: { strict: true } }, { model: 'pi/family/chat:high' });
   expect(document.querySelector('output')?.textContent).toContain('80,000 tokens');
   expect(document.body.textContent).toContain('$0.20 cache read');
-  expect(field('Chat').textContent).not.toContain('Decide');
+  expect(field('Chat model').textContent).not.toContain('Decide');
   expect(field('Classifier').textContent).toContain('pi/decide');
   await mode('Input token budget', 'Custom');
   expect(document.activeElement).toBe(field('Input token budget'));
   expect(draft.current.context).toEqual({ strict: true, limit: 80_000 });
   await fill('Input token budget', '300000');
   expect(draft.current.context?.limit).toBe(200_000);
-  await fill('Chat', 'pi/small:low');
+  await fill('Chat model', 'pi/small:low');
   expect(document.body.textContent).toContain('Using 32,000 of 200,000 requested tokens');
   await mode('Input token budget', 'First price tier');
   expect(document.querySelector('output')?.textContent).toContain('32,000 tokens');

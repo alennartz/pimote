@@ -37,7 +37,7 @@ import type { Conversations } from './conversations/router.js';
 import { codingParticipants } from './conversation-chat-presence.js';
 import type { ConversationLine } from './conversation-chat-posts.js';
 import { conversationMessageHeader } from './conversation-message.js';
-import { HARNESS_DEFAULT_MODEL_ID, CONVERSATION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
+import { DEFAULT_USER_NAME, HARNESS_DEFAULT_MODEL_ID, CONVERSATION_MESSAGE_TYPE, isPimoteTokenTotals, replyForModel } from '../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from './concurrency.js';
 import { EventBuffer } from './event-buffer.js';
 import { ExternalConversationStorage } from './external-conversation-storage.js';
@@ -687,7 +687,7 @@ class LiveExternalSlot implements ExternalSlot {
     }
   }
 
-  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username = 'default', onResync?: (reason?: 'compaction') => void): void {
+  attach(observer: ExternalObserver, send: (event: PimoteEvent) => boolean, username: string = DEFAULT_USER_NAME, onResync?: (reason?: 'compaction') => void): void {
     if (!this.isOpen) {
       throw new Error(CLOSED);
     }

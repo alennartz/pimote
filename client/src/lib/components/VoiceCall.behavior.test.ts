@@ -32,7 +32,7 @@ vi.mock('#lib/phone.svelte.js', async () => {
         return !!snapshot.current;
       },
       requiresNativeCall: false,
-      settings: { user: 'default', access: 'network' },
+      settings: { user: 'user', access: 'network' },
       get call() {
         return snapshot.current;
       },
@@ -167,7 +167,7 @@ it('starts a queue call and interrupts Manager through the native holder', async
 
 it.each([
   { user: 'other', access: 'network', hint: 'Settings → This phone' },
-  { user: 'default', access: 'signedOut', hint: 'Sign in under Settings → This phone' },
+  { user: 'user', access: 'signedOut', hint: 'Sign in under Settings → This phone' },
 ] as const)('offers recovery without placing a call or falling back to WebRTC ($user / $access)', async ({ user, access, hint }) => {
   userIdentity.name = user;
   phone.settings!.access = access;

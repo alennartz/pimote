@@ -1,9 +1,11 @@
 <script lang="ts">
   import { untrack } from 'svelte';
-  import type { SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
+  import type { PimoteAgentMessage, SubagentNodeSnapshot, SubagentStepEvent } from '@pimote/shared';
   import { childStep, currentStep, describeStep, lastRequest, textMessage, transcriptTail, type FeedRow } from '#lib/agent-activity.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import type { PerConversationState } from '#lib/stores/conversation-registry.svelte.js';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import InlineMentions from './InlineMentions.svelte';
   import Message from './Message.svelte';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
 
@@ -14,6 +16,7 @@
     node,
     observed = $bindable(null),
     guestStatus,
+    teamPost,
   }: {
     id: string;
     rootId: string;
@@ -21,14 +24,15 @@
     node?: SubagentNodeSnapshot;
     observed?: SubagentStepEvent['step'];
     guestStatus?: string;
+    teamPost?: PimoteAgentMessage;
   } = $props();
   let height = $state(0);
   let width = $state(0);
   let tailHeight = $state(0);
   let contentHeight = $state(0);
-  const detailed = $derived(height >= 230 && width >= 230);
-  const labeled = $derived(!detailed && height >= 54 && width >= 190);
-  const request = $derived((conversation && lastRequest(conversation)) ?? (node?.task ? textMessage(node.task) : undefined));
+  const detailed = $derived(!teamPost && height >= 230 && width >= 230);
+  const labeled = $derived(!!teamPost || (!detailed && height >= 54 && width >= 190));
+  const request = $derived(teamPost ?? (conversation && lastRequest(conversation)) ?? (node?.task ? textMessage(node.task) : undefined));
   const prompt = $derived(replyPreview(request?.content.find((block) => block.type === 'text')?.text || (request ? 'Attachment' : '')));
   const childId = $derived(node?.conversationId);
   const showSummary = $derived(node?.state === 'idle' || node?.state === 'errored' || (node?.state === 'waiting' && node.waitingFor.length > 0));
@@ -66,7 +70,7 @@
   const clipped = $derived(contentHeight > tailHeight + 1);
 </script>
 
-<span class="sr-only" {id}>{prompt.slice(0, 300)} {summary}</span>
+<span class="sr-only" {id}>{prompt.slice(0, 300)} {teamPost ? '' : summary}</span>
 <div class="feed" inert class:labeled bind:clientHeight={height} bind:clientWidth={width}>
   {#if detailed}
     {#if request}
@@ -98,14 +102,26 @@
     <div class="compact" aria-hidden="true">
       {#if prompt}
         <div class="preview question">
-          {#if labeled}<span class="speaker">{node ? 'Task' : 'You'}</span>{/if}
-          <span class="excerpt">{prompt}</span>
+          {#if labeled}
+            <span class="speaker truncate">
+              {#if teamPost?.author}<ParticipantIcon kind={teamPost.author.kind} id={teamPost.author.id} class="mr-1 inline-block size-[1em] align-[-0.15em]" />{/if}{teamPost
+                ? (teamPost.author?.name ?? teamPost.username)
+                : node
+                  ? 'Task'
+                  : 'You'}
+            </span>
+          {/if}
+          <span class="excerpt">
+            {#if teamPost?.teamRecipients}<InlineMentions text={prompt} members={teamPost.teamRecipients.filter((member) => member.handle)} />{:else}{prompt}{/if}
+          </span>
         </div>
       {/if}
-      <div class="preview">
-        {#if labeled && !guestStatus}<span class="speaker">Agent</span>{/if}
-        <span class="excerpt" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</span>
-      </div>
+      {#if !teamPost}
+        <div class="preview">
+          {#if labeled && !guestStatus}<span class="speaker">Agent</span>{/if}
+          <span class="excerpt" class:text-status-error={step?.execution?.isError} class:font-mono={step?.block.type === 'tool_call'}>{summary}</span>
+        </div>
+      {/if}
     </div>
   {/if}
 </div>

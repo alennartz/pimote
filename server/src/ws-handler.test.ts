@@ -37,6 +37,7 @@ import type { BorrowedAgentSession, SubagentBoard, SubagentBoardEvent, SubagentB
 import { SessionManager as PiSessionManager } from '@earendil-works/pi-coding-agent';
 import type { EventBusController, NextTurnUserMessage, PromptOptions } from '@earendil-works/pi-coding-agent';
 import type {
+  ConversationDirectory,
   DownloadItem,
   ExtensionUiResponseCommand,
   WorkspaceInfo,
@@ -820,7 +821,7 @@ describe('task workspace transport', () => {
 });
 
 describe('persistent conversation transport', () => {
-  async function setup() {
+  async function setup(changed: () => void = vi.fn()) {
     const stateDir = mkdtempSync(join(tmpdir(), 'pimote-board-'));
     const managerRoot = join(stateDir, 'manager');
     const manager = await PimoteConversationManager.create({ roots: [], managerRoot, port: 0, bufferSize: 100, idleTimeout: 60_000 }, createMockPushService());
@@ -832,9 +833,39 @@ describe('persistent conversation transport', () => {
     });
     const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
     const rotation = { mention: vi.fn(), messageSent: vi.fn() };
-    const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed: vi.fn(), error: vi.fn() });
+    const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed, error: vi.fn() });
     return { stateDir, directory, userProfiles, rotation, conversations };
   }
+
+  it('persists only the connected user’s icon and lets other clients fetch it by revision until cleared', async () => {
+    const clientRegistry: ClientRegistry = new Map();
+    const { userProfiles, conversations } = await setup(() => WsHandler.broadcastEvent(clientRegistry, { type: 'conversations_changed' }));
+    const connect = (user: string) => createTestHandler(user, { user, userProfiles, clientRegistry, collaboration: conversations });
+    const alice = connect('Alice Smith');
+    const bob = connect('bob');
+    const send = async (tab: TestContext, id: string, command: Record<string, unknown>) => {
+      await tab.handler.handleMessage(JSON.stringify({ id, ...command }));
+      return findResponse(tab.sent, id);
+    };
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><text>🦊</text></svg>';
+    expect(await send(alice, 'save', { type: 'save_user_icon', username: 'bob', svg })).toMatchObject({ success: true });
+    expect(findEvents(bob.sent, 'conversations_changed')).toHaveLength(1);
+    await userProfiles.load();
+    const directory = (await send(bob, 'list', { type: 'conversation_directory' }))?.data as ConversationDirectory;
+    expect(directory.userIcons).toEqual({ 'Alice Smith': expect.any(String) });
+    const encoded = Buffer.from(svg).toString('base64');
+    expect(JSON.stringify(directory)).not.toContain('🦊');
+    expect(JSON.stringify(directory)).not.toContain(encoded);
+    const get = { type: 'get_user_icon', username: 'Alice Smith', revision: directory.userIcons!['Alice Smith'] };
+    expect(await send(bob, 'stale', { ...get, revision: 'stale' })).toMatchObject({ success: false });
+    expect(await send(alice, 'unsafe', { type: 'save_user_icon', svg: '<svg xmlns="http://www.w3.org/2000/svg" onload="go()"/>' })).toMatchObject({ success: false });
+    expect(await send(bob, 'get', get)).toMatchObject({ success: true, data: encoded });
+    expect(await send(alice, 'clear', { type: 'save_user_icon', svg: null })).toMatchObject({ success: true });
+    expect(findEvents(bob.sent, 'conversations_changed')).toHaveLength(2);
+    await userProfiles.load();
+    expect(await send(bob, 'cleared', get)).toMatchObject({ success: false });
+    expect((await send(bob, 'refresh', { type: 'conversation_directory' }))?.data).toHaveProperty('userIcons', {});
+  });
 
   it('publishes passive mentions without prompting an external harness and wakes it when addressed', async () => {
     const { stateDir, conversations, rotation } = await setup();
@@ -6998,7 +7029,7 @@ describe('call_bind — dormant conversation reopen', () => {
     await handler.handleMessage(JSON.stringify({ id: 'ready', type: 'call_connected', conversationId, bindId: 'bind' }));
     expect(findResponse(sent, 'ready')).toMatchObject({ success: true });
     const snapshot = bus.emit.mock.calls.find(([type]) => type === 'pimote:voice:activate')?.[1].queueSnapshot;
-    await expect(snapshot).resolves.toBe('default queue');
+    await expect(snapshot).resolves.toBe('user queue');
     await handler.handleMessage(JSON.stringify({ id: 'stop', type: 'call_abort', conversationId }));
     expect(cancel).toHaveBeenCalledOnce();
     expect(orchestrator.isCallActive(conversationId)).toBe(true);
@@ -7112,7 +7143,7 @@ describe('call_bind — dormant conversation reopen', () => {
     const { handler, bus } = buildHarness({ conversations, conversationRecords: createMockConversationRecords() });
     await handler.handleMessage(JSON.stringify({ type: 'call_bind', conversationId: 'session-1', id: 'bind', car }));
     await handler.handleMessage(JSON.stringify({ type: 'call_connected', id: 'ready', conversationId: 'session-1', bindId: 'bind' }));
-    const activation = { type: 'pimote:voice:activate', username: 'default', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
+    const activation = { type: 'pimote:voice:activate', username: 'user', speechmuxWsUrl: 'wss://speechmux.test/llm', conversationId: 'session-1' };
     expect(bus.emit).toHaveBeenCalledWith(activation.type, car === true ? { ...activation, car: true } : activation);
   });
 

@@ -22,7 +22,7 @@ const relay = T.Object({
   id: T.String(),
   conversationId: T.String(),
   recipient: member,
-  source: T.Object({ id: T.String(), author: T.String(), message: T.String() }),
+  source: T.Object({ id: T.String(), author: T.String(), message: T.String(), timestamp: T.Optional(T.Number()) }),
   sender: T.Optional(T.String()),
 });
 export type GuestRelay = Static<typeof relay>;
@@ -35,7 +35,7 @@ const team = T.Object({
   members: T.Array(member),
   workspaces: strings,
 });
-const post = T.Object({ id: T.String(), timestamp: T.Number(), author: member, message: T.String(), mentions: T.Array(member) });
+const post = T.Object({ id: T.String(), timestamp: T.Number(), author: member, message: T.String(), mentions: T.Array(member), implicit: T.Optional(T.Literal(true)) });
 
 function readTeam(row: Record<string, SQLOutputValue>): TeamInfo {
   const data = Value.Decode(team, JSON.parse(String(row.data)));
@@ -59,6 +59,8 @@ export class ConversationRecords {
         data TEXT NOT NULL, PRIMARY KEY (team_id, sequence)
       ) STRICT;
       CREATE UNIQUE INDEX IF NOT EXISTS board_entry ON posts(team_id, json_extract(data, '$.id'));
+      CREATE INDEX IF NOT EXISTS board_addresses ON posts(team_id, json_extract(data, '$.author.id'), sequence DESC)
+        WHERE json_extract(data, '$.author.kind') = 'human' AND json_array_length(data, '$.mentions') > 0 AND json_extract(data, '$.implicit') IS NULL;
       CREATE TABLE IF NOT EXISTS invitations (
         conversation_id TEXT NOT NULL, agent_id TEXT NOT NULL, PRIMARY KEY (conversation_id, agent_id)
       ) STRICT;
@@ -109,6 +111,19 @@ export class ConversationRecords {
       throw new Error('Could not append Team post.');
     }
     return { ...value, sequence: row.sequence };
+  }
+
+  protected lastAddress(teamId: string, user: string) {
+    const row = this.db
+      .prepare(
+        `
+      SELECT data, sequence FROM posts WHERE team_id = ? AND json_extract(data, '$.author.id') = ?
+        AND json_extract(data, '$.author.kind') = 'human' AND json_array_length(data, '$.mentions') > 0 AND json_extract(data, '$.implicit') IS NULL
+      ORDER BY sequence DESC LIMIT 1
+    `,
+      )
+      .get(teamId, user);
+    return row ? readPost(row).mentions : [];
   }
 
   posts(id: string, afterSequence = 0): Array<TeamPost> {
@@ -172,6 +187,22 @@ export class ConversationRecords {
   guestGeneration(conversationId: string, agentId: string): number {
     const row = this.db.prepare('SELECT generation FROM guest_generations WHERE conversation_id = ? AND agent_id = ?').get(conversationId, agentId);
     return Number(row?.generation ?? 0);
+  }
+
+  assertOutsideTeams(agentId: string) {
+    if (this.teams().some((team) => team.members.some((member) => member.kind === 'agent' && member.id === agentId))) {
+      throw new Error('Remove the Agent from its Teams before deleting it.');
+    }
+  }
+
+  retireAgent(agentId: string, moveHome: () => void) {
+    this.transaction(() => {
+      this.assertOutsideTeams(agentId);
+      for (const row of this.db.prepare('SELECT conversation_id FROM invitations WHERE agent_id = ?').all(agentId)) {
+        this.revoke(String(row.conversation_id), agentId);
+      }
+      moveHome();
+    });
   }
 
   removeGuest(conversationId: string, agentId: string) {

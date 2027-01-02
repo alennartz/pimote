@@ -216,7 +216,7 @@ async function main() {
     let users = await summaries(defaultProbe);
     assert(users.find((u) => u.name === 'alice')?.conversationCount === 1, 'list_users: alice holds 1 conversation');
     assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, 'list_users: bob holds 1 conversation');
-    assert(!users.some((u) => u.name === 'default'), 'connecting alone never creates the default key');
+    assert(!users.some((u) => u.name === 'user'), 'connecting alone never creates the default key');
 
     const beforeDetach = Date.now();
     const detach = await probeA2.send({ type: 'detach_conversation', conversationId: sharedId });
@@ -566,7 +566,7 @@ async function main() {
     assert(daveBurst.fresh === false && daveBurst.conversations.some((s) => s.conversationId === adoptId), `dave's profile survives the restart intact`);
     users = await summaries(postRestartDefault);
     assert(users.find((u) => u.name === 'bob')?.conversationCount === 1, `bob's profile survives the restart`);
-    assert(!users.some((u) => u.name === 'default'), 'the default key still does not exist after restart');
+    assert(!users.some((u) => u.name === 'user'), 'the default key still does not exist after restart');
     assert(!users.some((u) => u.name === 'carol'), 'carol still has no key after restart');
 
     section('E — shared rekey relink: every holder follows, watcher or not');

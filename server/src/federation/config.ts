@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { Type as T } from 'typebox';
 import type { Static } from 'typebox';
 import { Value } from 'typebox/value';
-import { resolveUserName } from '../user-profiles.js';
+import { resolveUserName } from '../../../shared/dist/index.js';
 
 export const serverIdPattern = '^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$';
 const uuid = T.String({ pattern: serverIdPattern });

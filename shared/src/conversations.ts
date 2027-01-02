@@ -45,13 +45,21 @@ export interface TeamPost {
   author: ConversationMember;
   message: string;
   mentions: Array<ConversationMember>;
+  implicit?: true;
 }
 
 export const MAX_AGENT_ICON_BYTES = 64 * 1024;
 
 export interface ConversationDirectory {
+  /** The caller's identity on the origin, only for a federated participant list. */
+  projectedUser?: string;
+  /** The caller's visible icon comes from another server, not an editable local override. */
+  inheritedUserIcon?: true;
+  /** Current user's follow-up recipients on this Team board. */
+  teamRecipients?: Array<ConversationMember>;
   /** Content revisions only; icons are fetched once, never copied into members or messages. */
   agentIcons?: Record<string, string>;
+  userIcons?: Record<string, string>;
   agentOverrideCounts?: Record<string, number>;
   agents: Array<ConversationMember>;
   humans: Array<ConversationMember>;
@@ -80,13 +88,17 @@ export function mentionChoices(directory: ConversationDirectory, author: Convers
       choices.push({ member, scope });
     }
   }
+  const codingChat = !team && directory.members.some((member) => member.kind === 'coding');
   for (const member of directory.members) {
+    if (codingChat && author !== 'human' && member.kind === 'human') {
+      continue;
+    }
     add(member, 'member');
   }
   if (team) {
     return choices;
   }
-  if (directory.members.some((member) => member.kind === 'coding')) {
+  if (codingChat) {
     const affinity = new Set(directory.affinity);
     for (const agent of directory.agents) {
       if (affinity.has(agent.id)) {

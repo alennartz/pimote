@@ -1,11 +1,12 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import InlineUser from '#lib/components/InlineUser.svelte';
+  import InlineMention from '#lib/components/InlineMention.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { ChevronRight, UserMinus, Users } from '@lucide/svelte';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
-  import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
   import { conversationRegistry } from '#lib/stores/conversation-registry.svelte.js';
-  import { conversationEntry } from './directory.js';
+  import { conversationEntry, manageEntry, type DirectoryEntry } from './directory.js';
 
   let { onClose, desktop }: { onClose: () => void; desktop: boolean } = $props();
   const current = $derived(conversationRegistry.viewed);
@@ -37,15 +38,15 @@
       ? (current?.chat?.participants ?? []).filter((name) => !members.some((member) => member.kind === 'human' && member.id === name))
       : [],
   );
-  function manage(id: string) {
+  function manage(entry: DirectoryEntry) {
     onClose();
-    homeNavigation.dialog = { kind: 'manage', id };
+    manageEntry(entry);
   }
 </script>
 
 {#if destination}
-  <button type="button" class="hover:bg-accent flex min-h-11 w-full items-center gap-2 rounded-md text-left font-medium md:min-h-9" onclick={() => manage(destination.id)}>
-    {#if 'members' in destination}<Users class="text-muted-foreground size-4 shrink-0" />{:else}<AgentIcon id={destination.id} />{/if}
+  <button type="button" class="hover:bg-accent flex min-h-11 w-full items-center gap-2 rounded-md text-left font-medium md:min-h-9" onclick={() => manage(destination)}>
+    {#if 'members' in destination}<Users class="text-muted-foreground size-4 shrink-0" />{:else}<ParticipantIcon id={destination.id} />{/if}
     <span class="min-w-0 flex-1 truncate">Manage {destination.name}</span>
     <ChevronRight class="text-muted-foreground size-4 shrink-0" />
   </button>
@@ -57,7 +58,7 @@
       {@const agent = member.kind === 'agent' && conversationDirectory.agents.find((agent) => agent.id === member.id)}
       <div class="flex items-center gap-1">
         {#if coding && agent && confirming === member.id}
-          <span class="min-w-0 flex-1 truncate">Remove @{member.handle}?</span>
+          <span class="min-w-0 flex-1 truncate">Remove <InlineMention {member} handle={member.handle} />?</span>
           <button type="button" class="hover:bg-accent min-h-11 rounded-md px-2 md:min-h-8" disabled={busy} onclick={() => (confirming = undefined)}>Cancel</button>
           <button type="button" class="text-destructive hover:bg-accent min-h-11 rounded-md px-2 md:min-h-8" disabled={busy} onclick={() => void remove(member.id)}>Remove</button>
         {:else}
@@ -65,9 +66,9 @@
             type="button"
             disabled={!agent}
             class="enabled:hover:bg-accent flex min-w-0 flex-1 items-center gap-2 rounded-md text-left enabled:min-h-11 md:enabled:min-h-8"
-            onclick={() => manage(member.id)}
+            onclick={() => manage(member)}
           >
-            {#if member.kind === 'agent'}<AgentIcon id={member.id} />{/if}
+            <ParticipantIcon kind={member.kind} id={member.id} />
             <span class="truncate">{member.name}</span>
             <span class="text-muted-foreground ml-auto truncate">@{member.handle}</span>
             {#if agent}<ChevronRight class="text-muted-foreground size-4 shrink-0" />{/if}
@@ -91,6 +92,8 @@
       </div>
       {#if error && confirming === member.id}<span class="text-destructive" role="alert">{error}</span>{/if}
     {/each}
-    {#if names.length}<span class="wrap-anywhere">{names.join(' · ')}</span>{/if}
+    {#if names.length}<span class="wrap-anywhere">
+        {#each names as username, i (username)}{i ? ' · ' : ''}<InlineUser {username} conversationId={current?.conversationId} />{/each}
+      </span>{/if}
   </div>
 {/if}

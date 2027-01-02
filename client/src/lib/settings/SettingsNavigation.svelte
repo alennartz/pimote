@@ -21,6 +21,8 @@
 <script lang="ts">
   import Search from '@lucide/svelte/icons/search';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
+  import { userIdentity } from '#lib/stores/user-identity.svelte.js';
   import ThemePreview from './ThemePreview.svelte';
   import { matchesConfiguration, matchesSearch } from './document.js';
 
@@ -69,7 +71,11 @@
           disabled={disabled || pane.disabled}
           onclick={() => select(pane)}
         >
-          <pane.icon class="text-status-active size-[1.125rem] shrink-0" />
+          {#if pane.key === 'user'}
+            <ParticipantIcon kind="human" id={userIdentity.connectionName} class="text-status-active size-[1.125rem] shrink-0" />
+          {:else}
+            <pane.icon class="text-status-active size-[1.125rem] shrink-0" />
+          {/if}
           <span class="min-w-0 flex-1">
             <span class="flex items-center gap-2 font-medium">
               <span class="truncate">{pane.label}</span>

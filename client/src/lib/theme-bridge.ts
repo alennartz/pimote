@@ -1,5 +1,6 @@
 import { ANSI_COLOR_NAMES, EDITOR_SURFACE_ROLES, SYNTAX_SCOPES, UI_COLOR_TOKENS, editorPropertyName } from '@pimote/shared';
 import type { ResolvedTheme } from '@pimote/shared';
+import { DEFAULT_USER_NAME, resolveUserName } from '../../../shared/dist/user-identity.js';
 import type { ThemeApplicationTarget } from './theme-application.js';
 import { applyResolvedTheme } from './theme-application.js';
 
@@ -259,7 +260,7 @@ export function startReportThemeBridge(): () => void {
     if (event.key !== 'pimote:user') {
       return;
     }
-    const nextUser = event.newValue?.trim() || 'default';
+    const nextUser = resolveUserName(event.newValue);
     if (nextUser === user) {
       return;
     }
@@ -276,15 +277,15 @@ export function startReportThemeBridge(): () => void {
   };
 }
 
-function readUser(storage: Pick<Storage, 'getItem'>): string {
+export function readUser(storage: Pick<Storage, 'getItem'>): string {
   try {
-    return storage.getItem('pimote:user')?.trim() || 'default';
+    return resolveUserName(storage.getItem('pimote:user'));
   } catch {
-    return 'default';
+    return DEFAULT_USER_NAME;
   }
 }
 
 /** Stable cache key shared by the PWA and static reports. */
 export function themeCacheKey(user: string): string {
-  return `pimote:theme:${encodeURIComponent(user || 'default')}`;
+  return `pimote:theme:${encodeURIComponent(resolveUserName(user))}`;
 }

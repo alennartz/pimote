@@ -3,7 +3,7 @@
   import type { LiveAgentEvent } from '@pimote/shared';
   import Users from '@lucide/svelte/icons/users';
   import ArrowUpRight from '@lucide/svelte/icons/arrow-up-right';
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import { conversationEntry } from '#lib/agents/directory.js';
   import { homeNavigation } from '#lib/home/navigation.svelte.js';
   import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
@@ -149,9 +149,9 @@
       class:resident={face.resident}
     >
       <button aria-label="{face.name} activity" title={face.name} onclick={() => (selected = face)}>
-        <AgentIcon id={face.agentId} class="size-full rounded-full">
+        <ParticipantIcon id={face.agentId} class="size-full rounded-full">
           {#snippet fallback()}<strong>{face.name.slice(0, 1).toUpperCase()}</strong>{/snippet}
-        </AgentIcon>
+        </ParticipantIcon>
         {#if !face.resident}<span>{face.name}</span>{/if}
         {#if arrival}{#key arrival}<i class="flash"></i>{/key}{/if}
       </button>
@@ -179,7 +179,7 @@
     <Dialog.Content class="max-w-sm">
       <Dialog.Header>
         <Dialog.Title class="flex items-center gap-3 pr-6">
-          {#if selected}<AgentIcon id={selected.agentId} class="size-9 rounded-full" />{selected.name}{:else}Visiting Agents{/if}
+          {#if selected}<ParticipantIcon id={selected.agentId} class="size-9 rounded-full" />{selected.name}{:else}Visiting Agents{/if}
         </Dialog.Title>
       </Dialog.Header>
       <div>
@@ -200,17 +200,17 @@
             <button
               class="hover:bg-accent mt-2 w-full rounded-lg border px-3 py-2"
               onclick={() => {
-                if (selected) homeNavigation.dialog = { kind: 'manage', id: selected.agentId };
+                if (selected) homeNavigation.dialog = { kind: 'agent', id: selected.agentId };
                 close();
               }}
             >
-              Agent profile
+              Agent settings
             </button>
           {/if}
         {:else if group}
           {#each travelers.get(group) ?? [] as guest (guest.agentId)}
             <button class="hover:bg-accent flex min-h-11 w-full items-center gap-3 rounded-lg px-2" onclick={() => (selected = guest)}>
-              <AgentIcon id={guest.agentId} class="size-6 rounded-full" />{guest.name}
+              <ParticipantIcon id={guest.agentId} class="size-6 rounded-full" />{guest.name}
             </button>
           {/each}
         {/if}

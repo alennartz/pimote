@@ -1,7 +1,10 @@
 <script lang="ts">
   import { SvelteSet } from 'svelte/reactivity';
   import { replyPreview } from '#lib/rich/interactive/replies.js';
-  import type { ChatPendingMessage } from '@pimote/shared';
+  import { mentionChoices, type ChatPendingMessage } from '@pimote/shared';
+  import InlineMentions from './InlineMentions.svelte';
+  import { setContext } from 'svelte';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -12,6 +15,11 @@
   let loading = $state(false);
   const conversation = $derived(conversationRegistry.viewedConversation);
   const showUsernames = $derived(hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1);
+  setContext(participantScope, () => conversation?.conversationId);
+  const directory = $derived(directoryFor(conversation?.conversationId));
+  const members = $derived(
+    conversation && directory?.conversationId === conversation.conversationId ? mentionChoices(directory, 'human', conversation.team).map(({ member }) => member) : [],
+  );
   const pending = $derived(conversation?.pendingSteeringMessages ?? []);
   const steering = $derived(conversation?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
   const followUps = $derived(conversation?.chat?.pending.filter((message) => message.delivery === 'followUp') ?? []);
@@ -53,9 +61,9 @@
       {#each messages as message (message.submissionId)}
         {@const preview = replyPreview(message.message)}
         <div class="pending-message col-start-2 flex min-h-6 min-w-0 items-center gap-2 text-sm md:gap-2.5">
-          {#if showUsernames}<AgentChip leading="user" path={[]} name={message.username} title={message.username} />{/if}
-          <span class="min-w-0 flex-1 truncate" title={preview}>{preview || 'Image attachment'}</span>
-          {#if message.username === userIdentity.connectionName}
+          {#if showUsernames}<AgentChip leading="user" username={message.username} path={[]} name={message.username} title={message.username} />{/if}
+          <span class="min-w-0 flex-1 truncate" title={preview}><InlineMentions text={preview || 'Image attachment'} {members} /></span>
+          {#if message.username === (directory?.projectedUser ?? userIdentity.connectionName)}
             <button
               type="button"
               class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50"
@@ -86,7 +94,7 @@
 {:else if conversation?.durable && pending.length}
   <section aria-label="Pending messages" class="text-muted-foreground max-h-36 shrink-0 overflow-y-auto px-4 py-2 text-xs">
     {#each pending as message, index (index)}
-      <p class="truncate" title={replyPreview(message)}>Queued · {replyPreview(message)}</p>
+      <p class="truncate" title={replyPreview(message)}>Queued · <InlineMentions text={replyPreview(message)} {members} /></p>
     {/each}
   </section>
 {:else if pending.length > 0}
@@ -100,7 +108,7 @@
       <Undo2 class="text-muted-foreground mt-0.5 size-3.5 shrink-0" />
       <div class="flex min-w-0 flex-1 flex-col gap-0.5">
         {#each pending as msg, i (i)}
-          <p class="text-muted-foreground truncate text-left text-xs">{replyPreview(msg)}</p>
+          <p class="text-muted-foreground truncate text-left text-xs"><InlineMentions text={replyPreview(msg)} {members} /></p>
         {/each}
       </div>
       <span class="text-muted-foreground/60 mt-0.5 shrink-0 text-[10px]">tap to edit</span>

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import AgentIcon from '#lib/agents/AgentIcon.svelte';
+  import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
   import type { MentionChoice, LauncherConversationHit, AutocompleteResponseItem, PimoteConversationSurfaceCommand } from '@pimote/shared';
   import type { ComposerCommandItem } from '#lib/composer-policy.js';
   import { getAbortSignal } from 'svelte';
@@ -7,8 +7,6 @@
   import Folder from '@lucide/svelte/icons/folder';
   import Slash from '@lucide/svelte/icons/slash';
   import HarnessIcon from './HarnessIcon.svelte';
-  import Bot from '@lucide/svelte/icons/bot';
-  import User from '@lucide/svelte/icons/user';
   import { matchingMentions } from '#lib/conversation-mentions.js';
   import { createWsLauncherTransport } from '#lib/launcher/search-client.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
@@ -214,12 +212,7 @@
 </script>
 
 {#snippet mentionRow({ member, scope }: MentionChoice)}
-  {@const Icon = member.kind === 'human' ? User : Bot}
-  {#if member.kind === 'agent'}
-    <AgentIcon id={member.id} class="text-primary size-4 shrink-0" />
-  {:else}
-    <Icon class="text-primary size-4 shrink-0" aria-hidden="true" />
-  {/if}
+  <ParticipantIcon kind={member.kind} id={member.id} class="text-primary size-4 shrink-0" />
   <span class="min-w-0 flex-1 truncate">
     <span class="font-medium">{member.name}</span>
     <span class="text-muted-foreground ml-1 text-xs">@{member.handle}</span>

@@ -35,7 +35,7 @@ afterEach(() => {
 
 const state = {
   type: 'state',
-  settings: { user: 'default', access: 'network', permission: true, current: true, notifications: false, notificationStatus: 'Off', watch: null },
+  settings: { user: 'user', access: 'network', permission: true, current: true, notifications: false, notificationStatus: 'Off', watch: null },
   call: {
     phase: 'idle',
     id: null,
@@ -91,11 +91,11 @@ it('sends only pending IDs and the viewed conversation for the matching phone pr
   tab.post({ ...state, settings: { ...state.settings, notifications: true } });
   await vi.waitFor(() => expect(phone.connected).toBe(true));
   const pending = [{ notificationId: 12, conversationId: 'other', reason: 'interaction' as const, itemId: 'private' }];
-  phone.syncNotifications({ type: 'notification_state', user: 'default', version: 15, pending }, 'reading');
+  phone.syncNotifications({ type: 'notification_state', user: 'user', version: 15, pending }, 'reading');
   phone.syncNotifications({ type: 'notification_state', user: 'another', version: 18, pending }, 'other');
   await vi.waitFor(() => expect(tab.received).toHaveLength(3));
-  expect(JSON.parse(tab.received[1])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', version: 15, ids: [12], viewedConversationId: 'reading' } });
-  expect(JSON.parse(tab.received[2])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'default', viewedConversationId: null } });
+  expect(JSON.parse(tab.received[1])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'user', version: 15, ids: [12], viewedConversationId: 'reading' } });
+  expect(JSON.parse(tab.received[2])).toEqual({ channel: 'tab', action: 'notifications', data: { user: 'user', viewedConversationId: null } });
   expect(assign).not.toHaveBeenCalled();
 });
 
