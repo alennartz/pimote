@@ -1,5 +1,6 @@
 import type { PimoteCommand, PimoteEvent, PimoteResponse, PimoteServerMessage, PimoteConversationEvent, PimoteTokenTotals } from './protocol.js';
 import { isRotationAction } from './rotation.js';
+import { isWorkItemAction, isWorkItemState } from './work-queue.js';
 import { isTaskWorkspaceCommand } from './task-workspace-validation.js';
 
 const commandTypeList = [
@@ -80,6 +81,8 @@ const commandTypeList = [
   'reorder_conversations',
   'get_conversation_browsers',
   'get_rotation',
+  'get_backlog',
+  'work_item_action',
   'rotation_action',
   'get_global_settings',
   'get_integrations',
@@ -337,7 +340,7 @@ function isLauncherContext(value: unknown): boolean {
         typeof row.workspacePath === 'string' &&
         typeof row.conversationId === 'string' &&
         typeof row.phase === 'string' &&
-        ['current', 'waiting', 'done', 'draft', 'working', 'active', 'parked'].includes(row.phase) &&
+        (isWorkItemState(row.phase) || row.phase === 'current' || row.phase === 'parked') &&
         Number.isFinite(row.since),
     )
   );
@@ -366,6 +369,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&
     (value.type !== 'rotation_action' || isRotationAction(value.action)) &&
+    (value.type !== 'work_item_action' || isWorkItemAction(value.action)) &&
     (value.type !== 'call_connected' || (isNonemptyId(value.id) && isNonemptyId(value.conversationId) && isNonemptyId(value.bindId))) &&
     (value.type !== 'call_bind' ||
       (isNonemptyId(value.id) &&

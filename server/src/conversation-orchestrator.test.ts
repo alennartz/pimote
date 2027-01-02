@@ -1153,7 +1153,7 @@ describe('4. Handoff (handoff)', () => {
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'agent-home', success: false });
       phone.send(JSON.stringify({ ...command, id: 'first' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'first', success: true });
-      expect(rotation.workRows('user')).toMatchObject([{ conversationId: id, phase: 'working' }]);
+      expect(rotation.workRows('user')).toMatchObject([{ conversationId: id, phase: 'active' }]);
       phone.send(JSON.stringify({ ...command, id: 'duplicate' }));
       await expect.poll(() => responses.at(-1)).toMatchObject({ id: 'duplicate', success: false });
       phone.terminate();
@@ -1163,12 +1163,12 @@ describe('4. Handoff (handoff)', () => {
       await expect.poll(() => errors[0] ?? !profiles.hasOpenConversation('user', id)).toBe(true);
       expect(metadataStore.isArchived(source.sessionFile!)).toBe(true);
       const rows = rotation.workRows('user');
-      expect(rows).toMatchObject([{ phase: 'working', workspacePath: workspaceA }]);
+      expect(rows).toMatchObject([{ phase: 'active', workspacePath: workspaceA }]);
       const target = conversationManager.getConversation(rows[0].conversationId)!.session;
       expect(target.model?.id).toBe('beta');
       expect(target.messages.filter((m) => m.role === 'user').map((m) => contentText(m.content))).toEqual([await brief.promise]);
       reply.resolve('Fixed.');
-      await expect.poll(() => rotation.workRows('user')).toMatchObject([{ conversationId: target.sessionId, phase: 'waiting' }]);
+      await expect.poll(() => rotation.workRows('user')).toMatchObject([{ conversationId: target.sessionId, phase: 'blocked' }]);
 
       const reconnect = new WebSocket(phone.url);
       const conversations = Promise.withResolvers<Array<{ conversationId: string }>>();

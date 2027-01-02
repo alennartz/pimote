@@ -52,8 +52,8 @@
   let actionError = $state('');
   let confirmation = $state<{ root: string; node: Agent }>();
   const states = {
-    running: { ...groupStatus.working, title: 'Running' },
-    waiting: groupStatus.waiting,
+    running: { ...groupStatus.active, title: 'Running' },
+    waiting: { ...groupStatus.blocked, title: 'Waiting' },
     idle: { ...groupStatus.done, title: 'Idle' },
     errored: { title: 'Error', icon: CircleAlert, color: 'text-(--error-foreground)' },
     dead: { title: 'Unavailable', icon: CircleOff, color: 'text-(--error-foreground)' },

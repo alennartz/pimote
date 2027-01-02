@@ -123,7 +123,12 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
   );
   const next = rotation.readyRows[0];
   if (next) {
-    commands.push({ id: 'open-next', label: 'Open next', group: 'navigation', run: () => rotation.select(next.conversationId) });
+    commands.push({
+      id: 'open-next',
+      label: 'Open next',
+      group: 'navigation',
+      run: () => ('conversationId' in next ? rotation.select(next.conversationId) : rotation.openWork(next.id)),
+    });
   }
   return commands;
 }
@@ -131,6 +136,7 @@ function workspaceCommands(actions: GlobalLauncherActions): Array<LauncherComman
 export function getDefaultLauncherCommands(actions: GlobalLauncherActions = defaultActions): Array<LauncherCommand> {
   return [
     ...workspaceCommands(actions),
+    { id: 'backlog', label: 'Backlog', group: 'navigation', run: () => rotation.openWork() },
     {
       id: 'catch-me-up',
       label: 'Catch me up',

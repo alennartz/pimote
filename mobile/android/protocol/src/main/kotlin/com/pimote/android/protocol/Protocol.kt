@@ -137,6 +137,7 @@ data class RotationRow(
     val workspacePath: String,
     val phase: String,
     val park: JsonObject? = null,
+    val archived: Boolean = false,
 )
 
 @Serializable

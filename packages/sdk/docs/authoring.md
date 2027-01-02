@@ -1,6 +1,6 @@
 # Authoring a Pimote extension
 
-A Pimote extension is a process-global module. It can add workspace sources, Settings files, themes, and external coding harnesses. It can also react when a Pi conversation is archived.
+A Pimote extension is a process-global module. It can add workspace and work item sources, Settings files, themes, and external coding harnesses. It can also react when a Pi conversation is archived.
 
 The factory runs outside any conversation. To extend a Pi session, use a Pi extension with `@pimote/sdk/panels`, `/activity`, or `/subagents`.
 
@@ -77,6 +77,7 @@ Use the factory context to register contributions and event handlers or query co
 
 | Member                                        | Contract                                                                                                       |
 | --------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `workItems.registerSource(source)`            | Imports [work items](work-items.md) into the shared backlog and subscribes to changes.                         |
 | `workspaces.registerSource(source)`           | Adds a [workspace source](workspaces.md). Throws `Invalid workspace source` on a bad shape.                    |
 | `settings.registerFile(path)`                 | Adds a file to the global Settings catalog.                                                                    |
 | `themes.registerFile(path)`                   | Adds a versioned read-only JSON theme file. See [themes.md](themes.md).                                        |
@@ -85,7 +86,7 @@ Use the factory context to register contributions and event handlers or query co
 | `on('shutdown', handler)`                     | Runs a handler before the extension runtime stops. The host awaits it.                                         |
 | `on('conversation_archived', handler)`        | Runs a handler after a saved Pi conversation is archived. See [Conversation archives](#conversation-archives). |
 
-`registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
+`workspaces.registerSource` requires a non-empty string `id` and a `list` function. If present, `onWorkspaceOpen` must be a function.
 
 `registerFile` requires a non-empty string. The host expands a leading `~` to the home directory, resolves a relative path from the module that calls it, and keeps an absolute path as given. It does not check that the file exists. A missing file stays listed in the catalog and is created by the first successful save.
 
@@ -138,10 +139,10 @@ A valid module with one invalid registration fails the same way, because the thr
 
 Reload runs these steps in order:
 
-1. Run every shutdown handler in registration order and await each one.
+1. Abort work item clients, then run every shutdown handler in registration order and await each one.
 2. Discard the registrations.
 3. Rediscover modules with a fresh transpile, so edited source takes effect.
-4. Install the new registry, then replace the workspace sources.
+4. Install the new registry, start the work item sources and replace the workspace sources.
 
 A module that fails on reload does not block it. The previous registry stays in place until the new one installs.
 

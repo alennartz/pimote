@@ -527,7 +527,8 @@ export interface WsServerDependencies {
   onModelsCatalogChanged?: () => void;
   topology?: Topology;
   workQueue?: { serve: ServeQueue; connect: (link: QueueLink) => void };
-  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> & Partial<Pick<Rotation, 'assertManualArchive' | 'canExpireDraft' | 'dispatch' | 'startHandoff' | 'unpark'>>;
+  rotation?: Pick<Rotation, 'snapshot' | 'action' | 'messageSent'> &
+    Partial<Pick<Rotation, 'backlog' | 'workItemAction' | 'assertManualArchive' | 'canExpireDraft' | 'dispatch' | 'startHandoff' | 'unpark'>>;
   rotationFacts?: RotationFacts;
   onArchiveAfterReply?: (by: string, conversationId: string, workspacePath: string) => Promise<void>;
   onConversationDeleted?: (id: string) => void;
@@ -928,7 +929,7 @@ export class WsHandler {
 
     const id: CommandId = { type: parsed.type, value: parsed.id ?? 'unknown' };
     // Gateway and native commands share validation and size limits.
-    if (parsed.type === 'rotation_action' && Buffer.byteLength(raw) > 64 * 1024) {
+    if ((parsed.type === 'rotation_action' || parsed.type === 'work_item_action') && Buffer.byteLength(raw) > 64 * 1024) {
       this.sendResponse(id, false, undefined, 'Rotation action is too large');
       return;
     }
@@ -936,6 +937,9 @@ export class WsHandler {
     try {
       const command = this.client ? fromClient(this.client.localId, parsed, !!this.gateway) : parsed;
       this.hiddenManager?.assertCommand(command);
+      if (this.peer && (command.type === 'get_backlog' || command.type === 'work_item_action')) {
+        throw new Error('Backlog items are local to their server');
+      }
       if (this.peer && command.type === 'rotation_action' && 'conversationId' in command.action && isTeamConversationId(command.action.conversationId)) {
         throw new Error('Team boards are local to their server');
       }
@@ -1160,6 +1164,16 @@ export class WsHandler {
           break;
         }
 
+        case 'get_backlog':
+        case 'work_item_action': {
+          this.assertCurrentConnection();
+          const rotation = this.globalSettings?.rotation;
+          if (!rotation?.backlog || !rotation.workItemAction) {
+            throw new Error('Backlog unavailable');
+          }
+          this.sendResponse(id, true, command.type === 'get_backlog' ? rotation.backlog(this.user) : await rotation.workItemAction(this.user, command.action));
+          break;
+        }
         case 'list_workspace_parents':
         case 'list_repos':
         case 'get_rotation': {

@@ -6,7 +6,15 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 
-data class Row(val id: String, val revision: String, val workspace: String, val done: Boolean, val taskToken: String? = null, val path: String = workspace)
+data class Row(
+    val id: String,
+    val revision: String,
+    val workspace: String,
+    val done: Boolean,
+    val taskToken: String? = null,
+    val path: String = workspace,
+    val durable: Boolean = false,
+)
 
 fun List<Row>.summary() = Summary(count { !it.done }, count { it.done }, firstOrNull()?.workspace)
 

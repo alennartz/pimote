@@ -48,11 +48,11 @@ internal fun CallDirectory.emptyCallQueueMessage(): String {
 internal fun CallDirectory.callQueue(rows: List<RotationRow>): List<QueuedConversation> {
     val open = callableConversations.associateBy { it.conversationId }
     return rows.mapNotNull { row ->
-        if (row.park != null) return@mapNotNull null
+        if (row.archived || row.park != null) return@mapNotNull null
         val phase = when (row.phase) {
-            "waiting" -> "Waiting"
+            "blocked" -> "Blocked"
             "done" -> "Done"
-            "draft" -> "Draft"
+            "new" -> "New"
             else -> return@mapNotNull null
         }
         val conversation = open[row.conversationId] ?: return@mapNotNull null

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import RotationGroups from './RotationGroups.svelte';
   import RotationPanel from './RotationPanel.svelte';
   import { queuePhases, type Panel, type View } from './rotation-view.js';
@@ -13,13 +14,13 @@
   }
 
   function currentRow() {
-    const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-conversation]');
+    const rows = list.querySelectorAll<HTMLButtonElement>('[data-rotation-conversation], [data-work-item]');
     return list.querySelector<HTMLButtonElement>('[data-rotation-row][aria-current]') ?? rows[highestAtTop ? 0 : rows.length - 1];
   }
 
   export function focus(last = false) {
     const target = last ? queueRows().at(-1) : currentRow();
-    target?.focus();
+    (target ?? list.querySelector('button'))?.focus();
   }
 
   function navigate(event: KeyboardEvent) {
@@ -50,7 +51,17 @@
   class:flex-col-reverse={!highestAtTop}
 >
   <div class="min-w-0 shrink-0">
-    <RotationGroups {view} groups={[...queuePhases, 'working', 'active', 'parked']} {dismiss} menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
+    <button
+      type="button"
+      class="text-muted-foreground hover:bg-accent mt-1 w-full rounded-lg px-2.5 py-2 text-left text-sm"
+      onclick={() => {
+        dismiss?.();
+        rotation.openWork();
+      }}
+    >
+      Backlog
+    </button>
+    <RotationGroups {view} groups={[...queuePhases, 'active', 'parked']} {dismiss} menu={(entry, anchor) => (panel = { kind: 'actions', id: entry.id, anchor })} />
   </div>
 </div>
 <RotationPanel {view} bind:panel queueBottomInset={bottomInset} />

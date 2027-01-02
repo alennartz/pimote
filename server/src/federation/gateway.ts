@@ -248,7 +248,7 @@ export class Gateway {
 
   command(command: PimoteCommand): Promise<Reply> | undefined {
     const aggregate = this.profile.command(command) ?? this.workspaces.command(command);
-    if (aggregate || command.type === 'rotation_action') {
+    if (aggregate || command.type === 'rotation_action' || command.type === 'get_backlog' || command.type === 'work_item_action') {
       return aggregate;
     }
     const origin = destination(command);

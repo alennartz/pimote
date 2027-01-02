@@ -155,7 +155,7 @@ it.each(['auto', 'locked', 'manual'])('rotates after a subscribed Manager dispat
   try {
     expect((await call('send_message', { conversationId: id, message: 'Please continue.' })).structuredContent).toMatchObject({ outcome: 'started' });
     await conversations.withConversationOperation(manager.session.sessionId, async () => {});
-    expect(rotation.workRows('Alice').find((row) => row.conversationId === id)?.phase).toBe('working');
+    expect(rotation.workRows('Alice').find((row) => row.conversationId === id)?.phase).toBe('active');
     if (mode !== 'auto') {
       expect(notices()).toEqual([]);
       expect((await call('peek_conversation', { username: 'Alice' })).structuredContent).toMatchObject({ focusedConversationId: conversationId });
@@ -177,6 +177,19 @@ it.each(['auto', 'locked', 'manual'])('rotates after a subscribed Manager dispat
   await conversations.withConversationOperation(manager.session.sessionId, async () => {});
   expect(notices().join('')).not.toContain('Work finished.');
   expect((await call('peek_conversation', { username: 'Alice', conversationId })).structuredContent).toMatchObject({ rows: [{ message: 'Work finished.' }] });
+});
+
+it('keeps archived previews and Team boards out of subscription focus and message delivery', async () => {
+  const { profiles, subscribe, conversationId, manager, subscriptions, call, cwd } = await openQueue();
+  const id = crypto.randomUUID();
+  const board = 'team-' + id;
+  await profiles.link('Alice', { conversationId: board, workspacePath: 'team:' + id });
+  await profiles.link('Alice', { conversationId: 'preview', workspacePath: cwd, archived: true });
+  expect((await subscribe()).structuredContent).toMatchObject({ total: 1, focusedConversationId: conversationId });
+  expect((await call('switch_conversation', { username: 'Alice' })).structuredContent).toMatchObject({ rows: [] });
+  const scope = subscriptions.delivery(manager.session.sessionManager, 'Alice');
+  expect(scope.includes('preview')).toBe(false);
+  expect(scope.includes(board)).toBe(false);
 });
 
 it('waits for manual navigation when a focused conversation is parked or removed with auto-advance disabled', async () => {
@@ -367,7 +380,7 @@ it('takes a scoped snapshot, wakes on settlement and steers the next question wi
   await source.session.prompt('First');
   await source.session.waitForIdle();
   const snapshot = await subscribe();
-  expect(snapshot.structuredContent).toMatchObject({ username: 'Alice', rows: [{ conversationId, name: 'Subject', phase: 'waiting', message: 'Already waiting.' }] });
+  expect(snapshot.structuredContent).toMatchObject({ username: 'Alice', rows: [{ conversationId, name: 'Subject', phase: 'blocked', message: 'Already waiting.' }] });
   const second = await open(manager.workspacePath);
   await subscribe('Alice', second);
   const release = Promise.withResolvers<void>();
@@ -400,7 +413,7 @@ it('takes a scoped snapshot, wakes on settlement and steers the next question wi
     expect(notices()[1]).toContain('Where next?');
     expect(notices()[1]).toContain('"A"');
     expect(notices()[1]).toContain('"B"');
-    expect(notices()[1]).toContain('phase: waiting');
+    expect(notices()[1]).toContain('phase: blocked');
     await second.session.waitForIdle();
     expect(second.session.messages.filter((message) => message.role === 'custom')).toHaveLength(2);
     expect((await call('unsubscribe_work_queue', {})).structuredContent).toEqual({ unsubscribed: true });

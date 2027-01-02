@@ -330,8 +330,8 @@ describe('GlobalLauncher contract', () => {
   it('shows workspace icons, open state and other users even when a conversation search has no workspace results', async () => {
     const conversations: Array<LauncherConversationHit> = [
       { ...makeConversation('agent', 'Agent conversation'), workspace: { nature: 'agent', shortcutCount: 0 } },
-      { ...makeConversation('a', 'Review'), workspace: { nature: 'code', shortcutCount: 0 }, open: { phase: 'waiting', otherUsers: ['Lee', 'Sam'] } },
-      { ...makeConversation('b', 'Build'), taskId: 't', open: { phase: 'working', otherUsers: [] } },
+      { ...makeConversation('a', 'Review'), workspace: { nature: 'code', shortcutCount: 0 }, open: { phase: 'blocked', otherUsers: ['Lee', 'Sam'] } },
+      { ...makeConversation('b', 'Build'), taskId: 't', open: { phase: 'active', otherUsers: [] } },
       { ...makeConversation('c', 'History'), workspace: { nature: 'code', shortcutCount: 0, hub: { representation: 'worktree' } } },
     ];
     renderLauncher({ transport: { search: async () => ({ workspaces: [], conversations }) } });
@@ -344,9 +344,9 @@ describe('GlobalLauncher contract', () => {
 
     const [review, task, history] = document.querySelectorAll('[role="option"]');
     expect(document.body.textContent).not.toContain('Agent conversation');
-    expect(review.querySelector('[data-workspace-icon="repository"]')?.classList.contains(groupColor.waiting)).toBe(true);
+    expect(review.querySelector('[data-workspace-icon="repository"]')?.classList.contains(groupColor.blocked)).toBe(true);
     expect(review.textContent).toContain('Lee, Sam');
-    expect(task.querySelector('svg')?.classList.contains(groupColor.working)).toBe(true);
+    expect(task.querySelector('svg')?.classList.contains(groupColor.active)).toBe(true);
     expect(task.textContent).not.toContain('Open by');
     expect(history.querySelector('[data-workspace-icon="hub"]')?.classList.contains('text-muted-foreground')).toBe(true);
   });

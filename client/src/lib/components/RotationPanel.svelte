@@ -7,6 +7,7 @@
   import * as Dialog from '#lib/components/ui/dialog/index.js';
   import { openRotationLauncher } from '#lib/launcher/rotation-launcher.js';
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
+  import { rotation } from '#lib/stores/rotation.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import InviteToChatDialog from './InviteToChatDialog.svelte';
   import QueueCallButton from './QueueCallButton.svelte';
@@ -113,6 +114,16 @@
         }}
       >
         <Plus /> New…
+      </Button>
+      <Button
+        variant="ghost"
+        class="h-11"
+        onclick={() => {
+          dismiss();
+          rotation.openWork();
+        }}
+      >
+        Backlog
       </Button>
       <QueueCallButton variant="inline" {dismiss} />
       {#if view.current}

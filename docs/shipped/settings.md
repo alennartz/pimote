@@ -20,7 +20,7 @@ The [work queue](conversations.md#work-queue) shows the highest-priority items a
 
 To change how long Pimote waits before switching conversations, open **Settings → User → Auto-advance**. To stay for just one reply, use **Lock here** in the work queue instead. To change what counts as finished across the installation, edit **Settings → Configuration → Conversations → Completion criteria** (`conversationDoneCriteria`). These criteria apply to the assignment in a coding conversation or the current request in an Agent’s direct chat. By default, agents mark work **Done** when they’ve completed all requested work and have no plausible follow-ups to offer, or when you tell them they’re done. Chatting, exploring ideas, or asking questions without a clear goal keeps the conversation open. If you ask for clarification after a conversation is **Done**, the agent marks it **Done** again after answering.
 
-Set **Settings → User → Default park duration** to change how long the clock parks a conversation for your profile. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change conversations you've already parked.
+Set **Settings → User → Default park duration** to change the duration used when you park a conversation. Your choice of duration is personal. The park applies to everyone. The default is `1h`. Enter a duration from 1 minute to 365 days, such as `45m`, `1h 30m` or `2d`. Numbers alone mean minutes. This doesn't change conversations you've already parked.
 
 Project-scoped pi settings never appear in the catalog. Use pi's own `.pi` files for those.
 

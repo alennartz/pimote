@@ -334,7 +334,7 @@
         <div class="font-medium"><SwitchRow label="Auto-advance" checked={autoAdvance} disabled={switchingProfile || savingUser} toggle={() => (autoDraft = !autoAdvance)} /></div>
         <p class="text-xs leading-normal text-(--settings-quiet)">
           {#if switchingProfile}Save your profile switch before changing Auto-advance.
-          {:else}Move to the next waiting conversation after you send or answer, then review completed work.{/if}
+          {:else}Open the next item that needs your attention after you send or answer.{/if}
         </p>
       </div>
       <div class="py-4">

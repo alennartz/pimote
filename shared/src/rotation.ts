@@ -1,17 +1,6 @@
-import { needsAttention } from './work-queue.js';
-import type { WorkItemState } from './work-queue.js';
+import type { BacklogItem, WorkItemState } from './work-queue.js';
 import type { ConversationRef } from './conversations.js';
 
-export type RotationPhase = 'draft' | 'working' | 'waiting' | 'done' | 'active';
-
-/** Active is a navigation row for an open conversation with no outstanding work. */
-export function workState(phase: Exclude<RotationPhase, 'active'>): WorkItemState {
-  return phase === 'done' ? 'review' : phase;
-}
-
-export function rotationReady(phase: RotationPhase): boolean {
-  return phase !== 'active' && needsAttention(workState(phase));
-}
 export type RotationPark =
   | { kind: 'manual' }
   | { kind: 'until'; at: number }
@@ -30,14 +19,12 @@ export function archivePark(conversationIds: Array<string>, taskIds: Array<strin
 }
 
 export interface RotationFact {
-  phase: Exclude<RotationPhase, 'active'>;
+  phase: WorkItemState;
   since: number;
   revision: string;
 }
-export interface RotationRow extends Omit<RotationFact, 'phase'>, ConversationRef {
-  phase: RotationPhase;
+export interface RotationRow extends RotationFact, ConversationRef {
   durable?: true;
-  mentioned?: true;
   teamName?: string;
   requiresAbort?: boolean;
   park?: RotationPark;
@@ -140,6 +127,7 @@ export interface RotationSnapshot {
   queuePriorityPosition?: QueuePriorityPosition;
   autoAdvance: boolean;
   rows: Array<RotationRow>;
+  workItems?: Array<BacklogItem>;
   archives: Array<RotationArchive>;
   tasks: Array<{ id: string; name: string; primary: string; path: string }>;
 }

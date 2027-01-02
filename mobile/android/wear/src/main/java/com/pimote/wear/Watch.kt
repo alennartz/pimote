@@ -2,7 +2,7 @@ package com.pimote.wear
 
 import kotlinx.coroutines.flow.StateFlow
 
-data class Summary(val waiting: Int, val done: Int, val next: String?)
+data class Summary(val blocked: Int, val done: Int, val next: String?)
 
 data class Decision(val conversationId: String, val revision: String, val requestId: String? = null, val connectionId: String? = null)
 
@@ -40,7 +40,7 @@ sealed interface Page {
     data class Setup(val instruction: String) : Page
     data class Loading(val label: String) : Page
     data class Queue(val summary: Summary, val item: Item?) : Page {
-        val hasNext get() = summary.waiting + summary.done > 1
+        val hasNext get() = summary.blocked + summary.done > 1
     }
     data class Unavailable(val reason: String) : Page
     data object Offline : Page

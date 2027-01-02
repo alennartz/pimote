@@ -1,6 +1,7 @@
 import type { SaveAgentSettings } from './agent-settings.js';
 import type { ConversationId, ConversationMember, ConversationRef, SaveTeamInput } from './conversations.js';
-import type { RotationAction, RotationEvent, RotationPhase } from './rotation.js';
+import type { RotationAction, RotationEvent } from './rotation.js';
+import type { WorkItemAction, WorkItemState } from './work-queue.js';
 import type {
   AgentPath,
   SubagentBoard,
@@ -1115,7 +1116,7 @@ export interface RemoveHubMemberCommand extends CommandBase {
 export interface LauncherContextRow {
   workspacePath: string;
   conversationId: string;
-  phase: RotationPhase | 'current' | 'parked';
+  phase: WorkItemState | 'current' | 'parked';
   since: number;
 }
 
@@ -1157,7 +1158,7 @@ export interface LauncherConversationHit {
   /** Ranking context for empty searches, including the viewer's current or parked conversation. */
   phase?: LauncherContextRow['phase'];
   /** Open in at least one profile on the owning server. */
-  open?: { phase: RotationPhase; otherUsers: Array<string> };
+  open?: { phase: WorkItemState; otherUsers: Array<string> };
   /** Epoch ms from conversation summary modification time. */
   modified: number;
   archived: boolean;
@@ -2010,6 +2011,8 @@ export type PimoteCommand =
   | (CommandBase & { type: 'get_entry_content'; conversationId: string; entryIds: Array<string>; leafId?: string })
   | (CommandBase & { type: 'get_conversation_browsers'; conversationId: string })
   | (CommandBase & { type: 'get_rotation' })
+  | (CommandBase & { type: 'get_backlog' })
+  | (CommandBase & { type: 'work_item_action'; action: WorkItemAction })
   | (CommandBase & { type: 'rotation_action'; action: RotationAction })
   | PimoteConversationSurfaceCommand
   | ClientLogCommand

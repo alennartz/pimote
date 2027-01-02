@@ -1,7 +1,7 @@
 <script lang="ts">
   import { formatForDisplay } from '@tanstack/svelte-hotkeys';
   import { onMount, untrack } from 'svelte';
-  import { isTeamConversationId, type AgentPath } from '@pimote/shared';
+  import type { AgentPath } from '@pimote/shared';
   import BackToWorkspaces from './BackToWorkspaces.svelte';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Plus from '@lucide/svelte/icons/plus';
@@ -10,7 +10,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { conversationRegistry, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
-  import { queuePhases, rotationView, type Entry } from './rotation-view.js';
+  import { groupStatus, openQueueEntry, queuePhases, rotationView, type Entry } from './rotation-view.js';
   import { agentGrid, isActiveSubagent } from './agent-grid.js';
   import { LiveVisits, type Visit } from './live-visits.svelte.js';
   import RoamingGuests from './RoamingGuests.svelte';
@@ -23,19 +23,18 @@
     const entries = view.entries;
     untrack(() => playback.retain(entries));
   });
-  const visits = $derived(playback.byHost(rotation.snapshot.guestRuns?.filter((run) => !isTeamConversationId(run.conversationId))));
+  const visits = $derived(playback.byHost(rotation.snapshot.guestRuns));
   const view = $derived(rotationView());
-  const labels = { done: 'Done', waiting: 'Waiting', draft: 'Drafts' };
-  const queue = $derived(queuePhases.map((phase) => ({ label: labels[phase], entries: view.groups[phase].filter((entry) => entry.row) })));
+  const queue = $derived(queuePhases.map((phase) => ({ label: groupStatus[phase].title, entries: view.groups[phase].filter((entry) => entry.row) })));
   const next = $derived(queue.find(({ entries }) => entries.length)?.entries[0]);
   const agents = $derived.by(() => {
     const active: { entry: Entry; nodes: TrackedSubagent[]; activeCount: number; guests: Visit[] }[] = [];
     for (const entry of view.entries.values()) {
-      if (entry.row?.park || entry.conversation.team || isTeamConversationId(entry.id)) continue;
+      if (entry.row?.park || entry.archived) continue;
       const guests = visits.get(entry.id) ?? [];
       const nodes = conversationRegistry.subagentRoots[entry.id]?.nodes ?? [];
       const activeCount = nodes.filter(isActiveSubagent).length;
-      if (entry.row?.phase === 'working' || activeCount || guests.length) active.push({ entry, nodes, activeCount, guests });
+      if (entry.row?.phase === 'active' || activeCount || guests.length) active.push({ entry, nodes, activeCount, guests });
     }
     return active;
   });
@@ -48,7 +47,8 @@
   let width = $state(0);
   let height = $state(0);
   const mobile = $derived(isMobileViewport());
-  const count = $derived(agents.length);
+  const activeItems = $derived(rotation.snapshot.workItems?.filter((item) => item.state === 'active' && !item.park) ?? []);
+  const count = $derived(agents.length + activeItems.length);
   const visiting = $derived(agents.some((agent) => agent.guests.length));
   const mobileQueue = $derived(mobile && count > 0);
   const children = $derived(agents.reduce((sum, agent) => sum + agent.activeCount, 0));
@@ -87,14 +87,14 @@
       {:else}
         <p class="text-muted-foreground">
           {count}
-          {count === 1 ? 'conversation' : 'conversations'}
+          {activeItems.length ? (count === 1 ? 'work item' : 'work items') : count === 1 ? 'conversation' : 'conversations'}
           {#if children}<span class="max-[960px]:hidden">· {children} active {children === 1 ? 'subagent' : 'subagents'}</span>{/if}
         </p>
       {/if}
     </div>
     {#if !mobileQueue}
       {#if next}
-        <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={() => rotation.select(next.id)}>Open next</Button>
+        <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={() => openQueueEntry(next)}>Open next</Button>
       {:else if mobile}
         <Button class="h-11" variant={count ? 'ghost' : 'default'} onclick={openRotationLauncher}><Plus /> New…</Button>
       {:else}
@@ -104,10 +104,24 @@
       {/if}
     {/if}
   </header>
-  <section class="agents relative" hidden={!count} aria-label="Working agents" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
+  <section class="agents relative" hidden={!count} aria-label="Active work" bind:clientWidth={width} bind:clientHeight={height} style:grid-template={layout.tracks}>
     {#each agents as { entry, nodes, guests }, i (entry.id)}
       <div class="tile" style:grid-column={`span ${layout.spans[i]}`}>
         <AgentTile {entry} {nodes} {guests} onOpenChat={(path) => openChat(entry.id, path)} />
+      </div>
+    {/each}
+    {#each activeItems as item, i (item.id)}
+      <div class="tile" style:grid-column={`span ${layout.spans[agents.length + i]}`}>
+        <button
+          type="button"
+          class="bg-card hover:bg-accent flex size-full flex-col gap-1 overflow-hidden rounded-xl border p-4 text-left"
+          aria-label={`Open ${item.title}`}
+          onclick={() => rotation.openWork(item.id)}
+        >
+          <strong class="line-clamp-2 wrap-anywhere">{item.title}</strong>
+          <span class="text-muted-foreground text-xs">{item.source} · Active</span>
+          {#if item.description}<span class="line-clamp-4 wrap-anywhere">{item.description}</span>{/if}
+        </button>
       </div>
     {/each}
     <RoamingGuests {playback} tiles={agents} />

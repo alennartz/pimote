@@ -29,7 +29,7 @@ class WatchTest {
         watch.act(first, Action.Park)
         runCurrent()
         assertEquals(done, watch.queue().item)
-        assertEquals(0, watch.queue().summary.waiting)
+        assertEquals(0, watch.queue().summary.blocked)
         watch.act(last, Action.Archive)
         runCurrent()
         assertNull(watch.queue().item)

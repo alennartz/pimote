@@ -1,9 +1,21 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { archivePark, compareWork, workState } from '../../shared/dist/index.js';
-import type { RotationAction, RotationArchive, RotationEvent, RotationFact, RotationPark, RotationRow, RotationSnapshot } from '../../shared/dist/index.js';
-import { assertArchivable, canArchiveConversation, conversationPreferences, conversationRow, ConversationWorkSource } from './conversations/work-source.js';
+import { compareWork } from '../../shared/dist/index.js';
+import type {
+  RotationAction,
+  RotationArchive,
+  RotationEvent,
+  RotationFact,
+  RotationPark,
+  RotationRow,
+  RotationSnapshot,
+  BacklogItem,
+  WorkItemAction,
+} from '../../shared/dist/index.js';
+import { assertArchivable, canArchiveConversation, conversationRow, ConversationWorkSource } from './conversations/work-source.js';
 import type { ConversationWork } from './conversations/work-source.js';
 import { WorkQueue } from './work-queue/index.js';
+import type { WorkSource } from './work-queue/index.js';
+import type { Backlog } from './work-queue/backlog.js';
 import { mapWithConcurrency } from './concurrency.js';
 import { TaskPreservationRequiredError } from './task-workspaces.js';
 import type { UserProfiles } from './user-profiles.js';
@@ -13,6 +25,7 @@ type Advance = Extract<RotationEvent, { type: 'rotation_advance' }>;
 type Tasks = RotationSnapshot['tasks'];
 interface RotationPorts {
   profiles: UserProfiles;
+  backlog?: Backlog;
   teamName?(id: string): string | undefined;
   scheduleFollowUp?(user: string, source: string, path: string, message: string): Promise<string>;
   facts: { get(id: string): RotationFact | undefined };
@@ -39,44 +52,64 @@ interface Pending {
 const grace = 15_000;
 type QueuePosition = Pick<RotationRow, 'phase' | 'since' | 'conversationId'>;
 export function compareRotationRows(a: QueuePosition, b: QueuePosition) {
-  const order = a.phase === 'active' || b.phase === 'active' ? Number(a.phase === 'active') - Number(b.phase === 'active') : compareWork(workState(a.phase), workState(b.phase));
+  const order = compareWork(a.phase, b.phase);
   return order || a.since - b.since || a.conversationId.localeCompare(b.conversationId);
 }
 
-function releaseArchivedTasks(park: RotationPark | undefined, active: ReadonlySet<string>) {
-  if (!park || !('taskIds' in park)) {
-    return park;
-  }
-  const taskIds = park.taskIds.filter((id) => active.has(id));
-  if (taskIds.length === park.taskIds.length) {
-    return park;
-  }
-  return archivePark(park.kind === 'mixed' ? park.conversationIds : [], taskIds);
+function backlogSource(backlog: Backlog): WorkSource<BacklogItem> {
+  return {
+    key: 'backlog',
+    *items(user) {
+      for (const item of backlog.queued(user)) {
+        const { id, state, since, revision, park } = item;
+        yield { id, state, since, revision, park, data: item };
+      }
+    },
+  };
 }
 
-/** Conversation actions and the legacy rotation wire format adapt the per-user work queue. */
 export class Rotation {
   private readonly pending = new Map<string, Pending>();
   private readonly finishing = new Map<string, string>();
   private readonly conversations: ConversationWorkSource;
-  private readonly queue: WorkQueue<ConversationWork>;
+  private readonly queue: WorkQueue<ConversationWork | BacklogItem>;
   private readonly summaries = new Map<string, { read: Promise<RotationRow['task']>; expires: number }>();
   private readonly users: UserProfiles;
   constructor(private readonly ports: RotationPorts) {
     this.users = ports.profiles;
     this.conversations = new ConversationWorkSource(this.users, ports.facts, this.finishing, (id) => ports.teamName?.(id));
-    this.queue = new WorkQueue(
-      [this.conversations],
-      conversationPreferences(this.users, (user) => this.invalidate(user)),
-    );
+    const sources: Array<WorkSource<ConversationWork | BacklogItem>> = [this.conversations];
+    const { backlog } = ports;
+    if (backlog) {
+      sources.push(backlogSource(backlog));
+    }
+    this.users.onParkChanged = (id) => {
+      for (const user of this.interested([id])) {
+        this.invalidate(user);
+      }
+    };
+    this.queue = new WorkQueue(sources, {
+      schedule: (user, source) =>
+        source === this.conversations.key
+          ? new Map(this.users.schedule(user).map((pref) => [pref.conversationId, pref]))
+          : new Map(backlog?.queued(user).map((item) => [item.id, { locked: item.locked }])),
+      lock: async (user, source, id, locked, dispatched) => {
+        if (source !== this.conversations.key) {
+          await backlog?.setLocked(user, id, locked);
+          return;
+        }
+        const pref = this.users.schedule(user).find((row) => row.conversationId === id);
+        await this.users.scheduleConversation(user, { ...pref, conversationId: id, locked, dispatched });
+      },
+      changed: (user) => this.invalidate(user),
+    });
   }
 
   canExpireDraft(user: string, id: string): boolean {
     const pref = this.users.schedule(user).find((row) => row.conversationId === id);
     return (
       canArchiveConversation(id) &&
-      !this.users.attention(user, id)?.mentioned &&
-      this.ports.facts.get(id)?.phase === 'draft' &&
+      this.ports.facts.get(id)?.phase === 'new' &&
       !pref?.park &&
       !pref?.locked &&
       ![...this.pending.values()].some((item) => item.state.conversationIds.includes(id))
@@ -127,18 +160,11 @@ export class Rotation {
   async tasksChanged() {
     this.summaries.clear();
     const active = new Set(this.ports.tasks().map((t) => t.id));
-    const writes: Array<Promise<void>> = [];
+    await this.users.releaseParks(active);
+    await this.ports.backlog?.releaseArchived(new Set(), active);
     for (const { name } of this.users.summaries()) {
-      // Capture a one-shot release even if the task is restored before the next visit.
-      for (const pref of this.users.schedule(name)) {
-        const park = releaseArchivedTasks(pref.park, active);
-        if (park !== pref.park) {
-          writes.push(this.users.scheduleConversation(name, { ...pref, park }));
-        }
-      }
       this.invalidate(name);
     }
-    await Promise.all(writes);
   }
 
   /** Display only; archive admission always re-reads membership and checks the decision token. */
@@ -157,26 +183,21 @@ export class Rotation {
     return read;
   }
   workRows(user: string) {
-    return this.queue.items(user).map((entry) => ({ ...conversationRow(entry), parked: entry.parked, locked: entry.locked }));
+    return this.queue.items(user).flatMap((entry) => {
+      const { data, locked, parked } = entry;
+      if (!('conversationId' in data) || data.archived) {
+        return [];
+      }
+      return [{ ...conversationRow({ ...entry, data }), parked, locked }];
+    });
   }
 
   async snapshot(user: string): Promise<RotationSnapshot> {
     const tasks = this.ports.tasks();
     const active = new Set(tasks.map((t) => t.id));
     const taskPaths = new Set(tasks.map((t) => t.path));
-    const now = Date.now();
+    await this.users.releaseParks(active);
     const refs = this.users.get(user);
-    const preferences = new Map(this.users.schedule(user).map((x) => [x.conversationId, x]));
-    const writes: Array<Promise<void>> = [];
-    for (const [id, pref] of preferences) {
-      const park = pref.park?.kind === 'until' && pref.park.at <= now ? undefined : releaseArchivedTasks(pref.park, active);
-      if (park !== pref.park) {
-        const next = { ...pref, park };
-        preferences.set(id, next);
-        writes.push(this.users.scheduleConversation(user, next));
-      }
-    }
-    await Promise.all(writes);
     const summaries = new Map<string, RotationRow['task']>();
     const paths = new Set(refs.flatMap(({ workspacePath }) => (taskPaths.has(workspacePath) ? [workspacePath] : [])));
     await mapWithConcurrency([...paths], 4, async (path) => {
@@ -188,25 +209,26 @@ export class Rotation {
         summaries.set(path, undefined);
       }
     });
-    const work = this.queue.items(user).map(conversationRow);
-    const rows = [...work, ...this.conversations.navigationOnly(user)].map((row): RotationRow => {
-      if (row.archived) {
-        return row;
+    const rows: Array<RotationRow> = [];
+    const workItems: Array<BacklogItem> = [];
+    for (const entry of this.queue.items(user)) {
+      const { data, locked } = entry;
+      if (!('conversationId' in data)) {
+        workItems.push(data);
+        continue;
       }
-      const { conversationId, workspacePath } = row;
-      const pref = preferences.get(conversationId);
-      return {
-        ...row,
-        requiresAbort: this.ports.requiresAbort?.(conversationId),
-        park: pref?.park,
-        followUp: pref?.followUp,
-        locked: pref?.locked,
-        task: summaries.get(workspacePath),
-      };
-    });
+      const row = conversationRow({ ...entry, data });
+      if (!row.archived) {
+        row.requiresAbort = this.ports.requiresAbort?.(row.conversationId);
+        row.locked = locked || undefined;
+        row.task = summaries.get(row.workspacePath);
+      }
+      rows.push(row);
+    }
     const archives = this.archivesFor(new Set(rows.map((row) => row.conversationId)));
     return {
-      rows: rows.sort(compareRotationRows),
+      rows,
+      ...(workItems.length && { workItems }),
       archives,
       tasks,
       autoAdvance: this.users.autoAdvance(user),
@@ -217,15 +239,13 @@ export class Rotation {
       costBands: this.users.costBands(user),
     };
   }
-  async mention(user: string, conversationId: string, workspacePath: string): Promise<boolean> {
-    const linked = await this.users.link(user, { conversationId, workspacePath }, true);
+  async openFor(user: string, conversationId: string, workspacePath: string): Promise<boolean> {
+    const linked = await this.users.link(user, { conversationId, workspacePath });
     this.invalidate(user);
     return linked;
   }
   async messageSent(user: string, conversationId: string) {
-    if (await this.users.messageSent(user, conversationId)) {
-      this.invalidate(user);
-    }
+    await this.users.messageSent(user, conversationId);
   }
   async unpark(user: string, conversationId: string) {
     if (this.users.schedule(user).some((pref) => pref.conversationId === conversationId && pref.park)) {
@@ -281,10 +301,62 @@ export class Rotation {
     }
     const pref = this.users.schedule(user).find((p) => p.conversationId === conversationId);
     const { park } = action;
+    this.checkPark(user, park, conversationId, path);
+    await this.users.scheduleConversation(user, { ...pref, conversationId, park: park ?? undefined, followUp: undefined });
+    this.queue.items(user);
+    if (park) {
+      this.advance(user, conversationId, 'park');
+    }
+  }
+
+  backlog(user: string) {
+    return { items: this.ports.backlog?.list(user) ?? [] };
+  }
+
+  async workItemAction(user: string, action: WorkItemAction) {
+    const { backlog } = this.ports;
+    if (!backlog) {
+      throw new Error('Backlog unavailable');
+    }
+    if (action.op === 'create') {
+      return { id: await backlog.create({ title: action.title, description: action.description }) };
+    }
+    const target = { id: action.id, user };
+    if (action.op === 'pull' || action.op === 'remove') {
+      await backlog.setQueued(user, action.id, action.op === 'pull');
+      return;
+    }
+    switch (action.op) {
+      case 'lock':
+        await backlog.setLocked(user, action.id, action.locked);
+        break;
+      case 'state':
+        await backlog.setState(target, action.state);
+        break;
+      case 'task':
+        if (action.taskId !== null && !this.ports.tasks().some((task) => task.id === action.taskId)) {
+          throw new Error('Choose an active task');
+        }
+        await backlog.setTask(target, action.taskId);
+        break;
+      case 'park': {
+        const item = backlog.get(user, action.id);
+        this.checkPark(user, action.park, undefined, this.ports.tasks().find((task) => task.id === item?.taskId)?.path);
+        await backlog.setPark(target, action.park);
+        break;
+      }
+    }
+  }
+
+  private checkPark(user: string, park: RotationPark | null, conversationId?: string, path?: string) {
     if (park && 'conversationIds' in park && !park.conversationIds.every(canArchiveConversation)) {
       throw new Error('Cannot wait for a durable conversation to be archived.');
     }
-    if (park && 'conversationIds' in park && !park.conversationIds.every((id) => id !== conversationId && this.users.hasOpenConversation(user, id))) {
+    if (
+      park &&
+      'conversationIds' in park &&
+      !park.conversationIds.every((id) => id !== conversationId && this.users.get(user).some((ref) => ref.conversationId === id && !ref.archived))
+    ) {
       throw new Error('Choose other open conversations');
     }
     if (park && 'taskIds' in park) {
@@ -300,12 +372,6 @@ export class Rotation {
     }
     if (park?.kind === 'until' && park.at <= Date.now()) {
       throw new Error('Choose a time in the future');
-    }
-    await this.users.scheduleConversation(user, { ...pref, conversationId, park: park ?? undefined, followUp: undefined });
-    this.queue.items(user);
-    this.invalidate(user);
-    if (park) {
-      this.advance(user, conversationId, 'park');
     }
   }
 
@@ -363,7 +429,7 @@ export class Rotation {
     return {
       conversationId,
       workspacePath: path,
-      phase: fact?.phase ?? 'draft',
+      phase: fact?.phase ?? 'new',
       since: fact?.since ?? 0,
       task: task && { id: task.id, name: task.name, remaining: task.remaining, allDone: task.allDone, taskGoalComplete: task.taskGoalComplete },
       options,
@@ -409,7 +475,7 @@ export class Rotation {
     if (this.finishing.has(conversationId) || [...this.pending.values()].some((item) => item.state.conversationIds.includes(conversationId))) {
       throw new Error('A handoff or archive is already in progress.');
     }
-    if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done') || this.ports.requiresAbort?.(conversationId)) {
+    if (!fact || (fact.phase !== 'blocked' && fact.phase !== 'done') || this.ports.requiresAbort?.(conversationId)) {
       throw new Error('Wait for the conversation to become idle before handing off.');
     }
     const checkSource = () => {
@@ -433,7 +499,7 @@ export class Rotation {
 
   async archiveAfterReply(by: string, conversationId: string, path: string) {
     const fact = this.ports.facts.get(conversationId);
-    if (!fact || (fact.phase !== 'waiting' && fact.phase !== 'done')) {
+    if (!fact || (fact.phase !== 'blocked' && fact.phase !== 'done')) {
       throw new Error('The conversation is no longer idle.');
     }
     await this.finishAndArchive(by, conversationId, path, fact.revision);
@@ -553,6 +619,7 @@ export class Rotation {
     }
   }
   dispose() {
+    this.users.onParkChanged = undefined;
     this.queue.dispose();
     for (const item of this.pending.values()) {
       clearTimeout(item.timer);

@@ -256,7 +256,7 @@ export class RotationCleanup {
       if (action.abort && (action.scope !== 'conversation' || (!slot && !requiresAbort))) {
         throw stale();
       }
-      if (!action.abort && (member.fact?.phase === 'working' || requiresAbort || (slot && !manager.canArchive(slot)))) {
+      if (!action.abort && (member.fact?.phase === 'active' || requiresAbort || (slot && !manager.canArchive(slot)))) {
         throw new Error('Conversation is still active. Try again once it is idle.');
       }
     }

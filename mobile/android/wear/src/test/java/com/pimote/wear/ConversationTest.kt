@@ -50,7 +50,7 @@ class ConversationTest {
         assertEquals(listOf(dark, light), seen)
     }
 
-    @Test fun `manual Park uses the profile rotation and never responds to a pending question`() = runTest {
+    @Test fun `manual Park uses the shared rotation and never responds to a pending question`() = runTest {
         val server = Server()
         val remote = conversations(backgroundScope, server, "https://example.org", "alex")
         val item = remote.open(remote.rotation().first())
@@ -92,13 +92,23 @@ class ConversationTest {
         assertEquals("fresh", archive.getString("token"))
     }
 
-    @Test fun `an idle Waiting conversation can be archived from the queue without answering it`() = runTest {
-        val server = Server().apply { phase = "waiting" }
+    @Test fun `the watch skips Team boards and allows replies but not archive for durable Agents`() = runTest {
+        val server = Server().apply { durable = true }
+        val remote = conversations(backgroundScope, server, "https://example.org", "alex")
+        val rows = remote.rotation()
+        assertFalse(rows.any { it.id == "board" })
+        val item = remote.open(rows.last())
+        assertTrue(item.canReply)
+        assertFalse(item.canArchive)
+    }
+
+    @Test fun `an idle Blocked conversation can be archived from the queue without answering it`() = runTest {
+        val server = Server().apply { phase = "blocked" }
         val remote = conversations(backgroundScope, server, "https://example.org", "alex")
         val decision = Decision("finished", "b")
         val queue = startQueue(backgroundScope, remote, decision)
-        val waiting = queue.state.first { it.page is Page.Queue }.page as Page.Queue
-        assertFalse(requireNotNull(waiting.item).done)
+        val blocked = queue.state.first { it.page is Page.Queue }.page as Page.Queue
+        assertFalse(requireNotNull(blocked.item).done)
         queue.act(decision, Action.Archive)
         queue.state.first { (it.page as? Page.Queue)?.item?.key?.conversationId == "s" }
         val archive = server.writes.single().getJSONObject("action")
@@ -329,6 +339,7 @@ class ConversationTest {
         val writes = mutableListOf<JSONObject>()
         var revision = "b"
         var phase = "done"
+        var durable = false
         override fun open(url: String): WsTransport.Connection = object : WsTransport.Connection {
             val frames = Channel<Event>(Channel.UNLIMITED).apply { trySend(Event.Open) }
             init { connections++; push = ::emit; notifications?.let(::emit) }
@@ -346,11 +357,13 @@ class ConversationTest {
                         return true
                     }
                     "get_rotation" -> JSONObject("""{"rows":[
-                        {"conversationId":"skip","phase":"waiting","park":{"kind":"manual"}},
-                        {"conversationId":"busy","phase":"working"},{"conversationId":"new","phase":"draft"},
+                        {"conversationId":"skip","phase":"blocked","park":{"kind":"manual"}},
+                        {"conversationId":"busy","phase":"active"},{"conversationId":"new","phase":"new"},
                         {"conversationId":"leaving","phase":"done"},
-                        {"conversationId":"s","workspacePath":"/a/work","revision":"a","phase":"waiting"},
-                        {"conversationId":"finished","workspacePath":"/a/repo","revision":"$revision","phase":"$phase","task":{"name":"Watch","token":"fresh"}}
+                        {"conversationId":"preview","phase":"done","archived":true},
+                        {"conversationId":"board","phase":"blocked","workspacePath":"team:board","teamName":"Platform","durable":true,"revision":"board"},
+                        {"conversationId":"s","workspacePath":"/a/work","revision":"a","phase":"blocked"},
+                        {"conversationId":"finished","workspacePath":"/a/repo","revision":"$revision","phase":"$phase","durable":$durable,"task":{"name":"Watch","token":"fresh"}}
                     ],"tasks":[{"path":"/a/repo","primary":"/a/Pimote"}],"costBands":[2,5,10,15],"archives":[{"conversationIds":["leaving"]}]}""")
                     "open_conversation" -> {
                         val conversation = command.getString("conversationId")

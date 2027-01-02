@@ -40,7 +40,7 @@ class CarLaunchTest {
     private val context by lazy { TestCarContext.createCarContext(app) }
     private val ready = CarStatus(
         account = "driver", loaded = true, connection = WsState.Connected,
-        rotation = RotationSnapshot(listOf(RotationRow("id", "/repos/mobile", "waiting"))),
+        rotation = RotationSnapshot(listOf(RotationRow("id", "/repos/mobile", "blocked"))),
         directory = CallDirectory(
             workspaces = listOf(WorkspaceMeta("/repos/mobile", "mobile")),
             openConversations = listOf(ConversationMeta("id", "/repos/mobile", "mobile", "Wake word", false)),
@@ -152,10 +152,10 @@ class CarLaunchTest {
                 conversation.copy(conversationId = "later", name = "Later"),
                 conversation.copy(conversationId = "busy", name = "Busy"))),
             rotation = RotationSnapshot(listOf(
-                RotationRow("busy", path, "working"),
-                RotationRow("later", path, "waiting", JsonObject(emptyMap())),
-                RotationRow("text", path, "waiting"),
-                RotationRow("next", path, "waiting"),
+                RotationRow("busy", path, "active"),
+                RotationRow("later", path, "blocked", JsonObject(emptyMap())),
+                RotationRow("text", path, "blocked"),
+                RotationRow("next", path, "blocked"),
                 RotationRow("id", path, "done"),
             )),
         )

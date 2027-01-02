@@ -223,7 +223,7 @@ it('keeps Team mentions off the shared Manager queue and rejects peer actions fo
   const remote = await federate(local);
   const id = randomUUID();
   const board = 'team-' + id;
-  await remote.rotation.mention('Laptop', board, 'team:' + id);
+  await remote.rotation.openFor('Laptop', board, 'team:' + id);
   const root = local.monitor;
   const { snapshot: initial } = await local.subscriptions.monitor(root, 'Alice', { receiveConversationMessage: vi.fn() }, true);
   const peers = local.subscriptions.delivery(root, 'Alice').peers!;
@@ -232,7 +232,7 @@ it('keeps Team mentions off the shared Manager queue and rejects peer actions fo
   expect(await peers.request(remote.id, { type: 'queue_action', action: 'rotation' })).toMatchObject({ success: true, data: { rows: [] } });
   expect(await peers.request(remote.id, { type: 'queue_action', action: 'unpark', conversationId: board })).toMatchObject({ success: false });
   local.subscriptions.unsubscribe(root);
-  expect(remote.rotation.workRows('Laptop')).toMatchObject([{ conversationId: board, phase: 'waiting' }]);
+  expect(remote.rotation.workRows('Laptop')).toMatchObject([{ conversationId: board, phase: 'blocked' }]);
 });
 
 it('uses one focus across servers and advances from a locked remote dispatch only on unlock', async () => {
@@ -261,7 +261,7 @@ it('uses one focus across servers and advances from a locked remote dispatch onl
     ]);
     await local.delivery.send(root, local.dir, conversationId, 'Continue.', () => local.subscriptions.delivery(root, 'Alice'));
     const current = () => local.subscriptions.view(root, 'Alice');
-    await vi.waitFor(() => expect(current().rows).toMatchObject([{ conversationId, phase: 'working', locked: true }]));
+    await vi.waitFor(() => expect(current().rows).toMatchObject([{ conversationId, phase: 'active', locked: true }]));
     expect(receiveConversationMessage).not.toHaveBeenCalled();
     await remote.rotation.action('Laptop', { op: 'lock', conversationId: id, locked: false });
     await vi.waitFor(() =>

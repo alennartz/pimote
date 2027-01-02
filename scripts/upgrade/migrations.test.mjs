@@ -61,6 +61,15 @@ await test('preview, apply and repeat a mixed installation without touching user
   assert.deepEqual(await readdir(runs), [first]);
 });
 
+await test('an installation with shared parks can still run the conversation migration', async (t) => {
+  const { state, apply } = await installation(t);
+  const path = join(state, 'user-profiles.json');
+  const raw = JSON.stringify({ version: 2, users: { alice: { conversations: [] } }, parks: { one: { kind: 'manual' } } });
+  await writeFile(path, raw);
+  await apply();
+  assert.equal(await readFile(path, 'utf8'), raw);
+});
+
 await test('preflight rejects conflicts and symlinks before publishing another file, and resumes after archive publication', async (t) => {
   const { state, apply } = await installation(t);
   const path = join(state, 'user-profiles.json');

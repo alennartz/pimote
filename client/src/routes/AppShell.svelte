@@ -29,6 +29,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import BackToWorkspaces from '#lib/components/BackToWorkspaces.svelte';
   import { workspaceStore } from '#lib/stores/workspace-store.svelte.js';
+  import BacklogDialog from '#lib/components/BacklogDialog.svelte';
   import RotationRail from '#lib/components/RotationRail.svelte';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import ShortcutHelpDialog from '#lib/components/ShortcutHelpDialog.svelte';
@@ -539,6 +540,7 @@
       <GlobalSettings />
 
       <RotationArchiveDialog />
+      {#if rotation.workPanel}<BacklogDialog />{/if}
 
       {#if rotation.error}
         <div

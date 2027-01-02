@@ -47,7 +47,7 @@ export class ConversationWorkAccess {
   ) {}
 
   preview(username: string, { conversationId: id, workspacePath, phase, teamName }: RotationRow) {
-    const settled = phase === 'done' || phase === 'waiting';
+    const settled = phase === 'done' || phase === 'blocked';
     if (isAgentConversationId(id)) {
       if (agentConversationId(workspacePath) !== id) {
         return;

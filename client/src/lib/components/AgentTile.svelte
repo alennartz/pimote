@@ -20,7 +20,7 @@
   import { formatTokenCount, getContextTone } from '#lib/conversation-summary.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { conversationRegistry, subagentPathKey, type TrackedSubagent } from '#lib/stores/conversation-registry.svelte.js';
-  import { elapsed, rotationClock, type Entry } from './rotation-view.js';
+  import { elapsed, groupStatus, rotationClock, type Entry } from './rotation-view.js';
 
   let {
     entry,
@@ -39,7 +39,7 @@
   } = $props();
   const present = $derived(guests.filter((guest) => guest.running));
   const guestStatus = $derived(
-    !guests.length || entry.row?.phase === 'working' || entry.conversation.isStreaming
+    !guests.length || entry.row?.phase === 'active' || entry.conversation.isStreaming
       ? undefined
       : present.length > 1
         ? `${present.length} guests working`
@@ -92,7 +92,7 @@
   const primary = $derived(task?.primary.split('/').at(-1));
   const label = $derived(node ? `${parent} / ${name}` : entry.name);
   const phase = $derived(node?.state ?? entry.row?.phase);
-  const waiting = $derived(phase === 'waiting');
+  const waiting = $derived(phase === 'waiting' || phase === 'blocked');
   const settled = $derived(node?.state === 'idle' || node?.state === 'errored');
   let width = $state(0);
   let height = $state(0);
@@ -169,8 +169,8 @@
           {/if}
           {#if node?.held}<span class="held">Held</span>{/if}
           {#if settled}<span class="state">{phase === 'errored' ? 'Errored' : 'Idle'}</span>
-          {:else if waiting || roomy}<span class="state">{waiting ? 'Waiting' : phase === 'done' ? 'Done' : 'Working'}</span>{/if}
-          {#if !node && entry.row?.phase === 'working'}
+          {:else if waiting || roomy}<span class="state">{node ? (waiting ? 'Waiting' : 'Running') : groupStatus[entry.row?.phase ?? 'active'].title}</span>{/if}
+          {#if !node && entry.row?.phase === 'active'}
             <span class="elapsed" title="Time working"><Clock class="size-3" />{$rotationClock - entry.row.since < 60_000 ? '<1m' : elapsed(entry.row.since, $rotationClock)}</span>
           {/if}
           {#if price}<span class="price" data-band={price.band} style:--price-color={price.color} title="Total cost" aria-label={`Total cost: ${price.label}`}>

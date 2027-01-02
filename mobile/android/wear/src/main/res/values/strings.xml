@@ -1,10 +1,10 @@
 <resources>
     <string name="app_name">Pimote</string>
     <string name="tile_label">Pimote queue</string>
-    <string name="tile_description">See waiting and done counts and the next workspace.</string>
+    <string name="tile_description">See blocked and done counts and the next workspace.</string>
     <string name="open_queue">Open Pimote queue</string>
     <plurals name="open_queue_count">
-        <item quantity="one">Open Pimote queue. %1$d conversation waiting or done.</item>
-        <item quantity="other">Open Pimote queue. %1$d conversations waiting or done.</item>
+        <item quantity="one">Open Pimote queue. %1$d conversation blocked or done.</item>
+        <item quantity="other">Open Pimote queue. %1$d conversations blocked or done.</item>
     </plurals>
 </resources>

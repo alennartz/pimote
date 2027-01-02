@@ -2,7 +2,7 @@ import { readdir, readFile, stat } from 'node:fs/promises';
 import { dirname, extname, join, resolve } from 'node:path';
 import { homedir } from 'node:os';
 import { createJiti } from 'jiti';
-import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteConversationArchivedHandler, PimoteShutdownHandler } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, PimoteConversationArchivedHandler, PimoteShutdownHandler, WorkItemSource } from '@pimote/sdk/pimote';
 import { sdkRuntimeAliases } from './sdk-runtime-aliases.js';
 import type {
   PimoteConfiguredPackage,
@@ -170,16 +170,35 @@ class Runtime {
   readonly settingsFiles: Array<string> = [];
   readonly themeFiles: Array<string> = [];
   readonly harnesses = new Map<string, ExternalHarness>();
+  readonly workItemSources = new Map<string, WorkItemSource>();
   readonly diagnostics: Array<PimoteExtensionDiagnostic> = [];
   readonly handlers: Array<Registration> = [];
   active = true;
 
   context(
     path: string,
-    registeredHarnesses: ReadonlyMap<string, ExternalHarness>,
+    registered: Runtime,
     additionalExtensionPaths: PimoteExtensionContext['conversations']['additionalExtensionPaths'] = async () => [],
   ): PimoteExtensionContext {
     return {
+      workItems: {
+        registerSource: (source) => {
+          if (!this.active) {
+            return;
+          }
+          const id = source?.id;
+          if (typeof id !== 'string' || !id.trim() || typeof source.start !== 'function' || (source.onEvent !== undefined && typeof source.onEvent !== 'function')) {
+            throw new Error('Invalid work item source');
+          }
+          if (id === 'local') {
+            throw new Error('Work item source ID "local" is reserved');
+          }
+          if (this.workItemSources.has(id) || registered.workItemSources.has(id)) {
+            throw new Error(`Duplicate work item source ID "${id}"`);
+          }
+          this.workItemSources.set(id, Object.freeze({ id, start: source.start.bind(source), onEvent: source.onEvent?.bind(source) }));
+        },
+      },
       workspaces: {
         registerSource: (source) => {
           if (!this.active) {
@@ -240,7 +259,7 @@ class Runtime {
           if (id === 'pi') {
             throw new Error('External harness ID "pi" is reserved');
           }
-          if (this.harnesses.has(id) || registeredHarnesses.has(id)) {
+          if (this.harnesses.has(id) || registered.harnesses.has(id)) {
             throw new Error(`Duplicate external harness ID "${id}"`);
           }
           this.harnesses.set(id, harness);
@@ -275,6 +294,9 @@ class Runtime {
       return;
     }
     this.sources.push(...entry.sources);
+    for (const [id, source] of entry.workItemSources) {
+      this.workItemSources.set(id, source);
+    }
     this.settingsFiles.push(...entry.settingsFiles);
     this.themeFiles.push(...entry.themeFiles);
     for (const [id, harness] of entry.harnesses) {
@@ -321,6 +343,7 @@ class Runtime {
   snapshot(): PimoteExtensionRegistry {
     return {
       sources: [...this.sources],
+      workItemSources: [...this.workItemSources.values()],
       settingsFiles: [...this.settingsFiles],
       themeFiles: [...this.themeFiles],
       harnesses: [...this.harnesses.values()],
@@ -375,7 +398,7 @@ class ExtensionHost implements PimoteExtensionHost {
   }
 
   getRegistry(): PimoteExtensionRegistry {
-    return this.runtime?.snapshot() ?? { sources: [], settingsFiles: [], themeFiles: [], harnesses: [], diagnostics: [] };
+    return this.runtime?.snapshot() ?? { sources: [], workItemSources: [], settingsFiles: [], themeFiles: [], harnesses: [], diagnostics: [] };
   }
 
   notifyConversationArchived(transcriptPath: string): void {
@@ -384,6 +407,7 @@ class ExtensionHost implements PimoteExtensionHost {
 
   shutdown(): Promise<void> {
     return this.serialize(async () => {
+      await this.options.workItems?.stopSources();
       const diagnostics = (await this.runtime?.stop()) ?? [];
       for (const diagnostic of diagnostics) {
         console.warn(`[pimote-extensions] ${diagnostic.path}: ${diagnostic.message}`);
@@ -393,6 +417,7 @@ class ExtensionHost implements PimoteExtensionHost {
   }
 
   private async replaceRuntime(): Promise<PimoteExtensionRegistry> {
+    await this.options.workItems?.stopSources();
     const shutdownDiagnostics = (await this.runtime?.stop()) ?? [];
     const runtime = new Runtime();
     runtime.diagnostics.push(...shutdownDiagnostics);
@@ -411,7 +436,7 @@ class ExtensionHost implements PimoteExtensionHost {
           if (!isPimoteExtensionModule(module)) {
             throw new Error('Pimote extension must export a default factory');
           }
-          await module.default(entryRuntime.context(path, runtime.harnesses, this.options.additionalExtensionPaths));
+          await module.default(entryRuntime.context(path, runtime, this.options.additionalExtensionPaths));
           runtime.commit(entryRuntime);
         } catch (error) {
           const cleanupDiagnostics = await entryRuntime.stop();
@@ -423,6 +448,7 @@ class ExtensionHost implements PimoteExtensionHost {
       runtime.diagnostics.push({ path: this.options.extensionDirectory, message: String(error) });
     }
     this.runtime = runtime;
+    this.options.workItems?.installSources([...runtime.workItemSources.values()]);
     return runtime.snapshot();
   }
 }

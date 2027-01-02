@@ -1,4 +1,4 @@
-import { isTeamConversationId } from '../../../shared/dist/index.js';
+import { isTeamConversationId, isWorkItemState } from '../../../shared/dist/index.js';
 import type {
   PimoteCommand,
   PimoteEvent,
@@ -48,8 +48,8 @@ export function peerProfile(profile: UserConversationsChangedEvent): UserConvers
   };
 }
 
-export function peerRotation(snapshot: RotationSnapshot): RotationSnapshot {
-  return { ...snapshot, rows: snapshot.rows.filter(({ conversationId }) => !isTeamConversationId(conversationId)) };
+export function peerRotation({ workItems: _local, ...snapshot }: RotationSnapshot): RotationSnapshot {
+  return { ...snapshot, rows: snapshot.rows.filter(({ conversationId, phase }) => !isTeamConversationId(conversationId) && isWorkItemState(phase)) };
 }
 
 function qualifyProfile(origin: Origin, contribution: UserConversationsChangedEvent): UserConversationsChangedEvent {

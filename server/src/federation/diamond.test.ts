@@ -329,7 +329,7 @@ it('maps a user once at the origin, merges rotation, and routes conversation eve
   const rows = await client.rotation();
   expect(rows).toHaveLength(2);
   expect(rows).toContainEqual(expect.objectContaining({ conversationId, workspacePath: remotePath, park: { kind: 'manual' } }));
-  expect(rows).toContainEqual(expect.objectContaining({ conversationId: local.conversationId, workspacePath: workspace, phase: 'draft' }));
+  expect(rows).toContainEqual(expect.objectContaining({ conversationId: local.conversationId, workspacePath: workspace, phase: 'new' }));
   expect(await owner.rotation()).toMatchObject([{ conversationId, park: { kind: 'manual' } }]);
 
   const order = [conversationId, local.conversationId];
@@ -416,7 +416,7 @@ it('restores a Team only on its host while still sharing that user’s coding qu
   await owner.send({ type: 'view_conversation', conversationId: board.conversationId, workspacePath: team.workspacePath });
   const returning = await connect(leaf, user);
   expect(returning.profile()).toMatchObject({ order: [board.conversationId], selectedConversationId: board.conversationId });
-  expect(await returning.rotation()).toMatchObject([{ conversationId: board.conversationId, phase: 'active' }]);
+  expect(await returning.rotation()).toMatchObject([{ conversationId: board.conversationId, phase: 'blocked' }]);
   const client = await connect(root, user);
   expect(client.profile()).toMatchObject({ conversations: [], order: [], selectedConversationId: null });
   const coding = await owner.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: workspace });

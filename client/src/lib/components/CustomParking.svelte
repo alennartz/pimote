@@ -103,7 +103,7 @@
     >
       <CalendarIcon />
     </button>
-    <button type="button" class={[control, 'md:w-[33px]']} aria-label="Until I unpark" title="Until I unpark" onclick={() => onpark({ kind: 'manual' })}><InfinityIcon /></button>
+    <button type="button" class={[control, 'md:w-[33px]']} aria-label="Until unparked" title="Until unparked" onclick={() => onpark({ kind: 'manual' })}><InfinityIcon /></button>
   </form>
 {:else}
   <form {@attach (form) => on(form, 'keydown', calendarKey)} onsubmit={submitDate} class="flex shrink-0 flex-col gap-3 text-sm">

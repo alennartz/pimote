@@ -5,8 +5,8 @@ import { WorkQueue, nextReady } from './index.js';
 import type { QueueSchedule, WorkSource } from './index.js';
 
 it('keeps reviewable work until its source withdraws it, independently of other sources and users', async () => {
-  const review: WorkItem<string> = { id: '42', revision: '1', since: 20, state: 'review', data: 'Review changes' };
-  const request: WorkItem<string> = { id: '42', revision: 'a', since: 10, state: 'waiting', data: 'Approve release' };
+  const review: WorkItem<string> = { id: '42', revision: '1', since: 20, state: 'done', data: 'Review changes' };
+  const request: WorkItem<string> = { id: '42', revision: 'a', since: 10, state: 'blocked', data: 'Approve release' };
   const changes = [review];
   const releases = [request];
   const sources: Array<WorkSource<string>> = [

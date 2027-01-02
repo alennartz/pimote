@@ -13,7 +13,7 @@
     const file = input.files?.[0];
     input.value = '';
     if (!file) return;
-    if (file.size > MAX_AGENT_ICON_BYTES || !file.size) {
+    if (!file.size || file.size > MAX_AGENT_ICON_BYTES || (!file.name.toLowerCase().endsWith('.svg') && file.type !== 'image/svg+xml')) {
       error = `Choose a nonempty SVG file up to ${MAX_AGENT_ICON_BYTES / 1024} KiB.`;
       return;
     }
@@ -34,7 +34,8 @@
       <ParticipantIcon {kind} {id} defaultOnly={icon === null} class="size-10" />
     {/if}
   </div>
-  <input type="file" class="hidden" accept=".svg,image/svg+xml" aria-label="Choose SVG icon" bind:this={input} onchange={choose} />
+  <!-- An image accept filter can route Android to Photos instead of Files. -->
+  <input type="file" class="hidden" aria-label="Choose SVG icon" bind:this={input} onchange={choose} />
   <Button type="button" variant="outline" class="max-md:min-h-11" onclick={() => input.click()}>Change icon</Button>
   {#if icon || (custom && icon !== null)}
     <Button

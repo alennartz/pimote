@@ -1,6 +1,6 @@
 import { arr, bool, compile, int, obj, oneOf, opt, str, union } from '@earendil-works/pi-schema';
 import type { Static, Validator } from '@earendil-works/pi-schema';
-import { isRotationAction, isTeamConversationId, rotationReady } from '../../../shared/dist/index.js';
+import { isRotationAction, isTeamConversationId, needsAttention } from '../../../shared/dist/index.js';
 import type { RotationRow } from '../../../shared/dist/index.js';
 import { mapWithConcurrency, raceSignal } from '../concurrency.js';
 import { localConversationId, originOf, qualifyId, qualifyPath } from '../federation/identity.js';
@@ -100,12 +100,12 @@ async function readRotation(queue: Queue, conversations: ConversationManagerPort
   signal?.throwIfAborted();
   const allowed = (row: RotationRow) => !visible || visible(row.conversationId);
   const names = await conversationNames(conversations, snapshot.rows.filter(allowed), signal);
-  const rows = snapshot.rows.filter(allowed).map(({ conversationId, workspacePath, teamName, phase, since, mentioned, park, locked, followUp, task }) => {
+  const rows = snapshot.rows.filter(allowed).map(({ conversationId, workspacePath, teamName, phase, since, archived, park, locked, followUp, task }) => {
     const archive = snapshot.archives.find((item) => item.conversationIds.includes(conversationId) && (!visible || item.conversationIds.every(visible)));
     return {
       conversationId,
       name: teamName ?? names.get(conversationId),
-      mentioned,
+      archived,
       workspacePath,
       phase,
       since,
@@ -119,12 +119,12 @@ async function readRotation(queue: Queue, conversations: ConversationManagerPort
   return { rows, autoAdvance: snapshot.autoAdvance, delaySeconds: snapshot.delaySeconds };
 }
 
-export const phase = oneOf(['waiting', 'done', 'draft', 'working', 'active']);
+export const phase = oneOf(['new', 'active', 'blocked', 'done']);
 function rowSchema(id: typeof nativeId) {
   return obj({
     conversationId: id,
     name: opt(str()),
-    mentioned: opt(bool()),
+    archived: opt(bool()),
     workspacePath: str(),
     phase,
     since: int(),
@@ -158,7 +158,7 @@ function projectRow(serverId: string, remote: string, row: Row) {
 }
 
 function group(item: Row) {
-  return item.park ? 2 : rotationReady(item.phase) ? 0 : 1;
+  return item.park ? 2 : !item.archived && needsAttention(item.phase) ? 0 : 1;
 }
 
 export async function getRotation(queue: Queue, conversations: ConversationManagerPort, serverId: string, user: string, peers?: QueuePeers, signal?: AbortSignal) {

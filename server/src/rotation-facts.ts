@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import { dirname } from 'node:path';
 import type { AgentSession, AgentSessionEvent, SessionManager } from '@earendil-works/pi-coding-agent';
-import { CONVERSATION_MESSAGE_TYPE } from '../../shared/dist/index.js';
-import type { RotationFact } from '../../shared/dist/index.js';
+import { CONVERSATION_MESSAGE_TYPE, isWorkItemState } from '../../shared/dist/index.js';
+import type { RotationFact, WorkItemState } from '../../shared/dist/index.js';
 import type { SettledReply } from './conversation-history.js';
 import { readChatPost, stagedChatPosts } from './conversation-chat-posts.js';
 
@@ -53,20 +53,20 @@ interface LiveWork {
   declaration?: { landed: Landed; assessment?: Partial<GoalAssessment> };
 }
 
-function phase(work: LiveWork): RotationFact['phase'] {
+function phase(work: LiveWork): WorkItemState {
   if (work.awaitingInput) {
-    return 'waiting';
+    return 'blocked';
   }
   if (work.running || work.compacting) {
-    return 'working';
+    return 'active';
   }
   if (work.pending) {
-    return 'waiting';
+    return 'blocked';
   }
   if (!work.started) {
-    return 'draft';
+    return 'new';
   }
-  return work.declaration ? 'done' : 'waiting';
+  return work.declaration ? 'done' : 'blocked';
 }
 
 // Identity, model and extension metadata can change without changing the assignment.
@@ -90,7 +90,9 @@ function object(value: unknown): value is object {
   return !!value && typeof value === 'object' && !Array.isArray(value);
 }
 
-function savedWork(value: unknown): value is SavedWork {
+type StoredFact = Omit<WorkFact, 'phase'> & { phase: WorkItemState | 'draft' | 'working' | 'waiting' };
+
+function savedWork(value: unknown): value is Omit<SavedWork, 'fact'> & { fact: StoredFact } {
   if (!object(value) || !('fact' in value) || !object(value.fact)) {
     return false;
   }
@@ -106,7 +108,7 @@ function savedWork(value: unknown): value is SavedWork {
         'messageCount' in value.agent &&
         Number.isSafeInteger(value.agent.messageCount))) &&
     'phase' in fact &&
-    (fact.phase === 'draft' || fact.phase === 'working' || fact.phase === 'waiting' || fact.phase === 'done') &&
+    (isWorkItemState(fact.phase) || fact.phase === 'draft' || fact.phase === 'working' || fact.phase === 'waiting') &&
     'revision' in fact &&
     typeof fact.revision === 'string' &&
     'since' in fact &&
@@ -149,12 +151,14 @@ export class RotationFacts {
       if (!savedWork(entry)) {
         continue;
       }
-      // No run survived process exit. Pi may resume it when the conversation is opened.
-      if (entry.fact.phase === 'working') {
-        entry.fact = { phase: 'waiting', since: Date.now(), revision: randomUUID() };
-        this.dirty = true;
-      }
-      this.saved.set(id, entry);
+      // Renames preserve the clock and revision. Only an interrupted run changes state at boot.
+      const { phase } = entry.fact;
+      const fact: WorkFact =
+        phase === 'working' || phase === 'active'
+          ? { phase: 'blocked', since: Date.now(), revision: randomUUID() }
+          : { ...entry.fact, phase: phase === 'draft' ? 'new' : phase === 'waiting' ? 'blocked' : phase };
+      this.dirty ||= phase !== fact.phase;
+      this.saved.set(id, { ...entry, fact });
     }
     await this.flush();
   }
@@ -178,7 +182,16 @@ export class RotationFacts {
     return this.saved.get(id)?.agent;
   }
 
-  recordAgent(id: string, folder: string, phase: 'draft' | 'working' | 'waiting' | 'done', messageCount: number): void {
+  recordTeam(id: string, active: boolean): void {
+    const phase = active ? 'active' : 'blocked';
+    if (this.saved.get(id)?.fact.phase === phase) {
+      return;
+    }
+    this.saved.set(id, { anchor: id, fact: { phase, revision: randomUUID(), since: Date.now() } });
+    this.invalidate(id);
+  }
+
+  recordAgent(id: string, folder: string, phase: WorkItemState, messageCount: number): void {
     const previous = this.saved.get(id);
     if (previous?.fact.phase === phase && previous.agent?.messageCount === messageCount) {
       return;
@@ -347,7 +360,7 @@ export class RotationFacts {
         }
         this.live.delete(id);
         if (work.awaitingInput) {
-          // The phase can remain Waiting even though every live question just expired.
+          // The phase can remain Blocked even though every live question just expired.
           this.changed(id, runtime.cwd);
         }
       },

@@ -102,7 +102,7 @@ const conversations = roaming?.rooms ?? [
 const rows = conversations.map(({ conversationId, workspacePath, minutes = 0, board, durable }) => ({
   conversationId,
   workspacePath,
-  phase: board ? 'active' : 'working',
+  phase: board ? 'blocked' : 'active',
   durable,
   teamName: board ? roaming.boardName : undefined,
   since: Date.now() - minutes * 60_000,

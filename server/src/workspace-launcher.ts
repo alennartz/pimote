@@ -43,7 +43,7 @@ function activityScore(metadata: ConversationMetadata | undefined, now: number):
 }
 
 // A done favorite with maximum activity can reach 181.
-const priority = { current: 200, parent: 190, done: 90, waiting: 60, draft: 36, working: 24, active: 20, parked: 10 };
+const priority = { current: 200, parent: 190, done: 90, blocked: 60, new: 36, active: 24, parked: 10 };
 
 export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, tasks: ReadonlyArray<TaskWorkspace>, now: number) {
   const current = context.find((row) => row.phase === 'current')?.workspacePath;
@@ -80,10 +80,10 @@ export function launcherRanking(context: ReadonlyArray<LauncherContextRow>, task
       return { row: hit, key: { ...key, rank: -2 } };
     }
     const row = phase ? { ...hit, phase } : hit;
-    if (entry && (phase === 'waiting' || phase === 'done' || phase === 'draft')) {
+    if (entry && (phase === 'blocked' || phase === 'done' || phase === 'new')) {
       return { row, key: { ...key, rank: priority[phase], activity: -entry.since } };
     }
-    const rank = phase === 'working' || phase === 'active' || phase === 'parked' ? priority[phase] : Number(hit.workspacePath === current);
+    const rank = phase === 'active' || phase === 'parked' ? priority[phase] : Number(hit.workspacePath === current);
     return { row, key: { ...key, rank } };
   }
 

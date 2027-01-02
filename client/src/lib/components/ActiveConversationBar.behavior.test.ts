@@ -17,7 +17,7 @@ import ActiveConversationBar from './ActiveConversationBar.svelte';
 import ConversationRotationControls from './ConversationRotationControls.svelte';
 
 const { rotation, launcher, mobile } = vi.hoisted(() => ({
-  rotation: { snapshot: {} as RotationSnapshot, idle: false, act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
+  rotation: { snapshot: {} as RotationSnapshot, idle: false, openWork: vi.fn(), act: vi.fn(async () => true), close: vi.fn(), select: vi.fn(), openOverview: vi.fn() },
   launcher: vi.fn(),
   mobile: vi.fn(() => true),
 }));
@@ -138,19 +138,35 @@ describe('conversation rotation', () => {
     expect(conversationRegistry.viewedConversationId).toBeNull();
   });
 
+  it('opens queued work items independently of conversations with the same id', async () => {
+    add('Review', 'blocked', 1);
+    rotation.snapshot.workItems = [{ id: 'Review', source: 'Issues', title: 'Fix export', state: 'blocked', since: 1, revision: '1', queued: true }];
+    await render();
+    await click('Next: Fix export');
+    expect(rotation.openWork).toHaveBeenCalledWith('Review');
+    await swipe('Next: Fix export', 0, -50);
+    expect(button('Review')).toBeTruthy();
+    await click('Fix export');
+    expect(rotation.openWork).toHaveBeenCalledTimes(2);
+    expect(rotation.select).not.toHaveBeenCalled();
+    await swipe('Next: Fix export', 0, -50);
+    await click('Backlog');
+    expect(rotation.openWork).toHaveBeenLastCalledWith();
+  });
+
   it('previews the next unparked draft when reviews are cleared', async () => {
-    add('Busy', 'working', 4);
-    add('Later', 'draft', 30, { park: { kind: 'manual' } });
-    add('Idea', 'draft', 5);
+    add('Busy', 'active', 4);
+    add('Later', 'new', 30, { park: { kind: 'manual' } });
+    add('Idea', 'new', 5);
     conversationRegistry.switchTo('Busy');
     await render();
-    expect(button('Next: Idea').textContent).toMatch(/1 draft.*Idea/);
+    expect(button('Next: Idea').textContent).toMatch(/1 New.*Idea/);
     await click('Next: Idea');
     expect(rotation.select).toHaveBeenCalledWith('Idea');
   });
 
   it('opens New when only the current conversation is ready', async () => {
-    add('Reading', 'waiting', 10);
+    add('Reading', 'blocked', 10);
     conversationRegistry.switchTo('Reading');
     await render();
     expect(button('New conversation').textContent).toContain('New…');
@@ -160,11 +176,11 @@ describe('conversation rotation', () => {
   });
 
   it('cycles through parked conversations and returns to priority work on a center tap', async () => {
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     add('First', 'done', 10, { park: { kind: 'manual' } });
     add('Ready', 'done', 8);
-    add('Second', 'waiting', 5, { park: { kind: 'manual' } });
-    add('Third', 'draft', 2, { park: { kind: 'manual' } });
+    add('Second', 'blocked', 5, { park: { kind: 'manual' } });
+    add('Third', 'new', 2, { park: { kind: 'manual' } });
     conversationRegistry.switchTo('Review');
     await render();
     for (const name of ['First', 'Second', 'Third', 'First']) {
@@ -177,7 +193,7 @@ describe('conversation rotation', () => {
   });
 
   it('opens a finished review ahead of a draft', async () => {
-    add('Idea', 'draft', 10);
+    add('Idea', 'new', 10);
     add('Finished', 'done', 3);
     conversationRegistry.goHome();
     await render();
@@ -185,20 +201,20 @@ describe('conversation rotation', () => {
     expect(rotation.select).toHaveBeenCalledExactlyOnceWith('Finished');
   });
 
-  it('previews Done ahead of older waiting work; switches among sheets without selecting a conversation', async () => {
-    add('Reading', 'waiting', 25);
-    add('Recent', 'waiting', 3);
-    add('Oldest', 'waiting', 12);
+  it('previews Done ahead of older blocked work; switches among sheets without selecting a conversation', async () => {
+    add('Reading', 'blocked', 25);
+    add('Recent', 'blocked', 3);
+    add('Oldest', 'blocked', 12);
     add('Finished', 'done', 1);
-    add('Busy', 'working', 4);
-    add('Later', 'waiting', 30, { park: { kind: 'conversations', conversationIds: ['Busy'] } });
+    add('Busy', 'active', 4);
+    add('Later', 'blocked', 30, { park: { kind: 'conversations', conversationIds: ['Busy'] } });
     conversationRegistry.switchTo('Reading');
     await render();
-    expect(button('Next: Finished').textContent).toMatch(/1m.*1 done.*Finished/);
+    expect(button('Next: Finished').textContent).toMatch(/1m.*1 Done.*Finished/);
     await swipe('Next: Finished', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
-    expect(sheet.textContent).toMatch(/Recent.*Oldest.*Reading.*Finished/);
-    expect(sheet.textContent).not.toMatch(/Later|Busy/);
+    expect(sheet.textContent).toMatch(/Active.*Busy.*Blocked.*Recent.*Oldest.*Reading.*Finished/);
+    expect(sheet.textContent).not.toContain('Later');
     expect(button('Reading').getAttribute('aria-current')).toBe('true');
     await swipe('Next parked conversation', 0, -50);
     expect(sheet.textContent).toContain('Until archived: Busy');
@@ -208,7 +224,7 @@ describe('conversation rotation', () => {
     rotation.select.mockImplementationOnce((id: string) => conversationRegistry.switchTo(id));
     await click('Finished');
     expect(rotation.select).toHaveBeenCalledWith('Finished');
-    expect(button('Next: Reading').textContent).toMatch(/25m.*3 waiting.*Reading/);
+    expect(button('Next: Reading').textContent).toMatch(/25m.*3 Blocked.*Reading/);
     await swipe('Next: Reading', 0, -50);
     await click('New…');
     expect(launcher).toHaveBeenCalledOnce();
@@ -239,7 +255,7 @@ describe('conversation rotation', () => {
 
   it.each([false, true])('holds and releases only the viewed child’s results (mobile: %s)', async (isMobile) => {
     mobile.mockReturnValue(isMobile);
-    add('Root', 'working', 1);
+    add('Root', 'active', 1);
     conversationRegistry.switchTo('Root');
     const node = {
       path: ['worker'],
@@ -292,8 +308,8 @@ describe('conversation rotation', () => {
 
   it.each([false, true])('Mod+L toggles the current conversation lock while typing (locked: %s)', async (locked) => {
     mobile.mockReturnValue(false);
-    add('Other', 'waiting', 5);
-    add('Review', 'waiting', 1, { locked });
+    add('Other', 'blocked', 5);
+    add('Review', 'blocked', 1, { locked });
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     const composer = document.createElement('textarea');
@@ -310,7 +326,7 @@ describe('conversation rotation', () => {
     vi.useFakeTimers();
     mobile.mockReturnValue(false);
     rotation.snapshot.parkMinutes = 45;
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     const press = (shiftKey: boolean, repeat = false) => {
@@ -325,7 +341,7 @@ describe('conversation rotation', () => {
   });
 
   it('reveals Lock and Park above Abort without aborting, and collapses after an action', async () => {
-    add('Busy', 'working', 1);
+    add('Busy', 'active', 1);
     conversationRegistry.switchTo('Busy');
     const onabort = vi.fn();
     mounted.push(mount(ConversationRotationControls, { target: document.body, props: { onabort } }));
@@ -344,7 +360,7 @@ describe('conversation rotation', () => {
   });
 
   it('dismisses the expanded actions on an outside press or Escape', async () => {
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await swipe('Lock conversation', 0, -50);
@@ -360,7 +376,7 @@ describe('conversation rotation', () => {
 
   it('parks for one hour on tap even without other conversations or tasks', async () => {
     vi.useFakeTimers();
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await swipe('Lock conversation', 0, -50);
@@ -376,7 +392,7 @@ describe('conversation rotation', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 31, 16));
     rotation.snapshot.parkMinutes = 45;
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await swipe('Lock conversation', 0, -50);
@@ -387,11 +403,11 @@ describe('conversation rotation', () => {
 
   it('offers indefinite parking as an explicit choice in parking options', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await openParkingOptions();
-    await click('Until I unpark');
+    await click('Until unparked');
     expect(rotation.act).toHaveBeenCalledExactlyOnceWith({ op: 'park', conversationId: 'Review', park: { kind: 'manual' } });
   });
 
@@ -399,7 +415,7 @@ describe('conversation rotation', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date(2026, 11, 15, 16));
     mobile.mockReturnValue(device === 'mobile');
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await openParkingOptions();
@@ -458,9 +474,9 @@ describe('conversation rotation', () => {
 
   it.each(['mobile', 'desktop'])('keeps task and conversation choices across search and calendar navigation on %s', async (device) => {
     mobile.mockReturnValue(device === 'mobile');
-    add('Review', 'waiting', 1);
-    add('Build', 'working', 2);
-    add('Write docs', 'working', 3, { task });
+    add('Review', 'blocked', 1);
+    add('Build', 'active', 2);
+    add('Write docs', 'active', 3, { task });
     rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
@@ -492,9 +508,9 @@ describe('conversation rotation', () => {
   });
 
   it('narrows a selected task to the remaining conversations when one child is unchecked', async () => {
-    add('Review', 'waiting', 1);
-    add('Build', 'working', 2, { task });
-    add('Test', 'working', 3, { task });
+    add('Review', 'blocked', 1);
+    add('Build', 'active', 2, { task });
+    add('Test', 'active', 3, { task });
     rotation.snapshot.tasks = [{ ...task, primary: '/repo', path: '/docs' }];
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
@@ -510,8 +526,8 @@ describe('conversation rotation', () => {
   });
 
   it('parks until another conversation in the same task is archived', async () => {
-    add('Review', 'waiting', 1, { task });
-    add('Build', 'working', 2, { task });
+    add('Review', 'blocked', 1, { task });
+    add('Build', 'active', 2, { task });
     conversationRegistry.switchTo('Review');
     await render(ConversationRotationControls);
     await openParkingOptions();
@@ -524,7 +540,7 @@ describe('conversation rotation', () => {
 
   it('locks on tap and reveals Park on hold, excluding its own task and allowing multiple dependencies', async () => {
     vi.useFakeTimers();
-    add('Review', 'waiting', 1, { task });
+    add('Review', 'blocked', 1, { task });
     conversationRegistry.switchTo('Review');
     rotation.snapshot.tasks = [task, { id: 'docs', name: 'Docs' }, { id: 'test', name: 'Tests' }].map(({ id, name }) => ({ id, name, primary: '/repo', path: `/repo/${id}` }));
     await render(ConversationRotationControls);
@@ -551,7 +567,7 @@ describe('conversation rotation', () => {
   });
 
   it.each(['swipe', 'keyboard', 'menu'])('unparks from the %s menu without toggling the lock', async (method) => {
-    add('Later', 'working', 3, { park: { kind: 'manual' }, locked: true });
+    add('Later', 'active', 3, { park: { kind: 'manual' }, locked: true });
     conversationRegistry.switchTo('Later');
     await render(method === 'menu' ? ActiveConversationBar : ConversationRotationControls);
     if (method === 'swipe') {
@@ -570,7 +586,7 @@ describe('conversation rotation', () => {
   });
 
   it('starts a sibling conversation with the Pimote default and hides unsupported actions', async () => {
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     Object.assign(conversationRegistry.conversations.Review, { harnessId: 'external', harnessLabel: 'External', features: [] });
     conversationRegistry.switchTo('Review');
     vi.mocked(connection.send).mockResolvedValue({ id: 'test', success: true, data: { conversationId: 'sibling', workspacePath: '/w/Review' } });
@@ -602,7 +618,7 @@ describe('conversation rotation', () => {
   });
 
   it('offers dismissal but no work actions on an archived view', async () => {
-    add('Transcript', 'active', 2, { archived: true });
+    add('Transcript', 'done', 2, { archived: true });
     conversationRegistry.conversations.Transcript.archived = true;
     conversationRegistry.switchTo('Transcript');
     await render();
@@ -618,8 +634,8 @@ describe('conversation rotation', () => {
 
   it('marks archived views in the desktop queue and closes them without switching', async () => {
     mobile.mockReturnValue(false);
-    add('Current', 'waiting', 1);
-    add('Transcript', 'active', 2, { archived: true });
+    add('Current', 'blocked', 1);
+    add('Transcript', 'done', 2, { archived: true });
     conversationRegistry.switchTo('Current');
     await render();
     expect(button('Archived: Transcript')).toBeTruthy();
@@ -629,7 +645,7 @@ describe('conversation rotation', () => {
   });
 
   it('offers Close and Park without destructive conversation actions for an Agent', async () => {
-    add('Ada', 'working', 2, { durable: true });
+    add('Ada', 'active', 2, { durable: true });
     conversationRegistry.switchTo('Ada');
     await render();
     await swipe('New conversation', 0, -50);
@@ -641,7 +657,7 @@ describe('conversation rotation', () => {
   });
 
   it.each([-130, 130])('closes an Agent chat with a horizontal swipe (%i) without archiving', async (dx) => {
-    add('Ada', 'waiting', 2, { durable: true });
+    add('Ada', 'blocked', 2, { durable: true });
     await render();
     await swipe('Next: Ada', 0, -50);
     await swipe('Ada', dx);
@@ -663,7 +679,7 @@ describe('conversation rotation', () => {
   });
 
   it('offers abort and archive for a conversation waiting on a tool dialog', async () => {
-    add('Question', 'waiting', 2);
+    add('Question', 'blocked', 2);
     conversationRegistry.conversations.Question.isStreaming = true;
     conversationRegistry.switchTo('Question');
     await render();
@@ -674,7 +690,7 @@ describe('conversation rotation', () => {
   });
 
   it('requires a tap to abort a parked run from the queue, never its entire task', async () => {
-    add('Busy', 'working', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
+    add('Busy', 'active', 2, { park: { kind: 'manual' }, task: { ...task, remaining: 1, allDone: false } });
     conversationRegistry.switchTo('Busy');
     await render();
     await swipe('Next parked conversation', 0, -50);
@@ -828,7 +844,7 @@ describe('conversation rotation', () => {
 
   it.each([true, false])('focuses Archive conversation on desktop without stealing focus when a draft is cleared (automatic: %s)', async (automatic) => {
     mobile.mockReturnValue(false);
-    add('Reading', 'waiting', 1);
+    add('Reading', 'blocked', 1);
     add('Finished', 'done', 4, { task });
     add('Last', 'done', 6, { task: { ...task, remaining: 1 } });
     conversationRegistry.switchTo('Reading');
@@ -870,7 +886,7 @@ describe('conversation rotation', () => {
 
   it('focuses Close chat on desktop and lets the user continue the Agent conversation without losing focus', async () => {
     mobile.mockReturnValue(false);
-    add('Reading', 'waiting', 1);
+    add('Reading', 'blocked', 1);
     add('Ada', 'done', 2, { durable: true });
     conversationRegistry.conversations.Ada.durable = true;
     conversationRegistry.switchTo('Reading');
@@ -1025,7 +1041,7 @@ describe('conversation rotation', () => {
     expect(composer.value).toBe('');
     expect(document.body.textContent).not.toContain('Marked done');
     expect(document.body.textContent).not.toContain(action);
-    add('Other', 'waiting', 1);
+    add('Other', 'blocked', 1);
     conversationRegistry.switchTo('Other');
     await tick();
     rotation.snapshot.rows[0].revision = 'new-completion';
@@ -1070,7 +1086,7 @@ describe('conversation rotation', () => {
 
   it('keeps the workspace tree collapsed on hover until navigation is explicitly expanded', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     await render(RotationRail);
     const navigation = document.querySelector<HTMLElement>('aside[aria-label="Navigation"]')!;
     const search = navigation.querySelector('[aria-label="Search workspaces"]')!;
@@ -1097,8 +1113,8 @@ describe('conversation rotation', () => {
 
   it.each(['Escape', 'ArrowLeft'])('returns from conversation actions with %s without changing the draft or conversation', async (back) => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 4);
-    add('Recent', 'waiting', 1);
+    add('Review', 'blocked', 4);
+    add('Recent', 'blocked', 1);
     conversationRegistry.switchTo('Review');
     await render();
     await render((await import('./InputBar.svelte')).default);
@@ -1142,7 +1158,7 @@ describe('conversation rotation', () => {
 
   it('keeps the Home drawers open independently while composing until each is minimized', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.goHome();
     vi.spyOn(serverCapabilities, 'apps', 'get').mockReturnValue(true);
     appsStore.handleEvent({
@@ -1172,7 +1188,7 @@ describe('conversation rotation', () => {
 
   it('opens the work queue from the Manager draft without switching conversations', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 1);
+    add('Review', 'blocked', 1);
     conversationRegistry.goHome();
     const main = document.createElement('main');
     document.body.append(main);
@@ -1190,7 +1206,7 @@ describe('conversation rotation', () => {
     rotation.snapshot.queuePriorityPosition = position;
     add('Recent', 'done', 2);
     add('First', 'done', 6);
-    add('Reading', 'waiting', 12);
+    add('Reading', 'blocked', 12);
     conversationRegistry.switchTo('Reading');
     await render();
     const queue = document.querySelector('nav[aria-label="Work queue"]')!;
@@ -1201,9 +1217,9 @@ describe('conversation rotation', () => {
     rotation.snapshot.queuePriorityPosition = position;
     add('First', 'done', 4);
     add('Second', 'done', 1);
-    add('Reading', 'waiting', 8);
-    add('Question', 'waiting', 2);
-    add('Idea', 'draft', 10);
+    add('Reading', 'blocked', 8);
+    add('Question', 'blocked', 2);
+    add('Idea', 'new', 10);
     await render();
     await swipe('Next: First', 0, -50);
     const sheet = document.querySelector('[role="dialog"]')!;
@@ -1214,8 +1230,8 @@ describe('conversation rotation', () => {
 
   it('closes a draft directly from the desktop queue without switching conversations', async () => {
     mobile.mockReturnValue(false);
-    add('Current', 'waiting', 1);
-    add('Idea', 'draft', 2);
+    add('Current', 'blocked', 1);
+    add('Idea', 'new', 2);
     conversationRegistry.switchTo('Current');
     await render();
 
@@ -1229,14 +1245,14 @@ describe('conversation rotation', () => {
   it('groups the desktop queue, switches child views, and closes a child without closing its parent', async () => {
     mobile.mockReturnValue(false);
     add('Finished', 'done', 20);
-    add('Root', 'waiting', 1);
+    add('Root', 'blocked', 1);
     conversationRegistry.switchTo('Root');
     for (const child of ['scout', 'worker']) {
       attachChild(child);
     }
     await render();
-    expect(document.body.textContent).toMatch(/Waiting.*Root.*Done.*Finished/);
-    expect(document.body.textContent).not.toMatch(/Working|Parked|Drafts/);
+    expect(document.body.textContent).toMatch(/Blocked.*Root.*Done.*Finished/);
+    expect(document.body.textContent).not.toMatch(/Active|Parked|New/);
     button('Root').focus();
     press('ArrowDown');
     expect(document.activeElement).toBe(button('scout'));
@@ -1262,8 +1278,8 @@ describe('conversation rotation', () => {
 
   it('keeps desktop navigation available and targets the current conversation from the floating controls', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 1);
-    add('Other', 'working', 2);
+    add('Review', 'blocked', 1);
+    add('Other', 'active', 2);
     conversationRegistry.switchTo('Review');
     await render();
     expect(document.querySelector('[aria-label="Conversation options"]')).toBeNull();
@@ -1281,8 +1297,8 @@ describe('conversation rotation', () => {
   it('parks another conversation from its context menu without switching transcripts', async () => {
     vi.useFakeTimers();
     mobile.mockReturnValue(false);
-    add('Current', 'waiting', 1);
-    add('Review', 'working', 2);
+    add('Current', 'blocked', 1);
+    add('Review', 'active', 2);
     conversationRegistry.switchTo('Current');
     await render();
     button('Review').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
@@ -1295,8 +1311,8 @@ describe('conversation rotation', () => {
 
   it('schedules from another row with Enter without switching transcripts', async () => {
     mobile.mockReturnValue(false);
-    add('Current', 'waiting', 1);
-    add('Source', 'working', 2);
+    add('Current', 'blocked', 1);
+    add('Source', 'active', 2);
     conversationRegistry.switchTo('Current');
     await render();
     button('Source').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 120, clientY: 180 }));
@@ -1314,7 +1330,7 @@ describe('conversation rotation', () => {
 
   it('copies a Pi session file from its desktop menu', async () => {
     mobile.mockReturnValue(false);
-    add('Root', 'working', 4);
+    add('Root', 'active', 4);
     conversationRegistry.conversations.Root.sessionFile = '/w/root.jsonl';
     const writeText = vi.fn(async () => {});
     Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText } });
@@ -1328,7 +1344,7 @@ describe('conversation rotation', () => {
 
   it.each(['desktop', 'mobile'])('returns directly to the live overview from a working conversation on %s', async (screen) => {
     mobile.mockReturnValue(screen === 'mobile');
-    add('Busy', 'working', 2);
+    add('Busy', 'active', 2);
     conversationRegistry.switchTo('Busy');
     await render(screen === 'mobile' ? ActiveConversationBar : RotationRail);
     await click('Live overview');
@@ -1349,7 +1365,7 @@ describe('conversation rotation', () => {
 
   it('offers all three creation actions in the workspace pane after returning to Manager', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 2);
+    add('Review', 'blocked', 2);
     conversationRegistry.switchTo('Review');
     await render(RotationRail);
     await click('Ask Manager');
@@ -1365,7 +1381,7 @@ describe('conversation rotation', () => {
   });
 
   it('opens mobile Home directly on the workspace tree', async () => {
-    add('Review', 'waiting', 2);
+    add('Review', 'blocked', 2);
     await render((await import('../../routes/+page.svelte')).default);
     expect(document.querySelector('[aria-label="Search workspaces"]')).not.toBeNull();
     expect(document.querySelector('[aria-label="Navigation view"], [aria-label="Expand navigation"], [aria-label="Message Manager"]')).toBeNull();
@@ -1385,13 +1401,13 @@ describe('conversation rotation', () => {
   });
 
   it('shows the full mobile queue on Home without a current conversation or lock', async () => {
-    add('Review', 'waiting', 2, { locked: true });
-    add('Busy', 'working', 1);
+    add('Review', 'blocked', 2, { locked: true });
+    add('Busy', 'active', 1);
     add('Finished', 'done', 3);
     conversationRegistry.goHome();
     await render();
     expect(document.querySelector('[aria-label="Lock conversation"], [aria-label="Unlock conversation"]')).toBeNull();
-    expect(button('Next: Finished').textContent).toContain('1 done');
+    expect(button('Next: Finished').textContent).toContain('1 Done');
     expect(button('Live overview').textContent).toContain('1');
     await swipe('Next: Finished', 0, -50);
     expect(button('Review').hasAttribute('aria-current')).toBe(false);
@@ -1402,7 +1418,7 @@ describe('conversation rotation', () => {
   });
 
   it('keeps the working count on the mobile overview without reopening it', async () => {
-    add('Busy', 'working', 2);
+    add('Busy', 'active', 2);
     rotation.idle = true;
     await render();
     await click('Live overview');
@@ -1412,7 +1428,7 @@ describe('conversation rotation', () => {
 
   it('opens workspace search alongside the queue without leaving the current conversation', async () => {
     mobile.mockReturnValue(false);
-    add('Review', 'waiting', 2);
+    add('Review', 'blocked', 2);
     conversationRegistry.switchTo('Review');
     await render(RotationRail);
     await render();
@@ -1435,7 +1451,7 @@ describe('conversation rotation', () => {
 
   it('opens and minimizes the work queue without leaving desktop Live', async () => {
     mobile.mockReturnValue(false);
-    add('Ready', 'waiting', 2);
+    add('Ready', 'blocked', 2);
     rotation.idle = true;
     await render(RotationRail);
     await render((await import('../../routes/conversations/+page.svelte')).default);
@@ -1461,8 +1477,8 @@ describe('conversation rotation', () => {
   });
 
   it('omits parked conversations and duplicate queue actions from mobile Live', async () => {
-    add('Busy', 'working', 8);
-    add('Later', 'waiting', 2, { park: { kind: 'manual' } });
+    add('Busy', 'active', 8);
+    add('Later', 'blocked', 2, { park: { kind: 'manual' } });
     await render((await import('./RotationIdle.svelte')).default);
     const header = document.querySelector('header')!;
     expect(header.textContent).toContain('You’re caught up');
@@ -1475,8 +1491,8 @@ describe('conversation rotation', () => {
   });
 
   it('leaves Open next to the queue bar while monitoring work on mobile', async () => {
-    add('Busy', 'working', 8);
-    add('Ready', 'waiting', 2);
+    add('Busy', 'active', 8);
+    add('Ready', 'blocked', 2);
     await render((await import('./RotationIdle.svelte')).default);
     expect(document.body.textContent).toContain('Your queue');
     expect(document.body.textContent).not.toContain('Open next');
@@ -1484,7 +1500,7 @@ describe('conversation rotation', () => {
 
   it('invites a connected user from a row context menu, not from the selected conversation', async () => {
     add('Busy', 'done', 3);
-    add('Review', 'waiting', 2);
+    add('Review', 'blocked', 2);
     conversationRegistry.switchTo('Review');
     await render();
     await swipe('Next: Busy', 0, -50);

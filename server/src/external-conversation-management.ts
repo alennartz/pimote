@@ -41,7 +41,7 @@ export function createExternalConversationManagement(conversations: ExternalConv
         return undefined;
       }
       const [dialog] = conversations.getLive(id)?.pendingDialogs() ?? [];
-      const phase = dialog ? 'waiting' : summary.liveStatus === 'working' ? 'working' : summary.messageCount ? 'waiting' : 'draft';
+      const phase = dialog ? 'blocked' : summary.liveStatus === 'working' ? 'active' : summary.messageCount ? 'blocked' : 'new';
       return {
         phase,
         since: Date.parse(summary.modified) || 0,

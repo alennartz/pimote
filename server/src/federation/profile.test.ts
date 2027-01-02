@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { expect, it } from 'vitest';
 import type { PimoteCommand, PimoteEvent, RotationAction, RotationArchive, RotationSnapshot, UserConversationsChangedEvent } from '../../../shared/dist/index.js';
 import { qualifyId, qualifyPath } from './identity.js';
-import { Profile, ProfileStore } from './profile.js';
+import { Profile, ProfileStore, peerRotation } from './profile.js';
 import type { Request } from './wire.js';
 
 const remote = '8cc282e8-a2ea-4817-9783-5014d9e87b90';
@@ -105,11 +105,12 @@ function snapshot(origin: string): RotationSnapshot {
     autoAdvance: !!origin,
     delaySeconds: origin ? 12 : 2,
     guestRuns: [{ conversationId: 'same', agentId: origin || 'local-agent', name: 'Reviewer' }],
+    workItems: [{ id: origin || 'local', title: 'Follow-up', source: 'backlog', state: 'new', revision: '1', since: 0, queued: true }],
     rows: [
       {
         conversationId: 'same',
         workspacePath: '/repo',
-        phase: origin ? 'waiting' : 'done',
+        phase: origin ? 'blocked' : 'done',
         revision: 'token',
         since: origin ? 100 : 200,
         task: { id: 'task', name: 'Shared name', allDone: false, remaining: 2, token: 'token' },
@@ -135,11 +136,13 @@ it('merges the queue by handoff priority, keeps live countdowns separate, and ro
     }
     return { success: true, data: command.type === 'get_rotation' ? snapshot(origin) : undefined };
   });
+  expect(peerRotation(snapshot(''))).not.toHaveProperty('workItems');
   const response = await profile.command({ type: 'get_rotation' });
   expect(response?.data).toMatchObject({
     autoAdvance: false,
     delaySeconds: 2,
     guestRuns: [{ conversationId: 'same', agentId: 'local-agent', name: 'Reviewer' }],
+    workItems: [{ id: 'local' }],
     rows: [
       { conversationId: 'same' },
       {

@@ -832,7 +832,7 @@ describe('persistent conversation transport', () => {
       rmSync(stateDir, { recursive: true, force: true });
     });
     const userProfiles = new UserProfiles(join(stateDir, 'profiles.json'), vi.fn());
-    const rotation = { mention: vi.fn(), messageSent: vi.fn() };
+    const rotation = { openFor: vi.fn(), messageSent: vi.fn() };
     const conversations = new Conversations(directory, { manager, rotation, holders: () => [], linked: vi.fn(), changed, error: vi.fn() });
     return { stateDir, directory, userProfiles, rotation, conversations };
   }
@@ -887,9 +887,9 @@ describe('persistent conversation transport', () => {
     const post = { type: 'submit_chat_message', delivery: 'steer', message: '@bob Please review.' };
     expect(await send('invalid', { ...post, archiveAfterReplyRevision: 'done' })).toMatchObject({ success: false });
     expect(await send('image', { ...post, message: '@manager Please review.', images: ['image'] })).toMatchObject({ success: false, error: expect.stringMatching(/Guest Agents/) });
-    expect(rotation.mention).not.toHaveBeenCalled();
+    expect(rotation.openFor).not.toHaveBeenCalled();
     expect(await send('post', post)).toMatchObject({ success: true });
-    expect(rotation.mention).toHaveBeenCalledWith('bob', conversationId, stateDir);
+    expect(rotation.openFor).toHaveBeenCalledWith('bob', conversationId, stateDir);
     expect(await send('history', { type: 'get_messages' })).toMatchObject({
       data: { messages: [{ author: { kind: 'human', id: 'alice' }, content: [{ text: post.message }] }] },
     });
