@@ -9,6 +9,7 @@ import { createInterface } from 'node:readline';
 import { afterAll, afterEach, beforeAll, expect, it, vi } from 'vitest';
 import { WebSocket } from 'ws';
 import type {
+  ConversationDirectory,
   ListWorkspacesResponseData,
   OpenConversationResponseData,
   PimoteCommand,
@@ -19,6 +20,9 @@ import type {
   SearchLauncherResponseData,
   UserConversationsChangedEvent,
 } from '../../../shared/dist/index.js';
+import { iconRevision } from '../icon.js';
+import { UserProfiles } from '../user-profiles.js';
+import { projectUser } from './config.js';
 import type { FederationConfig } from './config.js';
 import { controlPath } from './control.js';
 import { sessionDirFor } from '../conversation-summaries.js';
@@ -34,6 +38,7 @@ const eventual = { timeout: 10_000, interval: 100 };
 const [rootId, leftId, rightId, leafId] = Array.from({ length: 4 }, () => randomUUID()).sort();
 const ids = { root: rootId, left: leftId, right: rightId, leaf: leafId };
 const savedManagerId = randomUUID();
+const savedIcon = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="5"/></svg>';
 type NodeName = keyof typeof ids;
 function pairing(self: NodeName, other: NodeName, url?: string) {
   const shareManager = self === 'leaf' || (self === 'left' && other === 'root');
@@ -204,9 +209,14 @@ beforeAll(async () => {
 
   workspace = join(directory, 'repos', 'notebook');
   execFileSync('git', ['init', '-q', workspace]);
+  const profiles = new UserProfiles(join(directory, 'root', '.local', 'state', 'pimote', 'user-profiles.json'));
+  await profiles.saveIcon('alice', savedIcon);
   [root, leaf] = await Promise.all([
     launch('root', { peers: [pairing('root', 'left'), pairing('root', 'right')] }),
-    launch('leaf', { peers: [pairing('leaf', 'left'), pairing('leaf', 'right')], users: { [rootId]: { alice: 'mapped-alice', 'team-member': 'team-member' } } }),
+    launch('leaf', {
+      peers: [pairing('leaf', 'left'), pairing('leaf', 'right')],
+      users: { [rootId]: { alice: 'mapped-alice', 'team-member': 'team-member' }, [leftId]: { alice: 'mapped-alice' } },
+    }),
   ]);
   remotePath = qualifyPath(leaf.id, workspace);
   [left, right] = await Promise.all([branch('left'), branch('right')]);
@@ -253,6 +263,40 @@ it('streams an asset through a reverse hop without exposing the internal HTTP en
   expect(await response.text()).toBe(svg);
   expect((await fetch(leaf.url + '/_federation/assets' + url)).status).toBe(404);
 });
+
+it('projects only the saved home icon across two passive hops and keeps live changes behind a local override', async () => {
+  const upgrades = () => [root, left, right, leaf].flatMap((server) => server.upgrades.filter((url) => url === '/_federation/ws')).length;
+  const before = upgrades();
+  const owner = await connect(leaf, 'mapped-alice');
+  const client = await connect(root, 'alice');
+  const originIcon = async () => (await owner.send<ConversationDirectory>({ type: 'conversation_directory' })).userIcons?.['mapped-alice'];
+  const reverse = projectUser(new Map(), leaf.id, 'mapped-alice');
+  const reverseIcon = async () => (await client.send<ConversationDirectory>({ type: 'conversation_directory' })).userIcons?.[reverse];
+  await expect.poll(originIcon, eventual).toBe(iconRevision(savedIcon));
+  expect(await owner.send({ type: 'conversation_directory' })).toMatchObject({ inheritedUserIcon: true });
+  expect(await owner.send({ type: 'get_user_icon', username: 'mapped-alice', revision: iconRevision(savedIcon) })).toBe(Buffer.from(savedIcon).toString('base64'));
+
+  // Another home mapped to the same account has no icon to contribute.
+  const other = await connect(left, 'alice');
+  await other.rotation();
+  expect(await originIcon()).toBe(iconRevision(savedIcon));
+
+  const override = savedIcon.replace('5', '6');
+  const replacement = savedIcon.replace('5', '7');
+  await owner.send({ type: 'save_user_icon', svg: override });
+  await expect.poll(reverseIcon, eventual).toBe(iconRevision(override));
+  await client.send({ type: 'save_user_icon', svg: replacement });
+  // A control read follows the update even while the override masks it.
+  await client.rotation();
+  expect(await originIcon()).toBe(iconRevision(override));
+
+  await owner.send({ type: 'save_user_icon', svg: null });
+  expect(await originIcon()).toBe(iconRevision(replacement));
+  await expect.poll(reverseIcon, eventual).toBeUndefined();
+  await client.send({ type: 'save_user_icon', svg: null });
+  await expect.poll(originIcon, eventual).toBeUndefined();
+  expect(upgrades()).toBe(before);
+}, 20_000);
 
 it('maps a user once at the origin, merges rotation, and routes conversation events, reattachment and close to the owner', async () => {
   const [client, mirror, owner] = await Promise.all([connect(root, 'alice'), connect(root, 'alice'), connect(leaf, 'mapped-alice')]);
@@ -302,6 +346,36 @@ it('maps a user once at the origin, merges rotation, and routes conversation eve
   expect(await client.rotation()).toMatchObject([{ conversationId: local.conversationId }]);
   await client.send({ type: 'close_conversation', conversationId: local.conversationId });
 }, 40_000);
+
+it('reads participant icons from a shared Manager chat without exposing other profiles or allowing remote saves', async () => {
+  const [client, owner, other] = await Promise.all([connect(root, 'icon-viewer'), connect(leaf, 'icon-owner'), connect(leaf, 'unrelated')]);
+  const managerRoot = join(directory, 'leaf', 'manager');
+  const { conversationId } = await client.send<OpenConversationResponseData>({ type: 'open_conversation', workspacePath: qualifyPath(leaf.id, managerRoot) });
+  const agentId = conversationId.split('~')[1];
+  await owner.send({ type: 'open_conversation', workspacePath: managerRoot });
+  const agent = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="4"/></svg>';
+  const person = '<svg xmlns="http://www.w3.org/2000/svg"><circle r="6"/></svg>';
+  await other.send({ type: 'save_user_icon', svg: person });
+  await owner.send({ type: 'save_user_icon', svg: person });
+  await owner.send({ type: 'save_agent_icon', agentId, svg: agent });
+  await expect.poll(() => client.events, eventual).toContainEqual({ type: 'conversations_changed', origin: leaf.id });
+
+  const roster = await client.send<ConversationDirectory>({ type: 'conversation_directory', conversationId });
+  expect(roster.projectedUser).toBe(projectUser(new Map(), root.id, 'icon-viewer'));
+  expect(roster.userIcons).toEqual({ 'icon-owner': iconRevision(person) });
+  expect(roster.agentIcons).toEqual({ [agentId]: iconRevision(agent) });
+  expect(JSON.stringify(roster)).not.toContain(managerRoot);
+  expect(JSON.stringify(roster)).not.toContain('unrelated');
+  const get = { type: 'get_user_icon', conversationId, username: 'icon-owner', revision: iconRevision(person) } as const;
+  expect(await client.send(get)).toBe(Buffer.from(person).toString('base64'));
+  expect(await client.send({ type: 'get_agent_icon', conversationId, agentId, revision: iconRevision(agent) })).toBe(Buffer.from(agent).toString('base64'));
+  expect(await client.request({ ...get, username: 'unrelated' })).toMatchObject({ success: false });
+  expect(await client.request({ type: 'save_user_icon', conversationId, svg: agent })).toMatchObject({ success: false });
+  await owner.send({ type: 'save_agent_icon', agentId, svg: null });
+  await owner.send({ type: 'close_conversation', conversationId });
+  await client.send({ type: 'close_conversation', conversationId });
+  expect(await client.request({ type: 'conversation_directory', conversationId })).toMatchObject({ success: false });
+}, 30_000);
 
 it('searches as the mapped user and shares a read-only archive preview across two hops', async () => {
   const [client, mirror, owner] = await Promise.all([connect(root, 'alice'), connect(root, 'alice'), connect(leaf, 'mapped-alice')]);
@@ -386,6 +460,7 @@ it('keeps a private Manager out of search, membership and live events even with 
     { type: 'open_conversation', conversationId },
     { type: 'open_conversation', conversationId, workspacePath: qualifyPath(right.id, workspace) },
     { type: 'get_state', conversationId },
+    { type: 'conversation_directory', conversationId },
     { type: 'rotation_action', action: { op: 'park', conversationId, park: { kind: 'manual' } } },
     { type: 'kill_conflicting_conversations', conversationIds: [conversationId] },
     { type: 'close_conversation', conversationId },

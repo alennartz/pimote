@@ -3,7 +3,8 @@
   import { replyPreview } from '#lib/rich/interactive/replies.js';
   import { mentionChoices, type ChatPendingMessage } from '@pimote/shared';
   import InlineMentions from './InlineMentions.svelte';
-  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import { setContext } from 'svelte';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
@@ -14,10 +15,10 @@
   let loading = $state(false);
   const conversation = $derived(conversationRegistry.viewedConversation);
   const showUsernames = $derived(hasConversationFeature(conversation, 'sharedChat') && (conversation?.chat?.participants.length ?? 0) > 1);
+  setContext(participantScope, () => conversation?.conversationId);
+  const directory = $derived(directoryFor(conversation?.conversationId));
   const members = $derived(
-    conversation && conversationDirectory.conversationId === conversation.conversationId
-      ? mentionChoices(conversationDirectory, 'human', conversation.team).map(({ member }) => member)
-      : [],
+    conversation && directory?.conversationId === conversation.conversationId ? mentionChoices(directory, 'human', conversation.team).map(({ member }) => member) : [],
   );
   const pending = $derived(conversation?.pendingSteeringMessages ?? []);
   const steering = $derived(conversation?.chat?.pending.filter((message) => message.delivery === 'steer') ?? []);
@@ -60,15 +61,9 @@
       {#each messages as message (message.submissionId)}
         {@const preview = replyPreview(message.message)}
         <div class="pending-message col-start-2 flex min-h-6 min-w-0 items-center gap-2 text-sm md:gap-2.5">
-          {#if showUsernames}<AgentChip
-              leading="user"
-              username={connection.isLocalConversation(conversation?.conversationId) ? message.username : undefined}
-              path={[]}
-              name={message.username}
-              title={message.username}
-            />{/if}
+          {#if showUsernames}<AgentChip leading="user" username={message.username} path={[]} name={message.username} title={message.username} />{/if}
           <span class="min-w-0 flex-1 truncate" title={preview}><InlineMentions text={preview || 'Image attachment'} {members} /></span>
-          {#if message.username === userIdentity.connectionName}
+          {#if message.username === (directory?.projectedUser ?? userIdentity.connectionName)}
             <button
               type="button"
               class="text-muted-foreground hover:bg-accent hover:text-foreground flex size-8 shrink-0 items-center justify-center rounded-md disabled:opacity-50"

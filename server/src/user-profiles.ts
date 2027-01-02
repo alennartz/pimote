@@ -185,6 +185,7 @@ interface UserProfile {
   /** Saved theme override. Null follows the native server default. */
   selectedThemeId?: string | null;
   iconSvg?: string;
+  projectedIcon?: { source: string; svg: string };
   autoAdvance?: boolean;
   delaySeconds?: number;
   parkMinutes?: number;
@@ -329,6 +330,7 @@ function parseDocument(raw: string): ProfileDocument {
       const selectedConversationId = profileProperty(candidate, 'selectedConversationId');
       const selectedThemeId = profileProperty(candidate, 'selectedThemeId');
       const iconSvg = profileProperty(candidate, 'iconSvg');
+      const projected = profileProperty(candidate, 'projectedIcon');
       const orderVersion = profileProperty(candidate, 'orderVersion');
       const delay = profileProperty(candidate, 'delaySeconds');
       const parkMinutes = profileProperty(candidate, 'parkMinutes');
@@ -366,6 +368,10 @@ function parseDocument(raw: string): ProfileDocument {
         selectedConversationId: normalizeSelection(rawConversations, selectedConversationId),
         selectedThemeId: typeof selectedThemeId === 'string' && selectedThemeId.trim() ? normalizeBuiltinThemeId(selectedThemeId) : null,
         iconSvg: typeof iconSvg === 'string' ? iconSvg : undefined,
+        projectedIcon:
+          isProfileJsonObject(projected) && typeof projected.source === 'string' && typeof projected.svg === 'string'
+            ? { source: projected.source, svg: projected.svg }
+            : undefined,
         orderVersion: typeof orderVersion === 'number' && orderVersion >= 0 ? orderVersion : 0,
       };
     }
@@ -1099,34 +1105,88 @@ export class UserProfiles {
     return Object.hasOwn(this.document.users, user);
   }
 
+  private effectiveIcon(user: string) {
+    const profile = this.document.users[user];
+    return profile?.iconSvg ?? profile?.projectedIcon?.svg;
+  }
+
+  inheritsIcon(user: string): boolean {
+    const profile = this.document.users[user];
+    return !!profile?.projectedIcon && !profile.iconSvg;
+  }
+
   iconRevisions(): Record<string, string> {
-    return Object.fromEntries(Object.entries(this.document.users).flatMap(([name, { iconSvg }]) => (iconSvg ? [[name, iconRevision(iconSvg)]] : [])));
+    return Object.fromEntries(
+      Object.keys(this.document.users).flatMap((name) => {
+        const svg = this.effectiveIcon(name);
+        return svg ? [[name, iconRevision(svg)]] : [];
+      }),
+    );
   }
 
   icon(user: string, revision: string): string {
-    return encodedIcon(this.document.users[user]?.iconSvg, revision);
+    return encodedIcon(this.effectiveIcon(user), revision);
+  }
+
+  private readonly localIconListeners = new Set<(user: string) => void>();
+
+  /** Only explicit saves are shared; a projected fallback never becomes a home icon. */
+  watchLocalIcon(user: string, send: (svg: string | null) => void) {
+    const publish = () => send(this.document.users[user]?.iconSvg ?? null);
+    const listener = (changed: string) => {
+      if (changed === user) {
+        publish();
+      }
+    };
+    publish();
+    this.localIconListeners.add(listener);
+    return () => this.localIconListeners.delete(listener);
   }
 
   async saveIcon(user: string, svg: string | null): Promise<boolean> {
     if (svg !== null) {
       validateIcon(svg);
     }
-    const previous = this.document.users[user]?.iconSvg;
     const next = svg ?? undefined;
-    if (previous === next) {
+    if (this.document.users[user]?.iconSvg === next) {
       return false;
     }
+    await this.writeIcon(user, 'iconSvg', next);
+    for (const notify of this.localIconListeners) {
+      notify(user);
+    }
+    return true;
+  }
+
+  /** Several homes can map to one user. Only the last supplier can clear the fallback. */
+  async saveProjectedIcon(user: string, source: string, svg: string | null): Promise<boolean> {
+    const previous = this.document.users[user]?.projectedIcon;
+    if (svg === null) {
+      if (previous?.source !== source) {
+        return false;
+      }
+    } else {
+      validateIcon(svg);
+      if (previous?.source === source && previous.svg === svg) {
+        return false;
+      }
+    }
+    await this.writeIcon(user, 'projectedIcon', svg === null ? undefined : { source, svg });
+    return !this.document.users[user]?.iconSvg && previous?.svg !== svg;
+  }
+
+  private async writeIcon<K extends 'iconSvg' | 'projectedIcon'>(user: string, key: K, next: UserProfile[K]) {
     const profile = this.ensureProfile(user);
-    profile.iconSvg = next;
+    const previous = profile[key];
+    profile[key] = next;
     try {
       await this.persist();
     } catch (error) {
-      if (profile.iconSvg === next) {
-        profile.iconSvg = previous;
+      if (profile[key] === next) {
+        profile[key] = previous;
       }
       throw error;
     }
-    return true;
   }
 
   /** The user's saved theme override, or null when following the server default. */

@@ -3000,7 +3000,7 @@ export interface VersionMismatchEvent {
 }
 
 export type PimoteEvent =
-  | { type: 'conversations_changed' }
+  | { type: 'conversations_changed'; origin?: string }
   | TranscriptSyncEvent
   | RotationEvent
   | PimoteConversationEvent

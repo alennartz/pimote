@@ -21,12 +21,13 @@ const offer = T.Object({
   allowReshare: T.Boolean(),
   shareManager: T.Optional(T.Boolean()),
   queue: T.Optional(T.Boolean()),
+  homeIcons: T.Optional(T.Boolean()),
 });
 const advertisement = T.Object({ id: uuid, routes: T.Array(T.Unknown()), messages: T.Optional(T.Array(T.Unknown())) }, { additionalProperties: false });
 
 export type Tree = Static<typeof advertisement>;
 type Offer = Static<typeof offer>;
-type Route = { peer: Peer; name?: string; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean; queue: boolean };
+type Route = { peer: Peer; name?: string; path: ReadonlyArray<string>; allowReshare: boolean; shareManager: boolean; queue: boolean; homeIcons: boolean };
 type Link = { routes: Map<string, Route>; messages: Map<string, Route>; issues: Set<string> };
 
 // Validate offers individually: one bad path must not withdraw its siblings.
@@ -68,7 +69,15 @@ function validatedRoutes(self: string, peer: Peer, offers: Array<unknown>, issue
       issues.add(`Rejected duplicate routes to ${id}.`);
     } else {
       seen.add(id);
-      routes.set(id, { peer, name: name?.trim() || undefined, path: [self, ...path], allowReshare, shareManager: item.shareManager === true, queue: item.queue === true });
+      routes.set(id, {
+        peer,
+        name: name?.trim() || undefined,
+        path: [self, ...path],
+        allowReshare,
+        shareManager: item.shareManager === true,
+        queue: item.queue === true,
+        homeIcons: item.homeIcons === true,
+      });
     }
   }
   return routes;
@@ -163,6 +172,10 @@ export class Topology {
     return route?.queue ? route.path : undefined;
   }
 
+  supportsHomeIcons(origin: string): boolean {
+    return this.candidates.get(origin)?.[0]?.homeIcons === true;
+  }
+
   sharesManager(origin: string): boolean {
     return this.candidates.get(origin)?.[0]?.shareManager === true;
   }
@@ -187,13 +200,21 @@ export class Topology {
   advertise(peer: Peer, queue = false) {
     const routes: Array<Offer> = [];
     if (peer.share !== 'none') {
-      routes.push({ id: this.id, name: this.appName, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager, queue });
+      routes.push({ id: this.id, name: this.appName, path: [this.id], allowReshare: peer.allowReshare, shareManager: peer.shareManager, queue, homeIcons: true });
     }
     if (peer.share === 'everything') {
       for (const id of this.routes()) {
         const route = this.candidates.get(id)?.[0];
         if (route && canForward(peer, route)) {
-          routes.push({ id, name: route.name, path: [...route.path], allowReshare: peer.allowReshare, shareManager: peer.shareManager && route.shareManager, queue: route.queue });
+          routes.push({
+            id,
+            name: route.name,
+            path: [...route.path],
+            allowReshare: peer.allowReshare,
+            shareManager: peer.shareManager && route.shareManager,
+            queue: route.queue,
+            homeIcons: route.homeIcons,
+          });
         }
       }
     }
@@ -293,7 +314,7 @@ export class Topology {
       const after = routes[0];
       // Observers bind by reference. A path that loses and later regains
       // priority is a new binding, even if its peer stayed connected.
-      const samePath = isDeepStrictEqual(before?.path, after?.path) && before?.shareManager === after?.shareManager;
+      const samePath = isDeepStrictEqual(before?.path, after?.path) && before?.shareManager === after?.shareManager && before?.homeIcons === after?.homeIcons;
       if (!samePath) {
         if (before && after && current === -1) {
           this.failedOver.add(id);

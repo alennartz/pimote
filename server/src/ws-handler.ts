@@ -16,6 +16,7 @@ import type {
   OpenConversationCommand,
   RestoreMode,
   ConversationClosedEvent,
+  ConversationDirectory,
   ConversationStateChangedEvent,
   ConversationCommandsChangedEvent,
   WorkspaceInfo,
@@ -868,6 +869,44 @@ export class WsHandler {
     await this.selectConversationForUser(command.conversationId, command.workspacePath, command.automatic === true);
   }
 
+  /** Peers can render the people in an open conversation, not browse the origin's directory or edit its profiles. */
+  private async peerParticipantData(command: Extract<PimoteCommand, { type: 'conversation_directory' | 'get_agent_icon' | 'get_user_icon' }>) {
+    const { conversationId } = command;
+    const conversations = this.globalSettings?.conversations;
+    if (!conversations || !conversationId || !this.userProfiles?.hasOpenConversation(this.user, conversationId)) {
+      throw new Error('Conversation unavailable');
+    }
+    if (command.type === 'get_user_icon') {
+      if (!this.userProfiles.hasOpenConversation(command.username, conversationId)) {
+        throw new Error('User icon unavailable');
+      }
+      return this.userProfiles.icon(command.username, command.revision);
+    }
+    if (command.type === 'get_agent_icon') {
+      const { agentId } = command;
+      if ((this.hiddenManager && agentId === agentConversationId(this.managerRoot)) || (agentId !== conversationId && !conversations.directory.isGuest(conversationId, agentId))) {
+        throw new Error('Agent icon unavailable');
+      }
+      return conversations.directory.agentIcon(agentId, command.revision);
+    }
+    const directory = await conversations.list(this.user, conversationId);
+    const members = directory.members
+      .filter((member) => !member.workspacePath || !this.hiddenManager || this.hiddenManager.allows(member.workspacePath))
+      .map(({ kind, id, name, handle }) => ({ kind, id, name, handle }));
+    const humans = new Set(members.filter((member) => member.kind === 'human').map(({ id }) => id));
+    const agents = new Set(members.filter((member) => member.kind === 'agent').map(({ id }) => id));
+    return {
+      projectedUser: this.user,
+      members,
+      userIcons: Object.fromEntries(Object.entries(this.userProfiles.iconRevisions()).filter(([name]) => humans.has(name))),
+      agentIcons: Object.fromEntries(Object.entries(directory.agentIcons ?? {}).filter(([id]) => agents.has(id))),
+      teams: [],
+      agents: [],
+      humans: [],
+      affinity: [],
+    } satisfies ConversationDirectory;
+  }
+
   async handleMessage(raw: string): Promise<void> {
     let parsed: unknown;
     try {
@@ -960,10 +999,14 @@ export class WsHandler {
         await this.handleSubagentCommand(command, id, promptWireBytes);
         return;
       }
+      if (this.peer && (command.type === 'conversation_directory' || command.type === 'get_user_icon' || command.type === 'get_agent_icon')) {
+        this.sendResponse(id, true, await this.peerParticipantData(command));
+        return;
+      }
       switch (command.type) {
         case 'get_user_icon':
         case 'save_user_icon': {
-          if (!this.userProfiles) {
+          if (this.peer || !this.userProfiles) {
             throw new Error('User profiles unavailable');
           }
           if (command.type === 'get_user_icon') {
@@ -992,6 +1035,9 @@ export class WsHandler {
             }
             const directory = await conversations.list(this.user, command.conversationId);
             directory.userIcons = this.userProfiles?.iconRevisions();
+            if (this.userProfiles?.inheritsIcon(this.user)) {
+              directory.inheritedUserIcon = true;
+            }
             this.sendResponse(id, true, directory);
           } else if (command.type === 'get_agent_icon') {
             this.sendResponse(id, true, await conversations.directory.agentIcon(command.agentId, command.revision));

@@ -361,7 +361,7 @@ export function isPimoteCommandEnvelope(value: unknown): value is PimoteCommand 
     (value.type !== 'get_agent_icon' || (isNonemptyId(value.agentId) && isNonemptyId(value.revision))) &&
     (value.type !== 'save_agent_icon' || (isNonemptyId(value.agentId) && (typeof value.svg === 'string' || value.svg === null))) &&
     (value.type !== 'get_user_icon' || (isNonemptyId(value.username) && isNonemptyId(value.revision))) &&
-    (value.type !== 'save_user_icon' || typeof value.svg === 'string' || value.svg === null) &&
+    (value.type !== 'save_user_icon' || (value.conversationId === undefined && (typeof value.svg === 'string' || value.svg === null))) &&
     (value.type !== 'remove_guest' || (isNonemptyId(value.conversationId) && isNonemptyId(value.agentId))) &&
     (value.type !== 'search_launcher' ||
       ((value.taskCapableOnly === undefined || typeof value.taskCapableOnly === 'boolean') && (value.context === undefined || isLauncherContext(value.context)))) &&

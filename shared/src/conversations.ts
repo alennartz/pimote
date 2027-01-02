@@ -51,6 +51,10 @@ export interface TeamPost {
 export const MAX_AGENT_ICON_BYTES = 64 * 1024;
 
 export interface ConversationDirectory {
+  /** The caller's identity on the origin, only for a federated participant list. */
+  projectedUser?: string;
+  /** The caller's visible icon comes from another server, not an editable local override. */
+  inheritedUserIcon?: true;
   /** Current user's follow-up recipients on this Team board. */
   teamRecipients?: Array<ConversationMember>;
   /** Content revisions only; icons are fetched once, never copied into members or messages. */

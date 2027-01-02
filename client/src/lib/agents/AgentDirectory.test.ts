@@ -255,6 +255,70 @@ it.each([true, false])('previews, saves and resets the shared icon in Agent sett
   expect(messages.textContent).toContain('@ada check');
 });
 
+it('scopes author and inline icons to the conversation origin even when names and Agent IDs collide', async ({ onTestFinished }) => {
+  connection.ready = true;
+  onTestFinished(() => {
+    connection.ready = false;
+  });
+  const response = { id: 'request', success: true };
+  const localIcon = btoa('<svg xmlns="http://www.w3.org/2000/svg"><text>Local</text></svg>');
+  const originAgent = btoa('<svg xmlns="http://www.w3.org/2000/svg"><text>Origin agent</text></svg>');
+  const originUser = btoa('<svg xmlns="http://www.w3.org/2000/svg"><text>Origin user</text></svg>');
+  const remoteId = 'remote~chat';
+  let cleared = false;
+  const events = vi.spyOn(connection, 'onEvent');
+  const send = vi.mocked(connection.send).mockImplementation(async (command) => {
+    const origin = command.conversationId === remoteId;
+    if (command.type === 'conversation_directory') {
+      const revision = origin ? 'origin' : 'local';
+      return {
+        ...response,
+        data: {
+          ...(origin && { projectedUser: sam.id }),
+          agents: origin ? [] : [ada],
+          teams: [],
+          humans: [],
+          members: [ada, sam],
+          affinity: [],
+          agentIcons: { [ada.id]: revision + 'agent' },
+          userIcons: origin && cleared ? {} : { [sam.id]: revision + 'user' },
+        },
+      };
+    }
+    if (command.type === 'get_agent_icon' || command.type === 'get_user_icon') {
+      return { ...response, data: !origin ? localIcon : command.type === 'get_agent_icon' ? originAgent : originUser };
+    }
+    return response;
+  });
+  await conversationDirectory.load('local~chat');
+  const render = (conversationId: string) => {
+    const target = document.createElement('div');
+    document.body.append(target);
+    const members = [ada, sam];
+    mounted.push(
+      mount(Message, { target, props: { conversationId, members, message: { role: 'assistant', author: ada, content: [{ type: 'text', text: '@sam check' }] } } }),
+      mount(Message, { target, props: { conversationId, members, message: { role: 'user', author: sam, content: [{ type: 'text', text: '@ada thanks' }] } } }),
+    );
+    return target;
+  };
+  const local = render('local~chat');
+  const remote = render(remoteId);
+  await vi.waitFor(() => {
+    expect(remote.querySelectorAll(`img[src="data:image/svg+xml;base64,${originAgent}"]`)).toHaveLength(2);
+    expect(remote.querySelectorAll(`img[src="data:image/svg+xml;base64,${originUser}"]`)).toHaveLength(2);
+    expect(local.querySelectorAll(`img[src="data:image/svg+xml;base64,${localIcon}"]`)).toHaveLength(4);
+  });
+  expect(send.mock.calls.filter(([command]) => command.type === 'conversation_directory' && command.conversationId === remoteId)).toHaveLength(1);
+  cleared = true;
+  for (const [notify] of events.mock.calls) {
+    notify({ type: 'conversations_changed', origin: 'remote' });
+  }
+  await vi.waitFor(() => expect(remote.querySelectorAll('img')).toHaveLength(2));
+  expect(remote.querySelector('mark[title="Sam"] svg')).not.toBeNull();
+  expect(local.querySelectorAll('img')).toHaveLength(4);
+  expect(conversationDirectory.conversationId).toBe('local~chat');
+});
+
 it('removes only a guest from a coding conversation after confirmation', async () => {
   const id = 'local~coding-chat';
   conversationRegistry.addConversation(id, '/project', 'Project');

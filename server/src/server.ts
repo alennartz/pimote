@@ -647,6 +647,8 @@ export async function createServer(
       },
       conversationManager.delivery,
       globalSettings?.workQueue,
+      userProfiles,
+      () => globalSettings?.conversations?.changed(),
     );
   const stopThemeCatalogSubscription = effectiveThemeCatalog?.onChange((snapshot) => {
     const event: ThemeCatalogChangedEvent = { type: 'theme_catalog_changed', revision: snapshot.revision };

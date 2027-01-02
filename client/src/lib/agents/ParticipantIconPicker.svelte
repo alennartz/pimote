@@ -5,7 +5,7 @@
   import ParticipantIcon from './ParticipantIcon.svelte';
 
   let { id, kind, icon = $bindable() }: { id: string; kind: 'agent' | 'human'; icon?: File | null } = $props();
-  const custom = $derived(!!conversationDirectory.iconRevision(kind, id));
+  const custom = $derived(!!conversationDirectory.iconRevision(kind, id) && !(kind === 'human' && conversationDirectory.inheritedUserIcon));
   let input: HTMLInputElement;
   let error = $state('');
 

@@ -1,4 +1,5 @@
 import type { ConversationDirectory, ConversationMember, SaveTeamInput, TeamInfo } from '@pimote/shared';
+import { createSubscriber } from 'svelte/reactivity';
 import { connection } from './connection.svelte.js';
 
 function isMember(value: unknown): value is ConversationMember {
@@ -42,6 +43,8 @@ function isDirectory(value: unknown): value is ConversationDirectory {
   return (
     !!value &&
     typeof value === 'object' &&
+    (!('inheritedUserIcon' in value) || value.inheritedUserIcon === true) &&
+    (!('projectedUser' in value) || typeof value.projectedUser === 'string') &&
     (!('agentIcons' in value) || isRevisions(value.agentIcons)) &&
     (!('userIcons' in value) || isRevisions(value.userIcons)) &&
     (!('teamRecipients' in value) || (Array.isArray(value.teamRecipients) && value.teamRecipients.every(isMember))) &&
@@ -62,6 +65,10 @@ function isDirectory(value: unknown): value is ConversationDirectory {
   );
 }
 class ConversationDirectoryStore {
+  constructor(private readonly remoteId?: string) {}
+
+  projectedUser = $state<string>();
+  inheritedUserIcon = $state<true>();
   agents = $state.raw<Array<ConversationMember>>([]);
   agentIcons = $state.raw<Record<string, string>>({});
   userIcons = $state.raw<Record<string, string>>({});
@@ -82,7 +89,7 @@ class ConversationDirectoryStore {
   async load(conversationId = this.conversationId): Promise<void> {
     const generation = ++this.sequence;
     const local = connection.isLocalConversation(conversationId);
-    const id = local && !conversationId?.startsWith('pending-') ? conversationId : undefined;
+    const id = this.remoteId ?? (local && !conversationId?.startsWith('pending-') ? conversationId : undefined);
     if (id !== this.conversationId) {
       this.members = [];
       this.teamRecipients = [];
@@ -92,7 +99,7 @@ class ConversationDirectoryStore {
     this.loading = true;
     this.error = '';
     try {
-      const response = await connection.send({ type: 'conversation_directory', conversationId: id?.split('~').at(-1) });
+      const response = await connection.send({ type: 'conversation_directory', conversationId: this.remoteId ?? id?.split('~').at(-1) });
       if (generation !== this.sequence) {
         return;
       }
@@ -100,6 +107,8 @@ class ConversationDirectoryStore {
         throw new Error(response.error ?? 'Could not load agents');
       }
       const data = response.data;
+      this.projectedUser = data.projectedUser;
+      this.inheritedUserIcon = data.inheritedUserIcon;
       this.agents = data.agents;
       this.agentIcons = data.agentIcons ?? {};
       this.userIcons = data.userIcons ?? {};
@@ -158,8 +167,9 @@ class ConversationDirectoryStore {
     }
     let request = this.icons.get(revision);
     if (!request) {
+      const scope = this.remoteId ? { conversationId: this.remoteId } : {};
       request = connection
-        .send(kind === 'human' ? { type: 'get_user_icon', username: id, revision } : { type: 'get_agent_icon', agentId: id, revision })
+        .send(kind === 'human' ? { type: 'get_user_icon', username: id, revision, ...scope } : { type: 'get_agent_icon', agentId: id, revision, ...scope })
         .then((result) => {
           if (!result.success || typeof result.data !== 'string') {
             if (this.icons.get(revision) === request) {
@@ -197,3 +207,43 @@ class ConversationDirectoryStore {
   }
 }
 export const conversationDirectory = new ConversationDirectoryStore();
+
+export const participantScope = Symbol('participant conversation');
+
+// Keep remote membership out of the local directory, Team editor and invitation picker.
+// Each visible chat shares one revision cache, released with its last renderer.
+// eslint-disable-next-line svelte/prefer-svelte-reactivity -- lifetime is controlled by createSubscriber
+const remote = new Map<string, { directory: ConversationDirectoryStore; subscribe: () => void }>();
+
+export function directoryFor(conversationId?: string) {
+  const origin = conversationId?.includes('~') ? conversationId.split('~')[0] : undefined;
+  if (!origin || !conversationId || connection.isLocalConversation(conversationId)) {
+    return conversationDirectory;
+  }
+  if (!connection.ready) {
+    return;
+  }
+  let view = remote.get(conversationId);
+  if (!view) {
+    const directory = new ConversationDirectoryStore(conversationId);
+    const subscribe = createSubscriber(() => {
+      void directory.load();
+      const off = connection.onEvent((event) => {
+        if (
+          (event.type === 'conversations_changed' && event.origin === origin) ||
+          ((event.type === 'full_resync' || event.type === 'transcript_sync') && event.conversationId === conversationId)
+        ) {
+          void directory.load();
+        }
+      });
+      return () => {
+        off();
+        remote.delete(conversationId);
+      };
+    });
+    view = { directory, subscribe };
+    remote.set(conversationId, view);
+  }
+  view.subscribe();
+  return view.directory;
+}

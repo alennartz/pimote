@@ -1,6 +1,7 @@
 <script lang="ts">
   import ConversationReferences from './ConversationReferences.svelte';
-  import { connection } from '#lib/stores/connection.svelte.js';
+  import { setContext } from 'svelte';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import { projectReferences } from '#lib/conversation-reference.js';
   import type {
     AgentPath,
@@ -222,11 +223,13 @@
     if (!('teamRecipients' in message) || !message.teamRecipients) return current;
     return [...current, ...message.teamRecipients.filter((member) => member.handle)];
   });
-  const username = $derived(connection.isLocalConversation(subagentRootConversationId || conversationId) ? (author ?? userIdentity.connectionName) : '');
+  const scope = setContext(participantScope, () => subagentRootConversationId || conversationId);
+  const currentUser = $derived(directoryFor(scope())?.projectedUser ?? userIdentity.connectionName);
+  const username = $derived(author ?? currentUser);
   function decorateMentions(container: HTMLElement, text: string) {
-    if (text.includes('@')) return markdownMentions(container, () => members);
+    if (text.includes('@')) return markdownMentions(container, () => members, scope);
   }
-  const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== userIdentity.connectionName ? author : undefined));
+  const userSpeakerName = $derived(speaker?.name ?? (showUsernames || author !== currentUser ? author : undefined));
 
   let isAbortedAssistant = $derived(message.role === 'assistant' && (message as PimoteAgentMessage).aborted === true);
   let abortedIsEmpty = $derived(
@@ -373,7 +376,7 @@
 {:else if message.role === 'user' && agentSpeaker && 'submissionId' in message && message.submissionId?.startsWith(GUEST_LEFT_PREFIX)}
   <div class="text-muted-foreground py-2 text-center text-xs wrap-anywhere">{textContent}</div>
 {:else if message.role === 'user' && !agentSpeaker}
-  <div class="message user-message" class:own={!author || author === userIdentity.connectionName}>
+  <div class="message user-message" class:own={!author || author === currentUser}>
     {#if entryId && showNavigationMenu}
       <div class={userSpeakerName ? 'user-icon-col speaker-col' : 'user-icon-col'}>
         <button
@@ -484,7 +487,7 @@
       <div class="mb-1.5 flex min-w-0">
         <AgentChip
           leading="bot"
-          agentId={agentLabel.kind === 'agent' && connection.isLocalConversation(subagentRootConversationId || conversationId) ? agentLabel.id : undefined}
+          agentId={agentLabel.kind === 'agent' ? agentLabel.id : undefined}
           appearance="avatar"
           path={[]}
           name={agentLabel.name}

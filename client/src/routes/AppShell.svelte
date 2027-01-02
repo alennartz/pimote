@@ -175,7 +175,7 @@
     const reload = () => untrack(() => void conversationDirectory.load(id ?? ''));
     reload();
     return connection.onEvent((event) => {
-      if (event.type === 'conversations_changed') reload();
+      if (event.type === 'conversations_changed' && !event.origin) reload();
       if (event.type === 'workspaces_changed') {
         const affectsAgent = event.changed.some((row) => row.nature === 'agent' || conversationDirectory.agents.some((agent) => agent.workspacePath === row.path));
         if (event.removedPaths.length || affectsAgent) reload();

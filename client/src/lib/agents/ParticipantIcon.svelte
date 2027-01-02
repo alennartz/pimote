@@ -1,36 +1,44 @@
 <script lang="ts">
-  import type { Snippet } from 'svelte';
+  import { getContext, type Snippet } from 'svelte';
   import type { ConversationMember } from '@pimote/shared';
   import User from '@lucide/svelte/icons/user';
   import Bot from '@lucide/svelte/icons/bot';
   import Sparkles from '@lucide/svelte/icons/sparkles';
   import UserRound from '@lucide/svelte/icons/user-round';
-  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import { connection } from '#lib/stores/connection.svelte.js';
 
   let {
     id,
     kind = 'agent',
+    conversationId,
     workspacePath,
     class: className = 'size-4 shrink-0',
     fallback,
     defaultOnly = false,
   }: ({ id: string; workspacePath?: never } | { workspacePath: string; id?: never }) & {
     kind?: ConversationMember['kind'];
+    conversationId?: string;
     class?: string;
     fallback?: Snippet;
     defaultOnly?: boolean;
   } = $props();
+  const scope = getContext<(() => string | undefined) | undefined>(participantScope);
+  const directory = $derived(directoryFor(conversationId ?? scope?.() ?? (kind === 'agent' && id?.includes('~') ? id : undefined)));
   const agent = $derived.by(() => {
-    if (kind !== 'agent') return;
-    return conversationDirectory.agents.find((entry) =>
+    if (kind !== 'agent' || !directory) return;
+    if (directory.projectedUser) {
+      const native = id?.split('~').at(-1);
+      return directory.members.find((entry) => entry.kind === 'agent' && entry.id === native);
+    }
+    return directory.agents.find((entry) =>
       workspacePath !== undefined ? entry.workspacePath === workspacePath : entry.id === id || connection.publicConversationId(entry.id) === id,
     );
   });
   const custom = $derived.by(() => {
-    if (defaultOnly) return;
-    if (kind === 'human' && id) return conversationDirectory.icon('human', id);
-    if (agent) return conversationDirectory.icon('agent', agent.id);
+    if (defaultOnly || !directory) return;
+    if (kind === 'human' && id) return directory.icon('human', id);
+    if (agent) return directory.icon('agent', agent.id);
   });
   let failed = $state<string>();
 </script>

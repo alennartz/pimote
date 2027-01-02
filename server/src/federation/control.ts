@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { Value } from 'typebox/value';
 import { WebSocket } from 'ws';
 import type { Duplex } from 'node:stream';
-import { isPimoteServerMessageEnvelope, resolveUserName } from '../../../shared/dist/index.js';
+import { isPimoteServerMessageEnvelope, MAX_AGENT_ICON_BYTES, resolveUserName } from '../../../shared/dist/index.js';
 import { isCatalogRead } from './catalog.js';
 import { projectUser } from './config.js';
 import type { Peer } from './config.js';
@@ -20,7 +20,9 @@ export { controlPath } from './transport.js';
 type Frame = Notice | QueueNotice;
 type Publish = (frame: Frame) => void;
 type Link = { requests: Requests; watches: Map<string, Publish> };
-type Served = { spec: Watch | QueueWatch; subscription: Subscription | QueueSubscription };
+type HomeIcon = (svg: string | null) => void;
+type BrowserSubscription = Subscription & { homeIcon?: HomeIcon };
+type Served = { spec: Watch | QueueWatch; subscription: BrowserSubscription | QueueSubscription };
 
 function isMessage(command: unknown) {
   return (
@@ -58,10 +60,11 @@ export class Control {
 
   constructor(
     private readonly topology: Topology,
-    private readonly local: (spec: Watch, notify: Notify) => Subscription | undefined,
+    private readonly local: (spec: Watch, notify: Notify, source: string) => BrowserSubscription | undefined,
     incoming: (peer: Peer, stream: Duplex, path: ReadonlyArray<string>) => void,
     private readonly receive?: ReceiveDispatch,
     private readonly serveQueue?: ServeQueue,
+    private readonly watchLocalIcon?: (user: string, send: HomeIcon) => () => void,
   ) {
     this.transport = new Transport(topology, (peer, socket) => this.connect(peer, socket), incoming);
   }
@@ -90,13 +93,33 @@ export class Control {
     };
   }
 
-  watch(spec: Watch, notify: Notify): Subscription | undefined {
+  watch(spec: Watch, notify: Notify): BrowserSubscription | undefined {
     const link = this.subscribe(spec, (frame) => {
       if (!('queueEvent' in frame)) {
         notify(frame);
       }
     });
-    return link && { read: (read) => link.requests.send({ watch: spec.watch, read }), close: link.close };
+    if (!link) {
+      return;
+    }
+    const { watch, path, user, origin } = spec;
+    const { socket } = link.requests;
+    const homeIcon: HomeIcon = (svg) => {
+      if (socket.readyState === WebSocket.OPEN && this.topology.supportsHomeIcons(origin) && (svg === null || Buffer.byteLength(svg) <= MAX_AGENT_ICON_BYTES)) {
+        socket.send(JSON.stringify({ watch, homeIcon: svg }));
+      }
+    };
+    // Only a browser's home supplies an icon. Relays forward updates on the
+    // same subscription without consulting their own profiles.
+    const stop = path[0] === this.topology.id && this.topology.supportsHomeIcons(origin) ? this.watchLocalIcon?.(user, homeIcon) : undefined;
+    return {
+      read: (read) => link.requests.send({ watch, read }),
+      homeIcon,
+      close: () => {
+        stop?.();
+        link.close();
+      },
+    };
   }
 
   watchQueue(spec: QueueWatch, notify: (notice: QueueNotice) => void): QueueSubscription | undefined {
@@ -184,7 +207,7 @@ export class Control {
     if (origin !== this.topology.id) {
       return this.watch(spec, notify);
     }
-    return this.local({ ...spec, user: projectUser(this.topology.users, path[0], user) }, notify);
+    return this.local({ ...spec, user: projectUser(this.topology.users, path[0], user) }, notify, `${path[0]}:${user}`);
   }
 
   private connect(peer: Peer, socket: WebSocket) {
@@ -260,6 +283,13 @@ export class Control {
         const { watch } = message;
         if ('close' in message && message.close === true) {
           release(watch);
+          return;
+        }
+        if ('homeIcon' in message) {
+          const subscription = served.get(watch)?.subscription;
+          if (subscription && 'homeIcon' in subscription && (message.homeIcon === null || typeof message.homeIcon === 'string')) {
+            subscription.homeIcon?.(message.homeIcon);
+          }
           return;
         }
         if ('id' in message && typeof message.id === 'string') {

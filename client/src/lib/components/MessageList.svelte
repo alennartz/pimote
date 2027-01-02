@@ -11,7 +11,7 @@
   import { hasConversationFeature } from '#lib/conversation-harness.js';
   import { connection } from '#lib/stores/connection.svelte.js';
   import { userIdentity } from '#lib/stores/user-identity.svelte.js';
-  import { conversationDirectory } from '#lib/stores/conversation-directory.svelte.js';
+  import { directoryFor } from '#lib/stores/conversation-directory.svelte.js';
   import { branchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import { abandonedBranchCounts } from '#lib/branch-tree.js';
   import { findInConversation, type FindMatch } from '#lib/conversation-find.js';
@@ -64,7 +64,11 @@
     return (chip: ReplyChip, focus?: boolean) => stage(conversationId, chip, focus);
   });
   const showUsage = $derived(hasConversationFeature(conversation, 'usage'));
-  const directory = $derived(conversation && !childSurface && !source && conversationDirectory.conversationId === conversation.conversationId ? conversationDirectory : null);
+  const directory = $derived.by(() => {
+    if (!conversation || childSurface || source) return;
+    const view = directoryFor(conversation.conversationId);
+    if (view?.conversationId === conversation.conversationId) return view;
+  });
   const members = $derived(directory ? mentionChoices(directory, 'human', conversation?.team).map(({ member }) => member) : []);
   const agentRecipients = $derived(directory ? mentionChoices(directory, 'agent', conversation?.team).map(({ member }) => member) : []);
   const showUsernames = $derived(
@@ -1144,7 +1148,7 @@
   {#if !source && !readOnly && hasConversationFeature(conversation, 'sharedChat') && conversation?.chat}
     {@const kickoff = !conversation.isStreaming ? conversation.chat.kickoff : undefined}
     {@const manualHeld = kickoff?.manualHeld ?? kickoff?.held ?? false}
-    {@const typingUsers = showUsernames ? (conversation.chat.typingUsers ?? []).filter((username) => username !== userIdentity.connectionName) : []}
+    {@const typingUsers = showUsernames ? (conversation.chat.typingUsers ?? []).filter((username) => username !== (directory?.projectedUser ?? userIdentity.connectionName)) : []}
     {#if kickoff || typingUsers.length}
       <div class="mx-auto flex w-(--conversation-column) shrink-0 flex-wrap items-center gap-2.5 max-md:py-1.5">
         {#if manualHeld || typingUsers.length}

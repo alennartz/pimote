@@ -1,7 +1,8 @@
 <script lang="ts">
   import InlineMentions from './InlineMentions.svelte';
   import ParticipantIcon from '#lib/agents/ParticipantIcon.svelte';
-  import { connection } from '#lib/stores/connection.svelte.js';
+  import { setContext } from 'svelte';
+  import { directoryFor, participantScope } from '#lib/stores/conversation-directory.svelte.js';
   import type { ConversationMember, PimoteAgentMessage, StreamingMessage } from '@pimote/shared';
   import type { BranchTreeStore } from '#lib/stores/branch-tree-store.svelte.js';
   import MessageActionMenu from './MessageActionMenu.svelte';
@@ -44,9 +45,11 @@
   let anchor = $state<HTMLDivElement>();
   let authorButton = $state<HTMLButtonElement>();
 
+  setContext(participantScope, () => conversationId);
+  const currentUser = $derived(directoryFor(conversationId)?.projectedUser ?? userIdentity.connectionName);
   const author = $derived.by(() => {
     if ('author' in message && message.author) return message.author.name;
-    if ('username' in message && (showUsernames || message.username !== userIdentity.connectionName)) return message.username;
+    if ('username' in message && (showUsernames || message.username !== currentUser)) return message.username;
   });
   const hasActions = $derived(!manager && !readOnly && !!(store || onRedo || onFork));
   let entryId = $derived('entryId' in message && typeof message.entryId === 'string' ? message.entryId : '');
@@ -72,12 +75,7 @@
 
 {#snippet speaker()}
   {@const member = 'author' in message ? message.author : undefined}
-  <ParticipantIcon
-    kind={member?.kind ?? 'human'}
-    id={member?.id ?? author ?? userIdentity.connectionName}
-    defaultOnly={!connection.isLocalConversation(conversationId)}
-    class="mr-1 inline-block size-3.5 align-text-bottom"
-  />{author || 'You'}
+  <ParticipantIcon kind={member?.kind ?? 'human'} id={member?.id ?? author ?? currentUser} class="mr-1 inline-block size-3.5 align-text-bottom" />{author || 'You'}
 {/snippet}
 
 {#if entryId}
