@@ -12,7 +12,7 @@ import type { ConversationMember } from '../../../shared/dist/index.js';
 import { runRecorderGitPreview } from '../git-process.js';
 import { resolveCwdCheckout } from '../conversation-change-history/git.js';
 import { bindResidentVoice } from '../voice/index.js';
-import { agentVoice, voicePrompt } from './voice.js';
+import { agentVoice, voiceBridge } from './voice.js';
 import type { AgentVoice, VoiceAuthor } from './voice.js';
 import type { ConversationDirectoryStore } from '../conversations/directory.js';
 import { archiveGuestThread, configureThreads, GuestActivity, guestThread } from './guest.js';
@@ -331,8 +331,8 @@ export class AgentService {
       return guests.isGuest(host, conversationId) ? guests.guestGeneration(host, conversationId) : undefined;
     };
     const managers = this.options.managerExtensions?.(folder, conversationId) ?? [];
-    const prompt = voicePrompt();
-    const direct = [prompt.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
+    const bridge = voiceBridge(models);
+    const direct = [bridge.extension, requestDoneExtension(this.options.config().conversationDoneCriteria), ...(this.options.directExtensions?.(folder, conversationId) ?? [])];
     const residentOnly = [...managers, ...direct];
     const guestOnly = this.options.guestExtensions?.(folder) ?? [];
     // A task-owned conversation inherits its owner's *current* configuration.
@@ -348,7 +348,7 @@ export class AgentService {
     const runtime = await openAgent({
       ...host,
       directory,
-      models,
+      models: bridge.models,
       env: () => new NodeExecutionEnv({ cwd: folder }),
       settings: {
         ...settings,
@@ -386,7 +386,7 @@ export class AgentService {
       })
       .catch((error: unknown) => console.error(`[Agent] ${folder}: cleanup failed`, error));
     resources.defer(() => stream.close());
-    const voice = agentVoice(folder, runtime, thread, stream, prompt, runSettings, this.options.voiceAuthor);
+    const voice = agentVoice(folder, runtime, thread, stream, bridge, runSettings, this.options.voiceAuthor);
     const chat = new AgentChat(folder, runtime, thread, stream, residentOnly, voice, runSettings, guestActivity, guestGeneration);
     for (const team of guests?.teams() ?? []) {
       if (team.members.some((m) => m.kind === 'agent' && m.id === conversationId)) {

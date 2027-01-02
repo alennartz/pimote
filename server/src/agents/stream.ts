@@ -369,11 +369,21 @@ export class AgentStream {
     }
   }
 
+  voiceProgress(event: AssistantMessageEvent) {
+    if (event.type === 'start') {
+      this.notify(this.voiceListeners, { type: 'message_start', message: event.partial });
+    } else if (event.type === 'text_delta' || event.type === 'text_end') {
+      this.notify(this.voiceListeners, { type: 'message_update', message: event.partial, assistantMessageEvent: event });
+    }
+  }
+
+  // Only the UI needs synthesized deltas. The committed message_end still gives
+  // speech its final text and the entry ID for correcting interrupted playback.
   private progress(message: AssistantMessage, previous?: AssistantMessage, entryId?: string) {
     if (!previous) {
-      this.emit({ type: 'message_start', message, entryId });
+      this.notify(this.listeners, { type: 'message_start', message, entryId });
     }
-    const update = (assistantMessageEvent: AssistantMessageEvent) => this.emit({ type: 'message_update', message, assistantMessageEvent });
+    const update = (assistantMessageEvent: AssistantMessageEvent) => this.notify(this.listeners, { type: 'message_update', message, assistantMessageEvent });
     for (const [contentIndex, block] of message.content.entries()) {
       const prior = previous?.content[contentIndex];
       const base = { contentIndex, partial: message };

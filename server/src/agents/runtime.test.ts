@@ -361,7 +361,11 @@ it('enables native delegation on existing direct chats, retains child results an
     route,
   ]);
   const heard: Array<string> = [];
+  let streamed = '';
   chat.voice.subscribe((event) => {
+    if (event.type === 'message_update' && event.assistantMessageEvent.type === 'text_delta') {
+      streamed += event.assistantMessageEvent.delta;
+    }
     if (event.type === 'message_end' && event.message.role === 'assistant') {
       const text = contentText(event.message.content);
       if (text) {
@@ -386,6 +390,7 @@ it('enables native delegation on existing direct chats, retains child results an
     finish.resolve();
   }
   await vi.waitFor(() => expect(heard).toEqual(['Working', 'Shared result']));
+  expect(streamed).toBe('WorkingShared result');
   call.abort();
   await service.unload(folder);
   const reopened = await service.open(folder);
