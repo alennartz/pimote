@@ -371,8 +371,9 @@
 
   function syncMirror() {
     if (!mirror || !messageTextareaEl) return;
-    // Match the editable width even when a desktop scrollbar takes up space.
-    mirror.style.width = isMobileViewport() ? '' : `${messageTextareaEl.clientWidth}px`;
+    // Preserve fractional widths unless a desktop scrollbar occupies space.
+    const scrollbar = isMobileViewport() ? 0 : messageTextareaEl.offsetWidth - messageTextareaEl.clientWidth;
+    mirror.style.width = scrollbar ? `calc(100% - ${scrollbar}px)` : '';
     mirror.scrollTop = messageTextareaEl.scrollTop;
   }
 
@@ -382,10 +383,10 @@
     if (!textareaEl) return;
     textareaEl.style.overflow = 'hidden';
     textareaEl.style.height = 'auto';
-    const capped = Math.min(textareaEl.scrollHeight, 200);
-    textareaEl.style.height = `${capped}px`;
-    // Only allow scrolling when content exceeds the cap
-    textareaEl.style.overflow = textareaEl.scrollHeight > 200 ? 'auto' : 'hidden';
+    // scrollHeight excludes the mobile border, but the textarea uses border-box.
+    const height = textareaEl.scrollHeight + (textareaEl.offsetHeight - textareaEl.clientHeight);
+    textareaEl.style.height = `${Math.min(height, 200)}px`;
+    textareaEl.style.overflow = height > 200 ? 'auto' : 'hidden';
     syncMirror();
   }
 
@@ -1314,7 +1315,8 @@
         : 'Send to unarchive…'
       : policy.placeholder({ mobile: isMobileViewport(), draft, done: !activeChild && !!doneRevision(conversation) }),
   );
-  const showMirror = $derived((editor.hasReferences || editor.mentions.length > 0) && !isBangCommand);
+  // Keep the same layer painting text while a partial handle becomes a mention.
+  const showMirror = $derived(mentionEnabled || (editor.hasReferences && !isBangCommand));
   const textareaClass =
     'text-foreground placeholder:text-muted-foreground block w-full resize-none overflow-hidden transition-[border-color,box-shadow] focus:outline-none disabled:cursor-not-allowed max-md:border-border max-md:bg-secondary max-md:focus:border-ring max-md:focus:ring-ring max-md:rounded-xl max-md:border max-md:py-3 max-md:pl-4 max-md:pr-11 max-md:text-sm max-md:focus:ring-1 md:min-h-[68px] md:px-1.5 md:py-0.5 md:text-[15px] md:leading-[1.55]';
 </script>
@@ -1528,7 +1530,7 @@
           aria-label="Message"
           aria-describedby={argumentHint ? 'conversation-composer-argument-hint' : undefined}
           class="{textareaClass}
-          {showMirror ? 'caret-foreground text-transparent!' : ''}
+          {showMirror ? 'caret-foreground text-transparent! selection:bg-(--link)/35 selection:text-transparent' : ''}
           {isBangCommand ? 'pointer-events-none absolute inset-0 opacity-0' : ''}
           {dragOver ? 'max-md:ring-ring max-md:ring-2' : ''}"></textarea>
       </div>
