@@ -1,4 +1,7 @@
 import type { WorkspaceSource } from '../workspaces/types.js';
+import type { WorkItemSource } from './work-items.js';
+
+export type * from './work-items.js';
 
 export interface ExternalHarness {
   id: string;
@@ -181,10 +184,13 @@ export type PimoteExtension = (context: PimoteExtensionContext) => void | Promis
  * Context exposed to server-global Pimote extensions.
  *
  * This is intentionally separate from pi's session-scoped ExtensionAPI. Pimote
- * extensions contribute workspace discovery, global settings files, read-only
+ * extensions contribute work items, workspace discovery, global settings files, read-only
  * theme files, and external harnesses, and can subscribe to conversation archives.
  */
 export interface PimoteExtensionContext {
+  readonly workItems: {
+    registerSource(source: WorkItemSource): void;
+  };
   readonly workspaces: {
     registerSource(source: WorkspaceSource): void;
   };

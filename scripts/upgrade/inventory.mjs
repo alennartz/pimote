@@ -31,18 +31,52 @@ function normalizePark(park) {
   return { ...fields, kind: kind === 'sessions' ? 'conversations' : kind, conversationIds: sessionIds };
 }
 
+// Project the legacy per-user schedules into the expected shared park before
+// comparing them with the actual schedules served by the upgraded store.
+function schedules(profiles, users, idKey, before) {
+  const shared = new Map();
+  const personal = new Map();
+  for (const user of users) {
+    const rows = new Map();
+    personal.set(user, rows);
+    for (const row of profiles.schedule(user)) {
+      const id = row[idKey];
+      rows.set(id, row);
+      if (before && row.park && (!shared.has(id) || (row.followUp && !shared.get(id).followUp))) {
+        shared.set(id, { user, followUp: row.followUp, park: normalizePark(row.park) });
+      }
+    }
+  }
+  const result = [];
+  for (const user of users) {
+    for (const ref of profiles.get(user)) {
+      const id = ref[idKey];
+      const row = personal.get(user).get(id);
+      const park = before ? shared.get(id)?.park : row?.park;
+      const followUp = before && shared.get(id)?.user !== user ? undefined : row?.followUp;
+      if (!ref.archived && (park || row?.locked || followUp)) {
+        result.push({ user, id, park, followUp, locked: !!row?.locked, dispatched: !!row?.dispatched });
+      }
+    }
+  }
+  return result;
+}
+
 async function inventory(root, stage) {
   const { paths, source, profiles, metadata, apps, federation, federationPath, reports, downloads } = await openStores(root, stage);
   const before = stage === 'before';
   const idKey = before ? 'sessionId' : 'conversationId';
-  const users = profiles.summaries().map(({ name }) => name);
+  const users = profiles
+    .summaries()
+    .map(({ name }) => name)
+    .sort();
   const history = (await document(paths.PIMOTE_USER_PROFILES_PATH)).users;
   const result = {
     users,
     refs: users.flatMap((user) => profiles.get(user).map((ref) => ({ user, id: ref[idKey], workspacePath: ref.workspacePath }))),
     selection: users.map((user) => ({ user, id: profiles.selection(user) })),
     order: users.map((user) => ({ user, order: profiles.order(user), version: profiles.orderVersion(user) })),
-    schedule: users.flatMap((user) => profiles.schedule(user).map(({ [idKey]: id, park, ...row }) => ({ user, id, park: normalizePark(park), ...row }))),
+    schedule: schedules(profiles, users, idKey, before),
     preferences: users.map((user) => ({
       user,
       theme: profiles.selectedTheme(user),
@@ -55,7 +89,6 @@ async function inventory(root, stage) {
     })),
     pending: users.flatMap((user) => profiles.notificationState(user).pending.map(({ [idKey]: id, ...item }) => ({ user, id, ...item }))),
     participation: [],
-    attention: [],
     archive: [],
     federation: [],
     reports: [],
@@ -66,12 +99,6 @@ async function inventory(root, stage) {
       const anchor = profiles.participationAnchor(user, id);
       if (anchor) {
         result.participation.push({ user, id, anchor });
-      }
-    }
-    for (const id of Object.keys(history[user].attention ?? {}).sort()) {
-      const attention = profiles.attention?.(user, id);
-      if (attention) {
-        result.attention.push({ user, id, ...attention });
       }
     }
   }

@@ -165,8 +165,8 @@ describe('archiving from conversation rotation', () => {
 
   it('stops a busy conversation only after shared approval, and keeps the task and sibling running', async () => {
     const { path } = await create();
-    const one = await record(path, 'one', 'working', true);
-    const two = await record(path, 'two', 'working', true);
+    const one = await record(path, 'one', 'active', true);
+    const two = await record(path, 'two', 'active', true);
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
     for (const user of ['Alice', 'Bob']) {
@@ -178,7 +178,7 @@ describe('archiving from conversation rotation', () => {
     slot.conversationSurface = {
       async dispatch(command: { type: string }) {
         stops.push(command.type);
-        facts.set('one', { phase: 'waiting', since: 2, revision: 'stopped' });
+        facts.set('one', { phase: 'blocked', since: 2, revision: 'stopped' });
         rotation.changed('one', path);
       },
     } as ManagedSlot['conversationSurface'];
@@ -217,7 +217,7 @@ describe('archiving from conversation rotation', () => {
   });
 
   it('leaves the conversation open and unarchived when stopping fails', async () => {
-    const file = await record(primary, 'one', 'working', true);
+    const file = await record(primary, 'one', 'active', true);
     live.get('one')!.conversationSurface = {
       async dispatch() {
         throw new Error('abort_timeout');
@@ -243,7 +243,7 @@ describe('archiving from conversation rotation', () => {
 
   it('archives a final reply after disconnect without retiring the task or its other conversations', async () => {
     const { path } = await create();
-    const reply = await record(path, 'one', 'waiting', true);
+    const reply = await record(path, 'one', 'blocked', true);
     const sibling = await record(path, 'two', 'done');
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
@@ -258,7 +258,7 @@ describe('archiving from conversation rotation', () => {
   it('accepts only reviewed Done work and guards the entire selected scope through final admission', async () => {
     const { path } = await create();
     const one = await record(path, 'one', 'done');
-    const two = await record(path, 'two', 'waiting');
+    const two = await record(path, 'two', 'blocked');
     const profiles = new UserProfiles(join(root, 'profiles.json'));
     await profiles.load();
     let participant: string | undefined;
@@ -355,10 +355,14 @@ describe('archiving from conversation rotation', () => {
       expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
       await expect(cleanup.commit(path, original)).rejects.toThrow(/changed/);
       await expect(cleanup.commit(path, await action(path))).rejects.toThrow(/Done/);
-      const draft = { ...(await action(path, 'conversation')), conversationId, revision: hosted.rotationFact(conversationId)!.revision };
+      const initial = hosted.rotationFact(conversationId)!;
+      expect(initial.phase).toBe('new');
+      const beforeRun = { ...(await action(path, 'conversation')), conversationId, revision: initial.revision };
       await slot.prompt({ text: 'Work' });
-      await expect(cleanup.commit(path, draft)).rejects.toThrow(/changed/);
-      const running = { ...(await action(path, 'conversation')), conversationId, revision: hosted.rotationFact(conversationId)!.revision };
+      await expect(cleanup.commit(path, beforeRun)).rejects.toThrow(/changed/);
+      const current = hosted.rotationFact(conversationId)!;
+      expect(current.phase).toBe('active');
+      const running = { ...(await action(path, 'conversation')), conversationId, revision: current.revision };
       await expect(cleanup.commit(path, running)).rejects.toThrow(/active/);
       const abort = { ...running, abort: true as const };
       await expect(
@@ -431,7 +435,7 @@ describe('archiving from conversation rotation', () => {
     const { path } = await create();
     const first = await record(path, 'one', 'done', true);
     const second = await record(path, 'two');
-    await metadata.setArchived(await record(path, 'old', 'waiting'), true);
+    await metadata.setArchived(await record(path, 'old', 'blocked'), true);
     expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
     await expect(cleanup.affected(path, await action(path))).rejects.toThrow();
     await cleanup.commit(path, await action(path, 'conversation'));
@@ -485,7 +489,7 @@ describe('archiving from conversation rotation', () => {
     await record(path, 'one', 'done', true);
     await record(path, 'two', 'done');
     const original = await action(path);
-    facts.set('two', { phase: 'working', since: 2, revision: 'running' });
+    facts.set('two', { phase: 'active', since: 2, revision: 'running' });
     expect(await cleanup.summary(path)).toMatchObject({ remaining: 2, allDone: false });
     await expect(cleanup.commit(path, original)).rejects.toThrow();
     facts.set('two', { phase: 'done', since: 2, revision: 'second' });
@@ -552,9 +556,9 @@ describe('archiving from conversation rotation', () => {
     const second = await record(path, 'two', 'done', true);
     shutdown.set('two', async () => {
       if (change === 'new sibling') {
-        await record(path, 'new', 'waiting');
+        await record(path, 'new', 'blocked');
       } else {
-        facts.set('one', { phase: 'waiting', since: 2, revision: 'new' });
+        facts.set('one', { phase: 'blocked', since: 2, revision: 'new' });
       }
     });
     await expect(cleanup.commit(path, await action(path))).rejects.toThrow();

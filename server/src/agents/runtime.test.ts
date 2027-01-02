@@ -539,7 +539,7 @@ it('uses the bound voice model for a queue call, isolates guests and restores th
   const calls = new VoiceOrchestrator({
     config,
     busResolver: { getEventBus: () => chat.voiceBus },
-    monitorQueue: async () => ({ snapshot: 'Waiting', release() {} }),
+    monitorQueue: async () => ({ snapshot: 'Blocked', release() {} }),
     preconnect: async () => ({
       onFrame: () => () => {},
       onDisconnect(listener) {

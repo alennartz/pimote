@@ -15,6 +15,7 @@ import { parseConfig } from '../config.js';
 import { ExternalConversations } from '../external-conversations.js';
 import { RotationFacts } from '../rotation-facts.js';
 import { Rotation } from '../rotation.js';
+import { Backlog } from '../work-queue/backlog.js';
 import { createServer } from '../server.js';
 import { PimoteConversationManager } from '../conversation-manager.js';
 import { FileConversationMetadataStore } from '../conversation-metadata.js';
@@ -53,8 +54,10 @@ async function collaboration() {
   const profiles = new UserProfiles(join(root, 'profiles.json'));
   const facts = new RotationFacts(join(root, 'rotation.json'), (id) => rotation.changed(id));
   const advances: Array<{ user: string; sourceId: string; reason: string; phase?: string }> = [];
+  const backlog = await Backlog.open(join(root, 'backlog.json'));
   const rotation = new Rotation({
     profiles,
+    backlog,
     facts,
     tasks: () => [],
     participants: () => [],
@@ -95,7 +98,15 @@ async function collaboration() {
   const errors = vi.fn();
   const routers: Array<Conversations> = [];
   const createRouter = () => {
-    const router = new Conversations(directory, { manager, rotation, holders: (id) => profiles.holders(new Set([id])), linked: vi.fn(), changed: vi.fn(), error: errors });
+    const router = new Conversations(directory, {
+      manager,
+      rotation,
+      recordTeam: (id, active) => facts.recordTeam(id, active),
+      holders: (id) => profiles.holders(new Set([id])),
+      linked: vi.fn(),
+      changed: vi.fn(),
+      error: errors,
+    });
     routers.push(router);
     return router;
   };
@@ -139,6 +150,7 @@ async function collaboration() {
     await server.close();
     await manager.dispose();
     rotation.dispose();
+    await backlog.dispose();
     directory.close();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
@@ -175,6 +187,31 @@ async function collaboration() {
   return { directory, rotation, advances, conversations, createRouter, manager, project, fake, send, say, errors, connect, events, posts };
 }
 
+it('pulls shared work without a conversation, sharing state and parking but not membership or locks', async () => {
+  const { send, connect } = await collaboration();
+  const bob = await connect('bob');
+  const created = await send({ type: 'work_item_action', action: { op: 'create', title: 'Replace the cyan cartridge' } });
+  if (!created || typeof created !== 'object' || !('id' in created) || typeof created.id !== 'string') {
+    throw new Error('Missing item ID');
+  }
+  const { id } = created;
+  const queue = { type: 'get_rotation' } as const;
+  expect(await bob.send({ type: 'get_backlog' })).toMatchObject({ items: [{ id, state: 'new', queued: false }] });
+  const pull = { type: 'work_item_action', action: { op: 'pull', id } } as const;
+  await send(pull);
+  expect(await bob.request({ type: 'work_item_action', action: { op: 'state', id, state: 'done' } })).toMatchObject({ success: false });
+  await bob.send(pull);
+  await send({ type: 'work_item_action', action: { op: 'lock', id, locked: true } });
+  await send({ type: 'work_item_action', action: { op: 'park', id, park: { kind: 'manual' } } });
+  await bob.send({ type: 'work_item_action', action: { op: 'state', id, state: 'done' } });
+  const common = { id, state: 'done', park: { kind: 'manual' } };
+  expect(await send(queue)).toMatchObject({ rows: [], workItems: [{ ...common, locked: true }] });
+  expect(await bob.send(queue)).toMatchObject({ rows: [], workItems: [{ ...common, locked: false }] });
+  await bob.send({ type: 'work_item_action', action: { op: 'remove', id } });
+  expect(await bob.send({ type: 'get_backlog' })).toMatchObject({ items: [{ ...common, queued: false }] });
+  expect(await send(queue)).toMatchObject({ workItems: [common] });
+});
+
 it('keeps guest replies in the coding transcript, wakes only addressees and restricts autonomous invitations to affinity', async () => {
   const { directory, rotation, conversations, manager, project, fake, send, say, errors } = await collaboration();
   const id = await manager.openConversation(project);
@@ -195,7 +232,7 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   await slot.session.waitForIdle();
   await say(id, '@designer what would you change?');
   await vi.waitFor(() => expect(conversations.busy(id)).toBe(false), { timeout: 7000 });
-  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'blocked' }]);
   expect(rotation.workRows('bob')).toHaveLength(0);
   expect(prompts).toHaveLength(2);
   expect(prompts[1]).toContain(project);
@@ -209,11 +246,11 @@ it('keeps guest replies in the coding transcript, wakes only addressees and rest
   expect(directory.members(id)).toEqual([designer.id]);
   await directory.saveAgentAffinity(resident.id, [project]);
   await say(id, '@bob heads up.');
-  expect(rotation.workRows('bob')).toMatchObject([{ conversationId: id, mentioned: true }]);
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId: id, phase: 'blocked' }]);
   expect(prompts).toHaveLength(2);
   await say(id, '@coding @bob please apply that.');
   await vi.waitFor(() => expect(slot.conversationSurface!.recentConversation().at(-1)?.message).toBe('Verified.'), { timeout: 7000 });
-  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'waiting', mentioned: undefined }]);
+  expect(rotation.workRows('alice')).toMatchObject([{ conversationId: id, phase: 'blocked' }]);
   expect(prompts[2]).toContain('Try a darker border');
   expect(directory.members(id)).toContain(resident.id);
   expect(errors).not.toHaveBeenCalled();
@@ -476,15 +513,15 @@ it('keeps an unaddressed Team post quiet and lets a guest alert a human without 
     },
   ]);
   await say(team.id, '@designer please review');
-  await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ conversationId: team.id, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(rotation.workRows('bob')).toMatchObject([{ conversationId: team.id, phase: 'blocked' }]), { timeout: 7000 });
   expect(seen[0]).toContain('We changed the mobile layout.');
   expect(seen[0]).not.toContain('leave_conversation');
   expect(directory.posts(team.id).map((p) => p.author.handle)).toEqual(['alice', 'alice', 'designer']);
   expect(directory.posts(team.id).at(-1)?.mentions).toEqual([bob]);
   expect(rotation.workRows('carol')).toEqual([]);
   expect(await manager.getAgents()[0].recentConversation()).toEqual([]);
-  expect(rotation.workRows('alice')).toEqual([]);
-  expect((await rotation.snapshot('alice')).rows).toMatchObject([{ conversationId: team.id, phase: 'active' }]);
+  expect(rotation.workRows('alice')).toEqual(rotation.workRows('bob'));
+  expect((await rotation.snapshot('alice')).rows).toMatchObject([{ conversationId: team.id, phase: 'blocked' }]);
   expect(errors).not.toHaveBeenCalled();
 }, 15_000);
 
@@ -517,7 +554,7 @@ it('shows queued and running Team work only to open members and clears it after 
     const post = await conversations.postTeam(team.id, 'alice', '@designer please review');
     const run = { conversationId: expect.stringContaining(`~${team.id}`), agentId: designer.id, name: designer.name, since: post.timestamp, requestId: post.id };
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
-    expect(await send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: true }] });
+    expect(await send(rotation)).toMatchObject({ rows: [{ phase: 'active' }], guestRuns: [{ ...run, queued: true }] });
     expect(await removed.send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: true }] });
     expect(await closed.send(rotation)).toMatchObject({ guestRuns: [] });
     // Bypass the socket close to exercise a stale open profile after revocation.
@@ -527,7 +564,7 @@ it('shows queued and running Team work only to open members and clears it after 
     folder.resolve(designer.workspacePath!);
     await started.promise;
     await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
-    expect(await send(rotation)).toMatchObject({ guestRuns: [{ ...run, queued: false }] });
+    expect(await send(rotation)).toMatchObject({ rows: [{ phase: 'active' }], guestRuns: [{ ...run, queued: false }] });
     expect(await removed.send(rotation)).toMatchObject({ guestRuns: [] });
     expect(await closed.send(rotation)).toMatchObject({ guestRuns: [] });
     events.length = 0;
@@ -537,7 +574,7 @@ it('shows queued and running Team work only to open members and clears it after 
   }
   await vi.waitFor(() => expect(conversations.busy(team.id)).toBe(false));
   await vi.waitFor(() => expect(events).toContainEqual({ type: 'rotation_changed' }));
-  expect(await send(rotation)).toMatchObject({ guestRuns: [] });
+  expect(await send(rotation)).toMatchObject({ rows: [{ phase: 'blocked' }], guestRuns: [] });
   expect(directory.posts(team.id).at(-1)?.message).toBe('Looks good.');
   fake.setResponses([fauxAssistantMessage('The contrast is better.')]);
   await say(team.id, 'Why?');
@@ -705,7 +742,7 @@ it('advances the sender’s queue for direct Agent requests and queued messages,
   ]);
   try {
     await say(conversationId, 'Review the layout.');
-    const receipt = { user: 'alice', sourceId: conversationId, reason: 'dispatch', phase: 'working' };
+    const receipt = { user: 'alice', sourceId: conversationId, reason: 'dispatch', phase: 'active' };
     expect(advances).toEqual([receipt]);
     await say(conversationId, 'Include mobile.');
     expect(advances).toEqual([receipt, receipt]);
@@ -714,7 +751,7 @@ it('advances the sender’s queue for direct Agent requests and queued messages,
   }
 }, 15_000);
 
-it('marks a fulfilled direct request Done without closing the chat or clearing another user’s mention', async () => {
+it('shares Done on a direct request with everyone who opened the chat', async () => {
   const { directory, rotation, fake, say, send } = await collaboration();
   const { agents } = await directory.list('alice');
   const conversationId = agents[0].id;
@@ -734,18 +771,18 @@ it('marks a fulfilled direct request Done without closing the chat or clearing a
   try {
     await say(conversationId, '@manager review the layout. FYI @bob');
     await answering.promise;
-    expect(rows()).toMatchObject([{ conversationId, phase: 'working' }]);
+    expect(rows()).toMatchObject([{ conversationId, phase: 'active' }]);
   } finally {
     finish.resolve();
   }
   await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, durable: true, phase: 'done' }]));
   await send({ type: 'detach_conversation', conversationId });
   expect(rows()).toEqual([]);
-  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, phase: 'waiting', mentioned: true }]);
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, phase: 'done' }]);
   await send({ type: 'open_conversation', conversationId });
   expect(rows()).toMatchObject([{ conversationId, phase: 'done' }]);
   await say(conversationId, 'Try another size.');
-  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, phase: 'waiting' }]));
+  await vi.waitFor(() => expect(rows()).toMatchObject([{ conversationId, phase: 'blocked' }]));
 }, 15_000);
 
 it('keeps direct chats between the resident and humans even when another Agent has affinity', async () => {
@@ -760,12 +797,12 @@ it('keeps direct chats between the resident and humans even when another Agent h
   fake.setResponses([fauxAssistantMessage('Pick blue. @designer @bob @alice'), fauxAssistantMessage('Will do.')]);
 
   await say(conversationId, '@designer Which color?');
-  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId, mentioned: true }]), { timeout: 7000 });
+  await vi.waitFor(() => expect(rotation.workRows('alice')).toMatchObject([{ conversationId, phase: 'blocked' }]), { timeout: 7000 });
   expect((await agent.recentConversation()).at(-1)).toMatchObject({ author: 'assistant', message: 'Pick blue. @designer @bob @alice' });
   expect(rotation.workRows('bob')).toEqual([]);
 
   await say(conversationId, '@bob @designer take a look.');
-  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, mentioned: true }]);
+  expect(rotation.workRows('bob')).toMatchObject([{ conversationId, phase: 'blocked' }]);
   expect(fake.state.callCount).toBe(1);
   await say(conversationId, '@manager @bob apply it.');
   await vi.waitFor(async () => expect((await agent.recentConversation()).at(-1)?.message).toBe('Will do.'), { timeout: 7000 });

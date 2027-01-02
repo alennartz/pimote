@@ -1,7 +1,7 @@
 import { isDeepStrictEqual } from 'node:util';
 import { Type as T } from 'typebox';
 import { Value } from 'typebox/value';
-import { isPimoteCommandEnvelope, isTeamConversationId } from '../../../shared/dist/index.js';
+import { isPimoteCommandEnvelope, isTeamConversationId, needsAttention } from '../../../shared/dist/index.js';
 import type { QuestionVote } from '../../../shared/dist/index.js';
 import { serveQueueAction } from '../manager/queue-actions.js';
 import type { ManagerToolContext } from '../manager/types.js';
@@ -24,7 +24,7 @@ const commandSchema = T.Union([
   T.Object({ type: T.Literal('answer'), conversationId: text, requestId: text, vote }),
   T.Object({ type: T.Literal('message'), conversationId: text, message: text }),
 ]);
-const phase = T.Union([T.Literal('working'), T.Literal('waiting'), T.Literal('done'), T.Literal('draft'), T.Literal('active')]);
+const phase = T.Union([T.Literal('new'), T.Literal('active'), T.Literal('blocked'), T.Literal('done')]);
 const question = T.Object({ requestId: text, title: T.String(), options: T.Array(T.String()), voteCount: T.Integer(), ownVote: T.Optional(vote) });
 const rows = T.Array(
   T.Object({
@@ -95,11 +95,12 @@ export function serveWorkQueue(subscriptions: RotationSubscriptions, tools: (use
       }
       for (const row of changed) {
         const key = row.conversationId;
+        const prior = before.get(key);
         const question = row.questions.find((item) => !item.ownVote);
         const body = question ? `ask_user: ${JSON.stringify(question)}` : row.message;
-        if (row.parked || !body) {
+        if (row.parked || !needsAttention(row.phase) || !body) {
           notify({ type: 'withdraw', key });
-        } else if (before.get(key)?.parked || before.get(key)?.message !== row.message || before.get(key)?.questions[0]?.requestId !== question?.requestId) {
+        } else if (!prior || prior.parked || prior.phase !== row.phase || prior.message !== row.message || prior.questions[0]?.requestId !== question?.requestId) {
           const sender = { conversationId: key, conversationName: row.name, workspacePath: row.workspacePath };
           notify({ type: 'update', key, sender, phase: row.phase, body });
         }

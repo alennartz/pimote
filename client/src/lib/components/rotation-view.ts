@@ -2,11 +2,11 @@ import CircleCheck from '@lucide/svelte/icons/circle-check';
 import Clock from '@lucide/svelte/icons/clock';
 import FilePen from '@lucide/svelte/icons/file-pen';
 import LoaderCircle from '@lucide/svelte/icons/loader-circle';
-import MessagesSquare from '@lucide/svelte/icons/messages-square';
 import MessageCircleQuestionMark from '@lucide/svelte/icons/message-circle-question-mark';
 import { readable } from 'svelte/store';
 import { isTeamConversationId } from '@pimote/shared';
-import type { RotationAction, RotationPhase, RotationRow } from '@pimote/shared';
+import type { BacklogItem, RotationAction, RotationRow, WorkItemState } from '@pimote/shared';
+import { queueRows } from '#lib/work-queue.js';
 import { getHarnessLabel } from '#lib/conversation-harness.js';
 import { getConversationDisplayName, shortConversationId } from '#lib/conversation-summary.js';
 import { connection } from '#lib/stores/connection.svelte.js';
@@ -17,23 +17,21 @@ import { rotation } from '#lib/stores/rotation.svelte.js';
 
 import type { MenuAnchor } from './rotation-gesture.js';
 
-export const queuePhases = ['done', 'waiting', 'draft'] as const;
-export type Group = RotationPhase | 'parked';
+export const queuePhases = ['done', 'blocked', 'new'] as const;
+export type Group = WorkItemState | 'parked';
 export const groupColor: Record<Group, string> = {
   active: 'text-status-active',
-  waiting: 'text-status-reconnecting',
+  blocked: 'text-status-reconnecting',
   done: 'text-status-connected',
-  working: 'text-status-active',
   parked: 'text-muted-foreground',
-  draft: 'text-muted-foreground',
+  new: 'text-muted-foreground',
 };
 export const groupStatus = {
-  active: { title: 'Active', icon: MessagesSquare, color: groupColor.active },
-  waiting: { title: 'Waiting', icon: MessageCircleQuestionMark, color: groupColor.waiting },
+  active: { title: 'Active', icon: LoaderCircle, color: groupColor.active },
+  blocked: { title: 'Blocked', icon: MessageCircleQuestionMark, color: groupColor.blocked },
   done: { title: 'Done', icon: CircleCheck, color: groupColor.done },
-  working: { title: 'Working', icon: LoaderCircle, color: groupColor.working },
   parked: { title: 'Parked', icon: Clock, color: groupColor.parked },
-  draft: { title: 'Drafts', icon: FilePen, color: groupColor.draft },
+  new: { title: 'New', icon: FilePen, color: groupColor.new },
 };
 
 export type Panel = { kind: 'queue' | 'parked' } | { kind: 'park' | 'actions'; id: string; anchor?: MenuAnchor };
@@ -48,6 +46,16 @@ export interface Entry {
   archives: Array<{ label: string; menuOnly?: boolean; action: Extract<RotationAction, { op: 'archive' }> }>;
 }
 
+type QueueEntry = Entry | { id: string; name: string; row: BacklogItem };
+
+export function openQueueEntry(entry: QueueEntry) {
+  if ('conversation' in entry) {
+    rotation.select(entry.id);
+  } else {
+    rotation.openWork(entry.id);
+  }
+}
+
 export function completionActionId(conversationId: string) {
   return `completion-action-${conversationId}`;
 }
@@ -57,7 +65,7 @@ export function doneRevision(conversation: PerConversationState | null) {
     return undefined;
   }
   const row = rotation.snapshot.rows.find((row) => row.conversationId === conversation.conversationId);
-  return row?.phase === 'done' && row.revision !== conversation.submittedDoneRevision ? row.revision : undefined;
+  return row?.phase === 'done' && !row.archived && row.revision !== conversation.submittedDoneRevision ? row.revision : undefined;
 }
 
 export async function compactConversation(conversation: PerConversationState, customInstructions?: string) {
@@ -91,7 +99,7 @@ export function toggleParking(row: RotationRow, anchor?: MenuAnchor): Panel | nu
 function needsAbort(row: RotationRow, conversation: PerConversationState) {
   return (
     row.requiresAbort ||
-    row.phase === 'working' ||
+    row.phase === 'active' ||
     conversation.isStreaming ||
     conversation.isCompacting ||
     !!conversation.chat?.kickoff ||
@@ -123,11 +131,11 @@ export function archiveChoices(row: RotationRow, conversation: PerConversationSt
 /** Snapshot order is FIFO, independent of the registry's profile order. A
  * locally opening conversation stays reachable but isn't actionable until synced. */
 export function rotationView() {
-  const { rows, archives, tasks } = rotation.snapshot;
+  const { archives, tasks } = rotation.snapshot;
   const pending = new Set(archives.flatMap((archive) => archive.conversationIds));
   const conversations = new Map(conversationRegistry.activeConversations.map((conversation) => [conversation.conversationId, conversation]));
   const taskNames = new Map(tasks.map((task) => [task.id, task.name]));
-  const groups: Record<Group, Array<Entry>> = { waiting: [], done: [], working: [], active: [], parked: [], draft: [] };
+  const groups: Record<Group, Array<QueueEntry>> = { blocked: [], done: [], active: [], parked: [], new: [] };
   const entries = new Map<string, Entry>();
   function add(conversation: PerConversationState, row?: RotationRow) {
     const id = conversation.conversationId;
@@ -138,7 +146,7 @@ export function rotationView() {
     const teamName = team ? conversationDirectory.teams.find((item) => item.id === id || item.workspacePath === conversation.workspacePath)?.name : undefined;
     let subtitle = team ? 'Team' : (row?.task?.name ?? workspace);
     if (park?.kind === 'manual') {
-      subtitle = 'Until I unpark';
+      subtitle = 'Until unparked';
     }
     if (park?.kind === 'until') {
       subtitle = `Until ${new Date(park.at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' })}`;
@@ -162,10 +170,15 @@ export function rotationView() {
       row: archived ? undefined : row,
       archives: row && !pending.has(id) ? archiveChoices(row, conversation) : [],
     };
-    groups[archived ? 'active' : park ? 'parked' : (row?.phase ?? (team ? 'active' : 'draft'))].push(entry);
+    const phase = row?.phase ?? (conversation.isStreaming ? 'active' : team ? 'blocked' : 'new');
+    groups[park ? 'parked' : phase].push(entry);
     entries.set(id, entry);
   }
-  for (const row of rows) {
+  for (const row of queueRows(rotation.snapshot)) {
+    if (!('conversationId' in row)) {
+      groups[row.park ? 'parked' : row.state].push({ id: row.id, name: row.title, row });
+      continue;
+    }
     const conversation = conversations.get(row.conversationId);
     if (conversation) {
       add(conversation, row);

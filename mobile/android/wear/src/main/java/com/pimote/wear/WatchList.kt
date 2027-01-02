@@ -106,7 +106,7 @@ internal fun TransformingLazyColumnScope.counts(summary: Summary, done: Boolean)
     val muted = SpanStyle(color = MaterialTheme.colorScheme.onSurfaceVariant)
     Text(
         buildAnnotatedString {
-            withStyle(if (done) muted else active) { append("${summary.waiting} Waiting") }
+            withStyle(if (done) muted else active) { append("${summary.blocked} Blocked") }
             withStyle(muted) { append("  ·  ") }
             withStyle(if (done) active else muted) { append("${summary.done} Done") }
         },

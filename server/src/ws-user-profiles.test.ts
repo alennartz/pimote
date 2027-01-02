@@ -1094,7 +1094,7 @@ describe('chip order wire flows', () => {
     await userProfiles.link('alice', S1);
     await userProfiles.link('alice', team);
     await userProfiles.select('alice', team.conversationId);
-    const rows = [S1, team].map((ref) => ({ ...ref, phase: 'waiting' as const, since: 1, revision: 'r' }));
+    const rows = [S1, team].map((ref) => ({ ...ref, phase: 'blocked' as const, since: 1, revision: 'r' }));
     const rotation = { snapshot: async () => ({ rows, autoAdvance: true, archives: [], tasks: [] }), action: vi.fn(), messageSent: vi.fn() };
     const clientRegistry: ClientRegistry = new Map();
     const opts = { user: 'alice', clientRegistry, userProfiles, rotation };

@@ -1,6 +1,7 @@
 import type {
   AppInfo,
   ArchiveRow,
+  BacklogItem,
   ChangeHistoryData,
   LauncherConversationHit,
   RotationArchive,
@@ -96,6 +97,13 @@ export function fromClient(serverId: string, command: PimoteCommand, federated: 
     case 'reorder_conversations':
       native.order = native.order.map(id);
       break;
+    case 'work_item_action': {
+      const { action } = native;
+      if (action.op === 'park') {
+        native.action = { ...action, park: mapPark(action.park, (value) => localConversationId(serverId, value)) };
+      }
+      break;
+    }
     case 'rotation_action': {
       const { action } = native;
       if ('conversationId' in action) {
@@ -291,12 +299,16 @@ export function projectData(origin: Projection, type: PimoteCommand['type'], dat
   }
   const id = (value: string) => qualifyId(origin, value);
   const path = (value: string) => qualifyPath(origin, value);
+  const workItem = (row: BacklogItem) => ({ ...row, park: mapPark(row.park, id) });
   switch (type) {
+    case 'get_backlog':
+      return 'items' in data && Array.isArray(data.items) ? { ...data, items: data.items.map(workItem) } : data;
     case 'get_rotation':
       return isRotationSnapshot(data)
         ? {
             ...data,
             rows: data.rows.map((row) => ({ ...conversation(origin, row), park: mapPark(row.park, id) })),
+            workItems: data.workItems?.map(workItem),
             guestRuns: data.guestRuns?.map((guest) => conversation(origin, guest)),
             archives: archives(origin, data.archives),
           }

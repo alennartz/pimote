@@ -1,8 +1,8 @@
 import { truncateHead, truncateTail } from '@earendil-works/pi-coding-agent';
 import type { ExtensionContext } from '@earendil-works/pi-coding-agent';
-import { rotationReady } from '../../shared/dist/index.js';
+import { isTeamConversationId, needsAttention } from '../../shared/dist/index.js';
 import { nextReady } from './work-queue/index.js';
-import type { QuestionVote, RotationEvent, ConversationMessageDetails } from '../../shared/dist/index.js';
+import type { ConversationRef, QuestionVote, RotationEvent, ConversationMessageDetails, WorkItemState } from '../../shared/dist/index.js';
 import { ConversationWorkAccess } from './conversations/work-access.js';
 import type { ExternalConversations } from './conversations/work-access.js';
 import { localConversationId, originOf, qualifyId } from './federation/identity.js';
@@ -42,6 +42,10 @@ interface PeerFeed {
 
 type QueueRow = ReturnType<RotationSubscriptions['view']>['rows'][number];
 
+function supportsSubscription(row: ConversationRef) {
+  return !row.archived && !isTeamConversationId(row.conversationId);
+}
+
 export function previewQueueRow(row: QueueRow) {
   const message = row.message && truncateTail(row.message, { maxBytes: 6000, maxLines: 180 });
   const omitQuestions = Buffer.byteLength(JSON.stringify(row.questions)) > 6000;
@@ -69,7 +73,7 @@ export class RotationSubscriptions {
   }
 
   openPath(username: string, id: string) {
-    return this.profiles.get(username).find((row) => row.conversationId === id)?.workspacePath;
+    return this.profiles.get(username).find((row) => row.conversationId === id && supportsSubscription(row))?.workspacePath;
   }
 
   follow(username: string, visible: PeerFeed['visible'], refresh: PeerFeed['refresh'], unlocked: PeerFeed['unlocked']) {
@@ -131,7 +135,7 @@ export class RotationSubscriptions {
     return {
       peers: sub.remote?.peers,
       active: () => this.subscriptions.get(root.getSessionId()) === sub,
-      includes: (id: string) => this.subscriptions.get(root.getSessionId()) === sub && this.profiles.hasOpenConversation(username, id),
+      includes: (id: string) => this.subscriptions.get(root.getSessionId()) === sub && !!this.openPath(username, id),
     };
   }
 
@@ -223,7 +227,7 @@ export class RotationSubscriptions {
     }
     if (conversationId.startsWith(this.serverId + '~')) {
       const id = localConversationId(this.serverId, conversationId);
-      if (this.profiles.hasOpenConversation(subscription.username, id)) {
+      if (this.openPath(subscription.username, id)) {
         await this.dispatched(subscription.username, id);
       }
     }
@@ -272,11 +276,11 @@ export class RotationSubscriptions {
       }
       const rows = this.combined(subscription);
       const current = rows.find((row) => row.conversationId === id);
-      if (current?.locked || (reason === 'dispatch' && current?.phase !== 'working')) {
+      if (current?.locked || (reason === 'dispatch' && current?.phase !== 'active')) {
         return;
       }
-      const next = nextReady(rows, (row) => rotationReady(row.phase), current);
-      this.select(subscription, next ?? (current?.phase === 'working' ? undefined : current), true);
+      const next = nextReady(rows, (row) => needsAttention(row.phase), current);
+      this.select(subscription, next ?? (current?.phase === 'active' ? undefined : current), true);
     };
     if (reason === 'unlock') {
       advance();
@@ -288,7 +292,7 @@ export class RotationSubscriptions {
     }
   }
 
-  private async deliver(subscription: Subscription, sender: ConversationMessageDetails, phase: string, body: string, signal: AbortSignal) {
+  private async deliver(subscription: Subscription, sender: ConversationMessageDetails, phase: WorkItemState, body: string, signal: AbortSignal) {
     const { username, root } = subscription;
     try {
       await this.conversations.withConversationOperation(root.getSessionId(), async () => {
@@ -318,7 +322,7 @@ export class RotationSubscriptions {
       if (visible && !visibility.has(workspacePath)) {
         visibility.set(workspacePath, visible(workspacePath));
       }
-      if (this.subscriptions.has(id) || visibility.get(workspacePath) === false) {
+      if (!supportsSubscription(row) || this.subscriptions.has(id) || visibility.get(workspacePath) === false) {
         return [];
       }
       const preview = this.workAccess.preview(username, row);
@@ -340,11 +344,11 @@ export class RotationSubscriptions {
     }
     if (action === 'first') {
       subscription.initializing = false;
-      row = nextReady(rows, (entry) => rotationReady(entry.phase));
+      row = nextReady(rows, (entry) => needsAttention(entry.phase));
     } else if (action === 'next') {
       row = nextReady(
         rows,
-        (entry) => rotationReady(entry.phase),
+        (entry) => needsAttention(entry.phase),
         rows.find((entry) => entry.conversationId === subscription.focus),
         'cycle',
       );
@@ -372,12 +376,12 @@ export class RotationSubscriptions {
     const rows = this.combined(subscription);
     const auto = this.profiles.autoAdvance(subscription.username);
     const current = rows.find((row) => row.conversationId === subscription.focus && (!auto || !row.parked));
-    if (!auto || current?.locked || current?.phase !== 'working') {
+    if (!auto || current?.locked || current?.phase !== 'active') {
       clearTimeout(subscription.advance);
     }
-    const next = current ?? (auto ? nextReady(rows, (row) => rotationReady(row.phase)) : undefined);
+    const next = current ?? (auto ? nextReady(rows, (row) => needsAttention(row.phase)) : undefined);
     this.select(subscription, next, true);
-    if (subscription.pendingAnswer && current?.phase === 'working') {
+    if (subscription.pendingAnswer && current?.phase === 'active') {
       subscription.pendingAnswer = undefined;
       this.advance(subscription, current.conversationId, 'dispatch');
     }
@@ -391,7 +395,7 @@ export class RotationSubscriptions {
       subscription.pendingAnswer = undefined;
     }
     const question = row?.questions.find((item) => !item.ownVote);
-    const key = row && !row.parked && rotationReady(row.phase) ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
+    const key = row && !row.parked && needsAttention(row.phase) ? (question?.requestId ?? `${row.phase}:${row.since}:${row.message ?? ''}`) : undefined;
     if (!changed && subscription.notice?.key === key) {
       return;
     }
@@ -409,7 +413,7 @@ export class RotationSubscriptions {
     const server = 'serverName' in row ? `Server: ${JSON.stringify(row.serverName)}\n` : '';
     const body = question
       ? `ask_user: ${JSON.stringify(question)}`
-      : (row.message ?? (row.phase === 'draft' ? 'Draft.' : 'No live reply. Read recent messages with pimote_read_conversation.'));
+      : (row.message ?? (row.phase === 'new' ? 'New conversation.' : 'No live reply. Read recent messages with pimote_read_conversation.'));
     void this.deliver(subscription, sender, row.phase, server + body, cancellation.signal);
   }
 
@@ -467,9 +471,9 @@ export class RotationSubscriptions {
         : await this.answerLocal(subscription, target, requestId, vote);
     if (subscription.focus === result.conversationId) {
       // A shared vote may reach the agent much later. The origin publishes
-      // Working after resolving the question, not necessarily before its receipt.
+      // Active after resolving the question, not necessarily before its receipt.
       const row = this.combined(subscription).find((item) => item.conversationId === result.conversationId);
-      if (row?.phase === 'working') {
+      if (row?.phase === 'active') {
         this.advance(subscription, result.conversationId, 'dispatch');
       } else if (row?.questions.some((question) => question.requestId === requestId)) {
         subscription.pendingAnswer = requestId;

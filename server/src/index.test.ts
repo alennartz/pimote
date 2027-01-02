@@ -104,6 +104,7 @@ const mocks = vi.hoisted(() => {
   const updateChecker = { getStatus: vi.fn(async () => null) };
   const userProfiles = {
     summaries: () => [],
+    dependencyIds: () => new Set<string>(),
     load: vi.fn(async () => undefined),
     gc: vi.fn(async () => undefined),
     dropAllViews: vi.fn(async () => undefined),

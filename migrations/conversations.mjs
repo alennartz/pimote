@@ -115,6 +115,9 @@ export async function conversations({ configDir, stateDir, backupDir, apply, rep
     }
     try {
       const doc = parse(original);
+      if (name === 'user-profiles.json' && doc.version === 2) {
+        continue;
+      }
       if (!config && name !== 'federation-profiles.json' && doc.version !== undefined && doc.version !== 1) {
         throw new Error('Unsupported document version');
       }

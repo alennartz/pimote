@@ -77,7 +77,9 @@ it('round trips local and remote rotation rows without changing task, archive or
   const localConversation = `${local.localId}~root`;
   const other = id('root');
   const park = { kind: 'mixed', conversationIds: ['next'], taskIds: ['task'] } as const;
+  const item = { id: 'source:42', park };
   const native = {
+    workItems: [item],
     rows: [
       { conversationId: 'root', workspacePath: '/repo', task: { id: 'task' }, park },
       { conversationId: other, workspacePath: path('/repo'), park: { kind: 'conversations', conversationIds: [id('next')] } },
@@ -89,9 +91,13 @@ it('round trips local and remote rotation rows without changing task, archive or
   const publicPark = { kind: 'mixed' as const, taskIds: ['task'], conversationIds: [`${local.localId}~next`] };
   expect(projectData(local, 'get_rotation', native)).toEqual({
     ...native,
+    workItems: [{ ...item, park: publicPark }],
     rows: [{ ...native.rows[0], conversationId: localConversation, park: publicPark }, native.rows[1]],
     archives: [{ id: 'archive', conversationIds: [localConversation] }],
   });
+  expect(projectData(local, 'get_backlog', { items: [item] })).toEqual({ items: [{ ...item, park: publicPark }] });
+  expect(fromClient(local.localId, { type: 'work_item_action', action: { op: 'park', id: item.id, park: publicPark } }, true)).toMatchObject({ action: item });
+  expect(() => fromClient(local.localId, { type: 'work_item_action', action: { op: 'park', id: item.id, park: { ...publicPark, conversationIds: [other] } } }, true)).toThrow();
   expect(fromClient(local.localId, { type: 'rotation_action', action: { op: 'park', conversationId: localConversation, park: publicPark } }, true)).toMatchObject({
     action: { conversationId: 'root', park },
   });

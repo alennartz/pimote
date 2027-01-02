@@ -6,11 +6,9 @@
 
   let { view, rail = false }: { view: View; rail?: boolean } = $props();
   let queue = $state<DesktopQueueList>();
-  const iconClass = $derived(view.groups.done.length ? groupColor.done : view.groups.waiting.length ? groupColor.waiting : '');
+  const iconClass = $derived(view.groups.done.length ? groupColor.done : view.groups.blocked.length ? groupColor.blocked : '');
 </script>
 
-{#if view.entries.size}
-  <HomeDrawer title="Work queue" icon={ListTodo} {iconClass} {rail} width="w-[268px]" onopen={() => queue?.focus()}>
-    <DesktopQueueList bind:this={queue} {view} />
-  </HomeDrawer>
-{/if}
+<HomeDrawer title="Work queue" icon={ListTodo} {iconClass} {rail} width="w-[268px]" onopen={() => queue?.focus()}>
+  <DesktopQueueList bind:this={queue} {view} />
+</HomeDrawer>

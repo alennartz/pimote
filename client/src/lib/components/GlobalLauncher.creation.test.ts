@@ -35,7 +35,7 @@ vi.mock('#lib/stores/rotation.svelte.js', () => ({
   rotation: {
     readyRows: [],
     get snapshot() {
-      return { rows: [{ conversationId: conversation.conversationId, workspacePath: task.path, task, phase: 'waiting', since: 1 }], tasks: [task], archives: [] };
+      return { rows: [{ conversationId: conversation.conversationId, workspacePath: task.path, task, phase: 'blocked', since: 1 }], tasks: [task], archives: [] };
     },
   },
 }));

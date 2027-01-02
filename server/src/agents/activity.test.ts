@@ -27,19 +27,19 @@ it('lists a pinned conversation when cold and follows the run through continuati
   expect(activity.listLiveConversations()).toHaveLength(0);
   activity.track(chat, 0);
   activity.track(chat, 0);
-  expect(facts.get(id)?.phase).toBe('draft');
+  expect(facts.get(id)?.phase).toBe('new');
   const emit = chat.subscribe.mock.calls[0][0];
   emit({ type: 'agent_start' });
   emit({ type: 'message_end', message: { role: 'user', content: 'Check this', timestamp: Date.now() } });
   emit({ type: 'agent_end', messages: [], willRetry: false });
-  expect(facts.get(id)?.phase).toBe('working');
+  expect(facts.get(id)?.phase).toBe('active');
   expect(activity.info(folder, 'Pat', ['Alice'])).toMatchObject({ liveStatus: 'working', messageCount: 1, openUsers: ['Alice'] });
   emit({ type: 'agent_settled', aborted: false });
   expect(summarizeWorkspaceActivity(activity.listLiveConversations().map(({ slotState }) => slotState))).toEqual({
     workspaceActiveConversationCount: 1,
     workspaceActiveStatus: 'attention',
   });
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.get(id)?.phase).toBe('blocked');
   chat.onClose.mock.calls[0][0]();
   expect(activity.listLiveConversations()).toHaveLength(0);
   await facts.flush();
@@ -47,7 +47,7 @@ it('lists a pinned conversation when cold and follows the run through continuati
   await restored.load();
   expect(new AgentActivity(restored).info(folder, 'Pat')).toEqual({ ...activity.info(folder, 'Pat'), liveStatus: null, messageCount: 1 });
   expect(restored.get(id)).toEqual(facts.get(id));
-  restored.recordAgent(id, folder, 'waiting', 246);
+  restored.recordAgent(id, folder, 'blocked', 246);
   const revision = restored.get(id)?.revision;
   const reopened = new AgentActivity<typeof chat>(restored);
   reopened.track(chat, 200);

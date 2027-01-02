@@ -1,4 +1,5 @@
-import type { ExternalHarness, PimoteExtension, PimoteExtensionContext } from '@pimote/sdk/pimote';
+import type { ExternalHarness, PimoteExtension, PimoteExtensionContext, WorkItemSource } from '@pimote/sdk/pimote';
+import type { Backlog } from '../work-queue/backlog.js';
 import type { WorkspaceSource } from '@pimote/sdk/workspaces';
 
 /** The scopes Pi uses for configured package declarations. */
@@ -33,6 +34,7 @@ export interface PimoteExtensionDiagnostic {
 export interface PimoteExtensionRegistry {
   /** Sources in deterministic extension discovery order. */
   readonly sources: ReadonlyArray<WorkspaceSource>;
+  readonly workItemSources: ReadonlyArray<WorkItemSource>;
   /** Resolved settings-file paths in deterministic extension discovery order. */
   readonly settingsFiles: ReadonlyArray<string>;
   /** Resolved theme-file paths in deterministic extension discovery order. */
@@ -49,6 +51,7 @@ export interface PimoteExtensionHostOptions {
   extensionDirectory: string;
   /** Pi's public package manager. Only user-scoped declarations are loaded. */
   packageManager?: PimotePackageManager;
+  workItems?: Pick<Backlog, 'installSources' | 'stopSources'>;
   additionalExtensionPaths?: PimoteExtensionContext['conversations']['additionalExtensionPaths'];
 }
 

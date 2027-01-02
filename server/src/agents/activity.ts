@@ -118,7 +118,7 @@ export class AgentActivity<Chat extends ActivitySource = AgentChat> {
   }
 
   private publish({ chat, slotState, workspacePath, messageCount }: LiveAgent<Chat>) {
-    const phase = slotState.status === 'working' ? 'working' : chat.requestDone ? 'done' : messageCount ? 'waiting' : 'draft';
+    const phase = slotState.status === 'working' ? 'active' : chat.requestDone ? 'done' : messageCount ? 'blocked' : 'new';
     this.facts?.recordAgent(slotState.id, workspacePath, phase, messageCount);
     this.changed?.(slotState.id, workspacePath);
   }

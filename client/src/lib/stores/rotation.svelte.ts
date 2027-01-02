@@ -1,5 +1,7 @@
-import { defaultAdvanceDelay, rotationReady } from '@pimote/shared';
-import type { RotationAction, RotationEvent, RotationRow, RotationSnapshot } from '@pimote/shared';
+import { defaultAdvanceDelay, needsAttention } from '@pimote/shared';
+import type { RotationAction, RotationEvent, RotationSnapshot } from '@pimote/shared';
+import { queueKey, queueRows, queueState } from '../work-queue.js';
+import type { QueueRow } from '../work-queue.js';
 import { isObject } from '../wire-guards.js';
 import { connection } from './connection.svelte.js';
 import { closeConversation, conversationRegistry, switchToConversation } from './conversation-registry.svelte.js';
@@ -15,8 +17,14 @@ function inUse(conversation: PerConversationState): boolean {
   return conversationRegistry.viewedConversationId === conversation.conversationId || hasDraft(conversation);
 }
 
-function availableWork(row: RotationRow): boolean {
-  return !row.park && !row.archived && !conversationRegistry.conversations[row.conversationId]?.archived && conversationRegistry.isActiveConversation(row.conversationId);
+function availableWork(row: QueueRow): boolean {
+  if (row.park) {
+    return false;
+  }
+  if (!('conversationId' in row)) {
+    return true;
+  }
+  return !row.archived && !conversationRegistry.conversations[row.conversationId]?.archived && conversationRegistry.isActiveConversation(row.conversationId);
 }
 
 const empty: RotationSnapshot = { autoAdvance: true, rows: [], archives: [], tasks: [] };
@@ -38,6 +46,7 @@ function isSnapshot(data: unknown): data is RotationSnapshot {
     typeof data.autoAdvance === 'boolean' &&
     'rows' in data &&
     Array.isArray(data.rows) &&
+    (!('workItems' in data) || Array.isArray(data.workItems)) &&
     'archives' in data &&
     Array.isArray(data.archives) &&
     'tasks' in data &&
@@ -60,6 +69,7 @@ class RotationStore {
 
   preservation = $state.raw<Extract<RotationEvent, { type: 'rotation_error' }>>();
   launching = $state(false);
+  workPanel = $state.raw<{ id?: string; automatic?: boolean } | null>(null);
   private advance = $state.raw<Advance>();
   private timer?: ReturnType<typeof setTimeout>;
   deadline = $state<number>();
@@ -129,10 +139,11 @@ class RotationStore {
     const now = Date.now();
     // eslint-disable-next-line svelte/prefer-svelte-reactivity -- scratch index for this rotation pass
     const unused = new Map<string, number>();
-    for (const { conversationId, phase, park, locked, task, durable } of this.snapshot.rows) {
+    for (const { conversationId, phase, park, locked, task, durable, archived } of this.snapshot.rows) {
       const conversation = conversationRegistry.conversations[conversationId];
       if (
-        phase !== 'draft' ||
+        phase !== 'new' ||
+        archived ||
         durable ||
         park ||
         locked ||
@@ -310,7 +321,7 @@ class RotationStore {
   }
 
   private showQueueOrHome(): void {
-    if (this.snapshot.rows.some((row) => row.phase !== 'active' && availableWork(row))) {
+    if (this.snapshot.rows.some(availableWork) || this.snapshot.workItems?.some(availableWork)) {
       conversationRegistry.goIdle();
     } else if (this.launching) {
       this.launching = false;
@@ -358,7 +369,7 @@ class RotationStore {
 
   get readyRows() {
     const source = conversationRegistry.viewedConversationId;
-    return this.snapshot.rows.filter((row) => row.conversationId !== source && rotationReady(row.phase) && availableWork(row));
+    return queueRows(this.snapshot).filter((row) => (!('conversationId' in row) || row.conversationId !== source) && needsAttention(queueState(row)) && availableWork(row));
   }
 
   get idle(): boolean {
@@ -369,12 +380,28 @@ class RotationStore {
     this.cancelAdvance();
     this.stopWakeObserver();
     conversationRegistry.goIdle();
-    this.manualOverview = { visit: conversationRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [row.conversationId, row.since])) };
+    this.manualOverview = { visit: conversationRegistry.viewVersion, ignored: new Map(this.readyRows.map((row) => [queueKey(row), row.since])) };
   }
 
   adoptIdleRoute(): void {
     conversationRegistry.adoptHomeRoute();
     void this.refresh();
+  }
+
+  openWork(id?: string): void {
+    this.cancelAdvance();
+    this.stopWakeObserver();
+    this.workPanel = { id };
+  }
+
+  completeWorkVisit(id: string, locked?: boolean): boolean {
+    if (this.workPanel?.id !== id || !this.workPanel.automatic || !this.idle || !this.snapshot.autoAdvance || locked) {
+      return false;
+    }
+    this.workPanel = null;
+    this.manualOverview = undefined;
+    void this.refresh();
+    return true;
   }
 
   select(id: string): void {
@@ -514,7 +541,7 @@ class RotationStore {
       }
       if (this.advance?.reason === 'dispatch') {
         const current = this.snapshot.rows.find((row) => row.conversationId === advance?.sourceId);
-        if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'waiting' || current?.phase === 'done') {
+        if (!this.snapshot.autoAdvance || current?.locked || current?.phase === 'blocked' || current?.phase === 'done') {
           this.cancelAdvance();
         }
       }
@@ -559,11 +586,14 @@ class RotationStore {
 
   private get nextReady() {
     const manual = this.manualOverview?.visit === conversationRegistry.viewVersion ? this.manualOverview : undefined;
-    return this.readyRows.find((row) => manual?.ignored.get(row.conversationId) !== row.since);
+    return this.readyRows.find((row) => manual?.ignored.get(queueKey(row)) !== row.since);
   }
 
   private navigate(advance?: Advance): void {
     this.stopWakeObserver();
+    if (this.workPanel) {
+      return;
+    }
     if (this.launching) {
       if (conversationRegistry.isViewNavigationPending()) {
         return;
@@ -583,7 +613,10 @@ class RotationStore {
       }
       return;
     }
-    if (next) {
+    if (next && !('conversationId' in next)) {
+      this.openOverview();
+      this.workPanel = { id: next.id, automatic: true };
+    } else if (next) {
       conversationRegistry.selectSubagentView(next.conversationId, null);
       conversationRegistry.switchTo(next.conversationId, { replace: true, automatic: true });
       conversationRegistry.selectConversation(next.conversationId, { automatic: true });

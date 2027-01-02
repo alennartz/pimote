@@ -183,7 +183,7 @@ export function registerQueueControls(pi: ToolRegistry, queue: Pick<Queue, 'subs
     promptSnippet: 'Follow one Conversation at a time in the user’s work queue.',
     promptGuidelines: ['When the user explicitly asks for ongoing queue updates, use pimote_subscribe_work_queue instead of polling pimote_get_rotation.'],
     description:
-      'Starts on the first ready Conversation in the requester’s queue or returns existing focus. Only focused updates arrive, advancing after dispatch when unlocked and auto-advance is on. ' +
+      'Starts on the first ready Conversation in the requester’s queue or returns existing focus, excluding Team boards and archived previews. Only focused updates arrive, advancing after dispatch when unlocked and auto-advance is on. ' +
       view,
     parameters: actor.input({}),
     outputSchema: viewSchema,
@@ -266,7 +266,7 @@ export function registerRotationTools(pi: ToolRegistry, { queue, conversations, 
     promptSnippet: 'Inspect one user’s open Conversations in work queue order.',
     promptGuidelines: requester === undefined ? ['For personal queue requests, use pimote_get_rotation with the speaker’s username; if unclear, ask rather than guessing.'] : [],
     description:
-      'Returns username, autoAdvance, delaySeconds and rows grouped Done, Waiting, Drafts, Working, Active (open Team boards not awaiting a reply), then Parked. Rows include conversationId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional mentioned, park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
+      'Returns username, autoAdvance, delaySeconds and rows in queue order: Done, Blocked, New, then read-only archived previews or Active work, with parked Conversations last. Rows include conversationId, name when available, workspacePath, phase, since (Unix ms or zero), locked and optional archived, park, scheduled followUp, task and pending archive. Large lists include a JSONL spill path or warning.',
     annotations: { readOnlyHint: true },
     parameters: actor.input({}),
     outputSchema: obj({ username, autoAdvance: bool(), delaySeconds: opt(int()), rows: arr(rotationRow) }),
@@ -300,7 +300,7 @@ export function registerRotationTools(pi: ToolRegistry, { queue, conversations, 
     label: 'Park Conversations',
     promptSnippet: 'Defer Conversations manually, until a time, or until other work is archived.',
     description:
-      'Parks for one user, replacing any schedule; defaults to manual. Choose a deadline or same-server archive dependencies, not both. Returns results with conversationId and outcome (parked or error with a reason).',
+      'Parks for everyone, replacing any schedule; defaults to manual. Choose a deadline or same-server archive dependencies, not both. Returns results with conversationId and outcome (parked or error with a reason).',
     parameters: actor.input({
       ...batch,
       until: opt(int({ description: 'Future Unix timestamp in milliseconds.' })),
@@ -320,7 +320,7 @@ export function registerRotationTools(pi: ToolRegistry, { queue, conversations, 
     name: 'pimote_unpark_conversations',
     label: 'Unpark Conversations',
     promptSnippet: 'Return Conversations to rotation and cancel any scheduled follow-ups.',
-    description: 'Clears parking and cancels scheduled prompts on these drafts for one user. Returns results with conversationId and outcome (unparked or error with a reason).',
+    description: 'Clears parking for everyone and cancels scheduled prompts on these drafts. Returns results with conversationId and outcome (unparked or error with a reason).',
     parameters: actor.input(batch),
     outputSchema: batchOutput,
     execute: (_id, params, signal) => queueBatch('pimote_unpark_conversations', queue, actor, serverId, params, signal, 'unpark'),

@@ -42,7 +42,7 @@ class LaunchTest {
     }
 
     @Config(sdk = [35], qualifiers = "w192dp-h192dp-round-watch")
-    @Test fun waitingConversationOffersDetailsAndConfirmedArchiveInMoreActions() {
+    @Test fun blockedConversationOffersDetailsAndConfirmedArchiveInMoreActions() {
         val actions = mutableListOf<Action>()
         show(Item(Decision("conversation", "v1"), "Pimote", "Question", false, "How about this?", canArchive = true,
             details = ConversationDetails(gitBranch = "wear-os", costUsd = 12.34, contextPercent = 74.0, contextWindow = 200000)),

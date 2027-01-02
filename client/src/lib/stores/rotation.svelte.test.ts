@@ -52,7 +52,7 @@ const send = vi.spyOn(connection, 'send');
 beforeEach(async () => {
   vi.stubGlobal('document', { querySelector: vi.fn(() => null) });
   connection.ready = true;
-  snapshot = { autoAdvance: true, delaySeconds: 0, rows: [row('a', 'working')], tasks: [], archives: [] };
+  snapshot = { autoAdvance: true, delaySeconds: 0, rows: [row('a', 'active')], tasks: [], archives: [] };
   send.mockImplementation(async (command) => ({ id: 'ok', success: true, data: command.type === 'get_rotation' ? snapshot : undefined }));
   browser.goto.mockImplementation((url: string) => {
     rotation.launching = false;
@@ -86,12 +86,13 @@ afterEach(() => {
     conversationRegistry.removeConversationQuietly(conversation.conversationId);
   }
   rotation.dismissError();
+  rotation.workPanel = null;
 });
 
 describe('personal conversation rotation', () => {
   it('requests cleanup only after an empty draft has been left alone for the full delay', async () => {
     vi.useFakeTimers();
-    snapshot.rows = [row('a', 'draft'), row('b', 'draft'), { ...row('c', 'draft'), park: { kind: 'manual' } }, row('d', 'draft')];
+    snapshot.rows = [row('a', 'new'), row('b', 'new'), { ...row('c', 'new'), park: { kind: 'manual' } }, row('d', 'new')];
     conversationRegistry.conversations.b.draftText = 'unfinished';
     conversationRegistry.conversations.d.bashExecutions.cmd = { id: 'cmd', command: 'sleep 1', excludeFromContext: true, status: 'running', output: '' };
     await rotation.refresh();
@@ -115,7 +116,7 @@ describe('personal conversation rotation', () => {
   it('reports viewing and leaving an archive, leaving expiration to the shared profile', async () => {
     vi.useFakeTimers();
     conversationRegistry.conversations.a.archived = true;
-    snapshot.rows = [{ ...row('a', 'active'), archived: true }];
+    snapshot.rows = [{ ...row('a', 'done'), archived: true }];
     await rotation.refresh();
     const expire = { type: 'expire_draft', conversationId: 'a' };
     rotation.checkUnusedDrafts();
@@ -136,7 +137,7 @@ describe('personal conversation rotation', () => {
     const { b, c, d } = conversationRegistry.conversations;
     snapshot.rows = [b, c, d].map((entry) => {
       entry.archived = true;
-      return { ...row(entry.conversationId, 'active'), archived: true };
+      return { ...row(entry.conversationId, 'done'), archived: true };
     });
     b.draftText = 'unsent';
     c.chatDraftImages = ['image'];
@@ -160,7 +161,7 @@ describe('personal conversation rotation', () => {
 
   it('skips an archived view even while its stale queue row is still ready', async () => {
     conversationRegistry.conversations.b.archived = true;
-    snapshot.rows = [row('b', 'done'), row('c', 'draft'), row('a', 'working')];
+    snapshot.rows = [row('b', 'done'), row('c', 'new'), row('a', 'active')];
     await rotation.refresh();
     dispatchHere();
     await settle();
@@ -173,7 +174,7 @@ describe('personal conversation rotation', () => {
   });
 
   it.each(['switch', 'home', 'back', 'overview'] as const)('releases the lock only when leaving via %s', async (destination) => {
-    snapshot.rows = [{ ...row('a', 'working'), locked: true }];
+    snapshot.rows = [{ ...row('a', 'active'), locked: true }];
     await rotation.refresh();
     const release = { type: 'rotation_action', action: { op: 'lock', conversationId: 'a', locked: false, leaving: true } };
     rotation.select('a');
@@ -203,7 +204,7 @@ describe('personal conversation rotation', () => {
 
   it.each(['before sending', 'during the countdown'])('returns to Live when other conversations close %s', async (when) => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'draft')] };
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'active'), row('b', 'new')] };
     await rotation.refresh();
     if (when === 'during the countdown') {
       dispatchHere();
@@ -219,14 +220,14 @@ describe('personal conversation rotation', () => {
     }
     await vi.advanceTimersByTimeAsync(3000);
     expect(rotation.idle).toBe(true);
-    snapshot.rows = [row('a', 'working')];
+    snapshot.rows = [row('a', 'active')];
     await rotation.refresh();
     expect(conversationRegistry.viewedConversationId).toBeNull();
     expect(rotation.idle).toBe(true);
   });
 
   it('switches immediately by default', async () => {
-    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'working'), row('b', 'waiting')] };
+    snapshot = { ...snapshot, delaySeconds: undefined, rows: [row('a', 'active'), row('b', 'blocked')] };
     await rotation.refresh();
     dispatchHere();
     await settle();
@@ -236,21 +237,21 @@ describe('personal conversation rotation', () => {
 
   it('rechecks the destination after a configured countdown', async () => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'working'), row('b', 'working')] };
+    snapshot = { ...snapshot, delaySeconds: 3, rows: [row('a', 'active'), row('b', 'active')] };
     await rotation.refresh();
     dispatchHere();
     await vi.advanceTimersByTimeAsync(2999);
     expect(rotation.countingDown).toBe(true);
     expect(conversationRegistry.viewedConversationId).toBe('a');
-    snapshot.rows.unshift(row('c', 'waiting'));
+    snapshot.rows.unshift(row('c', 'blocked'));
     await vi.advanceTimersByTimeAsync(1);
     expect(conversationRegistry.viewedConversationId).toBe('c');
     expect(conversationRegistry.automaticVisit).toBe(conversationRegistry.viewVersion);
   });
 
-  it.each(['waiting', 'done', 'lock'] as const)('stays here when the countdown is interrupted by %s', async (reason) => {
+  it.each(['blocked', 'done', 'lock'] as const)('stays here when the countdown is interrupted by %s', async (reason) => {
     vi.useFakeTimers();
-    snapshot = { ...snapshot, delaySeconds: 5, rows: [row('c', 'waiting'), row('a', 'working')] };
+    snapshot = { ...snapshot, delaySeconds: 5, rows: [row('c', 'blocked'), row('a', 'active')] };
     await rotation.refresh();
     dispatchHere();
     await vi.advanceTimersByTimeAsync(4000);
@@ -258,7 +259,7 @@ describe('personal conversation rotation', () => {
     if (reason === 'lock') {
       await rotation.act({ op: 'lock', conversationId: 'a', locked: true });
     } else {
-      snapshot = { ...snapshot, rows: [row('c', 'waiting'), row('a', reason)] };
+      snapshot = { ...snapshot, rows: [row('c', 'blocked'), row('a', reason)] };
       emit({ type: 'rotation_changed' });
     }
     await vi.advanceTimersByTimeAsync(2000);
@@ -267,7 +268,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('leaves the reader alone until dispatch, then takes the first open, unparked item in queue order, not chip order', async () => {
-    snapshot.rows = [row('detached', 'done'), { ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done', 20), row('c', 'waiting'), row('a', 'working')];
+    snapshot.rows = [row('detached', 'done'), { ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done', 20), row('c', 'blocked'), row('a', 'active')];
     emit({ type: 'rotation_changed' });
     await settle();
     expect(rotation.snapshot.rows).toHaveLength(5);
@@ -279,7 +280,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('skips existing work on manual overview and opens newly ready work immediately', async () => {
-    snapshot = { ...snapshot, delaySeconds: 2, rows: [row('b', 'waiting'), row('a', 'working')] };
+    snapshot = { ...snapshot, delaySeconds: 2, rows: [row('b', 'blocked'), row('a', 'active')] };
     await rotation.refresh();
     rotation.openOverview();
     await settle();
@@ -297,41 +298,41 @@ describe('personal conversation rotation', () => {
     dispatchHere();
     await vi.advanceTimersByTimeAsync(3000);
     expect(rotation.idle).toBe(true);
-    snapshot.rows.unshift(row('b', 'waiting'));
+    snapshot.rows.unshift(row('b', 'blocked'));
     await rotation.refresh();
     expect(conversationRegistry.viewedConversationId).toBe('b');
     expect(rotation.countingDown).toBe(false);
   });
 
   it('opens the oldest unparked draft before Live, but only after Done', async () => {
-    snapshot.rows.push({ ...row('d', 'draft'), park: { kind: 'manual' } }, row('b', 'draft', 2));
+    snapshot.rows.push({ ...row('d', 'new'), park: { kind: 'manual' } }, row('b', 'new', 2));
     snapshot.rows.unshift(row('c', 'done'));
     dispatchHere();
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('c');
     rotation.select('a');
     snapshot.rows.shift();
-    snapshot.rows.push(row('c', 'draft', 3));
+    snapshot.rows.push(row('c', 'new', 3));
     dispatchHere();
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('b');
   });
 
   it('shows Live for the sending conversation even if every other conversation is parked or detached', async () => {
-    snapshot.rows.push({ ...row('b', 'draft'), park: { kind: 'manual' } }, row('detached', 'working'));
+    snapshot.rows.push({ ...row('b', 'new'), park: { kind: 'manual' } }, row('detached', 'active'));
     dispatchHere();
     await settle();
     expect(rotation.idle).toBe(true);
   });
 
   it('lands on caught up, not Home, and wakes up for Done when work arrives', async () => {
-    snapshot.rows.push(row('b', 'working'));
+    snapshot.rows.push(row('b', 'active'));
     dispatchHere();
     await settle();
     expect(conversationRegistry.viewedConversationId).toBeNull();
     expect(browser.page.route.id).toBe('/conversations');
     expect(rotation.idle).toBe(true);
-    snapshot.rows = [row('c', 'done'), row('a', 'working')];
+    snapshot.rows = [row('c', 'done'), row('a', 'active')];
     emit({ type: 'rotation_changed' });
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('c');
@@ -354,7 +355,7 @@ describe('personal conversation rotation', () => {
   ])('advances from a Home Manager send to $destination', async ({ next }) => {
     conversationRegistry.goHome();
     if (next) {
-      snapshot.rows.unshift(row(next, 'waiting'));
+      snapshot.rows.unshift(row(next, 'blocked'));
     }
 
     await submitManagerMessage(
@@ -379,7 +380,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('advances the matching conversation tab on feedback dispatch, not a different conversation', async () => {
-    snapshot.rows.unshift(row('b', 'waiting'));
+    snapshot.rows.unshift(row('b', 'blocked'));
     const stop = rotation.listenForFeedback();
     try {
       await expect(
@@ -401,7 +402,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('only follows receipts submitted by this tab on this visit, including a delayed shared kickoff', async () => {
-    snapshot.rows.unshift(row('b', 'waiting'));
+    snapshot.rows.unshift(row('b', 'blocked'));
     emit(dispatch);
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('a');
@@ -433,12 +434,12 @@ describe('personal conversation rotation', () => {
         disconnect() {}
       },
     );
-    snapshot.rows.push(row('c', 'working'));
+    snapshot.rows.push(row('c', 'active'));
     dispatchHere();
     await settle();
     expect(rotation.idle).toBe(true);
     vi.mocked(document.querySelector).mockReturnValue({ role: 'dialog' } as Element);
-    snapshot.rows.unshift(row('b', 'waiting'));
+    snapshot.rows.unshift(row('b', 'blocked'));
     emit({ type: 'rotation_changed' });
     await settle();
     expect(rotation.idle).toBe(true);
@@ -454,13 +455,13 @@ describe('personal conversation rotation', () => {
     dispatchHere();
     rotation.select('b');
     rotation.select('a');
-    response.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } });
+    response.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'blocked')] } });
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('a');
   });
 
   it('does not displace a draft, an open dialog, or a different conversation', async () => {
-    snapshot.rows.unshift(row('b', 'waiting'));
+    snapshot.rows.unshift(row('b', 'blocked'));
     conversationRegistry.setDraftText('a', 'unsent follow-up');
     dispatchHere();
     await settle();
@@ -478,12 +479,12 @@ describe('personal conversation rotation', () => {
   });
 
   it('preserves a selected child and discards a locked dispatch until the server confirms the unlock', async () => {
-    snapshot.rows = [row('b', 'waiting'), { ...row('a', 'working'), locked: true }];
+    snapshot.rows = [row('b', 'blocked'), { ...row('a', 'active'), locked: true }];
     dispatchHere();
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('a');
 
-    snapshot.rows = [row('b', 'waiting'), row('a', 'working')];
+    snapshot.rows = [row('b', 'blocked'), row('a', 'active')];
     conversationRegistry.selectSubagentView('a', ['designer']);
     dispatchHere();
     await settle();
@@ -500,9 +501,9 @@ describe('personal conversation rotation', () => {
     const pending = Promise.withResolvers<PimoteResponse>();
     send.mockReturnValueOnce(pending.promise);
     dispatchHere();
-    snapshot = { ...snapshot, rows: [row('c', 'waiting'), row('a', 'working')] };
+    snapshot = { ...snapshot, rows: [row('c', 'blocked'), row('a', 'active')] };
     emit({ type: 'rotation_changed' });
-    pending.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } });
+    pending.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('b', 'blocked')] } });
     await settle();
     expect(conversationRegistry.viewedConversationId).toBe('c');
   });
@@ -514,8 +515,8 @@ describe('personal conversation rotation', () => {
     const reads = [previous, current, draining];
     send.mockImplementation(async (command) => (command.type === 'get_rotation' ? reads.shift()!.promise : { id: 'ok', success: true }));
 
-    const old = { id: 'before', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } };
-    const fresh = { id: 'after', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } };
+    const old = { id: 'before', success: true, data: { ...snapshot, rows: [row('b', 'blocked')] } };
+    const fresh = { id: 'after', success: true, data: { ...snapshot, rows: [row('c', 'blocked')] } };
     try {
       emit({ type: 'rotation_changed' });
       dispatchHere();
@@ -553,7 +554,7 @@ describe('personal conversation rotation', () => {
 
   it.each([true, false])('opens the queue head once on mobile launch (auto-advance: %s)', async (autoAdvance) => {
     conversationRegistry.goHome();
-    snapshot = { ...snapshot, autoAdvance, rows: [{ ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done'), row('c', 'waiting'), row('a', 'working')] };
+    snapshot = { ...snapshot, autoAdvance, rows: [{ ...row('d', 'done'), park: { kind: 'manual' } }, row('b', 'done'), row('c', 'blocked'), row('a', 'active')] };
     rotation.launching = true;
     await rotation.refresh();
     expect(conversationRegistry.viewedConversationId).toBe('b');
@@ -563,22 +564,40 @@ describe('personal conversation rotation', () => {
     expect(browser.page.route.id).toBe('/');
   });
 
-  it('opens a Team board for a mention, never as a draft or live work', async () => {
+  it('advances to item details on dispatch, ignoring parked work and archived conversations', async () => {
+    const item = { id: 'a', title: 'Fix report', source: 'Issues', state: 'blocked', since: 1, revision: '1', queued: true } as const;
+    snapshot.workItems = [{ ...item, id: 'later', state: 'done', park: { kind: 'manual' } }, item];
+    snapshot.rows.push({ ...row('b', 'done'), archived: true }, row('c', 'new'));
+    await rotation.refresh();
+    expect(rotation.workPanel).toBeNull();
+    dispatchHere();
+    await settle();
+    expect(rotation.idle).toBe(true);
+    expect(rotation.workPanel?.id).toBe(item.id);
+    expect(rotation.completeWorkVisit(item.id, true)).toBe(false);
+    snapshot.workItems = [];
+    expect(rotation.completeWorkVisit(item.id)).toBe(true);
+    await settle();
+    expect(rotation.workPanel).toBeNull();
+    expect(conversationRegistry.viewedConversationId).toBe('c');
+  });
+
+  it('opens an idle Team board and treats agent work as active', async () => {
     conversationRegistry.goHome();
     const board = { ...row('b', 'active'), durable: true as const };
     snapshot.rows = [board];
     rotation.launching = true;
     await rotation.refresh();
-    expect(browser.page.route.id).toBe('/');
+    expect(rotation.idle).toBe(true);
 
     rotation.openOverview();
     await settle();
     expect(rotation.idle).toBe(true);
-    snapshot.rows = [{ ...board, phase: 'waiting', mentioned: true }];
+    snapshot.rows = [{ ...board, phase: 'blocked' }];
     await rotation.refresh();
     expect(conversationRegistry.viewedConversationId).toBe('b');
 
-    snapshot.rows = [board, row('a', 'working')];
+    snapshot.rows = [board, row('a', 'active')];
     rotation.select('a');
     await rotation.refresh();
     dispatchHere();
@@ -595,12 +614,12 @@ describe('personal conversation rotation', () => {
 
   it('stays on Home after a launch with no available conversations', async () => {
     conversationRegistry.goHome();
-    snapshot.rows = [{ ...row('d', 'waiting'), park: { kind: 'manual' } }, row('detached', 'working')];
+    snapshot.rows = [{ ...row('d', 'blocked'), park: { kind: 'manual' } }, row('detached', 'active')];
     rotation.launching = true;
     await rotation.refresh();
     expect(rotation.launching).toBe(false);
     expect(browser.page.route.id).toBe('/');
-    snapshot.rows.push(row('b', 'waiting'));
+    snapshot.rows.push(row('b', 'blocked'));
     await rotation.refresh();
     expect(browser.page.route.id).toBe('/');
   });
@@ -617,7 +636,7 @@ describe('personal conversation rotation', () => {
 
   it('never treats Home or history as the idle conversation surface', async () => {
     browser.page.route.id = '/change-history/[conversationId]/[historyId]';
-    snapshot.rows.unshift(row('c', 'waiting'));
+    snapshot.rows.unshift(row('c', 'blocked'));
     dispatchHere();
     await settle();
     expect(browser.goto).not.toHaveBeenCalled();
@@ -630,7 +649,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('detaches a closed conversation and advances to the queue head, never an unrelated working conversation', async () => {
-    snapshot.rows = [row('b', 'done'), row('a', 'working'), row('c', 'working')];
+    snapshot.rows = [row('b', 'done'), row('a', 'active'), row('c', 'active')];
     await rotation.refresh();
     rotation.close('a');
     await settle();
@@ -640,7 +659,7 @@ describe('personal conversation rotation', () => {
   });
 
   it.each([true, false])('returns Home when closing the last unparked conversation (auto-advance: %s)', async (autoAdvance) => {
-    snapshot = { ...snapshot, autoAdvance, rows: [row('a', 'done'), { ...row('b', 'working'), park: { kind: 'manual' } }, row('detached', 'working')] };
+    snapshot = { ...snapshot, autoAdvance, rows: [row('a', 'done'), { ...row('b', 'active'), park: { kind: 'manual' } }, row('detached', 'active')] };
     await rotation.refresh();
     rotation.close('a');
     await settle();
@@ -653,13 +672,13 @@ describe('personal conversation rotation', () => {
     connection.onConversationArchived?.('a');
     await settle();
     expect(browser.page.route.id).toBe('/');
-    snapshot.rows = [row('b', 'waiting')];
+    snapshot.rows = [row('b', 'blocked')];
     await rotation.refresh();
     expect(browser.page.route.id).toBe('/');
   });
 
   it('returns Home when parking the only unparked conversation', async () => {
-    snapshot.rows = [{ ...row('a', 'waiting'), park: { kind: 'manual' } }];
+    snapshot.rows = [{ ...row('a', 'blocked'), park: { kind: 'manual' } }];
     emit({ type: 'rotation_advance', sourceId: 'a', reason: 'park' });
     await settle();
     expect(browser.page.route.id).toBe('/');
@@ -668,7 +687,7 @@ describe('personal conversation rotation', () => {
   it.each(['close', 'archive', 'drop', 'conversation_closed'])('shows Live for the last working conversation after %s', async (action) => {
     conversationRegistry.removeConversationQuietly('c');
     conversationRegistry.removeConversationQuietly('d');
-    snapshot.rows.push(row('b', 'working'));
+    snapshot.rows.push(row('b', 'active'));
     await rotation.refresh();
     if (action === 'close') {
       rotation.close('a');
@@ -685,7 +704,7 @@ describe('personal conversation rotation', () => {
   });
 
   it.each(['archive', 'park'] as const)('shows Live when a %s receipt arrives first and only one worker remains', async (reason) => {
-    snapshot.rows = [row('b', 'working')];
+    snapshot.rows = [row('b', 'active')];
     emit({ type: 'rotation_advance', sourceId: 'a', reason });
     await settle();
     expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/conversations']);
@@ -697,8 +716,8 @@ describe('personal conversation rotation', () => {
     void rotation.refresh();
     connection.onConversationArchived?.('a');
     emit({ type: 'rotation_advance', sourceId: 'a', reason: 'archive' });
-    snapshot.rows = [row('b', 'working')];
-    stale.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'waiting')] } });
+    snapshot.rows = [row('b', 'active')];
+    stale.resolve({ id: 'old', success: true, data: { ...snapshot, rows: [row('c', 'blocked')] } });
     await settle();
     expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/conversations']);
   });
@@ -708,7 +727,7 @@ describe('personal conversation rotation', () => {
     send.mockReturnValueOnce(pending.promise);
     connection.onConversationArchived?.('a');
     rotation.select('c');
-    pending.resolve({ id: 'ok', success: true, data: { ...snapshot, rows: [row('b', 'waiting')] } });
+    pending.resolve({ id: 'ok', success: true, data: { ...snapshot, rows: [row('b', 'blocked')] } });
     await settle();
     expect(browser.goto.mock.calls.map(([url]) => url)).toEqual(['/conversations/c']);
   });
@@ -736,7 +755,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('handles archival before the advance without selecting a second conversation or losing the transcript', async () => {
-    snapshot.rows = [row('b', 'done'), row('c', 'waiting')];
+    snapshot.rows = [row('b', 'done'), row('c', 'blocked')];
     connection.onConversationArchived?.('a');
     await settle();
     emit({ type: 'rotation_advance', reason: 'archive', sourceId: 'a' });
@@ -749,7 +768,7 @@ describe('personal conversation rotation', () => {
 
   it('advances when I explicitly park the current conversation, preserving its unfinished draft', async () => {
     conversationRegistry.setDraftText('a', 'still writing');
-    snapshot.rows = [row('b', 'waiting'), { ...row('a', 'waiting'), park: { kind: 'manual' } }];
+    snapshot.rows = [row('b', 'blocked'), { ...row('a', 'blocked'), park: { kind: 'manual' } }];
     const parked = rotation.act({ op: 'park', conversationId: 'a', park: { kind: 'manual' } });
     emit({ type: 'rotation_advance', sourceId: 'a', reason: 'park' });
     await parked;
@@ -759,7 +778,7 @@ describe('personal conversation rotation', () => {
   });
 
   it('with auto-advance disabled, stays on park and waits for a manual selection after removal', async () => {
-    snapshot = { ...snapshot, autoAdvance: false, rows: [row('b', 'waiting'), { ...row('a', 'working'), park: { kind: 'manual' } }] };
+    snapshot = { ...snapshot, autoAdvance: false, rows: [row('b', 'blocked'), { ...row('a', 'active'), park: { kind: 'manual' } }] };
     await rotation.refresh();
     emit({ type: 'rotation_advance', reason: 'park', sourceId: 'a' });
     await settle();

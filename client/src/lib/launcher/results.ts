@@ -96,7 +96,7 @@ function managerRows(snapshot: LauncherSnapshot, managers: ReadonlyArray<Manager
   return rows;
 }
 
-const phases = { current: 'Current', waiting: 'Waiting', done: 'Done', draft: 'Draft', working: 'Working', active: 'Active', parked: 'Parked' };
+const phases = { current: 'Current', blocked: 'Blocked', done: 'Done', new: 'New', active: 'Active', parked: 'Parked' };
 
 export function launcherResults(
   snapshot: LauncherSnapshot,

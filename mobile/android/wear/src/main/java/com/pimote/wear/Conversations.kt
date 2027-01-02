@@ -137,10 +137,13 @@ private class Conversations(
         return data.getJSONArray("rows").objects().mapNotNull { entry ->
             val id = entry.getString("conversationId")
             val phase = entry.getString("phase")
-            if (phase !in listOf("waiting", "done") || !entry.isNull("park") || id in pending) return@mapNotNull null
+            if (phase !in listOf("blocked", "done") || entry.optBoolean("archived") || !entry.isNull("park") || id in pending) return@mapNotNull null
+            val path = entry.getString("workspacePath")
+            // Decisions need a revision tied to the latest reply; a Team post doesn't revise the board.
+            if (path.startsWith("team:")) return@mapNotNull null
             val task = entry.optJSONObject("task")
-            val workspace = task?.string("name") ?: entry.getString("workspacePath").substringAfterLast('/')
-            Row(id, entry.getString("revision"), workspace, phase == "done", task?.string("token"), entry.getString("workspacePath"))
+            val workspace = task?.string("name") ?: path.substringAfterLast('/')
+            Row(id, entry.getString("revision"), workspace, phase == "done", task?.string("token"), path, entry.optBoolean("durable"))
         }
     }
 
@@ -230,14 +233,15 @@ private class Conversations(
             return Item(key, row.workspace, title, row.done, "Messages are pending. Check the chat on your phone.", canReply = false)
         }
         val idle = !state.optBoolean("isStreaming") && !state.optBoolean("isCompacting") && !state.optBoolean("isNavigatingTree")
+        val canArchive = idle && !row.durable
         if (unanswered) return Item(key, row.workspace, title, row.done,
-            "No reply to the latest message. Check your phone.", canReply = false, canArchive = idle)
+            "No reply to the latest message. Check your phone.", canReply = false, canArchive = canArchive)
         val window = sync.getJSONObject("window")
         val assistant = window.message(window.string("anchorId"))
         val text = assistant?.text().orEmpty()
         val deferred = assistant?.optBoolean("deferred") == true
         return Item(key, row.workspace, title, row.done, text.ifBlank { "No written reply. Check the conversation on your phone." },
-            canReply = !state.optBoolean("isStreaming"), canArchive = idle,
+            canReply = !state.optBoolean("isStreaming"), canArchive = canArchive,
             deferred = deferred, latestReply = idle && (deferred || text.isNotBlank()))
     }
 

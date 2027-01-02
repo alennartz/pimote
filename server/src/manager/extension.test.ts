@@ -986,7 +986,7 @@ describe('Manager work queue', () => {
     const rotation = new Rotation({
       profiles,
       teamName: () => 'Platform',
-      facts: { get: (id) => (id === 'draft' ? undefined : { phase: id === 'saved' ? 'done' : 'waiting', revision: id, since: 1 }) },
+      facts: { get: (id) => (id === 'draft' ? undefined : { phase: id === 'saved' ? 'done' : 'blocked', revision: id, since: 1 }) },
       tasks: () => [],
       participants: (ids) => profiles.holders(new Set(ids)),
       emit: () => {},
@@ -1021,19 +1021,20 @@ describe('Manager work queue', () => {
     return { call, rows, rotation, context };
   }
 
-  it('reports unanswered Team mentions and moves answered boards behind ready work', async ({ onTestFinished }) => {
+  it('opens a mentioned Team board without changing its state when the user replies', async ({ onTestFinished }) => {
     const { rotation, rows } = await queueFixture();
     onTestFinished(() => rotation.dispose());
     const id = crypto.randomUUID();
     const conversationId = 'team-' + id;
-    await rotation.mention('Alice', conversationId, 'team:' + id);
-    expect(await rows('Alice')).toContainEqual(expect.objectContaining({ conversationId, name: 'Platform', phase: 'waiting', mentioned: true }));
+    await rotation.openFor('Alice', conversationId, 'team:' + id);
+    const board = expect.objectContaining({ conversationId, name: 'Platform', phase: 'blocked' });
+    expect(await rows('Alice')).toContainEqual(board);
     await rotation.messageSent('Alice', conversationId);
-    expect((await rows('Alice')).at(-1)).toMatchObject({ conversationId, name: 'Platform', phase: 'active' });
+    expect(await rows('Alice')).toContainEqual(board);
     expect(await rows('Bob')).not.toContainEqual(expect.objectContaining({ conversationId }));
   });
 
-  it('lets a Manager child park a conversation for the explicitly named user', async ({ onTestFinished }) => {
+  it('lets a Manager child park a conversation for everyone through the named user’s queue', async ({ onTestFinished }) => {
     const { context, rows, rotation } = await queueFixture();
     onTestFinished(() => rotation.dispose());
     const { api, toolDefs } = makeFakePi();
@@ -1041,7 +1042,7 @@ describe('Manager work queue', () => {
     const park = toolNamed(toolDefs, 'pimote_park_conversations');
     expect((await callThroughPi(park, { username: 'Bob', conversationIds: ['shared'] })).isError).toBe(false);
     expect(await rows('Bob')).toMatchObject([{ conversationId: 'shared', park: { kind: 'manual' } }]);
-    expect((await rows('Alice')).find((row) => row.conversationId === 'shared')?.park).toBeUndefined();
+    expect((await rows('Alice')).find((row) => row.conversationId === 'shared')?.park).toEqual({ kind: 'manual' });
   });
 
   it('binds monitored queue actions to the caller even when a tool is invoked with another username', async ({ onTestFinished }) => {
@@ -1055,7 +1056,7 @@ describe('Manager work queue', () => {
     expect(park.parameters.properties).not.toHaveProperty('username');
     await park.execute('call', { username: 'Alice', conversationIds: ['shared'] });
     expect(await rows('Bob')).toMatchObject([{ conversationId: 'shared', park: { kind: 'manual' } }]);
-    expect((await rows('Alice')).find((row) => row.conversationId === 'shared')?.park).toBeUndefined();
+    expect((await call('park_conversations', { username: 'Alice', conversationIds: ['saved'] })).isError).toBe(true);
     expect((await call('archive_conversations', { conversationIds: ['saved'] })).isError).toBe(true);
     expect(context.conversations.archiveConversations).not.toHaveBeenCalled();
     expect((await call('inspect_completion', { conversationId: 'saved' })).isError).toBe(true);
@@ -1202,14 +1203,13 @@ describe('Manager work queue', () => {
     expect((await call('get_rotation', { username: 'Nobody' })).isError).toBe(true);
     expect(await rows('Alice')).toMatchObject([
       { conversationId: 'saved', phase: 'done', name: 'Saved' },
-      { conversationId: 'shared', phase: 'waiting', name: 'Live' },
-      { conversationId: 'draft', phase: 'draft' },
+      { conversationId: 'shared', phase: 'blocked', name: 'Live' },
+      { conversationId: 'draft', phase: 'new' },
     ]);
     await call('set_conversation_lock', { ...alice, conversationId: 'shared', locked: true });
     await call('park_conversations', { ...shared, afterConversationIds: ['saved'] });
     expect((await rows('Alice')).at(-1)).toMatchObject({ conversationId: 'shared', locked: true, park: { kind: 'conversations', conversationIds: ['saved'] } });
-    expect(await rows('Bob')).toMatchObject([{ conversationId: 'shared', locked: false }]);
-    expect((await rows('Bob'))[0].park).toBeUndefined();
+    expect(await rows('Bob')).toMatchObject([{ conversationId: 'shared', locked: false, park: { kind: 'conversations', conversationIds: ['saved'] } }]);
     const next = await call('schedule_follow_up', { ...alice, conversationId: 'saved', message: 'Run review' });
     expect(await rows('Alice')).toContainEqual(expect.objectContaining({ conversationId: next.structuredContent.conversationId, followUp: 'Run review' }));
     await call('unpark_conversations', { ...alice, conversationIds: [next.structuredContent.conversationId] });

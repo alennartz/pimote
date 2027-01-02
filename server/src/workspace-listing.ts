@@ -21,7 +21,7 @@ import type {
   TaskWorkspace,
   WorkspaceInfo,
   WorkspacesChangedEvent,
-  RotationPhase,
+  WorkItemState,
   LauncherSearchScope,
   SearchLauncherCommand,
   LauncherConversationHit,
@@ -60,7 +60,7 @@ export interface WorkspaceListingDeps {
   launcherOnlyRows?: ReadonlyArray<WorkspaceInfo>;
   listTasks?(): ReadonlyArray<TaskWorkspace>;
   openConversations?: UserProfiles['openConversations'];
-  conversationPhase?(id: string): RotationPhase | undefined;
+  conversationPhase?(id: string): WorkItemState | undefined;
   agentModified?(id: string): number | undefined;
   /** Git status for exactly these rows (bounded probes): served windows and
    *  delta rows carry status facts; nothing else waits on probes. */
@@ -799,7 +799,7 @@ export class WorkspaceListing implements WorkspaceListingService {
         }
         const users = open?.users(hit.workspacePath, hit.conversationId);
         if (users?.length) {
-          hit.open = { phase: this.deps.conversationPhase?.(hit.conversationId) ?? 'draft', otherUsers: users.filter((user) => user !== req.viewer) };
+          hit.open = { phase: this.deps.conversationPhase?.(hit.conversationId) ?? 'new', otherUsers: users.filter((user) => user !== req.viewer) };
         }
       }
     }

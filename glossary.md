@@ -46,7 +46,7 @@ _Avoid_: subagent board
 An association between an Agent or Team and a set of primary workspaces. It informs suggestions and which Agents can invite one another, not who has access.
 
 **Mention**:
-An `@handle` in conversation text that addresses a participant. A mention asks an agent to respond or brings the conversation to a human’s attention in their queue.
+An `@handle` in conversation text that addresses a participant. A mention asks an agent to respond or opens the conversation for an addressed human. It does not change the work item’s state.
 _Avoid_: private message
 
 **Scan root**:
@@ -84,6 +84,9 @@ _Avoid_: handoff
 **Handoff**:
 A transfer of work to a new coding conversation with a new ID. Pimote distills the source into the first message and archives the source once the new turn starts.
 _Avoid_: harness switch, fork (which copies history), Done
+
+**Backlog**:
+The shared collection of work items created locally or imported from external sources. Pulling an item adds it to a user’s queue without removing it from the backlog or reserving it.
 
 **Work queue**:
 A user’s prioritized list of **work items**, independent of what produced them. The same item can appear in several users’ queues.
@@ -448,7 +451,8 @@ _Avoid_: view hold, idle hold (the hold no longer depends on open views).
 - A **manager conversation** is the shared pinned conversation rooted at the **manager root**
 - A **Pimote user** uses its saved **web theme** across devices; the server's default theme applies when no choice is saved
 - A coding **conversation** can span multiple **backend sessions**. An **Agent** keeps its identity when it joins that conversation as a **guest**.
-- A **mention** in a coding **conversation** addresses a participant without creating a second **work item**. Archiving the conversation removes its assignment from everyone’s queue.
+- Opening a **conversation** adds its **work item** to your **work queue**. Closing it removes only your membership. Archiving it closes it for everyone.
+- A **Team board** is **Active** during Agent work and **Blocked** when idle, regardless of who was addressed.
 - A **conversation** can have multiple **conversation observers**, but at most one **voice call holder**
 - Each **conversation observer** keeps its own **replay cursor** into the conversation's shared event buffer
 - A **conversation observer** can read and post to nested **subagent boards** without opening any **subagent view**. A **board post** stays on its board unless someone relays it explicitly.

@@ -5,7 +5,7 @@
   import { isMobileViewport } from '#lib/mobile-viewport.svelte.js';
   import { rotation } from '#lib/stores/rotation.svelte.js';
   import { rotationGesture } from './rotation-gesture.js';
-  import { elapsed, groupColor, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
+  import { elapsed, groupColor, groupStatus, openQueueEntry, queuePhases, rotationClock, rotationView, type Panel } from './rotation-view.js';
   import RotationDecision from './RotationDecision.svelte';
   import DesktopQueue from './DesktopQueue.svelte';
   import RotationPanel from './RotationPanel.svelte';
@@ -17,8 +17,7 @@
     for (const phase of queuePhases) {
       const others = view.groups[phase].filter((entry) => entry !== view.current && entry.row);
       if (others.length) {
-        const label = phase === 'draft' && others.length > 1 ? 'drafts' : phase;
-        return { next: others[0], label: `${others.length} ${label}` };
+        return { phase, next: others[0], label: `${others.length} ${groupStatus[phase].title}` };
       }
     }
   });
@@ -30,7 +29,7 @@
     const { parked } = view.groups;
     const index = parked.findIndex((entry) => entry === view.current);
     const target = parked[index + 1] ?? parked[0];
-    if (target && target !== view.current) rotation.select(target.id);
+    if (target && target !== view.current) openQueueEntry(target);
   }
 </script>
 
@@ -48,8 +47,8 @@
         rotation.openOverview();
       }}
     >
-      <LoaderCircle class="size-[17px] {view.groups.working.length ? 'motion-safe:animate-spin' : ''}" /><span id="{id}-working">
-        {view.groups.working.length}<span class="sr-only"> working</span>
+      <LoaderCircle class="size-[17px] {view.groups.active.length ? 'motion-safe:animate-spin' : ''}" /><span id="{id}-working">
+        {view.groups.active.length}<span class="sr-only"> active</span>
       </span>
     </button>
     <button
@@ -62,14 +61,14 @@
       aria-expanded={panel?.kind === 'queue'}
       onclick={() => {
         panel = null;
-        if (next) rotation.select(next.id);
+        if (next) openQueueEntry(next);
         else openRotationLauncher();
       }}
       {@attach rotationGesture('bar', () => (panel = { kind: 'queue' }))}
     >
       <span class="sr-only" id="{id}-gesture">Swipe up or press Arrow Up to open the queue</span>
-      {#if next?.row}
-        <span id="{id}-summary" class="max-w-full truncate text-xs {groupColor[next.row.phase]}">Next · {elapsed(next.row.since, $rotationClock)} · {queue?.label}</span>
+      {#if queue && next?.row}
+        <span id="{id}-summary" class="max-w-full truncate text-xs {groupColor[queue.phase]}">Next · {elapsed(next.row.since, $rotationClock)} · {queue?.label}</span>
         <strong class="max-w-full truncate">{next.name}</strong>
       {:else}<strong>New…</strong>{/if}
     </button>
@@ -88,7 +87,7 @@
     </button>
   </nav>
   <RotationPanel {view} bind:panel onBar />
-{:else if view.entries.size}
+{:else if view.entries.size || rotation.snapshot.workItems?.length}
   <DesktopQueue {view} draft={desktopQueue === 'draft'} />
 {/if}
 

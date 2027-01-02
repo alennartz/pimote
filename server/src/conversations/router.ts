@@ -18,7 +18,8 @@ type Turn = { id: string; requestId?: string; timestamp?: number; author: string
 type PendingTurns = { tail: Promise<void>; jobs: Set<GuestRelay> };
 type Options = {
   manager: PimoteConversationManager;
-  rotation: Pick<Rotation, 'mention' | 'messageSent'>;
+  rotation: Pick<Rotation, 'openFor' | 'messageSent'>;
+  recordTeam?(id: string, active: boolean): void;
   holders(id: string): Array<string>;
   linked(user: string): void;
   changed(): void;
@@ -165,7 +166,13 @@ export class Conversations {
   }
 
   private publish(host: string, event: LiveEvent) {
-    if (this.stopping || !this.live.size) {
+    if (this.stopping) {
+      return;
+    }
+    if (event.type === 'rotation_changed' && isTeamConversationId(host)) {
+      this.options.recordTeam?.(host, this.teamRuns(host).length > 0);
+    }
+    if (!this.live.size) {
       return;
     }
     const users = this.options.holders(host);
@@ -219,9 +226,9 @@ export class Conversations {
     return runs;
   }
 
-  private teamRuns(conversationId: string, user: string): Array<LiveGuest> {
+  private teamRuns(conversationId: string, user?: string): Array<LiveGuest> {
     const team = this.directory.team(conversationId);
-    if (!team?.members.some((m) => m.kind === 'human' && m.id === user)) {
+    if (!team || (user !== undefined && !team.members.some((m) => m.kind === 'human' && m.id === user))) {
       return [];
     }
     const runs: Array<LiveGuest> = [];
@@ -480,7 +487,7 @@ export class Conversations {
     }
     for (const member of mentions) {
       if (member.kind === 'human') {
-        if (await this.options.rotation.mention(member.id, id, path)) {
+        if (await this.options.rotation.openFor(member.id, id, path)) {
           this.options.linked(member.id);
         }
         continue;

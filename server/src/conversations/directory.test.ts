@@ -130,7 +130,7 @@ it('uses current handles to address an existing Team after an Agent rename witho
   const participate = vi.fn(async () => 'Ready.');
   const router = new Conversations(store, {
     manager: { resolveAgentFolder: async () => agent, openAgent: async () => ({ id: iris.id, participate }) } as unknown as PimoteConversationManager,
-    rotation: { mention: vi.fn(), messageSent: vi.fn() },
+    rotation: { openFor: vi.fn(), messageSent: vi.fn() },
     holders: () => ['Ada'],
     linked: vi.fn(),
     changed: vi.fn(),

@@ -50,6 +50,7 @@ import { taskConversation } from './task-index.js';
 import { readFullTaskTranscript } from './conversation-history.js';
 import { TaskWorkspaces } from './task-workspaces.js';
 import { Rotation } from './rotation.js';
+import { Backlog } from './work-queue/backlog.js';
 import { RotationSubscriptions } from './rotation-subscriptions.js';
 import { RotationFacts } from './rotation-facts.js';
 import { RotationCleanup } from './rotation-cleanup.js';
@@ -142,7 +143,12 @@ export async function main(options: StartOptions = {}) {
   const agentDir = getAgentDir();
   const packageSettings = SettingsManager.create(process.cwd(), agentDir);
   const packageManager = new DefaultPackageManager({ cwd: process.cwd(), agentDir, settingsManager: packageSettings });
+  const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
+  const backlog = await Backlog.open(join(PIMOTE_STATE_DIR, 'backlog.json'), () => {
+    WsHandler.broadcastEvent(clientRegistryRef.current, { type: 'rotation_changed' });
+  });
   const pimoteExtensionHost = createPimoteExtensionHost({
+    workItems: backlog,
     extensionDirectory: PIMOTE_EXTENSIONS_DIR,
     packageManager,
   });
@@ -307,6 +313,12 @@ export async function main(options: StartOptions = {}) {
   if (inventory) {
     const external = new ExternalConversationStorage(externalConversationsDirectory);
     const openIds = new Set(userProfiles.summaries().flatMap(({ name }) => userProfiles.get(name).map(({ conversationId }) => conversationId)));
+    for (const id of userProfiles.dependencyIds()) {
+      openIds.add(id);
+    }
+    for (const id of backlog.dependencyIds()) {
+      openIds.add(id);
+    }
     for (const id of inventory.externalIds) {
       if (!openIds.has(id) && !directory.members(id).length) {
         continue;
@@ -363,6 +375,9 @@ export async function main(options: StartOptions = {}) {
     rotationRef.current?.changed(id, path && taskWorkspaces.getByPath(path) ? path : undefined);
   });
   await rotationFacts.load();
+  for (const team of directory.teams()) {
+    rotationFacts.recordTeam(team.id, false);
+  }
   if (validConversationIds) {
     await rotationFacts.gc(validConversationIds);
   }
@@ -475,6 +490,19 @@ export async function main(options: StartOptions = {}) {
     landed: (id: string) => rotationFacts.landed(id),
   };
   const activeTasks = () => taskWorkspaces.listTasks().flatMap(({ id, name, path, primary, state }) => (state !== 'archived' ? [{ id, name, path, primary }] : []));
+  const releaseBacklog = (ids: ReadonlySet<string>) => backlog.releaseArchived(ids, new Set(activeTasks().map((task) => task.id)));
+  const archivedDependencies = new Set(inventory?.archivedConversationIds);
+  if (validConversationIds) {
+    for (const id of backlog.dependencyIds()) {
+      if (!validConversationIds.has(id) && !userProfiles.hasFollowUp(id)) {
+        archivedDependencies.add(id);
+      }
+    }
+  }
+  await releaseBacklog(archivedDependencies);
+  userProfiles.onArchive = (ids) => {
+    void releaseBacklog(ids).catch((error: unknown) => console.error('[backlog] Could not release dependencies', error));
+  };
   const workspaceListing = new WorkspaceListing({
     listTasks: () => taskWorkspaces.listTasks(),
     openConversations: () => userProfiles.openConversations(),
@@ -511,7 +539,6 @@ export async function main(options: StartOptions = {}) {
   // exactly like the ws-handler archive_conversation flow; the client registry is
   // created inside createServer, so these ports close over this ref, swapped
   // in right after createServer returns.
-  const clientRegistryRef: CurrentRef<Map<string, WsHandler>> = { current: new Map() };
   conversationManager.onAgentActivity = (id, folder) => {
     const chat = conversationManager.getAgent(id);
     if (chat) {
@@ -538,6 +565,7 @@ export async function main(options: StartOptions = {}) {
     }
   };
   const rotation = new Rotation({
+    backlog,
     teamName: (id) => directory.team(id)?.name,
     profiles: userProfiles,
     async scheduleFollowUp(user, source, workspacePath, message) {
@@ -595,6 +623,7 @@ export async function main(options: StartOptions = {}) {
     }),
   });
   const conversations: Conversations = new Conversations(directory, {
+    recordTeam: (id, active) => rotationFacts.recordTeam(id, active),
     manager: conversationManager,
     rotation,
     holders: (id) => userProfiles.holders(new Set([id])),
@@ -652,6 +681,14 @@ export async function main(options: StartOptions = {}) {
           .map((ref) => ref.conversationId),
       ),
     );
+    if (taskWorkspaces.isArchived(path)) {
+      // A closed conversation can still be the last dependency of a parked item.
+      const archived = new Set(ids);
+      for (const row of await listWorkspaceConversations(path, catalog)) {
+        archived.add(row.id);
+      }
+      await userProfiles.archiveTaskConversations(archived);
+    }
     for (const id of ids) {
       await conversationManager.withConversationOperation(id, async () => {
         const external = managerExternal.current?.getSummary(id);
@@ -1350,6 +1387,7 @@ export async function main(options: StartOptions = {}) {
       await voiceOrchestratorRef.current?.shutdown();
       await server.closeExternalConversations?.();
       await pimoteExtensionHost.shutdown();
+      await backlog.dispose();
       await themeCatalog.close();
       conversations.stop();
       rotation.dispose();

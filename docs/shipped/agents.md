@@ -42,7 +42,7 @@ Direct chats, Team boards and guest requests don’t accept file attachments. Se
 
 In a coding chat, only people can mention other people. Human handles in replies from the coding agent or a guest are plain text. In direct chats, the resident Agent can mention people who have the chat open.
 
-A mention puts a **Waiting** item in the person’s [work queue](conversations.md#work-queue), even if they closed the conversation. Reading doesn’t clear it. Reply or choose **Close** to remove the mention from your queue. Choose **Park** to defer it. A new mention brings it back. Other people’s items are unaffected.
+A mention reopens the conversation in the recipient’s [work queue](conversations.md#work-queue). It doesn’t change the work item’s state. Choose **Close** to leave the conversation out of your queue until you open it or someone mentions you again. **Park** defers it for everyone.
 
 In Pi chat, `@` also searches files. If a filename matches a handle, choose the file result to insert a quoted path like `@"ada"`. To discuss a handle without calling anyone, put it in inline code. Mentions inside code blocks and quoted lines do not call anyone either.
 
@@ -54,9 +54,9 @@ Each Agent gets its own working context when it joins the Team, before the first
 
 If someone changes the Team while you’re editing it, reopen the editor to review their changes before saving.
 
-A dot in the Agents directory marks new posts from others on an open board you’re not viewing. Viewing the board clears the dot. It doesn’t clear a mention from your work queue.
+A dot in the Agents directory marks new posts from others on an open board you’re not viewing. Viewing the board clears the dot.
 
-A board stays available for the life of its Team. Archiving the board would require disbanding the Team, which Pimote doesn’t currently support. Members can reopen it from **Agents** with the posts and their authors intact. An open board normally shows as **Active**, not a running job or a draft. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](conversations.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
+A board stays available for the life of its Team. Archiving the board would require disbanding the Team, which Pimote doesn’t currently support. Members can reopen it from **Agents** with the posts and their authors intact. Everyone with the board open sees the same state: **Active** while Agents have work queued or running on it, **Blocked** when idle. It has no resident, model or checkout. Use a [hub](hubs.md) to work across repositories. Pimote does not convert old directory links into Teams. The [subagent board](conversations.md#subagent-boards) belongs to my-pi and follows its own membership and mention rules.
 
 ## Workspace affinity
 

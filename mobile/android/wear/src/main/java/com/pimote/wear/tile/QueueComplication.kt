@@ -26,7 +26,7 @@ internal class QueueComplication(
     )
 
     private class Snapshot(val summary: Summary?, val at: Long, val revision: Any? = Any()) {
-        val count = summary?.let { it.waiting + it.done }
+        val count = summary?.let { it.blocked + it.done }
     }
 
     private val refresh = Mutex()

@@ -22,8 +22,8 @@ async function fixture(peerUsers: Array<string> = []) {
   await profiles.load();
   const rows = new Map<string, RotationFact>([
     ['a', { phase: 'done', revision: 'a1', since: 1 }],
-    ['b', { phase: 'waiting', revision: 'b1', since: 5 }],
-    ['c', { phase: 'waiting', revision: 'c1', since: 3 }],
+    ['b', { phase: 'blocked', revision: 'b1', since: 5 }],
+    ['c', { phase: 'blocked', revision: 'c1', since: 3 }],
   ]);
   for (const id of rows.keys()) {
     await profiles.link('Alice', { conversationId: id, workspacePath: '/repo' });
@@ -53,12 +53,12 @@ async function fixture(peerUsers: Array<string> = []) {
 const archive = { op: 'archive', scope: 'conversation', conversationId: 'a', revision: 'a1' } as const;
 
 describe('conversation rotation', () => {
-  it('keeps archived reading in navigation but out of actionable work even with stale Done facts', async () => {
+  it('keeps the work state of an archived reference without permitting another archive', async () => {
     const { profiles, rotation } = await fixture();
     const ref = { conversationId: 'a', workspacePath: '/repo', archived: true } as const;
     await profiles.unlinkAll('a', 'archive');
     await profiles.link('Alice', ref);
-    expect((await rotation.snapshot('Alice')).rows).toContainEqual(expect.objectContaining({ ...ref, phase: 'active' }));
+    expect((await rotation.snapshot('Alice')).rows).toContainEqual(expect.objectContaining({ ...ref, phase: 'done' }));
     expect(rotation.workRows('Alice').some((row) => row.conversationId === 'a')).toBe(false);
     await expect(rotation.action('Alice', archive)).rejects.toThrow();
   });
@@ -81,64 +81,44 @@ describe('conversation rotation', () => {
     expect(profiles.hasOpenConversation('Alice', 'next')).toBe(false);
   });
 
-  it('keeps Team attention personal across reads, closes and restarts until that user posts', async () => {
-    const { rotation, profiles, events, commit } = await fixture();
+  it('shares board state and parking while mentions only open the board for their recipients', async () => {
+    const { rotation, profiles, events, rows } = await fixture();
     const id = '21654731-9002-49cb-aa28-97968d2293d9';
     const conversationId = 'team-' + id;
     const workspacePath = 'team:' + id;
-    const team = { conversationId, workspacePath };
-    const row = async (user: string) => (await rotation.snapshot(user)).rows.find((item) => item.conversationId === conversationId);
-    await profiles.link('Alice', team);
-    expect(await row('Alice')).toMatchObject({ phase: 'active', durable: true });
-    await rotation.action('Alice', { op: 'park', conversationId, park: { kind: 'manual' } });
+    const row = (user: string) => rotation.workRows(user).find((item) => item.conversationId === conversationId);
+    await profiles.link('Alice', { conversationId, workspacePath });
+    expect(row('Alice')).toMatchObject({ phase: 'blocked', durable: true });
     await profiles.select('Bob', 'b');
-    expect(await rotation.mention('Bob', conversationId, workspacePath)).toBe(true);
+    await rotation.action('Alice', { op: 'park', conversationId, park: { kind: 'manual' } });
+    expect(await rotation.openFor('Bob', conversationId, workspacePath)).toBe(true);
     expect(profiles.selection('Bob')).toBe('b');
     expect(events).toContainEqual({ user: 'Bob', event: { type: 'rotation_changed' } });
-    await profiles.select('Bob', conversationId);
-    await profiles.load();
-    await profiles.gc(new Set(['a', 'b', 'c', conversationId]));
-    expect(await row('Bob')).toMatchObject({ phase: 'waiting', mentioned: true });
-    expect(await row('Alice')).toMatchObject({ phase: 'active', park: { kind: 'manual' } });
-    await rotation.messageSent('Alice', conversationId);
-    expect(await row('Bob')).toMatchObject({ phase: 'waiting', mentioned: true });
-    expect(await row('Alice')).toMatchObject({ phase: 'active', park: undefined });
-
+    expect(row('Bob')).toMatchObject({ phase: 'blocked', parked: true });
+    rows.set(conversationId, { phase: 'active', since: 5, revision: 'busy' });
+    expect(row('Bob')).toEqual(row('Alice'));
     await profiles.unlink('Bob', conversationId);
-    expect(await row('Bob')).toBeUndefined();
-    await profiles.link('Bob', team);
-    expect(await row('Bob')).toMatchObject({ phase: 'waiting', mentioned: true });
+    expect(row('Bob')).toBeUndefined();
+    expect(row('Alice')).toMatchObject({ phase: 'active', parked: true });
+    await rotation.openFor('Bob', conversationId, workspacePath);
     await rotation.messageSent('Bob', conversationId);
-    expect(await row('Bob')).toMatchObject({ phase: 'active' });
-    expect(rotation.workRows('Bob').some((work) => work.conversationId === conversationId)).toBe(false);
-    await profiles.load();
-    expect(profiles.hasOpenConversation('Bob', conversationId)).toBe(true);
-    expect(rotation.workRows('Bob').some((work) => work.conversationId === conversationId)).toBe(false);
-    await rotation.action('Bob', { op: 'park', conversationId, park: { kind: 'manual' } });
-    expect(await rotation.mention('Bob', conversationId, workspacePath)).toBe(false);
-    expect(rotation.workRows('Bob')).toContainEqual(expect.objectContaining({ conversationId, phase: 'waiting', parked: false }));
-    await profiles.unlink('Bob', conversationId);
-    expect(await rotation.mention('Bob', conversationId, workspacePath)).toBe(true);
-    expect(await row('Bob')).toMatchObject({ phase: 'waiting', mentioned: true });
+    expect(row('Alice')).toMatchObject({ phase: 'active', parked: false });
     await expect(rotation.action('Bob', { ...archive, conversationId })).rejects.toThrow(/durable/);
     await expect(rotation.action('Bob', { op: 'follow_up', conversationId, message: 'Go' })).rejects.toThrow(/durable/);
-    await expect(rotation.action('Bob', { op: 'park', conversationId: 'b', park: { kind: 'conversations', conversationIds: [conversationId] } })).rejects.toThrow(/durable/);
-    expect(commit).not.toHaveBeenCalled();
   });
 
-  it.each(['a', agentConversationId('/agent')])('layers personal mentions over shared work in %s', async (conversationId) => {
+  it.each(['a', agentConversationId('/agent')])('opens %s on mention without overriding its state', async (conversationId) => {
     const { rotation, profiles, rows } = await fixture();
     const workspacePath = conversationId === 'a' ? '/repo' : '/agent';
     await profiles.link('Alice', { conversationId, workspacePath });
-    rows.set(conversationId, { phase: 'working', since: 1, revision: 'busy' });
-    await rotation.mention('Bob', conversationId, workspacePath);
+    rows.set(conversationId, { phase: 'active', since: 1, revision: 'busy' });
+    await rotation.openFor('Bob', conversationId, workspacePath);
     const row = (user: string) => rotation.workRows(user).find((ref) => ref.conversationId === conversationId);
-    expect(row('Alice')?.phase).toBe('working');
-    expect(row('Bob')).toMatchObject({ mentioned: true, phase: 'waiting' });
-    rows.set(conversationId, { phase: 'waiting', since: 2, revision: 'settled' });
-    await rotation.messageSent('Alice', conversationId);
-    expect(row('Bob')?.mentioned).toBe(true);
+    expect(row('Bob')).toMatchObject({ phase: 'active' });
+    expect(row('Bob')).toEqual(row('Alice'));
+    rows.set(conversationId, { phase: 'done', since: 2, revision: 'settled' });
     await rotation.messageSent('Bob', conversationId);
+    expect(row('Bob')).toMatchObject({ phase: 'done' });
     expect(row('Bob')).toEqual(row('Alice'));
   });
 
@@ -148,7 +128,7 @@ describe('conversation rotation', () => {
     expect(events.some(({ event }) => event.type === 'rotation_advance')).toBe(false);
     expect((await rotation.snapshot('Alice')).rows.find((row) => row.conversationId === 'next')).toMatchObject({
       workspacePath: '/repo',
-      phase: 'draft',
+      phase: 'new',
       park: { kind: 'conversations', conversationIds: ['a'] },
       followUp: 'Review',
     });
@@ -181,7 +161,7 @@ describe('conversation rotation', () => {
     const { rotation, events, commit, rows } = await fixture();
     const sent = vi.fn();
     rotation.startHandoff('Alice', 'a', async (checkSource) => {
-      rows.set('a', { phase: 'working', revision: 'new', since: 20 });
+      rows.set('a', { phase: 'active', revision: 'new', since: 20 });
       checkSource();
       sent();
     });
@@ -200,14 +180,14 @@ describe('conversation rotation', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('orders both queues by the work handoff, not selection; parking is personal and survives restart', async () => {
+  it('orders both queues by the work handoff, not selection; shared parking survives restart', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'park', conversationId: 'b', park: { kind: 'manual' } });
     const { rotation: after } = await fixture();
     const snapshot = await after.snapshot('Alice');
     expect(snapshot.rows.map((x) => x.conversationId)).toEqual(['a', 'c', 'b']);
     expect(snapshot.rows[2].park).toEqual({ kind: 'manual' });
-    expect((await after.snapshot('Bob')).rows[0].park).toBeUndefined();
+    expect((await after.snapshot('Bob')).rows[0].park).toEqual({ kind: 'manual' });
     await expect(after.action('Bob', { op: 'lock', conversationId: 'a', locked: true })).rejects.toThrow();
   });
   it('persists the advance delay per profile and defaults to immediate switching', async () => {
@@ -261,18 +241,18 @@ describe('conversation rotation', () => {
     expect(await after.snapshot('Alice')).toMatchObject({ costBands, autoAdvance: true, delaySeconds: 5 });
     expect((await after.snapshot('Bob')).costBands).toBeUndefined();
   });
-  it('returns only the sender to rotation even with auto-advance disabled and the conversation locked', async () => {
+  it('unparks work for all holders on send while locks stay personal', async () => {
     const { rotation } = await fixture();
     await rotation.action('Alice', { op: 'auto', enabled: false });
     await rotation.action('Alice', { op: 'lock', conversationId: 'b', locked: true });
-    for (const user of ['Alice', 'Bob']) {
-      await rotation.action(user, { op: 'park', conversationId: 'b', park: { kind: 'manual' } });
-    }
+    await rotation.action('Bob', { op: 'park', conversationId: 'b', park: { kind: 'manual' } });
+    expect((await rotation.snapshot('Alice')).rows.find((row) => row.conversationId === 'b')?.park).toEqual({ kind: 'manual' });
     await rotation.messageSent('Alice', 'b');
     const row = (await rotation.snapshot('Alice')).rows.find((item) => item.conversationId === 'b');
     expect(row?.locked).toBe(true);
     expect(row?.park).toBeUndefined();
-    expect((await rotation.snapshot('Bob')).rows[0].park).toEqual({ kind: 'manual' });
+    expect((await rotation.snapshot('Bob')).rows[0].park).toBeUndefined();
+    expect((await rotation.snapshot('Bob')).rows[0].locked).toBeFalsy();
   });
   it('reports rejected preference writes without leaving the conversation parked or advancing', async () => {
     const { rotation, events } = await fixture();

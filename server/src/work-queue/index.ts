@@ -8,8 +8,6 @@ export interface WorkSource<T> {
 }
 
 export interface QueueSchedule {
-  /** Infinity means parked until the source releases a dependency or the user unparks. */
-  parkedUntil?: number;
   locked?: boolean;
   dispatched?: boolean;
 }
@@ -68,7 +66,7 @@ export class WorkQueue<T> {
       const prefs = this.preferences.schedule(user, source.key);
       for (const item of source.items(user)) {
         const pref = prefs.get(item.id);
-        const until = pref?.parkedUntil ?? 0;
+        const until = item.park?.kind === 'until' ? item.park.at : item.park ? Infinity : 0;
         const entry = { ...item, source: source.key, parked: until > now, locked: !!pref?.locked };
         if (until > now) {
           wake = Math.min(wake, until);

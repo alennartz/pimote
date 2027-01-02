@@ -14,7 +14,7 @@ import RotationIdle from './RotationIdle.svelte';
 vi.mock('$app/state', () => ({ page: { route: { id: '/conversations' }, params: {} }, navigating: { to: null } }));
 
 const root = 'conversation';
-const row: RotationRow = { conversationId: root, workspacePath: '/app', phase: 'working', since: Date.now(), revision: '1' };
+const row: RotationRow = { conversationId: root, workspacePath: '/app', phase: 'active', since: Date.now(), revision: '1' };
 let component: ReturnType<typeof mount>;
 
 beforeEach(() => {
@@ -71,11 +71,40 @@ it('offers the desktop launcher shortcut only while caught up', async () => {
     expect(hint?.textContent).toContain(formatForDisplay('Mod+K'));
     hint?.click();
     expect(launch).toHaveBeenCalledWith({ view: 'pick' });
-    rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'waiting' }] };
+    rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'blocked' }] };
     await tick();
     expect(document.body.textContent).not.toContain('start something new');
   } finally {
     off();
+  }
+});
+
+it('opens active non-conversation work from Live even with no conversations', async () => {
+  rotation.snapshot = {
+    ...rotation.snapshot,
+    rows: [],
+    workItems: [{ id: 'check', state: 'active', title: 'Check export', source: 'Issues', since: 1, revision: '1', queued: true }],
+  };
+  await tick();
+  const open = vi.spyOn(rotation, 'openWork').mockImplementation(() => {});
+  document.querySelector<HTMLButtonElement>('button[aria-label="Open Check export"]')!.click();
+  expect(open).toHaveBeenCalledWith('check');
+});
+
+it('shows a team in Live only during agent work', async () => {
+  const board = 'team-df199402-9e6f-4112-abb6-761ae1841415';
+  conversationRegistry.addConversation(board, '/teams/release', 'Release');
+  const teamRow = { ...row, conversationId: board, teamName: 'Release', durable: true as const };
+  try {
+    rotation.snapshot = { ...rotation.snapshot, rows: [teamRow] };
+    await tick();
+    expect(document.querySelector('button[aria-label="Open Release"]')).not.toBeNull();
+    rotation.snapshot = { ...rotation.snapshot, rows: [{ ...teamRow, phase: 'blocked' }] };
+    await tick();
+    expect(document.querySelector('article')).toBeNull();
+    expect(document.querySelector('dl')?.textContent).toMatch(/Blocked\s*1/);
+  } finally {
+    conversationRegistry.removeConversation(board);
   }
 });
 
@@ -95,13 +124,13 @@ it('moves Open next out of mobile navigation and shows queue counts when work st
   await unmount(component);
   vi.spyOn(await import('#lib/mobile-viewport.svelte.js'), 'isMobileViewport').mockReturnValue(true);
   component = mount(RotationIdle, { target: document.body });
-  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'waiting' }] };
+  rotation.snapshot = { ...rotation.snapshot, rows: [{ ...row, phase: 'blocked' }] };
   await tick();
 
   const navigation = document.querySelector('[data-mobile-conversation-navigation]')!;
   expect(navigation.querySelector('[aria-label="Back to workspaces"]')).not.toBeNull();
   expect(navigation.textContent).not.toContain('Open next');
-  expect(document.querySelector('dl')?.textContent).toMatch(/Done\s*0\s*Waiting\s*1\s*Drafts\s*0/);
+  expect(document.querySelector('dl')?.textContent).toMatch(/Done\s*0\s*Blocked\s*1\s*New\s*0/);
   const select = vi.spyOn(rotation, 'select').mockImplementation(() => {});
   Array.from(document.querySelectorAll('button'))
     .find((button) => button.textContent.includes('Open next'))!
@@ -376,7 +405,7 @@ it('shows concurrent guest work once per Agent and plays only fresh, visible con
     conversationRegistry.addConversation(board, '/teams/release', 'Release');
     rotation.snapshot = {
       ...rotation.snapshot,
-      rows: [row, { ...row, conversationId: 'second', phase: 'waiting' }, { ...row, conversationId: board, phase: 'active' }],
+      rows: [row, { ...row, conversationId: 'second', phase: 'blocked' }, { ...row, conversationId: board, phase: 'blocked' }],
       guestRuns: [guest, { ...guest, conversationId: 'second' }, reviewer],
     };
     await tick();

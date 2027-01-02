@@ -29,7 +29,7 @@
   const id = $derived(sender.conversationId);
   const conversation = $derived(conversationRegistry.conversations[id]);
   const row = $derived(rotation.snapshot.rows.find((item) => item.conversationId === id));
-  const phase = $derived(row?.park ? 'parked' : (row?.phase ?? (conversation?.isStreaming ? 'working' : undefined)));
+  const phase = $derived(row?.park ? 'parked' : (row?.phase ?? (conversation?.isStreaming ? 'active' : undefined)));
   const name = $derived(conversation?.conversationName || sender.conversationName || `Conversation ${shortConversationId(id)}`);
   const path = $derived(conversation?.workspacePath || sender.workspacePath);
   const location = $derived(row?.task?.name || getWorkingDirectoryName(path, conversation?.workspace));

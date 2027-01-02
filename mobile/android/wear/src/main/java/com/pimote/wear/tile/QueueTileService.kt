@@ -91,7 +91,7 @@ class QueueTileService : TileService() {
             text(getString(R.string.app_name), 24f, foreground)
         } else {
             row(
-                count("Waiting", summary.waiting, primary, muted, width),
+                count("Blocked", summary.blocked, primary, muted, width),
                 count("Done", summary.done, foreground, muted, width),
             )
         }
@@ -102,7 +102,7 @@ class QueueTileService : TileService() {
         )
         val description = when (summary) {
             null -> caption
-            else -> "${summary.waiting} waiting, ${summary.done} done. $caption"
+            else -> "${summary.blocked} blocked, ${summary.done} done. $caption"
         }
         val layout = box(
             column(icon, spacer(height = dp(4f)), counts, spacer(height = dp(10f)), chip),

@@ -138,19 +138,19 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const recent = new Date().toISOString();
     const service = new WorkspaceListing({
       ...fakeDeps({
-        rows: [row('/w/favorite', { favorite: true }), row('/w/waiting'), row(primary)],
-        summaries: { '/w/waiting': Array.from({ length: 12 }, (_, i) => summary('w' + i, recent)) },
+        rows: [row('/w/favorite', { favorite: true }), row('/w/blocked'), row(primary)],
+        summaries: { '/w/blocked': Array.from({ length: 12 }, (_, i) => summary('w' + i, recent)) },
       }),
       listTasks: () => [task, { ...task, id: 'other', path: '/tasks/a', name: 'Early' }],
     });
     const context = [
       { workspacePath: task.path, conversationId: 's', phase: 'current', since: 0 },
-      { workspacePath: '/w/waiting', conversationId: 'w0', phase: 'waiting', since: 1 },
+      { workspacePath: '/w/blocked', conversationId: 'w0', phase: 'blocked', since: 1 },
     ] as const;
     const result = await service.searchLauncher({ query: '', context: [...context], limit: 1 });
     expect(result.workspaceOrder).toEqual([task.path, primary]);
     expect((await service.searchLauncher({ query: '', context: [...context], taskCapableOnly: true, limit: 1 })).workspaceOrder).toEqual([primary]);
-    expect((await service.searchLauncher({ query: '', context: [...context], scope: 'workspaces' })).workspaceOrder?.slice(0, 3)).toEqual([task.path, primary, '/w/waiting']);
+    expect((await service.searchLauncher({ query: '', context: [...context], scope: 'workspaces' })).workspaceOrder?.slice(0, 3)).toEqual([task.path, primary, '/w/blocked']);
   });
 
   it('gives archived conversations half weight in both kinds of workspace without exposing them', async () => {
@@ -232,14 +232,14 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     }
   });
 
-  it('puts frequent use today above stale waiting work, but a busy week ago below one conversation today', async () => {
+  it('puts frequent use today above stale blocked work, but a busy week ago below one conversation today', async () => {
     const today = new Date().toISOString();
     const lastWeek = new Date(Date.now() - 7 * 86_400_000).toISOString();
     const service = new WorkspaceListing(
       fakeDeps({
-        rows: ['waiting', 'busy', 'done', 'once', 'past'].map((name) => row('/w/' + name)),
+        rows: ['blocked', 'busy', 'done', 'once', 'past'].map((name) => row('/w/' + name)),
         summaries: {
-          '/w/waiting': [summary('waiting', '2020-01-01')],
+          '/w/blocked': [summary('blocked', '2020-01-01')],
           '/w/done': [summary('done', '2020-01-01')],
           '/w/busy': Array.from({ length: 40 }, (_, i) => summary('new-' + i, today)),
           '/w/once': [summary('once', today)],
@@ -250,15 +250,15 @@ describe('WorkspaceListing.searchLauncher contract', () => {
     const hits = await service.searchLauncher({
       query: '',
       context: [
-        { workspacePath: '/w/waiting', conversationId: 'waiting', phase: 'waiting', since: 1 },
+        { workspacePath: '/w/blocked', conversationId: 'blocked', phase: 'blocked', since: 1 },
         { workspacePath: '/w/done', conversationId: 'done', phase: 'done', since: 1 },
       ],
     });
-    expect(hits.workspaceOrder).toEqual(['/w/done', '/w/busy', '/w/waiting', '/w/once', '/w/past']);
+    expect(hits.workspaceOrder).toEqual(['/w/done', '/w/busy', '/w/blocked', '/w/once', '/w/past']);
   });
 
-  it('ranks parked work below working but above ordinary history for both workspaces and conversations', async () => {
-    const rows = (['current', 'parked', 'draft', 'done', 'waiting', 'waiting', 'working'] as const).map((phase, i) => ({
+  it('ranks parked work below active but above ordinary history for both workspaces and conversations', async () => {
+    const rows = (['current', 'parked', 'new', 'done', 'blocked', 'blocked', 'active'] as const).map((phase, i) => ({
       phase,
       workspacePath: '/w/' + i,
       conversationId: 's' + i,

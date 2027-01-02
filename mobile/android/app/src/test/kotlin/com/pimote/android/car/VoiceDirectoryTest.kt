@@ -82,12 +82,22 @@ class VoiceDirectoryTest {
             assertNull(contacts.choices(query, false, 1).direct)
         }
         val queue = contacts.queue(listOf(
-            RotationRow("two", "/repos/song-bird", "waiting"),
+            RotationRow("two", "/repos/song-bird", "blocked"),
             RotationRow("one", "/repos/notes", "done"),
         ))
         assertEquals(listOf("pimote:conversation:one"), queue.map { it.uri })
         assertNull(contacts.find("pimote:conversation:two"))
         assertNull(contacts.find(newCall("/repos/notes")))
+    }
+
+    @Test
+    fun `the queue offers new conversations but skips archived previews even before the directory catches up`() {
+        val queue = VoiceDirectory(directory).queue(listOf(
+            RotationRow("one", "/repos/notes", "done", archived = true),
+            RotationRow("three", "/repos/notes", "new"),
+        ))
+        assertEquals(listOf("pimote:conversation:three"), queue.map { it.uri })
+        assertTrue(queue.single().detail.startsWith("New"))
     }
 
     @Test

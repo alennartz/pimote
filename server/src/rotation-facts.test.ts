@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { contentText, fauxAssistantMessage, fauxProvider, fauxToolCall, getCurrentSystemMessage } from '@earendil-works/pi-ai';
@@ -132,14 +132,14 @@ it('starts and steers the original conversation, resuming it after close but nev
   const bodies = ['Check the build.', '  And the tests.\n'];
   try {
     await expect(send(id, bodies[0])).resolves.toMatchObject({ structuredContent: { conversationId: id, outcome: 'started' } });
-    expect(facts.get(id)?.phase).toBe('working');
+    expect(facts.get(id)?.phase).toBe('active');
     await inFlight.promise;
     await expect(send(id, bodies[1])).resolves.toMatchObject({ structuredContent: { conversationId: id, outcome: 'queued' } });
   } finally {
     release.resolve();
     await slot.session.waitForIdle();
   }
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.get(id)?.phase).toBe('blocked');
   const attribution = live[0].content[0].text;
   expect(attribution).toContain(`Message from agent conversation "Review" (conversationId: ${senderId})`);
   expect(attribution).toContain('visible to the user, not the sending agent');
@@ -196,7 +196,7 @@ it('archives only the requested follow-up on a clean idle, even without another 
   };
   await send();
   expect(archive).toHaveBeenCalledWith('Sam', id, slot.workspacePath);
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.get(id)?.phase).toBe('blocked');
   await send();
   expect(archive).toHaveBeenCalledTimes(1);
 });
@@ -206,7 +206,7 @@ const declareDone = () => fauxAssistantMessage(fauxToolCall('pimote_conversation
 
 it('keeps an empty root out of the queue, waits for all dialogs during work, and never infers Done from prose', async () => {
   const { facts, manager, slot, faux, id, changed, cwd } = await openRoot();
-  expect(facts.get(id)?.phase).toBe('draft');
+  expect(facts.get(id)?.phase).toBe('new');
   expect(changed).toHaveBeenCalledWith(id, cwd);
   const phases: Array<string | undefined> = [];
   faux.setResponses([
@@ -224,13 +224,13 @@ it('keeps an empty root out of the queue, waits for all dialogs during work, and
   ]);
   await slot.session.prompt('Ship it.');
   await slot.session.waitForIdle();
-  expect(phases).toEqual(['working', 'waiting', 'waiting', 'working']);
-  const waiting = facts.get(id);
-  expect(waiting?.phase).toBe('waiting');
+  expect(phases).toEqual(['active', 'blocked', 'blocked', 'active']);
+  const blocked = facts.get(id);
+  expect(blocked?.phase).toBe('blocked');
   const file = slot.session.sessionFile;
   await manager.closeConversation(id);
   await manager.openConversation(slot.workspacePath, file);
-  expect(facts.get(id)).toEqual(waiting);
+  expect(facts.get(id)).toEqual(blocked);
 });
 
 it('shares a task goal across conversations without making it a condition of conversation completion', async () => {
@@ -387,7 +387,7 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   expect(criteria).toContain('Finish the acceptance run.');
   expect(taskGoal).toBeUndefined();
   expect(rules).toContain('pimote_conversation_done');
-  expect(phases).toEqual(['working']);
+  expect(phases).toEqual(['active']);
   const done = facts.get(id);
   expect(done?.phase).toBe('done');
   const file = session.sessionFile!;
@@ -403,13 +403,13 @@ it('settles an explicit root declaration, preserving the exact Done clock and ev
   faux.setResponses([fauxAssistantMessage('I have a question.')]);
   await reopened.session.prompt('One more thing.');
   await reopened.session.waitForIdle();
-  expect(restarted.facts.get(id)?.phase).toBe('waiting');
+  expect(restarted.facts.get(id)?.phase).toBe('blocked');
   expect(restarted.facts.get(id)?.revision).not.toBe(done?.revision);
   expect(restarted.facts.landed(id)).toBeUndefined();
 });
 
 it.each([{ type: 'compact' }, { type: 'submit_chat_message', delivery: 'steer', message: '/compact keep decisions' }] as const)(
-  'advances the sender during manual compaction via $type and returns Done to Waiting without another turn',
+  'advances the sender during manual compaction via $type and returns Done to Blocked without another turn',
   async (command) => {
     const { facts, slot, faux, id, dispatch } = await openRoot();
     const { session } = slot;
@@ -430,8 +430,8 @@ it.each([{ type: 'compact' }, { type: 'submit_chat_message', delivery: 'steer', 
       fauxAssistantMessage('Summary of the turn.'),
     ]);
     await slot.conversationSurface!.dispatch(command, { username: 'Sam' });
-    expect(phases).toEqual(['working']);
-    expect(facts.get(id)?.phase).toBe('waiting');
+    expect(phases).toEqual(['active']);
+    expect(facts.get(id)?.phase).toBe('blocked');
     expect(facts.landed(id)).toBeUndefined();
   },
 );
@@ -452,8 +452,8 @@ it('revokes a declaration on a continuation and invalidates stale approvals as s
   ]);
   await slot.session.prompt('Check the patch.');
   await slot.session.waitForIdle();
-  expect(phases).toEqual(['working']);
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(phases).toEqual(['active']);
+  expect(facts.get(id)?.phase).toBe('blocked');
   faux.setResponses([declareDone(), fauxAssistantMessage('Fixed.')]);
   await slot.session.prompt('Fix it.');
   await slot.session.waitForIdle();
@@ -461,7 +461,7 @@ it('revokes a declaration on a continuation and invalidates stale approvals as s
   const submit = (delivery: 'nextTurn' | 'steer', message: string) => slot.conversationSurface!.dispatch({ type: 'submit_chat_message', delivery, message }, { username: 'Sam' });
   await submit('nextTurn', 'Also look into the timeout.');
   const staged = facts.get(id);
-  expect(staged?.phase).toBe('waiting');
+  expect(staged?.phase).toBe('blocked');
   changed.mockClear();
   await submit('nextTurn', 'And the retries.');
   expect(facts.get(id)?.revision).not.toBe(staged?.revision);
@@ -471,7 +471,7 @@ it('revokes a declaration on a continuation and invalidates stale approvals as s
   await submit('steer', 'Check now.');
   await slot.session.waitForIdle();
   expect(dispatch).toHaveBeenCalledWith(id, ['Sam']);
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.get(id)?.phase).toBe('blocked');
 });
 
 it('requires children to be settled both when the root declares completion and when its run ends', async () => {
@@ -497,14 +497,69 @@ it('requires children to be settled both when the root declares completion and w
     await run(() => {
       child.state = 'idle';
     }),
-  ).toBe('waiting');
+  ).toBe('blocked');
   expect(
     await run(() => {
       child.held = true;
     }),
-  ).toBe('waiting');
+  ).toBe('blocked');
   child.held = false;
   expect(await run(() => {})).toBe('done');
+});
+
+it('keeps a shared Team clock across repeated activity reports and restarts', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-rotation-'));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const store = join(cwd, 'rotation.json');
+  const changed = vi.fn();
+  const facts = new RotationFacts(store, changed);
+  const id = 'team-' + crypto.randomUUID();
+  facts.recordTeam(id, false);
+  const idle = facts.get(id)!;
+  expect(idle.phase).toBe('blocked');
+  facts.recordTeam(id, true);
+  const active = facts.get(id)!;
+  expect(active.phase).toBe('active');
+  expect(active.revision).not.toBe(idle.revision);
+  facts.recordTeam(id, true);
+  expect(facts.get(id)).toEqual(active);
+  facts.recordTeam(id, false);
+  const settled = facts.get(id)!;
+  expect(settled.phase).toBe('blocked');
+  expect(settled.revision).not.toBe(idle.revision);
+  await facts.flush();
+  const restored = new RotationFacts(store, changed);
+  await restored.load();
+  restored.recordTeam(id, false);
+  expect(restored.get(id)).toEqual(settled);
+  expect(changed).toHaveBeenCalledTimes(3);
+});
+
+it('migrates persisted phases once, preserving idle work and invalidating interrupted runs', async () => {
+  const cwd = await mkdtemp(join(tmpdir(), 'pimote-rotation-'));
+  onTestFinished(() => rm(cwd, { recursive: true, force: true }));
+  const store = join(cwd, 'rotation.json');
+  const saved = (phase: string) => ({ anchor: cwd, fact: { phase, revision: 'original', since: 42 } });
+  const agent = { created: 20, messageCount: 7 };
+  await writeFile(store, JSON.stringify({ empty: saved('draft'), idle: { ...saved('waiting'), agent }, oldRun: saved('working'), run: saved('active') }));
+
+  const facts = new RotationFacts(store, vi.fn());
+  await facts.load();
+  expect(facts.get('empty')).toEqual(saved('new').fact);
+  expect(facts.get('idle')).toEqual(saved('blocked').fact);
+  expect(facts.agentSummary('idle')).toEqual(agent);
+  for (const id of ['oldRun', 'run']) {
+    const interrupted = facts.get(id)!;
+    expect(interrupted.phase).toBe('blocked');
+    expect(interrupted.revision).not.toBe('original');
+    expect(interrupted.since).toBeGreaterThan(42);
+  }
+  expect(JSON.parse(await readFile(store, 'utf8'))).toMatchObject({ empty: saved('new'), idle: saved('blocked') });
+  const again = new RotationFacts(store, vi.fn());
+  await again.load();
+  for (const id of ['empty', 'idle', 'oldRun', 'run']) {
+    expect(again.get(id)).toEqual(facts.get(id));
+  }
 });
 
 it('sweeps orphaned conversations at boot without losing landed evidence for archived records', async () => {
@@ -515,7 +570,7 @@ it('sweeps orphaned conversations at boot without losing landed evidence for arc
   const orphan = await manager.openConversation(cwd);
   await manager.dispose();
   const boot = await start();
-  expect(boot.facts.get(orphan)?.phase).toBe('draft');
+  expect(boot.facts.get(orphan)?.phase).toBe('new');
   await boot.facts.gc(new Set([id]));
   const next = await start();
   expect(next.facts.get(orphan)).toBeUndefined();
@@ -557,12 +612,12 @@ it('rejects stale completions after transcript changes or a root replacement', a
   await slot.runtime.newSession();
   const fresh = slot.session.sessionId;
   oldState.rotationDispatch?.(['Pat']);
-  expect(facts.get(fresh)?.phase).toBe('draft');
+  expect(facts.get(fresh)?.phase).toBe('new');
   expect(facts.get(id)?.phase).toBe('done');
   const external = SessionManager.open(file);
   external.appendMessage({ role: 'user', content: 'Another question', timestamp: Date.now() });
   external.appendCustomEntry(CONVERSATION_IDLE_MARKER);
   await manager.openConversation(cwd, file);
-  expect(facts.get(id)?.phase).toBe('waiting');
+  expect(facts.get(id)?.phase).toBe('blocked');
   expect(facts.landed(id)).toBeUndefined();
 });

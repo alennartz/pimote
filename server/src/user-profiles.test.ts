@@ -1,6 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import type { NotificationStateEvent, PendingNotification } from '../../shared/dist/index.js';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { resolveUserName } from '../../shared/dist/index.js';
@@ -232,6 +232,167 @@ describe('UserProfiles — link', () => {
     await profiles.link('alice', S1);
     profiles.get('alice').push(S2);
     expect(profiles.get('alice')).toEqual([S1]);
+  });
+});
+
+describe('UserProfiles — shared scheduling', () => {
+  it('shares a park with existing and future holders but never shares a lock or deferred advance', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('bob', S1);
+    const changed = vi.fn();
+    profiles.onParkChanged = changed;
+    const shared = { conversationId: 's1', park: { kind: 'manual' } } as const;
+    await profiles.scheduleConversation('alice', shared);
+    await profiles.scheduleConversation('bob', { ...shared, locked: true, dispatched: true });
+    expect(changed).toHaveBeenCalledExactlyOnceWith('s1');
+    expect(profiles.schedule('alice')).toEqual([shared]);
+    await profiles.unlink('alice', 's1');
+    expect(profiles.schedule('alice')).toEqual([]);
+
+    const restarted = new UserProfiles(storePath());
+    await restarted.load();
+    await restarted.link('carol', S1);
+    expect(restarted.schedule('carol')).toEqual([shared]);
+    expect(restarted.schedule('bob')).toEqual([{ ...shared, locked: true, dispatched: true }]);
+    restarted.onParkChanged = changed;
+    expect(await restarted.messageSent('carol', 's1')).toBe(true);
+    expect(await restarted.messageSent('carol', 's1')).toBe(false);
+    expect(changed).toHaveBeenCalledTimes(2);
+    await restarted.load();
+    expect(restarted.schedule('bob')).toEqual([{ conversationId: 's1', locked: true, dispatched: true }]);
+    expect(restarted.schedule('carol')).toEqual([]);
+  });
+
+  it('retains closed items and consumes each mixed dependency even with no holders', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('alice', S2);
+    await profiles.scheduleConversation('alice', { conversationId: 's1', park: { kind: 'mixed', conversationIds: ['s2'], taskIds: ['task'] } });
+    const archive = vi.fn();
+    profiles.onArchive = archive;
+    await profiles.unlinkAll('s1', 'close');
+    await profiles.unlinkAll('s2', 'close');
+    expect(archive).not.toHaveBeenCalled();
+    await profiles.load();
+    expect(profiles.dependencyIds()).toEqual(new Set(['s1', 's2']));
+    await profiles.gc(new Set(['s1', 's2']));
+    await profiles.unlinkAll('s2', 'archive');
+    expect(archive).toHaveBeenCalledExactlyOnceWith(new Set(['s2']));
+    await profiles.load();
+    await profiles.link('bob', S1);
+    expect(profiles.schedule('bob')).toEqual([{ conversationId: 's1', park: { kind: 'tasks', taskIds: ['task'] } }]);
+    await profiles.unlink('bob', 's1');
+    await profiles.releaseParks(new Set());
+    await profiles.load();
+    await profiles.releaseParks(new Set(['task']));
+    await profiles.link('bob', S1);
+    expect(profiles.schedule('bob')).toEqual([]);
+  });
+
+  it('releases work depending on a closed conversation when its containing task is archived', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('alice', S2);
+    await profiles.scheduleConversation('alice', { conversationId: 's1', park: { kind: 'conversations', conversationIds: ['s2'] } });
+    await profiles.unlink('alice', 's2');
+    await profiles.archiveTaskConversations(new Set(['s2']));
+    await profiles.load();
+    expect(profiles.schedule('alice')).toEqual([]);
+    expect(profiles.get('alice')).toEqual([S1]);
+  });
+
+  it('removes archived and deleted targets and releases dependencies for every remaining holder', async () => {
+    const profiles = new UserProfiles(storePath());
+    await profiles.link('alice', S1);
+    await profiles.link('bob', S1);
+    await profiles.link('alice', S2);
+    await profiles.scheduleConversation('alice', { conversationId: 's1', park: { kind: 'conversations', conversationIds: ['s2'] } });
+    await profiles.scheduleConversation('alice', { conversationId: 's2', park: { kind: 'manual' } });
+    await profiles.unlink('alice', 's2');
+    expect((await profiles.unlinkAll('s2', 'delete')).sort()).toEqual(['alice', 'bob']);
+    await profiles.load();
+    await profiles.link('alice', S2);
+    expect(profiles.schedule('alice')).toEqual([]);
+    expect(profiles.schedule('bob')).toEqual([]);
+  });
+
+  it('migrates conflicting legacy parks by prompt then username and consumes only the winning prompt once', async () => {
+    const users = {
+      zoe: {
+        conversations: [S1, S2],
+        schedule: [
+          { conversationId: 's1', park: { kind: 'tasks', taskIds: ['task'] }, locked: true, dispatched: true },
+          { conversationId: 's2', park: { kind: 'conversations', conversationIds: ['s1'] }, followUp: 'Later' },
+        ],
+        attention: { s1: { mentioned: true, since: 100 } },
+      },
+      bob: { conversations: [S2], schedule: [{ conversationId: 's2', park: { kind: 'conversations', conversationIds: ['s1'] }, followUp: 'Review' }] },
+      alice: { conversations: [S1, S2], schedule: [S1, S2].map(({ conversationId }) => ({ conversationId, park: { kind: 'manual' } })) },
+    };
+    await writeFile(storePath(), JSON.stringify({ version: 1, users }));
+    const profiles = new UserProfiles(storePath());
+    await profiles.load();
+    const persisted = await readFile(storePath(), 'utf8');
+    expect(persisted).not.toContain('attention');
+    expect(persisted).not.toContain('Later');
+    await profiles.load();
+    const source = { conversationId: 's1', park: { kind: 'manual' } };
+    const target = { conversationId: 's2', park: { kind: 'conversations', conversationIds: ['s1'] } };
+    expect(profiles.schedule('alice')).toEqual([source, target]);
+    expect(profiles.schedule('zoe')).toEqual([{ ...source, locked: true, dispatched: true }, target]);
+    expect(profiles.schedule('bob')).toEqual([{ ...target, followUp: 'Review' }]);
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await Promise.all([profiles.unlinkAll('s1', 'archive'), profiles.unlinkAll('s1', 'archive')]);
+    await profiles.load();
+    await profiles.unlinkAll('s1', 'archive');
+    expect(start).toHaveBeenCalledExactlyOnceWith('bob', S2, 'Review');
+    expect(profiles.schedule('alice')).toEqual([]);
+    expect(profiles.schedule('bob')).toEqual([]);
+  });
+
+  it('starts a fileless draft when boot discovers an archived source before the runtime is ready', async () => {
+    const profiles = new UserProfiles(storePath());
+    const draft = { conversationId: 'draft', workspacePath: S1.workspacePath };
+    await profiles.link('alice', S1);
+    await profiles.linkFollowUp('alice', draft, 's1', 'Review');
+    await profiles.link('bob', draft);
+    await profiles.scheduleConversation('bob', { ...profiles.schedule('bob')[0], locked: true });
+    await profiles.load();
+    await profiles.gc(new Set(['s1']), new Set(['s1']));
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await profiles.unlinkAll('s1', 'archive');
+    expect(start).toHaveBeenCalledExactlyOnceWith('alice', draft, 'Review');
+    expect(profiles.hasFollowUp('draft')).toBe(false);
+    expect(profiles.schedule('bob')).toMatchObject([{ conversationId: 'draft', locked: true }]);
+  });
+
+  it('only cancels a private follow-up after another holder’s unpark commits', async () => {
+    const profiles = new UserProfiles(storePath());
+    const draft = { conversationId: 'draft', workspacePath: S1.workspacePath };
+    await profiles.link('alice', S1);
+    await profiles.linkFollowUp('alice', draft, 's1', 'Review');
+    await profiles.link('bob', draft);
+    const changed = vi.fn();
+    profiles.onParkChanged = changed;
+    const unpark = () => profiles.scheduleConversation('bob', { conversationId: draft.conversationId, park: undefined });
+    await rm(storePath());
+    await mkdir(storePath());
+    await expect(unpark()).rejects.toThrow();
+    expect(changed).not.toHaveBeenCalled();
+    expect(profiles.schedule('alice')[0].followUp).toBe('Review');
+    expect(profiles.schedule('bob')[0].park).toEqual({ kind: 'conversations', conversationIds: ['s1'] });
+    await rm(storePath(), { recursive: true });
+    await unpark();
+    expect(changed).toHaveBeenCalledExactlyOnceWith('draft');
+    await profiles.load();
+    const start = vi.fn();
+    profiles.onFollowUp = start;
+    await profiles.unlinkAll('s1', 'archive');
+    expect(start).not.toHaveBeenCalled();
+    expect(profiles.hasFollowUp('draft')).toBe(false);
   });
 });
 
